@@ -160,7 +160,8 @@ router.post('/join', async (req, res) => {
       success: true,
       data: familyPayload(db, result.familyId),
       role: result.role,
-      archivedFrom: result.archivedFrom
+      archivedFrom: result.archivedFrom,
+      ownerSuccessorId: result.ownerSuccessorId ?? null
     })
   } catch (error) {
     console.error('join family failed:', error)
@@ -201,6 +202,8 @@ router.post('/archives/:id/restore', async (req, res) => {
     return res.json({
       success: true,
       data: familyPayload(db, result.familyId),
+      role: result.role,
+      ownerSuccessorId: result.ownerSuccessorId ?? null,
       alreadyRestored: result.alreadyRestored
     })
   } catch (error) {
