@@ -1,6 +1,7 @@
 // API 工具 - 认证与数据同步（对接 /api/auth 与 /api/data）
 import axios from 'axios'
 import { getSharecode } from './sharecode'
+import storage from './storage'
 
 const TOKEN_KEY = 'familyvault_auth_token'
 const USER_KEY = 'familyvault_current_user'
@@ -32,6 +33,9 @@ request.interceptors.response.use(
 )
 
 function clearSession() {
+  // 【安全修复】归档并按家庭隔离当前缓存，清除作用域指针。
+  // 否则退出 A 后用同一设备登录 B，B 会直接读到 A 的活动缓存并可能上传。
+  try { storage.onSessionCleared() } catch { /* 清理失败不阻断登出 */ }
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
 }
