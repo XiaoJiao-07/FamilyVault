@@ -30,50 +30,63 @@ function fail(stage, detail = {}, override) {
 export async function joinFamilySafely({ code, storage, familyAPI, confirmArchive = false }) {
   if (!code) return fail('join', { reason: 'missing-code' }, '请输入邀请码')
 
-  const flushed = await storage.flushPending()
-  if (!flushed || !flushed.ok) {
-    const failures = flushed?.failures || []
-    return fail('flush', {
-      reason: 'pending-sync-failed',
-      total: flushed?.total || 0,
-      failures,
-      ...(flushed?.results ? { results: flushed.results } : {})
-    })
+  // 【第四轮修复】在冲刷之前就开启切换屏障：
+  // 整个 flush → archive → join → switchFamily 期间禁止旧作用域的新上传进入；
+  // 期间新编辑写入 deferredWrites，不会混入旧家庭上传队列。
+  const barrier = storage.beginSwitch ? storage.beginSwitch() : { ok: true }
+  if (!barrier.ok) {
+    return fail('switch', { reason: barrier.reason || 'switch-in-progress' })
   }
 
-  const prepared = await storage.prepareArchive()
-  if (!prepared || !prepared.ok) {
-    return fail('archive', { reason: prepared?.reason || 'archive-write-failed', error: prepared?.error })
-  }
-
-  let joined
   try {
-    joined = await familyAPI.join(code, { confirmArchive })
-  } catch (error) {
-    return fail('join', { reason: 'network-error', error })
-  }
-  if (!joined || !joined.success) {
-    const confirmationRequired = joined?.confirmationRequired === true
-    return fail('join', {
-      reason: joined?.reason || (confirmationRequired ? 'confirmation-required' : 'join-rejected'),
-      confirmationRequired
-    }, joined?.message)
-  }
+    const flushed = await storage.flushPending({ allowDuringSwitch: true })
+    if (!flushed || !flushed.ok) {
+      const failures = flushed?.failures || []
+      return fail('flush', {
+        reason: flushed?.reason || 'pending-sync-failed',
+        total: flushed?.total || 0,
+        failures,
+        ...(flushed?.results ? { results: flushed.results } : {})
+      })
+    }
 
-  const switched = await storage.switchFamily(joined.family?.id, {
-    preparedArchiveKey: prepared.key,
-    expectedFamilyId: flushed.activeFamilyId || undefined
-  })
-  if (!switched || !switched.ok) {
-    return fail('switch', { reason: switched?.reason || 'switch-failed', detail: switched?.detail })
-  }
+    const prepared = await storage.prepareArchive()
+    if (!prepared || !prepared.ok) {
+      return fail('archive', { reason: prepared?.reason || 'archive-write-failed', error: prepared?.error })
+    }
 
-  return {
-    ok: true,
-    family: joined.family,
-    role: joined.role,
-    archivedFrom: joined.archivedFrom ?? null,
-    archiveKey: prepared.key
+    let joined
+    try {
+      joined = await familyAPI.join(code, { confirmArchive })
+    } catch (error) {
+      return fail('join', { reason: 'network-error', error })
+    }
+    if (!joined || !joined.success) {
+      const confirmationRequired = joined?.confirmationRequired === true
+      return fail('join', {
+        reason: joined?.reason || (confirmationRequired ? 'confirmation-required' : 'join-rejected'),
+        confirmationRequired
+      }, joined?.message)
+    }
+
+    const switched = await storage.switchFamily(joined.family?.id, {
+      preparedArchiveKey: prepared.key,
+      expectedFamilyId: flushed.activeFamilyId || undefined,
+      barrierHeld: true
+    })
+    if (!switched || !switched.ok) {
+      return fail('switch', { reason: switched?.reason || 'switch-failed', detail: switched?.detail })
+    }
+
+    return {
+      ok: true,
+      family: joined.family,
+      role: joined.role,
+      archivedFrom: joined.archivedFrom ?? null,
+      archiveKey: prepared.key
+    }
+  } finally {
+    if (storage.endSwitch) storage.endSwitch()
   }
 }
 
