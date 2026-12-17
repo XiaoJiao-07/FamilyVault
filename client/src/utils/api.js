@@ -181,12 +181,50 @@ export const familyAPI = {
     }
   },
 
-  async join(code) {
+  async join(code, options = {}) {
     try {
-      const data = await request.post('/family/join', { code })
-      return { success: true, family: data.data }
+      const data = await request.post('/family/join', {
+        code,
+        confirmArchive: options.confirmArchive === true
+      })
+      return {
+        success: true,
+        family: data.data,
+        role: data.role,
+        archivedFrom: data.archivedFrom ?? null
+      }
     } catch (error) {
-      return { success: false, message: errorMessage(error, '加入失败') }
+      return {
+        success: false,
+        message: errorMessage(error, '加入失败'),
+        confirmationRequired: error.response?.data?.confirmationRequired === true,
+        reason: error.response?.data?.confirmationRequired ? 'confirmation-required' : 'join-rejected'
+      }
+    }
+  },
+
+  /** 服务端家庭身份归档（旧家庭数据从未删除，这里只列摘要） */
+  async archives() {
+    try {
+      const data = await request.get('/family/archives')
+      return { success: true, archives: data.archives || [] }
+    } catch (error) {
+      return { success: false, message: errorMessage(error, '读取归档失败'), archives: [] }
+    }
+  },
+
+  async restoreArchive(archiveId, options = {}) {
+    try {
+      const data = await request.post(`/family/archives/${archiveId}/restore`, {
+        confirmArchive: options.confirmArchive === true
+      })
+      return { success: true, family: data.data, alreadyRestored: data.alreadyRestored }
+    } catch (error) {
+      return {
+        success: false,
+        message: errorMessage(error, '恢复失败'),
+        confirmationRequired: error.response?.data?.confirmationRequired === true
+      }
     }
   },
 
