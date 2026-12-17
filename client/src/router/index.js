@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { authAPI } from '@/utils/api'
 import storage from '@/utils/storage'
+import { evaluateRouteAccess } from '@/utils/sessionGuard'
 
 const routes = [
   {
@@ -14,6 +15,17 @@ const routes = [
     name: 'Login',
     component: () => import('@/pages/LoginPage.vue'),
     meta: { title: '登录', requiresAuth: false, hideTabbar: true }
+  },
+  {
+    path: '/isolation-failure',
+    name: 'IsolationFailure',
+    component: () => import('@/pages/IsolationFailurePage.vue'),
+    meta: {
+      title: '数据隔离未完成',
+      requiresAuth: false,
+      hideTabbar: true,
+      allowWhenIsolationBlocked: true
+    }
   },
   {
     path: '/',
@@ -97,34 +109,31 @@ const router = createRouter({
 router.beforeEach(async (to, from, next) => {
   document.title = `${to.meta.title || 'FamilyVault'} · 家史馆`
 
-  // 检查是否首次访问
+  // 检查是否首次访问（隔离阻断页必须始终可进入，便于恢复操作）
   const welcomeShown = localStorage.getItem('welcomeShown')
-  if (!welcomeShown && to.path !== '/welcome') {
+  if (!welcomeShown && to.path !== '/welcome' && to.path !== '/isolation-failure') {
     return next('/welcome')
   }
 
-  // 检查登录状态
-  const requiresAuth = to.meta.requiresAuth !== false
-  if (requiresAuth) {
-    const authResult = await authAPI.checkAuth()
-    if (!authResult.loggedIn) {
-      return next('/login')
-    }
-    // 【安全修复】账号切换防护：若上一次缓存的用户与当前登录用户不同，
-    // 先归档并隔离旧作用域，避免新账号直接读到旧账号的活动缓存。
-    const USER_KEY = 'familyvault_current_user'
-    let cachedUser = null
-    try { cachedUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null') } catch { cachedUser = null }
-    const incomingId = authResult.user?.id ?? authResult.user?.userId
-    if (cachedUser && incomingId != null && String(cachedUser.id ?? cachedUser.userId) !== String(incomingId)) {
-      storage.onSessionCleared()
-    }
-    // 拉取家庭云端数据后再进入页面，保证首屏读到的是家人共享的最新内容。
-    // hydrate 以服务端返回的 familyId 为准：若与本地作用域不同，会再次归档隔离。
-    await storage.hydrate()
+  // 【第五轮 P0-1】认证、旧作用域归档、hydrate 全部由 sessionGuard 判定：
+  // - 阻断态下只放行阻断页/登录/欢迎页，禁止进入业务页面；
+  // - 账号切换先归档旧作用域，归档失败不写入新用户、不改活动作用域；
+  // - hydrate 失败（含隔离失败、网络失败）一律转到阻断页，不读取旧缓存。
+  const accessResult = await evaluateRouteAccess(to, {
+    authAPI,
+    storage,
+    storageImpl: localStorage
+  })
+
+  if (accessResult?.action === 'redirect') {
+    return next({
+      path: accessResult.path,
+      query: accessResult.query,
+      replace: true
+    })
   }
 
-  next()
+  return next()
 })
 
 export default router

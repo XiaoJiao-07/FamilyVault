@@ -1,10 +1,10 @@
 import express from 'express'
-import { getDatabase, autoSave, generateFamilyCode } from '../models/database.js'
+import { getDatabase, generateFamilyCode, runPersistedMutation } from '../models/database.js'
 import { authRequired } from './auth.js'
 import {
-  joinFamily,
+  joinFamilyPersisted,
   listMembershipArchives,
-  restoreMembershipArchive
+  restoreMembershipArchivePersisted
 } from '../services/familyJoin.js'
 
 const router = express.Router()
@@ -108,8 +108,13 @@ router.put('/', async (req, res) => {
       return res.status(403).json({ success: false, message: '只有家庭创建者可以改名' })
     }
 
-    db.run('UPDATE families SET name = ? WHERE id = ?', [name, membership.family_id])
-    autoSave()
+    const saved = runPersistedMutation(db, () => {
+      db.run('UPDATE families SET name = ? WHERE id = ?', [name, membership.family_id])
+      return { ok: true }
+    })
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.message, reason: saved.reason, retryable: saved.retryable })
+    }
 
     return res.json({ success: true, data: familyPayload(db, membership.family_id) })
   } catch (error) {
@@ -136,7 +141,7 @@ router.post('/join', async (req, res) => {
     }
 
     const db = await getDatabase()
-    const result = joinFamily(db, {
+    const result = joinFamilyPersisted(db, {
       userId: currentUserId(req),
       code,
       confirmArchive: req.body.confirmArchive === true
@@ -151,10 +156,14 @@ router.post('/join', async (req, res) => {
           message: result.message
         })
       }
-      return res.status(result.status || 500).json({ success: false, message: result.message })
+      return res.status(result.status || 500).json({
+        success: false,
+        message: result.message,
+        ...(result.reason ? { reason: result.reason } : {}),
+        ...(result.retryable != null ? { retryable: result.retryable } : {}),
+        ...(result.restored != null ? { restored: result.restored } : {})
+      })
     }
-
-    try { autoSave() } catch (error) { console.error('autoSave after join failed:', error) }
 
     return res.json({
       success: true,
@@ -184,7 +193,7 @@ router.get('/archives', async (req, res) => {
 router.post('/archives/:id/restore', async (req, res) => {
   try {
     const db = await getDatabase()
-    const result = restoreMembershipArchive(db, {
+    const result = restoreMembershipArchivePersisted(db, {
       userId: currentUserId(req),
       archiveId: Number(req.params.id),
       confirmArchive: req.body.confirmArchive === true
@@ -194,10 +203,14 @@ router.post('/archives/:id/restore', async (req, res) => {
       if (result.confirmationRequired) {
         return res.status(409).json({ success: false, confirmationRequired: true, message: result.message })
       }
-      return res.status(result.status || 500).json({ success: false, message: result.message })
+      return res.status(result.status || 500).json({
+        success: false,
+        message: result.message,
+        ...(result.reason ? { reason: result.reason } : {}),
+        ...(result.retryable != null ? { retryable: result.retryable } : {}),
+        ...(result.restored != null ? { restored: result.restored } : {})
+      })
     }
-
-    try { autoSave() } catch (error) { console.error('autoSave after restore failed:', error) }
 
     return res.json({
       success: true,
@@ -236,8 +249,13 @@ router.post('/invite/rotate', async (req, res) => {
       return res.status(500).json({ success: false, message: '生成失败，请重试' })
     }
 
-    db.run('UPDATE families SET invite_code = ? WHERE id = ?', [code, membership.family_id])
-    autoSave()
+    const saved = runPersistedMutation(db, () => {
+      db.run('UPDATE families SET invite_code = ? WHERE id = ?', [code, membership.family_id])
+      return { ok: true }
+    })
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.message, reason: saved.reason, retryable: saved.retryable })
+    }
 
     return res.json({ success: true, data: familyPayload(db, membership.family_id) })
   } catch (error) {

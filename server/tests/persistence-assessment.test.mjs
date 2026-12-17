@@ -17,34 +17,32 @@ import { createMemoryDatabase } from '../src/models/database.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-test('现状记录：saveDatabase 直接 writeFileSync 覆盖，无临时文件/rename/fsync', () => {
+test('第五轮已实施：持久化采用临时文件 + fsync + 备份轮换 + 原子 rename', () => {
   const src = readFileSync(path.join(__dirname, '../src/models/database.js'), 'utf8')
-  assert.equal(/export function autoSave\(\)\s*\{\s*saveDatabase\(\)/.test(src), true)
-  assert.equal(src.includes('fs.writeFileSync(dbPath, buffer)'), true, '当前实现为直接覆盖写')
-  const saveFn = src.slice(src.indexOf('function saveDatabase()'), src.indexOf('export async function initDatabase'))
-  assert.equal(saveFn.includes('renameSync'), false, '当前无原子替换')
-  assert.equal(saveFn.includes('mkdtemp') || saveFn.includes('.tmp'), false, '当前无临时文件')
-  assert.equal(saveFn.includes('fsync'), false, '当前无 fsync')
+  assert.ok(src.includes('export function saveSnapshotToFile'))
+  assert.ok(src.includes('.tmp-'))
+  assert.ok(src.includes('fsImpl.fsyncSync'))
+  assert.ok(src.includes('fsImpl.renameSync'))
+  assert.ok(src.includes('.bak'))
+  assert.equal(/fs\.writeFileSync\(dbPath/.test(src), false, '不再直接覆盖正式数据库文件')
 })
 
-test('现状记录：join/restore 路由吞掉 autoSave 异常仍返回成功（Phase 2 需修复）', () => {
-  const src = readFileSync(path.join(__dirname, '../src/routes/family.js'), 'utf8')
-  assert.equal(src.includes("try { autoSave() } catch (error) { console.error('autoSave after join failed:', error) }"), true)
-  assert.equal(src.includes("try { autoSave() } catch (error) { console.error('autoSave after restore failed:', error) }"), true)
-  assert.equal(src.includes('return res.json({\n      success: true,'), true, '持久化失败后当前仍会返回 success: true')
+test('第五轮已实施：join/restore 不再吞掉 autoSave 异常，改走持久化边界', () => {
+  const route = readFileSync(path.join(__dirname, '../src/routes/family.js'), 'utf8')
+  assert.equal(/\bautoSave\s*\(/.test(route), false)
+  assert.ok(route.includes('joinFamilyPersisted'))
+  assert.ok(route.includes('restoreMembershipArchivePersisted'))
+  assert.ok(route.includes("res.status(result.status || 500).json"))
 })
 
-test('现状记录：PUT /api/data 先修改内存再 autoSave，autoSave 抛错时内存已变更', () => {
+test('第五轮已实施：PUT /api/data 先落盘成功才返回 200，失败回滚并返回 503', () => {
   const route = readFileSync(path.join(__dirname, '../src/routes/data.js'), 'utf8')
   const service = readFileSync(path.join(__dirname, '../src/services/familyData.js'), 'utf8')
-  const idxWrite = route.indexOf('const result = writeFamilyData')
-  const idxSave = route.indexOf('autoSave()')
-  assert.ok(idxWrite >= 0 && idxSave > idxWrite, '写入服务先修改内存，随后才 autoSave')
-  assert.equal(/catch \(error\) \{\s*console\.error\('write data failed:', error\)\s*return res\.status\(500\)/.test(route), true)
-  assert.ok(service.includes('db.run('), '服务内直接修改内存数据库')
-  // 没有回滚/降级逻辑：catch 中只有日志与 500 响应
-  const catchBlock = route.slice(route.indexOf("catch (error) {\n    console.error('write data failed:'"))
-  assert.equal(catchBlock.includes('ROLLBACK') || catchBlock.includes('restore'), false)
+  assert.ok(route.includes('writeFamilyDataPersisted'))
+  assert.equal(/\bautoSave\s*\(/.test(route), false)
+  assert.ok(service.includes('runPersistedMutation'))
+  assert.ok(service.includes('persistence-failed'))
+  assert.ok(readFileSync(path.join(__dirname, '../src/models/database.js'), 'utf8').includes('database.restoreSnapshot(before)'))
 })
 
 test('整库导出/重载往返数据保持一致', async () => {

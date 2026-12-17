@@ -11,6 +11,8 @@
  *    可通过 restoreMembershipArchive() 恢复，不依赖浏览器 localStorage。
  */
 
+import { runPersistedMutation } from '../models/database.js'
+
 function queryOne(db, sql, params = []) {
   const stmt = db.prepare(sql)
   try {
@@ -282,4 +284,42 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
     console.error('restore membership failed:', error)
     return { ok: false, status: 500, message: '恢复失败，请稍后重试' }
   }
+}
+
+function persistenceFailureResult(error, info) {
+  return {
+    ok: false,
+    status: 503,
+    reason: 'persistence-failed',
+    persisted: false,
+    retryable: info.restored === true && info.degraded !== true,
+    restored: info.restored === true,
+    degraded: info.degraded === true,
+    message: '操作未能安全落盘，本次修改已回滚，请稍后重试'
+  }
+}
+
+/**
+ * 带持久化边界的加入家庭（路由必须调用本函数）。
+ * 事务提交后写盘失败时，恢复写前整库快照，绝不返回 success；
+ * 未确认/邀请码无效等未修改内存的结果不触发写盘。
+ */
+export function joinFamilyPersisted(db, params, options = {}) {
+  return runPersistedMutation(db, () => joinFamily(db, params), {
+    save: options.save,
+    shouldPersist: result => Boolean(result && result.ok === true),
+    failureResult: persistenceFailureResult
+  })
+}
+
+/**
+ * 带持久化边界的归档恢复（路由必须调用本函数）。
+ * alreadyRestored=true 未修改数据库，不触发写盘；其余成功修改必须落盘后才返回成功。
+ */
+export function restoreMembershipArchivePersisted(db, params, options = {}) {
+  return runPersistedMutation(db, () => restoreMembershipArchive(db, params), {
+    save: options.save,
+    shouldPersist: result => Boolean(result && result.ok === true && result.alreadyRestored !== true),
+    failureResult: persistenceFailureResult
+  })
 }

@@ -2,6 +2,7 @@
 
 > 范围：`server/src/models/database.js` 的 `saveDatabase()` / `autoSave()` 及其调用方行为评估。
 > 本轮只做评估、方案与特征化测试，**不重构持久化层实现**。
+> 第五轮已落地的原子落盘、失败回滚/降级与路由接入见 §7；§1~§6 为第四轮评估原文。
 
 ## 1. 当前实现链路
 
@@ -115,4 +116,25 @@ fs.writeFileSync(dbPath, buffer)  // 直接覆盖写 database.sqlite
 - `.bak` 保留份数、备份目录与磁盘配额策略；
 - Windows 下原子替换与文件句柄占用的兼容处理；
 - 多实例部署是采用共享单写者进程、文件锁还是数据库服务，需要架构决策；
-- 本轮**未修改** `database.js` 的保存实现，以上风险在 Phase 1/2 前仍然存在。
+- 第四轮**未修改** `database.js` 的保存实现，以上风险在 Phase 1/2 前仍然存在。
+
+## 7. 第五轮实施进展（P1-1 持久化失败闭锁）
+
+> 本节记录第五轮整改已落地的部分；第 2~6 节保留第四轮评估时的原始现状描述，作为问题来源与设计依据。
+
+### 7.1 已实施
+
+- **原子落盘**（`server/src/models/database.js` `saveSnapshotToFile`）：写入同目录临时文件 → `fsyncSync` 刷盘 → 轮换 `.bak`（旧有效文件为 `.bak.tmp-*` 后 rename）→ `renameSync` 原子替换正式文件 → 目录 fsync（best-effort）；任一步失败清理临时文件并抛出，原正式文件保持可打开。
+- **持久化失败边界**（`DatabaseHandle` + `runPersistedMutation`）：写前用 `db.export()` 捕获整库内存快照；事务/写操作完成后落盘；落盘失败用 `restoreSnapshot()` 回滚内存并返回 503 `persistence-failed`；回滚本身失败则进入 `degraded` 只读降级，后续写请求在修改前直接 503。`getPersistenceState()` 暴露 `degraded / lastError / lastFailureAt / failureCount`。
+- **路由接入**：
+  - `PUT /api/data/:key`：走 `writeFamilyDataPersisted()`，409/400/413 不触发写盘且原样返回；仅落盘成功返回 200，写盘失败 503 且内存值/版本回滚。
+  - `POST /family/join`、`POST /family/archives/:id/restore`：走 `joinFamilyPersisted()` / `restoreMembershipArchivePersisted()`，写盘失败 503 且内存回滚，不再返回虚假成功。
+  - `PUT /family`（重命名）、重置邀请码：改用 `runPersistedMutation`，失败 503。
+- **测试**：`server/tests/persistence-failure.test.mjs` 覆盖原子落盘、rename 失败保留旧文件、join/restore/data PUT 写盘失败回滚与重试、409 不写盘、真实文件场景、回滚失败 degraded 降级及路由源码核查；`server/tests/persistence-assessment.test.mjs` 中三条现状记录已更新为实施校验。
+
+### 7.2 仍未解决（需后续轮次）
+
+- 启动时完整性校验与 `.bak` 自动回退尚未实现；`degraded` 状态仅进程内存在，需重启恢复，且无健康检查端点暴露；
+- 其他写接口（注册/登录档案、上传、地图、图谱、胶囊、采访等）仍可能直接调用 `autoSave()` 或在路由内吞掉异常，未全部迁移到 `runPersistedMutation`；
+- 无显式跨请求保存队列/互斥（Node 单线程同步写盘天然串行，但 `export()` 与写文件之间若引入异步操作将失去该性质）；多实例/多进程「最后写入者覆盖」问题依旧，需要 Phase 3 的原生 SQLite/WAL 或单写者架构；
+- `.bak` 数量、保留周期与磁盘配额告警策略未定；Windows 文件句柄占用下的 rename 重试策略未实现（当前失败即回滚并 503）。

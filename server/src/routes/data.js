@@ -1,7 +1,7 @@
 import express from 'express'
-import { getDatabase, autoSave } from '../models/database.js'
+import { getDatabase } from '../models/database.js'
 import { authRequired } from './auth.js'
-import { writeFamilyData } from '../services/familyData.js'
+import { writeFamilyDataPersisted } from '../services/familyData.js'
 
 /**
  * 家庭数据同步接口
@@ -108,7 +108,7 @@ router.get('/:key', async (req, res) => {
 /** 写入单条（带家庭作用域一致性校验与版本校验的 upsert） */
 router.put('/:key', async (req, res) => {
   try {
-    const result = writeFamilyData(req.db, {
+    const result = writeFamilyDataPersisted(req.db, {
       // req.familyId 由 requireFamily 从 JWT 用户当前 membership 解析
       familyId: req.familyId,
       userId: Number(req.user.sub),
@@ -116,12 +116,9 @@ router.put('/:key', async (req, res) => {
       body: req.body
     })
 
-    if (result.status !== 200) {
-      return res.status(result.status).json(result.body)
-    }
-
-    autoSave()
-    return res.json(result.body)
+    // 409 冲突 / 400 / 413 原样返回；200 仅在原子落盘成功后返回；
+    // 写盘失败已回滚并返回 503 persistence-failed（不返回虚假成功）。
+    return res.status(result.status).json(result.body)
   } catch (error) {
     console.error('write data failed:', error)
     return res.status(500).json({ success: false, message: '保存失败' })

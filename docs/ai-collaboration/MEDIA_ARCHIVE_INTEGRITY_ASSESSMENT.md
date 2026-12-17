@@ -1,0 +1,92 @@
+# 媒体归档完整性评估（第五轮 P1-2）
+
+> 范围：`server/src/models/schema.js` 的 `media_files`、`server/src/routes/upload.js` 的上传/读取/删除路径、`server/src/services/familyJoin.js` 的家庭归档与恢复。
+> **本轮只做评估、设计与特征化测试，不复制、不移动、不删除任何生产媒体文件，也不改动上传/删除行为。**
+
+## 1. 当前实现事实
+
+### 1.1 逻辑归属与物理存储
+
+| 项目 | 现状 |
+| --- | --- |
+| 逻辑归属 | `media_files.family_id` 外键引用 `families(id)`；一行代表一个家庭媒体文件 |
+| 物理位置 | 单一全局目录 `server/data/uploads/`（`upload.js` 的 `UPLOAD_DIR`），文件名由服务端随机生成 `<timestamp>-<uuid><ext>`，不按家庭分目录 |
+| 登记内容 | `filename / original_name / mime_type / size / kind / family_id / uploaded_by / created_at`；**无 sha256、无存储版本、无归档副本位置** |
+| 上传路径 | 文件先由 multer 写盘，再 `INSERT INTO media_files`，随后 `autoSave()`；写盘或 DB 落盘失败可能留下孤儿文件或记录 |
+| 访问路径 | `GET /api/upload/:filename?e=&s=` 校验 HMAC 签名（默认 1 小时）并确认 `media_files` 行存在后返回文件；**不再次校验当前登录用户家庭归属**（签名链接是 bearer 凭证）。`/sign` 则按当前 membership 的 `family_id` 过滤 |
+| 删除路径 | `DELETE /api/upload/:filename` 要求当前 membership 的 `family_id` 匹配；先 `fs.unlinkSync(filePath)` 再 `DELETE FROM media_files` 再 `autoSave()` |
+
+### 1.2 家庭加入/恢复归档包含什么
+
+`familyJoin.js::buildSnapshot()` 会把旧家庭以下内容写入 `family_join_archives.snapshot`：
+
+- `families` 行、`family_memberships` 行、成员列表；
+- `family_data` 全部行；
+- `media_files` 全部行（仅数据库元数据）。
+
+**不包含**：`uploads/` 下的媒体二进制文件副本、文件 sha256、文件存在性检查结果。
+
+### 1.3 加入/恢复是否会导致文件丢失
+
+当前 `joinFamily()` / `restoreMembershipArchive()`：
+
+- 不再删除旧家庭 `families`、`family_data`、`media_files` 行，也不调用任何文件系统删除/移动/复制操作；
+- 旧家庭 `family_id` 与 `media_files` 记录、物理文件都保持原位；原成员离开后，其 membership 指向新家庭，因此再调用 `/api/upload/sign` 无法为旧家庭文件换取新链接（已签发的未过期链接在 TTL 内仍可访问）。恢复旧家庭归档后，membership 回到旧家庭，可重新签名访问；
+- 归档快照与物理文件的一致性依赖「没有任何流程删除/清理 `uploads/` 文件」。当前直接删除接口、磁盘故障、手工清理或未来保留策略都可能让「归档里有记录、磁盘上文件已缺失」。
+
+## 2. 已确认风险
+
+1. **归档快照不能证明二进制完整**：快照只有 `filename/size` 等登记信息，没有哈希、文件存在状态或副本；若文件丢失/损坏，恢复成员身份后仍无法读取，且无法从归档本身发现。
+2. **删除顺序与持久化不一致**：`upload.js` 删除接口先删物理文件，再删 DB 行并 `autoSave()`；若 DB 持久化失败，文件已不可恢复但记录仍在（或内存回滚后记录仍在、文件丢失），形成「记录存在但文件丢失」。
+3. **签名链接属于 bearer**：有效期内不校验当前家庭 membership；跨账号切换后旧链接在 TTL 内仍可能被持有者访问。不是归档逻辑新增问题，但与「账号隔离」边界相关。
+4. **全局 uploads 目录与整库快照缺少一致备份**：数据库 `.bak`/原子替换只保护 SQLite，不保护媒体文件；备份数据库不自动备份媒体目录，恢复数据库旧快照可能指向已变化的文件集合。
+5. **无垃圾回收/引用计数**：没有基于 `family_join_archives` 的保留检查；若未来实现自动清理，可能误删归档仍引用的文件。
+
+## 3. 归属、共享访问与删除规则（建议明确）
+
+- **归属**：媒体文件的逻辑所有者始终是 `media_files.family_id` 对应的家庭；成员身份变化不改变媒体归属。归档快照只引用、不复制属主关系。
+- **共享访问**：同家庭成员经 `/sign` 获取短时签名链接；跨家庭成员不能通过 `/sign` 枚举/获取链接。若产品需要更严格隔离，应缩短 TTL 或在下载路由可选校验登录家庭。
+- **删除规则**：
+  - 成员离开家庭、加入、恢复归档**一律不得删除**媒体行或物理文件；
+  - 删除必须由当前家庭有权限成员显式发起，先写「待删除/隔离」状态并持久化成功，再移动/延迟清理物理文件，最后删除或标记 DB 记录（两阶段删除，失败可恢复）；
+  - 若文件被任何 `family_join_archives.snapshot.mediaFiles` 引用，删除应被阻断或要求管理员确认保留期；
+  - 任何自动清理任务不得在未校验归档引用与备份副本前删除文件。
+
+## 4. 建议的媒体归档方案（后续任务，不在本轮实施）
+
+### 4.1 完整性清单
+
+在归档/备份时对每个 `media_files` 行生成清单：
+
+```
+{ filename, familyId, size, mimeType, kind, sha256, storageKey, existsAtArchiveTime, archivedAt }
+```
+
+- 计算 `sha256` 需要只读访问文件；对缺失/不可读文件记录 `existsAtArchiveTime: false` 并告警，**不阻断**成员身份归档，但必须让用户/运维可发现；
+- 归档响应/列表返回 `mediaMissingCount`、`mediaUnverifiedCount`。
+
+### 4.2 物理副本与保留
+
+- 在删除/清理任何媒体前，先将二进制复制到不可变归档位置（例如 `data/media-archives/<familyId>/<sha256>/<filename>` 或对象存储），写入清单并校验哈希；
+- 复制采用「临时文件 + fsync + 原子 rename」，与数据库 `runPersistedMutation` 的提交顺序配合：先保证副本，再提交引用；失败则回滚/告警；
+- 现阶段不做复制、移动或删除生产文件；未来需要一个独立的带备份/保留期策略的运维任务来初始化历史文件副本。
+
+### 4.3 删除与清理
+
+- 两阶段：逻辑删除（DB 标记 `deleted_at`/`pending_delete`，提交并持久化）→ 异步清理物理文件；
+- 清理前检查 `family_join_archives`（以及业务需要的其他快照）是否引用，保留引用计数或保留期；
+- 数据库 `.bak` 与媒体归档清单应配套备份，恢复时校验哈希并报告缺失文件，不静默丢记录。
+
+### 4.4 上传/签名路径改进（后续）
+
+- 上传：先写临时文件并计算哈希，DB 行与落盘都成功后才对外返回链接；失败清理临时文件并回滚；
+- 读取：签名可携带 `familyId` 并在下载时校验签名与记录一致；缩短 TTL 或支持撤销；
+- 删除：迁移到持久化边界 `runPersistedMutation`，避免 `unlink` 先于持久化成功。
+
+## 5. 本轮已验证内容
+
+见 `server/tests/media-archive.test.mjs`（真实 SQLite 内存库 + 临时目录文件，不触碰生产目录）：
+
+- 归档快照包含 `mediaFiles` 元数据行，但不包含 sha256/二进制副本字段（特征化当前缺口）；
+- 加入新家庭并恢复归档后，旧家庭 `media_files` 行、旧物理文件内容保持不变，验证加入/恢复流程不复制、不移动、不删除媒体二进制；
+- 上传/删除路径仍存在「先 unlink 文件再更新 DB / 归档无哈希」的已知风险，待后续任务按上述方案修复。

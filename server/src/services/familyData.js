@@ -10,6 +10,7 @@
  */
 
 import { isStaleWrite, isFamilyScopeMismatch } from '../utils/dataGuard.js'
+import { runPersistedMutation } from '../models/database.js'
 
 function queryOne(db, sql, params = []) {
   const stmt = db.prepare(sql)
@@ -112,4 +113,29 @@ export function writeFamilyData(db, { familyId, userId, key, body }) {
     status: 200,
     body: { success: true, version, updatedAt: new Date().toISOString() }
   }
+}
+
+/**
+ * 带持久化边界的家庭数据写入（路由必须调用本函数）：
+ * - 409 冲突 / 400 / 413 等未修改内存的结果不触发写盘；
+ * - 200 写入必须落盘成功才返回 success；
+ * - 落盘失败会恢复写前整库快照并返回 503 persistence-failed，不留下「内存已改、磁盘未改」。
+ * options.save 仅用于测试注入失败；生产走默认原子写盘。
+ */
+export function writeFamilyDataPersisted(db, params, options = {}) {
+  return runPersistedMutation(db, () => writeFamilyData(db, params), {
+    save: options.save,
+    shouldPersist: result => Boolean(result && result.status === 200),
+    failureResult: (error, info) => ({
+      status: 503,
+      body: {
+        success: false,
+        reason: 'persistence-failed',
+        message: '保存失败：数据未能安全落盘，本次修改已回滚，请稍后重试',
+        retryable: info.restored === true && info.degraded !== true,
+        restored: info.restored === true,
+        degraded: info.degraded === true
+      }
+    })
+  })
 }

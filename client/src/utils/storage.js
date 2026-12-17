@@ -24,6 +24,7 @@ const PREFIX = 'familyvault_'
 const TOKEN_KEY = 'familyvault_auth_token'
 const USER_KEY = 'familyvault_current_user'
 export const ACTIVE_FAMILY_KEY = 'familyvault__active_family'
+export const ISOLATION_BLOCK_KEY = 'familyvault__isolation_block'
 const SCOPE_PREFIX = 'familyvault_s_'
 const META_PREFIX = 'familyvault_sm_'
 const ARCHIVE_PREFIX = 'familyvault__archive_'
@@ -101,6 +102,8 @@ export class StorageManager {
     // 家庭切换屏障：期间禁止旧作用域新上传进入，新编辑进入 deferredWrites
     this.switching = false
     this.deferredWrites = new Map()
+    // 【第五轮】隔离阻断态：归档失败时阻止进入业务页面；内存副本在 localStorage 写满时兜底
+    this.isolationBlockMemory = null
     // 单次上传超时（毫秒），避免挂起的请求让 flushPending 永远不返回
     this.uploadTimeoutMs = Number.isFinite(deps.uploadTimeoutMs) ? deps.uploadTimeoutMs : 15000
     this.listeners = new Set()
@@ -203,10 +206,13 @@ export class StorageManager {
     try {
       const { data, meta } = this.collectScopeSnapshot(fid)
       const user = this.currentUser()
+      // 归档身份优先取调用方传入（退出/切换时 USER_KEY 可能已被替换或清除），
+      // 其次取当前用户信息；必须把 userId 固化到快照中便于恢复时归属。
+      const fallbackUser = options.userId ?? user?.id ?? user?.userId ?? null
       const archive = {
         schemaVersion: 2,
         familyId: fid,
-        userId: user?.id ?? user?.userId ?? null,
+        userId: fallbackUser,
         archivedAt: new Date().toISOString(),
         reason: options.reason || 'family-or-account-switch',
         source: 'client-local-storage',
@@ -260,6 +266,149 @@ export class StorageManager {
       keepActive: true,
       reason: 'pre-join'
     })
+  }
+
+  /* ---------------- 隔离阻断与恢复（第五轮 P0-1） ---------------- */
+
+  readIsolationBlockFromStore() {
+    try {
+      const raw = this.store.getItem(ISOLATION_BLOCK_KEY)
+      return raw ? parseJSON(raw, null) : null
+    } catch {
+      return null
+    }
+  }
+
+  getIsolationBlock() {
+    return this.isolationBlockMemory || this.readIsolationBlockFromStore()
+  }
+
+  isIsolationBlocked() {
+    return Boolean(this.getIsolationBlock())
+  }
+
+  /**
+   * 标记隔离阻断。即使 localStorage 配额已满无法写入标记，也保留内存标记并返回 persisted=false；
+   * 调用方仍不得继续进入业务页面（活动旧作用域与 hydrate 校验会继续兜底）。
+   */
+  markIsolationBlock(detail = {}) {
+    const previous = this.isolationBlockMemory || this.readIsolationBlockFromStore()
+    const block = {
+      ...(previous || {}),
+      ...detail,
+      blockedAt: new Date().toISOString()
+    }
+    if (block.familyId == null) block.familyId = this.getActiveFamilyId()
+    this.isolationBlockMemory = block
+    try {
+      this.store.setItem(ISOLATION_BLOCK_KEY, JSON.stringify(block))
+      return { ok: true, persisted: true, block }
+    } catch (error) {
+      return { ok: false, persisted: false, block, error }
+    }
+  }
+
+  clearIsolationBlock() {
+    this.isolationBlockMemory = null
+    try { this.store.removeItem(ISOLATION_BLOCK_KEY) } catch { /* 清除标记失败不影响已归档数据 */ }
+  }
+
+  /**
+   * 导出当前尚未归档的活动作用域（只读，不写 localStorage），用于配额不足时用户先自行留档。
+   * 导出不是删除；不会清空活动数据。
+   */
+  exportPendingScope() {
+    const active = this.getActiveFamilyId()
+    if (active == null) return null
+    const { data, meta } = this.collectScopeSnapshot(active)
+    const user = this.currentUser()
+    const block = this.getIsolationBlock()
+    return {
+      schemaVersion: 2,
+      familyId: String(active),
+      userId: user?.id ?? user?.userId ?? block?.userId ?? null,
+      exportedAt: new Date().toISOString(),
+      source: 'isolation-recovery-export',
+      data,
+      meta
+    }
+  }
+
+  /**
+   * 恢复操作：先重试归档活动作用域，只有归档成功才清理活动指针/解除阻断；
+   * 然后按当前 token 重新 hydrate 当前账号家庭。归档失败时绝不清理旧数据。
+   */
+  async retryIsolationRecovery() {
+    const block = this.getIsolationBlock()
+    const user = this.currentUser()
+    const userId = block?.userId ?? user?.id ?? user?.userId ?? null
+    const active = this.getActiveFamilyId()
+    let archiveKey = block?.archiveKey || null
+
+    if (active != null) {
+      const archived = this.archiveScope(active, {
+        reason: 'isolation-retry',
+        userId
+      })
+      if (!archived.ok) {
+        const marked = this.markIsolationBlock({
+          ...(block || {}),
+          reason: archived.reason || 'archive-failed',
+          source: 'retry-archive-failed',
+          familyId: active,
+          userId,
+          detail: { reason: archived.reason, message: archived.error?.message || null }
+        })
+        this.setStatus('error')
+        return {
+          ok: false,
+          stage: 'archive',
+          reason: archived.reason || 'archive-failed',
+          detail: archived,
+          blockPersisted: marked.persisted
+        }
+      }
+      archiveKey = archived.key
+      try {
+        this.store.removeItem(ACTIVE_FAMILY_KEY)
+      } catch (error) {
+        const marked = this.markIsolationBlock({
+          ...(block || {}),
+          reason: 'scope-pointer-clear-failed',
+          source: 'retry-clear-failed',
+          familyId: active,
+          userId,
+          archiveKey,
+          detail: { message: error?.message || String(error) }
+        })
+        return {
+          ok: false,
+          stage: 'clear-pointer',
+          reason: 'scope-pointer-clear-failed',
+          blockPersisted: marked.persisted
+        }
+      }
+      this.hydrated = false
+      this.lastSyncedAt = null
+    }
+
+    this.clearIsolationBlock()
+    if (!this.token()) {
+      this.setStatus('idle')
+      return { ok: true, requiresLogin: true, archiveKey }
+    }
+
+    const hydration = await this.hydrate(true)
+    if (!hydration || hydration.ok !== true) {
+      return {
+        ok: false,
+        stage: 'hydrate',
+        reason: hydration?.reason || 'hydrate-failed',
+        detail: hydration,
+        archiveKey
+      }
+    }
+    return { ok: true, requiresLogin: false, archiveKey, hydrated: true }
   }
 
   listArchives() {
@@ -405,27 +554,87 @@ export class StorageManager {
     }
   }
 
-  /** 退出登录 / 切换账号：归档当前作用域，清除活动指针，避免残留到下一个账号 */
-  onSessionCleared() {
+  /**
+   * 退出登录 / 切换账号 / 收到 401：归档当前作用域并清除活动指针。
+   * 【第五轮】任何失败必须明确返回 ok=false 并标记隔离阻断：
+   * - 不删除旧作用域数据，不删除唯一副本；
+   * - 归档失败时保留 ACTIVE_FAMILY_KEY 与旧数据，供重试归档/导出恢复；
+   * - 调用方（clearSession / 路由守卫）不得忽略返回值继续进入业务页面。
+   */
+  onSessionCleared(options = {}) {
     this.cancelAllTimers()
+    this.deferredWrites.clear()
     const active = this.getActiveFamilyId()
+    const user = this.currentUser()
+    const block = this.getIsolationBlock()
+    const userId = options.userId ?? user?.id ?? user?.userId ?? block?.userId ?? null
+    const source = options.reason || 'logout'
+
     if (active != null) {
-      const archived = this.archiveScope(active, { reason: 'logout' })
+      const archived = this.archiveScope(active, { reason: source, userId })
       if (!archived.ok) {
-        // 归档失败时保留活动指针：下次登录 hydrate() 会再次尝试归档，
-        // 在归档成功前绝不切换到新家庭作用域。
+        // 归档失败：保留活动指针与旧数据（含唯一副本），禁止假装会话已隔离。
+        // 对外统一报告 archive-failed（语义：旧作用域未能安全归档），具体底层原因保留在 detail。
+        const specificReason = archived.reason || 'archive-write-failed'
+        const marked = this.markIsolationBlock({
+          reason: 'archive-failed',
+          source,
+          familyId: active,
+          userId,
+          archiveKey: archived.key || null,
+          detail: { reason: specificReason, message: archived.error?.message || null }
+        })
         this.setStatus('error')
-        return { ok: false, reason: 'archive-failed', detail: archived }
+        return {
+          ok: false,
+          reason: 'archive-failed',
+          familyId: active,
+          userId,
+          detail: archived,
+          archiveKey: archived.key || null,
+          blockPersisted: marked.persisted
+        }
+      }
+      const archiveKey = archived.key || null
+      try {
+        this.store.removeItem(ACTIVE_FAMILY_KEY)
+        this.store.removeItem(USER_KEY)
+      } catch (error) {
+        const marked = this.markIsolationBlock({
+          reason: 'session-clear-failed',
+          source,
+          familyId: active,
+          userId,
+          archiveKey,
+          detail: { message: error?.message || String(error) }
+        })
+        return {
+          ok: false,
+          reason: 'session-clear-failed',
+          familyId: active,
+          userId,
+          archiveKey,
+          blockPersisted: marked.persisted,
+          detail: error
+        }
+      }
+    } else {
+      try {
+        this.store.removeItem(USER_KEY)
+      } catch (error) {
+        const marked = this.markIsolationBlock({
+          reason: 'session-clear-failed',
+          source,
+          userId,
+          detail: { message: error?.message || String(error) }
+        })
+        return { ok: false, reason: 'session-clear-failed', userId, blockPersisted: marked.persisted, detail: error }
       }
     }
-    try {
-      this.store.removeItem(ACTIVE_FAMILY_KEY)
-      this.store.removeItem(USER_KEY)
-    } catch (error) {
-      return { ok: false, reason: 'session-clear-failed', detail: error }
-    }
+
     this.hydrated = false
     this.lastSyncedAt = null
+    this.clearIsolationBlock()
     this.setStatus('idle')
     return { ok: true }
   }
@@ -785,11 +994,21 @@ export class StorageManager {
       const active = this.getActiveFamilyId()
       if (active !== serverFamilyId) {
         // 家庭/账号已变化：先归档成功，再取消待推送并切换命名空间。
-        // 归档失败时保留旧作用域，绝不把旧数据暴露给新家庭。
+        // 归档失败时保留旧作用域并标记隔离阻断，绝不把旧数据暴露给新家庭。
+        const user = this.currentUser()
+        const userId = user?.id ?? user?.userId ?? this.getIsolationBlock()?.userId ?? null
         const archived = active != null
-          ? this.archiveScope(active, { reason: 'hydrate-family-change' })
+          ? this.archiveScope(active, { reason: 'hydrate-family-change', userId })
           : { ok: true, skipped: true }
         if (!archived.ok) {
+          this.markIsolationBlock({
+            reason: archived.reason || 'archive-failed',
+            source: 'hydrate',
+            familyId: active,
+            userId,
+            archiveKey: archived.key || null,
+            detail: { message: archived.error?.message || null }
+          })
           this.setStatus('error')
           return { ok: false, reason: 'archive-failed', detail: archived }
         }
@@ -797,6 +1016,14 @@ export class StorageManager {
         try {
           this.store.setItem(ACTIVE_FAMILY_KEY, serverFamilyId)
         } catch (error) {
+          this.markIsolationBlock({
+            reason: 'scope-pointer-write-failed',
+            source: 'hydrate',
+            familyId: active,
+            userId,
+            archiveKey: archived.key || null,
+            detail: { message: error?.message || String(error) }
+          })
           this.setStatus('error')
           return { ok: false, reason: 'scope-pointer-write-failed', detail: error }
         }

@@ -2,9 +2,12 @@
 import axios from 'axios'
 import { getSharecode } from './sharecode'
 import storage from './storage'
-
-const TOKEN_KEY = 'familyvault_auth_token'
-const USER_KEY = 'familyvault_current_user'
+import {
+  clearSessionWithGuard,
+  persistSessionUserSafely,
+  TOKEN_KEY,
+  USER_KEY
+} from './sessionGuard'
 
 const request = axios.create({
   baseURL: '/api',
@@ -22,27 +25,54 @@ request.interceptors.request.use((config) => {
   return config
 })
 
+function redirectToIsolation(reason = 'session-clear-failed') {
+  try {
+    if (typeof window !== 'undefined' && window.location) {
+      window.location.replace(`/isolation-failure?reason=${encodeURIComponent(reason)}`)
+    }
+  } catch { /* 重定向失败时由路由守卫继续阻断 */ }
+}
+
 request.interceptors.response.use(
   (response) => response.data,
   (error) => {
     if (error.response?.status === 401) {
-      clearSession()
+      const cleared = clearSession('unauthorized')
+      error.__sessionCleared = cleared
+      if (!cleared.ok) redirectToIsolation(cleared.reason || 'session-clear-failed')
     }
     return Promise.reject(error)
   }
 )
 
-function clearSession() {
-  // 【安全修复】归档并按家庭隔离当前缓存，清除作用域指针。
-  // 否则退出 A 后用同一设备登录 B，B 会直接读到 A 的活动缓存并可能上传。
-  try { storage.onSessionCleared() } catch { /* 清理失败不阻断登出 */ }
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(USER_KEY)
+/**
+ * 【第五轮 P0-1】清理会话必须处理归档失败：
+ * - 成功：旧作用域已归档，活动/用户/令牌已清除；
+ * - 失败：只移除 token，保留旧作用域与 USER_KEY 供恢复；返回 ok=false，调用方不得假装成功。
+ */
+function clearSession(reason = 'logout') {
+  return clearSessionWithGuard({ storage, storageImpl: localStorage, reason })
 }
 
-function saveSession({ token, user }) {
-  if (token) localStorage.setItem(TOKEN_KEY, token)
-  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user))
+function makeIsolationError(result) {
+  const error = new Error(result?.message || '旧账号本地缓存尚未安全归档')
+  error.code = 'isolation-blocked'
+  error.isolationBlocked = true
+  error.reason = result?.reason || 'isolation-pending'
+  error.detail = result
+  return error
+}
+
+function saveSession({ token, user, reason = 'login' }) {
+  const result = persistSessionUserSafely({
+    storage,
+    storageImpl: localStorage,
+    token,
+    user,
+    reason
+  })
+  if (!result.ok) throw makeIsolationError(result)
+  return result
 }
 
 function errorMessage(error, fallback) {
@@ -54,9 +84,17 @@ export const authAPI = {
   async login(username, password) {
     try {
       const data = await request.post('/auth/login', { username, password })
-      saveSession(data)
+      saveSession({ token: data.token, user: data.user, reason: 'login' })
       return { success: true, user: data.user }
     } catch (error) {
+      if (error?.code === 'isolation-blocked') {
+        return {
+          success: false,
+          isolationBlocked: true,
+          reason: error.reason,
+          message: error.message
+        }
+      }
       return { success: false, message: errorMessage(error, '登录失败，请稍后重试') }
     }
   },
@@ -70,9 +108,17 @@ export const authAPI = {
         password,
         invitationCode
       })
-      saveSession(data)
+      saveSession({ token: data.token, user: data.user, reason: 'register' })
       return { success: true, user: data.user }
     } catch (error) {
+      if (error?.code === 'isolation-blocked') {
+        return {
+          success: false,
+          isolationBlocked: true,
+          reason: error.reason,
+          message: error.message
+        }
+      }
       return { success: false, message: errorMessage(error, '注册失败，请稍后重试') }
     }
   },
@@ -82,24 +128,45 @@ export const authAPI = {
     try {
       await request.post('/auth/logout')
     } catch {
-      // 忽略网络异常，本地会话必须清理
+      // 忽略网络异常；本地会话仍需按归档结果安全清理
     }
-    clearSession()
+    const cleared = clearSession('logout')
+    if (!cleared.ok) {
+      return {
+        success: false,
+        isolationBlocked: true,
+        reason: cleared.reason,
+        message: cleared.message
+      }
+    }
     return { success: true }
   },
 
-  // 检查登录状态
+  // 检查登录状态（不在这里覆盖本地用户；由路由守卫完成账号切换归档后再保存）
   async checkAuth() {
     if (!localStorage.getItem(TOKEN_KEY)) {
-      return { loggedIn: false }
+      return { loggedIn: false, isolationBlocked: storage.isIsolationBlocked() }
     }
     try {
       const data = await request.get('/auth/me')
-      saveSession({ user: data.user })
       return { loggedIn: true, user: data.user }
-    } catch {
-      clearSession()
-      return { loggedIn: false }
+    } catch (error) {
+      if (error?.response?.status === 401) {
+        // 401 响应拦截器已尝试清理；若清理/归档失败则不得继续进入业务页
+        const cleared = error.__sessionCleared || clearSession('unauthorized')
+        if (!cleared.ok) redirectToIsolation(cleared.reason || 'session-clear-failed')
+        return {
+          loggedIn: false,
+          isolationBlocked: !cleared.ok || storage.isIsolationBlocked(),
+          reason: cleared.ok ? null : cleared.reason
+        }
+      }
+      const cleared = clearSession('auth-check-failed')
+      return {
+        loggedIn: false,
+        isolationBlocked: !cleared.ok || storage.isIsolationBlocked(),
+        reason: cleared.ok ? null : cleared.reason
+      }
     }
   },
 
