@@ -90,6 +90,27 @@ function writeArchive(db, { userId, membership, reason, toFamilyId = null, now }
 }
 
 /**
+ * 保证家庭不因 owner 离开而永久失去管理能力：
+ * - 家庭仍有成员但没有 owner 时，按加入顺序（joined_at, id）把最早成员提升为 owner；
+ * - 没有任何成员时返回 null（家庭与数据保留，原 owner 恢复归档时恢复 owner 角色）。
+ * 必须在同一事务内调用。
+ */
+function ensureFamilyOwner(db, familyId, preferredUserId = null) {
+  const members = queryAll(
+    db,
+    'SELECT * FROM family_memberships WHERE family_id = ? ORDER BY joined_at ASC, id ASC',
+    [familyId]
+  )
+  if (!members.length) return null
+  if (members.some(m => m.role === 'owner')) return null
+  const successor = preferredUserId != null
+    ? (members.find(m => Number(m.user_id) === Number(preferredUserId)) || members[0])
+    : members[0]
+  db.run("UPDATE family_memberships SET role = 'owner' WHERE id = ?", [successor.id])
+  return Number(successor.user_id)
+}
+
+/**
  * 用邀请码加入家庭。
  * 返回：{ ok, status?, familyId?, role?, archivedFrom?, confirmationRequired? }
  */
@@ -116,6 +137,7 @@ export function joinFamily(db, { userId, code, confirmArchive = false, now = new
 
   try {
     return transaction(db, () => {
+      let ownerSuccessorId = null
       if (membership) {
         writeArchive(db, {
           userId,
@@ -125,19 +147,33 @@ export function joinFamily(db, { userId, code, confirmArchive = false, now = new
           now
         })
         // 只删除 membership 关联，不删除 families / family_data / media_files
+        const leaving = membership
         db.run('DELETE FROM family_memberships WHERE id = ?', [membership.id])
+        // owner 离开后原家庭仍可能有其他成员：必须确保仍有 owner 管理家庭
+        if (leaving.role === 'owner') {
+          ownerSuccessorId = ensureFamilyOwner(db, leaving.family_id)
+        }
       }
 
       db.run(
         "INSERT INTO family_memberships (family_id, user_id, role) VALUES (?, ?, 'member')",
         [target.id, userId]
       )
+      // 若目标家庭历史上没有任何 owner（例如原 owner 离开后成为空家庭），
+      // 由加入者承担 owner，避免家庭永久无人可管理。
+      ensureFamilyOwner(db, target.id, userId)
+      const inserted = queryOne(
+        db,
+        'SELECT role FROM family_memberships WHERE family_id = ? AND user_id = ?',
+        [target.id, userId]
+      )
 
       return {
         ok: true,
         familyId: Number(target.id),
-        role: 'member',
-        archivedFrom: membership ? Number(membership.family_id) : null
+        role: inserted ? inserted.role : 'member',
+        archivedFrom: membership ? Number(membership.family_id) : null,
+        ownerSuccessorId
       }
     })
   } catch (error) {
@@ -186,7 +222,12 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
 
   const membership = queryOne(db, 'SELECT * FROM family_memberships WHERE user_id = ?', [userId])
   if (membership && Number(membership.family_id) === Number(archive.from_family_id)) {
-    return { ok: true, familyId: Number(archive.from_family_id), alreadyRestored: true }
+    return {
+      ok: true,
+      familyId: Number(archive.from_family_id),
+      role: membership.role,
+      alreadyRestored: true
+    }
   }
   if (membership && confirmArchive !== true) {
     return {
@@ -197,8 +238,11 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
     }
   }
 
+  const restoredRole = archive.role === 'owner' ? 'owner' : 'member'
+
   try {
     return transaction(db, () => {
+      let ownerSuccessorId = null
       if (membership) {
         writeArchive(db, {
           userId,
@@ -207,13 +251,32 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
           toFamilyId: Number(archive.from_family_id),
           now
         })
+        const leaving = membership
+        // 只删除当前用户自己的 membership，绝不触碰当前家庭其他成员
         db.run('DELETE FROM family_memberships WHERE id = ?', [membership.id])
+        if (leaving.role === 'owner') {
+          ownerSuccessorId = ensureFamilyOwner(db, leaving.family_id)
+        }
       }
       db.run(
         'INSERT INTO family_memberships (family_id, user_id, role) VALUES (?, ?, ?)',
-        [archive.from_family_id, userId, archive.role || 'member']
+        [archive.from_family_id, userId, restoredRole]
       )
-      return { ok: true, familyId: Number(archive.from_family_id), alreadyRestored: false }
+      // 兜底：若原家庭当前没有任何 owner（例如历史数据或原 owner 尚未恢复），
+      // 由恢复者承担 owner，确保家庭不会永久失去管理能力。
+      ensureFamilyOwner(db, archive.from_family_id, userId)
+      const restored = queryOne(
+        db,
+        'SELECT role FROM family_memberships WHERE family_id = ? AND user_id = ?',
+        [archive.from_family_id, userId]
+      )
+      return {
+        ok: true,
+        familyId: Number(archive.from_family_id),
+        role: restored ? restored.role : restoredRole,
+        ownerSuccessorId,
+        alreadyRestored: false
+      }
     })
   } catch (error) {
     console.error('restore membership failed:', error)
