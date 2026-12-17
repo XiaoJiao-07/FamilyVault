@@ -1,6 +1,6 @@
 // 数据存储层：本地缓存 + 云端同步（家庭为单位）
 //
-// 设计要点（第二阶段安全整改后）：
+// 设计要点（第二/三轮安全整改后）：
 // 1. 读永远是同步的（走 localStorage），页面代码无需改成 async
 // 2. 写立刻落本地，再防抖推服务端；断网/未登录时自动退化为纯本地，不报错
 // 3. 登录后调用 hydrate() 拉取家人在云端的数据，服务端为准
@@ -9,15 +9,14 @@
 //    - 同步元数据：familyvault_sm_<familyId>
 //    - 当前作用域：familyvault__active_family
 //    - 归档快照：familyvault__archive_<familyId>_<时间戳>
-// 5. 【关键修复】hydrate() 不再执行「本地有、服务端无」的自动上传。
-//    旧实现把旧家庭的本地数据当作「新设备首次上云」推给当前家庭，
-//    在加入新家庭后造成跨家庭数据泄漏。上传只发生在显式 set() 或
-//    flushPending()（由调用方在家庭切换前触发）。
-// 6. 家庭/账号变化时：先归档旧作用域（保留唯一副本），再清空活动缓存与
-//    版本元数据，切换命名空间后仅拉取，不上传。
+// 5. hydrate() 不再执行「本地有、服务端无」的自动上传。
+// 6. 【第三轮修复】flushPending() 返回逐项成功/失败；push() 不再吞掉错误。
+// 7. 【第三轮修复】archiveScope() 写入失败必须被 switchFamily() 感知并阻断切换；
+//    归档包含数据、版本元数据、用户/家庭归属；只有归档成功后才清理活动作用域。
 
 const PREFIX = 'familyvault_'
 const TOKEN_KEY = 'familyvault_auth_token'
+const USER_KEY = 'familyvault_current_user'
 export const ACTIVE_FAMILY_KEY = 'familyvault__active_family'
 const SCOPE_PREFIX = 'familyvault_s_'
 const META_PREFIX = 'familyvault_sm_'
@@ -57,6 +56,10 @@ class MemoryFallback {
 
 function parseJSON(raw, fallback) {
   try { return JSON.parse(raw) || fallback } catch { return fallback }
+}
+
+function pushResult(ok, key, reason = null, status = null) {
+  return { ok, key, reason, status }
 }
 
 /** 合并两份数组数据：以服务端为准，只保留本地独有的记录（按 id 去重）——仅用于 409 冲突重试 */
@@ -120,6 +123,15 @@ export class StorageManager {
     return raw == null || raw === '' ? null : String(raw)
   }
 
+  currentUser() {
+    try {
+      const raw = this.store.getItem(USER_KEY)
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  }
+
   /** 当前作用域下的数据键；未归属家庭时用未归属命名空间，绝不写入 legacy 全局键 */
   dataKey(key) {
     const fid = this.getActiveFamilyId()
@@ -133,8 +145,13 @@ export class StorageManager {
 
   writeMeta(familyId, meta) {
     const fid = familyId == null ? this.getActiveFamilyId() : familyId
-    if (fid == null) return
-    try { this.store.setItem(scopedMetaKey(fid), JSON.stringify(meta)) } catch { /* 忽略配额异常 */ }
+    if (fid == null) return false
+    try {
+      this.store.setItem(scopedMetaKey(fid), JSON.stringify(meta))
+      return true
+    } catch {
+      return false
+    }
   }
 
   cancelAllTimers() {
@@ -143,46 +160,87 @@ export class StorageManager {
   }
 
   /**
-   * 归档指定家庭的活动缓存与版本元数据（保留唯一副本，不直接删除）。
-   * 归档后清理活动命名空间，使其不再出现在任何页面数据中。
+   * 归档指定家庭的活动缓存与版本元数据。
+   * keepActive=true 时只写归档、不清空活动数据（供加入家庭前预演）。
+   * 返回结构化结果，任何写入异常都必须由调用方处理，不得被吞掉。
    */
-  archiveScope(familyId) {
-    if (familyId == null) return null
+  archiveScope(familyId, options = {}) {
+    if (familyId == null) {
+      return { ok: true, skipped: true, key: null, archive: null }
+    }
     const fid = String(familyId)
-    const prefix = scopeKey(fid, '')
-    const data = {}
-    const keysToRemove = []
-    for (let i = 0; i < this.store.length; i += 1) {
-      const key = this.store.key(i)
-      if (key && key.startsWith(prefix)) {
-        keysToRemove.push(key)
-        const logicalKey = key.substring(prefix.length)
-        data[logicalKey] = parseJSON(this.store.getItem(key), null)
+    const keepActive = options.keepActive === true
+    try {
+      const prefix = scopeKey(fid, '')
+      const data = {}
+      const keysToRemove = []
+      for (let i = 0; i < this.store.length; i += 1) {
+        const key = this.store.key(i)
+        if (key && key.startsWith(prefix)) {
+          keysToRemove.push(key)
+          const logicalKey = key.substring(prefix.length)
+          data[logicalKey] = parseJSON(this.store.getItem(key), null)
+        }
       }
-    }
-    const meta = this.readMeta(fid)
-    if (Object.keys(data).length === 0 && Object.keys(meta).length === 0) return null
+      const meta = this.readMeta(fid)
+      const user = this.currentUser()
+      const archive = {
+        schemaVersion: 2,
+        familyId: fid,
+        userId: user?.id ?? user?.userId ?? null,
+        archivedAt: new Date().toISOString(),
+        reason: options.reason || 'family-or-account-switch',
+        source: 'client-local-storage',
+        activeFamilyIdBefore: this.getActiveFamilyId(),
+        data,
+        meta
+      }
 
-    const archive = {
-      familyId: fid,
-      archivedAt: new Date().toISOString(),
-      reason: 'family-or-account-switch',
-      data,
-      meta
-    }
-    // 若同一毫秒重复归档，追加序号避免覆盖已有快照
-    let archiveKey = archiveKeyFor(fid)
-    let suffix = 1
-    while (this.store.getItem(archiveKey)) {
-      archiveKey = archiveKeyFor(fid, Date.now() + suffix)
-      suffix += 1
-    }
-    try { this.store.setItem(archiveKey, JSON.stringify(archive)) } catch { return null }
+      // 即使数据为空也写入归档：至少保留身份/家庭归属线索，便于审计
+      let archiveKey = archiveKeyFor(fid)
+      let suffix = 1
+      while (this.store.getItem(archiveKey)) {
+        archiveKey = archiveKeyFor(fid, Date.now() + suffix)
+        suffix += 1
+      }
+      this.store.setItem(archiveKey, JSON.stringify(archive))
 
-    // 隔离活动缓存：删除旧作用域键与旧元数据；真实数据已保存在归档中
-    keysToRemove.forEach(key => this.store.removeItem(key))
-    this.store.removeItem(scopedMetaKey(fid))
-    return archiveKey
+      if (!keepActive) {
+        const cleared = this.clearScopeAfterArchive(fid)
+        if (!cleared.ok) {
+          return { ok: false, reason: 'clear-scope-failed', key: archiveKey, archive, error: cleared.error }
+        }
+      }
+      return { ok: true, key: archiveKey, archive, skipped: false }
+    } catch (error) {
+      return { ok: false, reason: 'archive-write-failed', error }
+    }
+  }
+
+  /** 归档已成功写入后再清理活动作用域；清理失败同样视为切换失败 */
+  clearScopeAfterArchive(familyId) {
+    if (familyId == null) return { ok: true }
+    try {
+      const prefix = scopeKey(String(familyId), '')
+      const keys = []
+      for (let i = 0; i < this.store.length; i += 1) {
+        const key = this.store.key(i)
+        if (key && key.startsWith(prefix)) keys.push(key)
+      }
+      keys.forEach(key => this.store.removeItem(key))
+      this.store.removeItem(scopedMetaKey(familyId))
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error }
+    }
+  }
+
+  /** 加入家庭前的预归档：先写副本，保留活动数据；join 失败也不会丢数据 */
+  prepareArchive() {
+    return this.archiveScope(this.getActiveFamilyId(), {
+      keepActive: true,
+      reason: 'pre-join'
+    })
   }
 
   listArchives() {
@@ -192,7 +250,15 @@ export class StorageManager {
       if (!key || !key.startsWith(ARCHIVE_PREFIX)) continue
       const parsed = parseJSON(this.store.getItem(key), null)
       if (!parsed || !parsed.familyId) continue
-      out.push({ key, familyId: parsed.familyId, archivedAt: parsed.archivedAt, data: parsed.data || {} })
+      out.push({
+        key,
+        familyId: parsed.familyId,
+        userId: parsed.userId ?? null,
+        archivedAt: parsed.archivedAt,
+        reason: parsed.reason,
+        data: parsed.data || {},
+        meta: parsed.meta || {}
+      })
     }
     return out.sort((a, b) => String(a.archivedAt).localeCompare(String(b.archivedAt)))
   }
@@ -211,35 +277,84 @@ export class StorageManager {
   }
 
   /**
-   * 切换到服务端返回的家庭：归档旧作用域、取消待推送、设置新作用域、仅拉取。
-   * 调用方应在 familyAPI.join() 成功后用它替换原来的 syncNow()。
+   * 切换到服务端返回的家庭。
+   * options 兼容旧的第二个参数 expectedFamilyId（字符串）。
+   * preparedArchiveKey 复用 prepareArchive() 的副本，避免 join 成功后再写一次 localStorage。
    */
-  async switchFamily(nextFamilyId, expectedFamilyId = null) {
-    if (nextFamilyId == null) return
+  async switchFamily(nextFamilyId, options = {}) {
+    if (typeof options === 'string' || options === null) options = { expectedFamilyId: options }
+    if (nextFamilyId == null) return { ok: false, reason: 'missing-family-id' }
+
     const next = String(nextFamilyId)
     const active = this.getActiveFamilyId()
-    if (expectedFamilyId != null && active != null && active !== String(expectedFamilyId)) {
-      // 活动作用域与预期不符：说明本地状态已过期，仍按服务端为准，但额外归档以保留线索
-      this.archiveScope(active)
+
+    if (options.expectedFamilyId != null && active != null && active !== String(options.expectedFamilyId)) {
+      const extra = this.archiveScope(active, { reason: 'unexpected-active-scope' })
+      if (!extra.ok) {
+        this.setStatus('error')
+        return { ok: false, reason: 'archive-failed', stage: 'unexpected-scope', detail: extra }
+      }
     }
+
+    let reusedArchive = false
     if (active !== next) {
       this.cancelAllTimers()
-      if (active != null) this.archiveScope(active)
-      this.store.setItem(ACTIVE_FAMILY_KEY, next)
+      if (active != null) {
+        const preparedKey = options.preparedArchiveKey
+        const canReuse = preparedKey && this.store.getItem(preparedKey)
+        if (canReuse) {
+          const cleared = this.clearScopeAfterArchive(active)
+          if (!cleared.ok) {
+            return { ok: false, reason: 'clear-scope-failed', detail: cleared }
+          }
+          reusedArchive = true
+        } else {
+          const archived = this.archiveScope(active)
+          if (!archived.ok) {
+            this.setStatus('error')
+            return { ok: false, reason: 'archive-failed', detail: archived }
+          }
+        }
+      }
+      try {
+        this.store.setItem(ACTIVE_FAMILY_KEY, next)
+      } catch (error) {
+        this.setStatus('error')
+        return { ok: false, reason: 'scope-pointer-write-failed', detail: error }
+      }
       this.hydrated = false
     }
-    await this.hydrate(true)
+
+    const hydration = await this.hydrate(true)
+    if (hydration && hydration.ok === false) {
+      return { ok: false, reason: 'hydrate-failed', detail: hydration, reusedArchive }
+    }
+    return { ok: true, reusedArchive }
   }
 
   /** 退出登录 / 切换账号：归档当前作用域，清除活动指针，避免残留到下一个账号 */
   onSessionCleared() {
     this.cancelAllTimers()
     const active = this.getActiveFamilyId()
-    if (active != null) this.archiveScope(active)
-    this.store.removeItem(ACTIVE_FAMILY_KEY)
+    if (active != null) {
+      const archived = this.archiveScope(active, { reason: 'logout' })
+      if (!archived.ok) {
+        // 归档失败时保留活动指针：下次登录 hydrate() 会再次尝试归档，
+        // 在归档成功前绝不切换到新家庭作用域。
+        this.setStatus('error')
+        return { ok: false, reason: 'archive-failed', detail: archived }
+      }
+    }
+    try {
+      this.store.removeItem(ACTIVE_FAMILY_KEY)
+      this.store.removeItem(USER_KEY)
+    } catch (error) {
+      return { ok: false, reason: 'session-clear-failed', detail: error }
+    }
     this.hydrated = false
     this.lastSyncedAt = null
     this.setStatus('idle')
+    return { ok: true }
   }
 
   /* ---------------- 本地读写（按当前作用域） ---------------- */
@@ -322,11 +437,12 @@ export class StorageManager {
     )
   }
 
+  /** 单键上传：返回逐项结果，不再吞掉 409 / 网络异常 / 401 */
   async push(key, value, retried = false) {
-    if (!this.token() || !this.fetchImpl) return
+    if (!this.token() || !this.fetchImpl) return pushResult(false, key, 'no-upload-channel')
     const fid = this.getActiveFamilyId()
     // 未归属家庭时绝不上传：避免把未归属数据写到任意家庭
-    if (fid == null) return
+    if (fid == null) return pushResult(false, key, 'no-active-family')
     const meta = this.readMeta(fid)
     this.setStatus('syncing')
 
@@ -343,43 +459,72 @@ export class StorageManager {
 
       if (res.status === 401) {
         this.setStatus('offline')
-        return
+        return pushResult(false, key, 'unauthorized', 401)
       }
 
       if (res.status === 409 && !retried) {
         const payload = await res.json()
         const localValue = this.get(key, null)
-        const merged = mergeArrays(localValue, payload.data) ?? localValue
-        this.store.setItem(this.dataKey(key), JSON.stringify(merged))
-        const nextMeta = this.readMeta(fid)
-        nextMeta[key] = payload.version
-        this.writeMeta(fid, nextMeta)
+        // 服务端值作为基准，仅并入本地独有的记录，避免把旧值覆盖回去
+        const merged = mergeArrays(payload.data, localValue) ?? localValue
+        try {
+          this.store.setItem(this.dataKey(key), JSON.stringify(merged))
+          const nextMeta = this.readMeta(fid)
+          nextMeta[key] = payload.version
+          this.store.setItem(scopedMetaKey(fid), JSON.stringify(nextMeta))
+        } catch (error) {
+          this.setStatus('error')
+          return pushResult(false, key, 'conflict-resolve-failed', 409)
+        }
         this.emit()
         return this.push(key, merged, true)
       }
 
       if (!res.ok) {
         this.setStatus('error')
-        return
+        return pushResult(false, key, res.status === 409 ? 'conflict-unresolved' : 'http-error', res.status)
       }
 
       const data = await res.json()
       const nextMeta = this.readMeta(fid)
       nextMeta[key] = data.version
-      this.writeMeta(fid, nextMeta)
+      try {
+        // 元数据写入失败必须暴露：否则下次写入会带过期 baseVersion
+        this.store.setItem(scopedMetaKey(fid), JSON.stringify(nextMeta))
+      } catch (error) {
+        this.setStatus('error')
+        return pushResult(false, key, 'meta-write-failed', res.status)
+      }
       this.lastSyncedAt = new Date()
       this.setStatus('idle')
-    } catch {
+      this.emit()
+      return pushResult(true, key, null, res.status)
+    } catch (error) {
       this.setStatus('offline')
+      return pushResult(false, key, 'network-error')
     }
   }
 
-  /** 把当前所有待推送的改动立即上传到【当前家庭】；供 join 之前调用 */
+  /**
+   * 把当前所有待推送的改动立即上传到【当前家庭】。
+   * 返回逐项结果；只要有一项失败，ok=false，调用方必须停止家庭切换。
+   */
   async flushPending() {
     const pending = [...this.timers.keys()]
+    const activeFamilyId = this.getActiveFamilyId()
     this.cancelAllTimers()
+    const results = []
     for (const key of pending) {
-      await this.push(key, this.get(key))
+      results.push(await this.push(key, this.get(key)))
+    }
+    const failures = results.filter(item => !item.ok)
+    return {
+      ok: failures.length === 0,
+      total: pending.length,
+      succeeded: pending.length - failures.length,
+      activeFamilyId,
+      results,
+      failures
     }
   }
 
@@ -388,8 +533,9 @@ export class StorageManager {
    * 安全修复：仅拉取，不再执行 localOnly 自动上传。
    */
   async hydrate(force = false) {
-    if (!this.token() || !this.fetchImpl) return
-    if (this.hydrated && !force) return
+    if (!this.token() || !this.fetchImpl) return { ok: false, reason: 'no-upload-channel' }
+    if (this.hydrated && !force) return { ok: true, skipped: true }
+
     this.setStatus('syncing')
 
     try {
@@ -398,11 +544,11 @@ export class StorageManager {
       })
       if (res.status === 401) {
         this.setStatus('offline')
-        return
+        return { ok: false, reason: 'unauthorized' }
       }
       if (!res.ok) {
         this.setStatus('error')
-        return
+        return { ok: false, reason: 'http-error', status: res.status }
       }
 
       const payload = await res.json()
@@ -410,16 +556,27 @@ export class StorageManager {
       if (serverFamilyId == null) {
         // 服务端未返回家庭归属：宁可不同步，也不猜测作用域
         this.setStatus('error')
-        return
+        return { ok: false, reason: 'missing-server-family-id' }
       }
 
       const active = this.getActiveFamilyId()
       if (active !== serverFamilyId) {
-        // 家庭/账号已变化：取消待推送，归档旧作用域，切换命名空间。
-        // 关键：此分支下绝不把旧作用域的数据上传到新家庭。
+        // 家庭/账号已变化：先归档成功，再取消待推送并切换命名空间。
+        // 归档失败时保留旧作用域，绝不把旧数据暴露给新家庭。
+        const archived = active != null
+          ? this.archiveScope(active, { reason: 'hydrate-family-change' })
+          : { ok: true, skipped: true }
+        if (!archived.ok) {
+          this.setStatus('error')
+          return { ok: false, reason: 'archive-failed', detail: archived }
+        }
         this.cancelAllTimers()
-        if (active != null) this.archiveScope(active)
-        this.store.setItem(ACTIVE_FAMILY_KEY, serverFamilyId)
+        try {
+          this.store.setItem(ACTIVE_FAMILY_KEY, serverFamilyId)
+        } catch (error) {
+          this.setStatus('error')
+          return { ok: false, reason: 'scope-pointer-write-failed', detail: error }
+        }
         this.hydrated = false
       }
 
@@ -434,25 +591,24 @@ export class StorageManager {
       }
       this.writeMeta(serverFamilyId, meta)
 
-      // 【原泄漏点已移除】旧实现在此处遍历 localOnly 并逐个 push：
-      //   const localOnly = Object.keys(this.getAll()).filter(key => !(key in remote) ...)
-      //   for (const key of localOnly) await this.push(key, this.get(key))
-      // 加入新家庭后 remote 为空或不含旧键，旧家庭数据会被全量上传到新家庭。
-      // 现在：本地独有数据只保留在当前作用域，等待用户显式编辑/导入时上传。
+      // 【原泄漏点已移除】旧实现在此处遍历 localOnly 并逐个 push。
+      // 现在：本地独有数据只保留在当前作用域，等待显式编辑/导入时上传。
 
       this.hydrated = true
       this.lastSyncedAt = new Date()
       this.setStatus('idle')
       this.emit()
-    } catch {
+      return { ok: true }
+    } catch (error) {
       this.setStatus('offline')
+      return { ok: false, reason: 'network-error', detail: error }
     }
   }
 
   /** 手动触发全量同步（UI 上的“立即同步”）：只重新拉取，不上传本地历史数据 */
   async syncNow() {
     this.hydrated = false
-    await this.hydrate(true)
+    return this.hydrate(true)
   }
 
   bindLifecycle() {
