@@ -160,3 +160,261 @@ test('归档可恢复：恢复后 membership 回到 A，数据未被改写，旧
   assert.equal(all(db, 'SELECT COUNT(*) AS c FROM media_files WHERE family_id = 1')[0].c, 1)
   assert.equal(listMembershipArchives(db, 1).length, 2, '切回时原家庭身份也应归档，不丢失线索')
 })
+
+/* ------------------------- 第四轮 P1-1：恢复业务完整性 ------------------------- */
+
+async function seedWithMembers() {
+  const db = await createMemoryDatabase()
+  db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (1, 'u1', '用户一', 'x', 'member')")
+  db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (2, 'u2', '用户二', 'x', 'member')")
+  db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (3, 'u3', '用户三', 'x', 'member')")
+  db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (4, 'u4', '用户四', 'x', 'member')")
+  db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (1, 'A 家', 'AAAA1111', 1)")
+  db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (2, 'B 家', 'BBBB2222', 4)")
+  db.run("INSERT INTO family_memberships (family_id, user_id, role, joined_at) VALUES (1, 1, 'owner', '2024-01-01 00:00:00')")
+  db.run("INSERT INTO family_memberships (family_id, user_id, role, joined_at) VALUES (1, 2, 'member', '2024-01-02 00:00:00')")
+  db.run("INSERT INTO family_memberships (family_id, user_id, role, joined_at) VALUES (1, 3, 'member', '2024-01-03 00:00:00')")
+  db.run("INSERT INTO family_memberships (family_id, user_id, role, joined_at) VALUES (2, 4, 'owner', '2024-01-04 00:00:00')")
+  db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (1, 'family_members', '[{\"id\":1,\"name\":\"A家祖父\"}]', 'v-1', 1)")
+  db.run("INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by) VALUES ('a-photo.jpg', '老照片.jpg', 'image/jpeg', 1024, 'image', 1, 1)")
+  return db
+}
+
+function membershipRows(db, familyId) {
+  return all(
+    db,
+    `SELECT user_id, role FROM family_memberships WHERE family_id = ${Number(familyId)} ORDER BY user_id`
+  )
+}
+
+test('P1-1：owner 离开原家庭时其他成员仍可用，最早加入的成员继任 owner', async () => {
+  const db = await seedWithMembers()
+  const joined = joinFamily(db, { userId: 1, code: 'BBBB2222', confirmArchive: true })
+
+  assert.equal(joined.ok, true, JSON.stringify(joined))
+  assert.equal(joined.archivedFrom, 1)
+  assert.equal(joined.ownerSuccessorId, 2, '最早加入的剩余成员 user2 应继任 owner')
+  assert.equal(joined.role, 'member', '加入 B 后应为普通成员（B 原有 owner user4）')
+
+  const membersA = membershipRows(db, 1)
+  assert.deepEqual(membersA, [
+    { user_id: 2, role: 'owner' },
+    { user_id: 3, role: 'member' }
+  ])
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_memberships WHERE family_id = 1')[0].c, 2)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_data WHERE family_id = 1')[0].c, 1)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM media_files WHERE family_id = 1')[0].c, 1)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM families WHERE id = 1')[0].c, 1)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_memberships WHERE user_id = 1')[0].c, 1)
+  assert.equal(all(db, 'SELECT family_id FROM family_memberships WHERE user_id = 1')[0].family_id, 2)
+})
+
+test('P1-1：原 owner 恢复归档后角色为 owner，且不覆盖或删除当前家庭其他成员', async () => {
+  const db = await seedWithMembers()
+  const joined = joinFamily(db, { userId: 1, code: 'BBBB2222', confirmArchive: true })
+  assert.equal(joined.ok, true)
+
+  const archives = listMembershipArchives(db, 1)
+  assert.equal(archives.length, 1)
+  const restored = restoreMembershipArchive(db, {
+    userId: 1,
+    archiveId: archives[0].id,
+    confirmArchive: true
+  })
+
+  assert.equal(restored.ok, true, JSON.stringify(restored))
+  assert.equal(restored.familyId, 1)
+  assert.equal(restored.role, 'owner', '原 owner 恢复后应恢复 owner 角色')
+  assert.deepEqual(membershipRows(db, 1), [
+    { user_id: 1, role: 'owner' },
+    { user_id: 2, role: 'owner' },
+    { user_id: 3, role: 'member' }
+  ], '继任 owner 与其他成员不得被删除或降级')
+  assert.deepEqual(membershipRows(db, 2), [{ user_id: 4, role: 'owner' }],
+    '当前家庭其他成员保持完好')
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_memberships WHERE user_id = 1')[0].c, 1,
+    '恢复后用户只能有一条 membership')
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_data WHERE family_id = 1')[0].c, 1)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM media_files WHERE family_id = 1')[0].c, 1)
+})
+
+test('P1-1：普通成员离开并恢复不会影响原家庭 owner 与其他成员', async () => {
+  const db = await seedWithMembers()
+  const joined = joinFamily(db, { userId: 2, code: 'BBBB2222', confirmArchive: true })
+  assert.equal(joined.ok, true)
+  assert.equal(joined.ownerSuccessorId, null, '普通成员离开不触发 owner 继任')
+
+  assert.deepEqual(membershipRows(db, 1), [
+    { user_id: 1, role: 'owner' },
+    { user_id: 3, role: 'member' }
+  ])
+
+  const archive = listMembershipArchives(db, 2)[0]
+  assert.equal(archive.role, 'member')
+  const restored = restoreMembershipArchive(db, {
+    userId: 2,
+    archiveId: archive.id,
+    confirmArchive: true
+  })
+  assert.equal(restored.ok, true)
+  assert.equal(restored.role, 'member', '普通成员恢复后仍为 member')
+  assert.deepEqual(membershipRows(db, 1), [
+    { user_id: 1, role: 'owner' },
+    { user_id: 2, role: 'member' },
+    { user_id: 3, role: 'member' }
+  ], '原 owner 与其他成员不得被覆盖或删除')
+  assert.deepEqual(membershipRows(db, 2), [{ user_id: 4, role: 'owner' }])
+})
+
+test('P1-1：owner 独自离开时家庭数据保留，恢复后重新获得 owner 角色', async () => {
+  const db = await createMemoryDatabase()
+  db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (1, 'u1', '用户一', 'x', 'member')")
+  db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (4, 'u4', '用户四', 'x', 'member')")
+  db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (1, 'A 家', 'AAAA1111', 1)")
+  db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (2, 'B 家', 'BBBB2222', 4)")
+  db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
+  db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (2, 4, 'owner')")
+  db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (1, 'family_members', '[]', 'v-1', 1)")
+  db.run("INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by) VALUES ('a-photo.jpg', '老照片.jpg', 'image/jpeg', 1024, 'image', 1, 1)")
+
+  const joined = joinFamily(db, { userId: 1, code: 'BBBB2222', confirmArchive: true })
+  assert.equal(joined.ok, true)
+  assert.equal(joined.ownerSuccessorId, null, '无其他成员时无继任者')
+  assert.equal(membershipRows(db, 1).length, 0)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM families WHERE id = 1')[0].c, 1)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_data WHERE family_id = 1')[0].c, 1)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM media_files WHERE family_id = 1')[0].c, 1)
+
+  const archive = listMembershipArchives(db, 1)[0]
+  assert.equal(archive.role, 'owner')
+  const restored = restoreMembershipArchive(db, { userId: 1, archiveId: archive.id, confirmArchive: true })
+  assert.equal(restored.ok, true)
+  assert.equal(restored.role, 'owner')
+  assert.deepEqual(membershipRows(db, 1), [{ user_id: 1, role: 'owner' }])
+})
+
+test('P1-1：归档仅对应 userId 可读取和恢复，其他用户无法越权', async () => {
+  const db = await seedWithMembers()
+  const joined = joinFamily(db, { userId: 1, code: 'BBBB2222', confirmArchive: true })
+  assert.equal(joined.ok, true)
+  const archive = listMembershipArchives(db, 1)[0]
+  assert.ok(archive)
+
+  assert.equal(listMembershipArchives(db, 2).length, 0, '其他用户列表看不到该归档')
+  assert.equal(listMembershipArchives(db, 3).length, 0)
+
+  const forbidden = restoreMembershipArchive(db, {
+    userId: 2,
+    archiveId: archive.id,
+    confirmArchive: true
+  })
+  assert.equal(forbidden.ok, false)
+  assert.equal(forbidden.status, 404)
+  assert.equal(lookupMembership(db, 1), 2, '归档所属用户未被切换')
+  assert.equal(lookupMembership(db, 2), 1, '越权发起者未被切换')
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_memberships WHERE user_id = 2')[0].c, 1)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_join_archives')[0].c, 1)
+})
+
+test('P1-1：恢复中途失败必须完整回滚，不破坏当前 membership 与原家庭其他成员', async () => {
+  const db = await seedWithMembers()
+  joinFamily(db, { userId: 1, code: 'BBBB2222', confirmArchive: true })
+  const archive = listMembershipArchives(db, 1)[0]
+
+  const proxy = new Proxy(db, {
+    get(target, prop) {
+      if (prop === 'run') {
+        return (sql, params) => {
+          if (String(sql).startsWith('INSERT INTO family_memberships')) {
+            throw new Error('forced failure at restore membership insert')
+          }
+          return target.run(sql, params)
+        }
+      }
+      const value = target[prop]
+      return typeof value === 'function' ? value.bind(target) : value
+    }
+  })
+
+  const result = restoreMembershipArchive(proxy, {
+    userId: 1,
+    archiveId: archive.id,
+    confirmArchive: true
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.status, 500)
+  assert.equal(lookupMembership(db, 1), 2, '当前 membership 必须保持原状')
+  assert.deepEqual(membershipRows(db, 1), [
+    { user_id: 2, role: 'owner' },
+    { user_id: 3, role: 'member' }
+  ], '原家庭其他成员不得被破坏')
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_join_archives')[0].c, 1,
+    '恢复过程中生成的离开归档也必须随事务回滚')
+})
+
+test('P1-1：唯一 membership 约束保持有效，重复加入/恢复不产生多行', async () => {
+  const db = await seedWithMembers()
+  const first = joinFamily(db, { userId: 1, code: 'BBBB2222', confirmArchive: true })
+  assert.equal(first.ok, true)
+
+  const again = joinFamily(db, { userId: 1, code: 'BBBB2222', confirmArchive: true })
+  assert.equal(again.ok, false)
+  assert.equal(again.status, 400)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_memberships WHERE user_id = 1')[0].c, 1)
+
+  // 数据库层唯一约束（user_id UNIQUE）确实有效
+  let blocked = false
+  try {
+    db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'member')")
+  } catch {
+    blocked = true
+  }
+  assert.equal(blocked, true, 'family_memberships.user_id 的唯一约束必须阻止重复 membership')
+
+  const archive = listMembershipArchives(db, 1)[0]
+  const noConfirm = restoreMembershipArchive(db, {
+    userId: 1,
+    archiveId: archive.id,
+    confirmArchive: false
+  })
+  assert.equal(noConfirm.ok, false)
+  assert.equal(noConfirm.confirmationRequired, true)
+  assert.equal(lookupMembership(db, 1), 2)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_memberships WHERE user_id = 1')[0].c, 1)
+
+  const restored = restoreMembershipArchive(db, {
+    userId: 1,
+    archiveId: archive.id,
+    confirmArchive: true
+  })
+  assert.equal(restored.ok, true)
+  assert.equal(lookupMembership(db, 1), 1)
+  assert.equal(all(db, 'SELECT COUNT(*) AS c FROM family_memberships WHERE user_id = 1')[0].c, 1)
+})
+
+test('P1-1：恢复到无 owner 的原家庭时自动承担 owner，避免家庭永久失去管理能力', async () => {
+  const db = await seedWithMembers()
+  // 构造原家庭仅剩普通成员 user2（owner 已不在）
+  db.run('DELETE FROM family_memberships WHERE family_id = 1 AND user_id IN (1, 3)')
+
+  const joined = joinFamily(db, { userId: 2, code: 'BBBB2222', confirmArchive: true })
+  assert.equal(joined.ok, true)
+  assert.equal(joined.role, 'member')
+  assert.equal(membershipRows(db, 1).length, 0)
+
+  const archive = listMembershipArchives(db, 2)[0]
+  assert.equal(archive.role, 'member')
+  const restored = restoreMembershipArchive(db, {
+    userId: 2,
+    archiveId: archive.id,
+    confirmArchive: true
+  })
+  assert.equal(restored.ok, true)
+  assert.equal(restored.role, 'owner', '原家庭无 owner 时必须由恢复者承担 owner')
+  assert.deepEqual(membershipRows(db, 1), [{ user_id: 2, role: 'owner' }])
+})
+
+function lookupMembership(db, userId) {
+  const rows = all(db, `SELECT family_id FROM family_memberships WHERE user_id = ${Number(userId)}`)
+  return rows.length ? rows[0].family_id : null
+}
