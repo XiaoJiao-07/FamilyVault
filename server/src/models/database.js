@@ -26,6 +26,12 @@ export async function getDatabase() {
       db = new SQL.Database()
     }
 
+    // 【第二阶段修复】显式启用外键约束。
+    // sql.js 默认 PRAGMA foreign_keys = OFF，导致所有 FOREIGN KEY 声明形同虚设：
+    // 删除 family 时不会级联/阻断孤儿数据，引用完整性无法保证。
+    // 外键必须在每次打开连接后设置（PRAGMA 不随库文件持久化）。
+    db.run('PRAGMA foreign_keys = ON')
+
     // 确保 data 目录存在
     const dataDir = path.dirname(dbPath)
     if (!fs.existsSync(dataDir)) {
