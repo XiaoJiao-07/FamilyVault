@@ -1,6 +1,7 @@
 import express from 'express'
 import { getDatabase, autoSave } from '../models/database.js'
 import { authRequired } from './auth.js'
+import { isStaleWrite } from '../utils/dataGuard.js'
 
 /**
  * 家庭数据同步接口
@@ -9,8 +10,12 @@ import { authRequired } from './auth.js'
  * 这也是 FamilyVault 与普通单机记事应用的根本区别。
  *
  * 冲突策略：每个 key 带一个 version（写入时生成）。
- * 客户端提交时带 baseVersion，与服务端不一致则返回 409 + 服务端当前值，
+ * 客户端提交时必须带 baseVersion；与服务端不一致则返回 409 + 服务端当前值，
  * 由客户端合并后重试，避免家人同时编辑时互相覆盖。
+ *
+ * 【第二阶段修复】baseVersion 缺失不再被视为「无需冲突检测」：
+ * 旧逻辑对缺少 baseVersion 的请求直接覆盖，任何客户端（含跨家庭误用 token
+ * 的场景）都能静默覆盖已有数据。现在统一交给 isStaleWrite 判定。
  */
 const router = express.Router()
 
@@ -76,6 +81,7 @@ router.get('/', async (req, res) => {
       }
       data[row.data_key] = { value: parsed, version: row.version, updatedAt: row.updated_at }
     }
+    // familyId 是客户端按家庭隔离本地缓存的依据，必须随响应返回
     return res.json({ success: true, data, familyId: req.familyId })
   } catch (error) {
     console.error('read all data failed:', error)
@@ -124,8 +130,8 @@ router.put('/:key', async (req, res) => {
       [req.familyId, key]
     )
 
-    // 冲突：客户端基于的版本已经过期
-    if (current && baseVersion && baseVersion !== current.version) {
+    // 冲突：已存在记录但客户端未提供 baseVersion，或提供的版本已过期
+    if (isStaleWrite(current, baseVersion)) {
       let serverValue = null
       try {
         serverValue = current.value === null ? null : JSON.parse(current.value)
@@ -135,7 +141,9 @@ router.put('/:key', async (req, res) => {
       return res.status(409).json({
         success: false,
         conflict: true,
-        message: '数据已被家人更新',
+        // 区分「缺版本」与「版本过期」，便于客户端与审计定位
+        reason: baseVersion ? 'version-mismatch' : 'missing-base-version',
+        message: '数据已被家人更新或缺少版本号，请先同步后再写入',
         data: serverValue,
         version: current.version,
         updatedAt: current.updated_at
