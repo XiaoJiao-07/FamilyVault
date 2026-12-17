@@ -15,3 +15,19 @@ export function isStaleWrite(current, baseVersion) {
   if (baseVersion === null || baseVersion === undefined || baseVersion === '') return true
   return baseVersion !== current.version
 }
+
+/**
+ * 家庭作用域一致性校验（仅作一致性校验，绝不作为授权依据）。
+ *
+ * 真正的授权永远来自 JWT 对应的用户 membership（req.familyId）。
+ * 客户端在发起上传时记录当时的家庭 ID 并随请求提交 expectedFamilyId；
+ * 若请求迟到（例如用户已加入新家庭）导致它与服务端当前 membership 不一致，
+ * 必须拒绝写入，防止旧家庭数据落入新家庭。
+ *
+ * 缺失 expectedFamilyId 同样视为不一致（fail-closed）。
+ */
+export function isFamilyScopeMismatch(actualFamilyId, expectedFamilyId) {
+  if (expectedFamilyId === null || expectedFamilyId === undefined || expectedFamilyId === '') return true
+  if (actualFamilyId === null || actualFamilyId === undefined || actualFamilyId === '') return true
+  return String(actualFamilyId) !== String(expectedFamilyId)
+}
