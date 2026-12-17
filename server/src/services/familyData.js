@@ -1,0 +1,115 @@
+/**
+ * 家庭数据写入服务（可脱离 HTTP 单独测试，测试直接跑真实 SQLite）
+ *
+ * 安全边界：
+ * 1. 写入目标 familyId 只能由路由层从 JWT 对应用户的当前 membership 解析后传入；
+ *    body.expectedFamilyId 仅用于一致性校验，绝不用于决定写入哪个家庭。
+ * 2. expectedFamilyId 缺失或不匹配立即返回 409 family-scope-mismatch，
+ *    防止迟到的旧家庭上传越过家庭切换写入新家庭。
+ * 3. 已存在记录必须携带与当前 version 一致的 baseVersion（isStaleWrite）。
+ */
+
+import { isStaleWrite, isFamilyScopeMismatch } from '../utils/dataGuard.js'
+
+function queryOne(db, sql, params = []) {
+  const stmt = db.prepare(sql)
+  try {
+    stmt.bind(params)
+    if (stmt.step()) return stmt.getAsObject()
+    return null
+  } finally {
+    stmt.free()
+  }
+}
+
+function newVersion() {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+}
+
+/**
+ * 写入单条家庭数据。
+ * @param {object} db sql.js 数据库
+ * @param {{ familyId: number, userId: number, key: string, body: object }} params
+ * @returns {{ status: number, body: object }}
+ */
+export function writeFamilyData(db, { familyId, userId, key, body }) {
+  const dataKey = String(key || '')
+  if (!dataKey || dataKey.length > 64) {
+    return { status: 400, body: { success: false, message: '数据键无效' } }
+  }
+
+  const payload = body && typeof body === 'object' ? body : {}
+  const expectedFamilyId = payload.expectedFamilyId ?? null
+
+  // 一致性校验：不匹配、缺失或实际家庭缺失一律拒绝（fail-closed）
+  if (isFamilyScopeMismatch(familyId, expectedFamilyId)) {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        conflict: true,
+        reason: 'family-scope-mismatch',
+        message: '上传请求声明的家庭与当前账号所属家庭不一致，已拒绝写入',
+        currentFamilyId: familyId ?? null,
+        expectedFamilyId: expectedFamilyId === null ? null : String(expectedFamilyId)
+      }
+    }
+  }
+
+  const actualFamilyId = Number(familyId)
+  const value = JSON.stringify(payload.value ?? null)
+  if (value.length > 2 * 1024 * 1024) {
+    return { status: 413, body: { success: false, message: '数据过大' } }
+  }
+
+  const baseVersion = payload.baseVersion ?? null
+  const current = queryOne(
+    db,
+    'SELECT * FROM family_data WHERE family_id = ? AND data_key = ?',
+    [actualFamilyId, dataKey]
+  )
+
+  // 冲突：已存在记录但客户端未提供 baseVersion，或提供的版本已过期
+  if (isStaleWrite(current, baseVersion)) {
+    let serverValue = null
+    try {
+      serverValue = current.value === null ? null : JSON.parse(current.value)
+    } catch {
+      serverValue = null
+    }
+    return {
+      status: 409,
+      body: {
+        success: false,
+        conflict: true,
+        // 区分「缺版本」与「版本过期」，便于客户端与审计定位
+        reason: baseVersion ? 'version-mismatch' : 'missing-base-version',
+        message: '数据已被家人更新或缺少版本号，请先同步后再写入',
+        data: serverValue,
+        version: current.version,
+        updatedAt: current.updated_at
+      }
+    }
+  }
+
+  const version = newVersion()
+  if (current) {
+    db.run(
+      `UPDATE family_data
+       SET value = ?, version = ?, updated_by = ?, updated_at = datetime('now')
+       WHERE family_id = ? AND data_key = ?`,
+      [value, version, Number(userId), actualFamilyId, dataKey]
+    )
+  } else {
+    db.run(
+      `INSERT INTO family_data (family_id, data_key, value, version, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, datetime('now'))`,
+      [actualFamilyId, dataKey, value, version, Number(userId)]
+    )
+  }
+
+  return {
+    status: 200,
+    body: { success: true, version, updatedAt: new Date().toISOString() }
+  }
+}
