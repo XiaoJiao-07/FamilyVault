@@ -118,7 +118,7 @@
 - **修复建议**：
   1. `const id = Number(req.params.id); if (!Number.isInteger(id)) return 400`。
   2. 使用 `db.prepare('SELECT ... WHERE id = ? AND family_id = ?')` + `stmt.bind([id, familyId])`，全程禁止字符串拼接。
-  3. 全局排查 `db.exec` 拼接模式（本审计在 `database.js` 的 `createSeedCode`/`uniqueFamilyCode` 也见到拼接，但其输入为环境变量/内部生成，见第 5 节）。
+  3. 全局排查 `db.exec(\`...\${...}\`)` 模式（本审计在 `database.js` 的 `createSeedCode`/`uniqueFamilyCode` 也见到拼接，但其输入为环境变量/内部生成，见 5.x）。
 
 ### P0-4　JWT 签名密钥存在硬编码默认值与不安全回退
 
@@ -265,7 +265,7 @@
 - **R-1 CORS 全开**：`app.js` → `app.use(cors())` 允许任意源。配合 P0-1/P0-2 的无认证 GET 接口，任意站点可在用户不知情时跨域读取家族数据。建议按白名单配置 `origin`。
 - **R-2 Token 无吊销机制**：用户改密、被移出家庭、管理员禁用后，旧 JWT 在有效期内仍可用。建议引入 token 版本号或短期 token + refresh。
 - **R-3 内存限流可绕过/失效**：`auth.js`、`interview.js`、`geo.js` 的限流均基于进程内 Map，重启清零、多实例不共享；`req.ip` 在反向代理后需正确配置 `trust proxy`。
-- **R-4 上传文件类型无内容校验**：`upload.js` `resolveSignature()` 仅依据扩展名与客户端 `mimetype`，未做魔数（magic bytes）检测。虽有随机文件名、`X-Content-Type-Options: nosniff`、签名访问等缓解，仍建议增加内容嗅探。
+- **R-4 上传文件类型无内容校验**：`upload.js` `resolveType()` 仅依据扩展名与客户端 `mimetype`，未做魔数（magic bytes）检测。虽有随机文件名、`X-Content-Type-Options: nosniff`、签名访问等缓解，仍建议增加内容嗅探。
 - **R-5 依赖声明**：`whisperService.js` 使用 `form-data`，但 `server/package.json` 未直接声明（可能经 `axios` 提升可用）。建议在 server 依赖中显式声明，避免提升关系变化导致运行失败。**属可靠性问题，非安全问题。**
 - **R-6 环境变量加载顺序**：见 P0-4/P0-5 说明；`dotenv.config()` 与模块顶层读取环境变量的组合是根因，需系统性修正。
 
