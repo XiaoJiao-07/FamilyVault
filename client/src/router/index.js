@@ -110,7 +110,17 @@ router.beforeEach(async (to, from, next) => {
     if (!authResult.loggedIn) {
       return next('/login')
     }
-    // 拉取家庭云端数据后再进入页面，保证首屏读到的是家人共享的最新内容
+    // 【安全修复】账号切换防护：若上一次缓存的用户与当前登录用户不同，
+    // 先归档并隔离旧作用域，避免新账号直接读到旧账号的活动缓存。
+    const USER_KEY = 'familyvault_current_user'
+    let cachedUser = null
+    try { cachedUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null') } catch { cachedUser = null }
+    const incomingId = authResult.user?.id ?? authResult.user?.userId
+    if (cachedUser && incomingId != null && String(cachedUser.id ?? cachedUser.userId) !== String(incomingId)) {
+      storage.onSessionCleared()
+    }
+    // 拉取家庭云端数据后再进入页面，保证首屏读到的是家人共享的最新内容。
+    // hydrate 以服务端返回的 familyId 为准：若与本地作用域不同，会再次归档隔离。
     await storage.hydrate()
   }
 
