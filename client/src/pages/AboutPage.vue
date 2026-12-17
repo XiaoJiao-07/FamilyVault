@@ -511,7 +511,7 @@ const onCloudAccount = async () => {
   }
 }
 
-// 未连接时给出明确解释，再决定要不要去授权（避免"点了没反��"）
+// 未连接时给出明确解释，再决定要不要去授权（避免"点了没反应"）
 const ensureCloudAccount = async (actionLabel) => {
   if (cloudUser.value) return true
   try {
@@ -596,7 +596,7 @@ const handleFileSelect = async (event) => {
       return
     }
     storage.setAll(data)
-    showToast('已��入，正在同步到云端…')
+    showToast('已导入，正在同步到云端…')
     // 立即逐键显式上云：不能等防抖，也不触发 hydrate——
     // 否则 hydrate 会拉到云端旧数据，把刚导入的内容覆盖回空（导入竞态）
     const LOCAL_KEYS = ['welcome_shown', 'dark_mode', 'search_history', 'user_settings', 'current_user']
