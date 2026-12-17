@@ -393,16 +393,24 @@ const joinFamily = async () => {
   }
   joining.value = true
   try {
+    // 【安全修复】切换家庭前，先把当前家庭尚未同步的本地改动推送到【原家庭】。
+    // 此时 token 与本地作用域仍指向旧家庭，写入不会串到目标家庭。
+    await storage.flushPending()
+
     const result = await familyAPI.join(code)
     if (!result.success) {
       showToast(result.message)
       return
     }
+    // 【安全修复】用服务端返回的 family.id 切换本地作用域：
+    // 归档旧家庭数据（保留副本）、清空活动缓存与版本元数据、仅拉取新家庭数据。
+    // 替换原 syncNow()：它会在新家庭上下文中把旧家庭本地数据当作 localOnly 上传，
+    // 造成跨家庭数据泄漏（见审计报告 P0-7）。
+    await storage.switchFamily(result.family?.id)
     family.value = result.family
     role.value = 'member'
     joinCode.value = ''
     showToast('已加入家庭，正在同步家史…')
-    await storage.syncNow()
     window.location.reload()
   } finally {
     joining.value = false
@@ -503,7 +511,7 @@ const onCloudAccount = async () => {
   }
 }
 
-// 未连接时给出明确解释，再决定要不要去授权（避免"点了没反应"）
+// 未连接时给出明确解释，再决定要不要去授权（避免"点了没反��"）
 const ensureCloudAccount = async (actionLabel) => {
   if (cloudUser.value) return true
   try {
@@ -588,7 +596,7 @@ const handleFileSelect = async (event) => {
       return
     }
     storage.setAll(data)
-    showToast('已导入，正在同步到云端…')
+    showToast('已��入，正在同步到云端…')
     // 立即逐键显式上云：不能等防抖，也不触发 hydrate——
     // 否则 hydrate 会拉到云端旧数据，把刚导入的内容覆盖回空（导入竞态）
     const LOCAL_KEYS = ['welcome_shown', 'dark_mode', 'search_history', 'user_settings', 'current_user']
