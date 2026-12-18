@@ -337,6 +337,28 @@ export async function initDatabase() {
   // 保证每个用户都有归属家庭（兼容早期只有账号、没有家庭的数据）
   await ensureFamilies(database)
 
+  // 第八轮：启动时安全回填历史媒体 SHA-256（旧记录 sha256 为 NULL 时识别并校验真实文件）。
+  // 缺失/大小不一致/读取失败的历史文件保持未验证状态，不伪造哈希；失败项不影响启动，
+  // 但后续家庭切换时仍会被备份校验阻断，可按日志或维护脚本重试。
+  try {
+    const { backfillHistoricalMediaHashes } = await import('../services/mediaHashMigration.js')
+    const report = backfillHistoricalMediaHashes(database, {
+      save: () => saveDatabase()
+    })
+    if (report.summary && (report.summary.updated > 0 || report.summary.failed > 0)) {
+      if (report.ok) {
+        console.log(`✅ 历史媒体 SHA-256 回填完成：更新 ${report.summary.updated} 条`)
+      } else {
+        console.warn(
+          `⚠️ 历史媒体 SHA-256 回填未全部完成：更新 ${report.summary.updated} 条，失败 ${report.summary.failed} 条` +
+          '（失败记录保持未验证，不会伪造哈希，可在文件修复后重试）'
+        )
+      }
+    }
+  } catch (error) {
+    console.error('历史媒体 SHA-256 启动回填异常（不影响启动，可稍后重试/执行维护任务）:', error?.message || error)
+  }
+
   // 保存数据库；启动阶段落盘失败直接向上抛出，不带着未持久化状态假装启动成功
   try {
     saveDatabase()

@@ -130,3 +130,27 @@
 5. **测试**：`server/tests/media-backup.test.mjs`（7 项）、`server/tests/media-signature.test.mjs`（3 项）、`server/tests/media-integrity.test.mjs` 新增魔数/伪造测试、`server/tests/media-archive.test.mjs` 与 `family-join`/`persistence-failure` 夹具更新；全部仅用系统临时目录与内存 SQLite。
 
 **仍未解决/后续**：备份/恢复仍为同步阻塞 I/O（在大媒体上会占用事件循环，后续可拆分为后台任务/队列）；备份保留期、离线副本/异地备份、历史未哈希媒体的回溯哈希与补备份、孤儿文件对账与两阶段延迟清理、以及多实例共享上传/备份目录的一致性仍需后续运维/架构任务处理。
+
+
+---
+
+## 8. 第八轮整改实施（历史媒体 SHA-256 兼容迁移）
+
+第七轮备份要求记录已有 SHA-256，导致升级前的旧媒体记录（`sha256 IS NULL`）在加入其他家庭时被 `missing-recorded-sha256` 阻断。第八轮补齐安全回填迁移：
+
+1. **回填服务**（`server/src/services/mediaHashMigration.js`）：
+   - 只筛选 `sha256 IS NULL OR TRIM(sha256) = ''` 的历史记录；已有非空 SHA-256 不进入候选，且 `UPDATE ... WHERE id = ? AND (sha256 IS NULL OR TRIM(sha256) = '')` 双重保护绝不覆盖已有值。
+   - 通过数据库记录的 `filename` 在上传目录内解析（拒绝路径穿越/非法文件名，`lstat` 不跟随符号链接，只接受普通文件）。
+   - 先校验文件存在与磁盘大小等于数据库记录 `size`，再对真实文件内容流式计算 SHA-256；绝不按扩展名或 MIME 推断哈希。
+   - 文件缺失（`source-missing`）、大小不一致（`size-mismatch`）、路径不安全（`unsafe-filename`）、非普通文件（`not-regular-file`）、读取失败（`source-unreadable`）等均明确返回失败且不修改数据库；多条记录部分失败时成功项正常回填，失败项保持 `sha256 = NULL` 并标记未验证。
+   - 成功项在单个 SQLite 事务中更新，并通过 `runPersistedMutation` 一次落盘；写盘失败返回 503 `persistence-failed`、`restored/degraded/retryable` 状态并回滚数据库内存；可中断后重跑，重复执行幂等不再次写盘。
+   - 迁移只读源文件，不删除、不移动、不覆盖任何媒体文件。
+2. **启动迁移与显式维护任务**：
+   - `initDatabase()` 启动时自动执行回填（失败项仅记录日志、不阻断启动，不伪造哈希）；此时缺失文件在后续家庭切换时仍会被备份校验阻断。
+   - 新增 `server/src/scripts/backfill-media-hashes.js` 维护任务，可独立重复执行并输出 JSON 报告（退出码 0 全部成功 / 2 存在无法回填 / 3 持久化或 IO 失败）。
+3. **CI 与测试**：
+   - 新增 `server/tests/media-hash-migration.test.mjs`（8 项）覆盖正常回填、缺失、大小不匹配、读取失败、已有哈希不覆盖、幂等、写盘失败内存回滚与重试、部分失败不伪造验证。
+   - 新增 `server/tests/media-switch-compat.test.mjs`（3 项）模拟旧库：迁移后执行真实备份并成功加入新家庭（原文件原位不变、备份内容一致）；缺失历史文件仍明确阻断切换；部分缺失时同样阻断。
+   - CI 增加“历史媒体哈希回填专项测试与维护脚本冒烟”步骤，并使用临时目录与内存数据库，不触碰生产媒体。
+
+**仍未解决/后续**：回填为同步文件读取（启动时在超大媒体目录可能延长启动时间，后续可改为后台分批任务）；历史缺失文件需人工修复源文件或从离线副本补齐后重跑；已有非空但可能错误的旧 SHA-256 不会被自动复核覆盖，需单独只读审计；对象存储/多实例共享目录与新格式魔数扩展仍待后续任务。

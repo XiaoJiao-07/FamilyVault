@@ -24,6 +24,14 @@ jobs:
           node --test server/tests/*.test.mjs
           node --test client/tests/*.test.mjs
 
+      - name: 历史媒体哈希回填专项测试与维护脚本冒烟
+        run: |
+          node --test server/tests/media-hash-migration.test.mjs
+          node --test server/tests/media-switch-compat.test.mjs
+          MIG_DIR=$(mktemp -d)
+          DATABASE_PATH="$MIG_DIR/test.sqlite" UPLOAD_DIR="$MIG_DIR/uploads" node server/src/scripts/backfill-media-hashes.js
+          rm -rf "$MIG_DIR"
+
       - name: 构建前端
         run: npm run build
 
