@@ -19,12 +19,19 @@ jobs:
       - name: 安装依赖
         run: npm ci --no-audit --no-fund
 
+      - name: 运行自动化测试
+        run: |
+          node --test server/tests/*.test.mjs
+          node --test client/tests/*.test.mjs
+
       - name: 构建前端
         run: npm run build
 
       - name: 启动服务端
         run: |
-          export JWT_SECRET=ci-secret
+          export NODE_ENV=production
+          export JWT_SECRET=ci-only-jwt-secret-0123456789abcdef
+          export MEDIA_SECRET=ci-only-media-secret-0123456789abcdef
           export ADMIN_PASSWORD=ci-test-password
           node server/src/app.js &
           for i in $(seq 1 30); do
@@ -45,13 +52,23 @@ jobs:
             | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).token))")
           test -n "$TOKEN"
 
-          echo "== 家庭信息 =="
-          curl -sf http://127.0.0.1:3000/api/family -H "Authorization: Bearer $TOKEN" | grep -q '"inviteCode"'
+          echo "== 家庭信息（读取真实 familyId） =="
+          FAMILY_JSON=$(curl -sf http://127.0.0.1:3000/api/family -H "Authorization: Bearer $TOKEN")
+          echo "$FAMILY_JSON" | grep -q '"inviteCode"'
+          FAMILY_ID=$(printf '%s' "$FAMILY_JSON" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const j=JSON.parse(d);const id=j?.data?.id;if(!id)process.exit(1);console.log(id)})")
+          test -n "$FAMILY_ID"
+          echo "familyId=$FAMILY_ID"
 
-          echo "== 写入家庭数据 =="
+          echo "== 写入家庭数据（携带 expectedFamilyId） =="
           curl -sf -X PUT http://127.0.0.1:3000/api/data/smoke_test \
             -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-            -d '{"value":{"ok":true}}'
+            -d "{\"value\":{\"ok\":true},\"expectedFamilyId\":$FAMILY_ID}"
+
+          echo "== 服务端作用域校验未被放宽（缺少 expectedFamilyId 应 409） =="
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X PUT http://127.0.0.1:3000/api/data/smoke_test \
+            -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d '{"value":{"ok":false}}')
+          test "$STATUS" = "409"
 
           echo "== 读回 =="
           curl -sf http://127.0.0.1:3000/api/data/smoke_test \
