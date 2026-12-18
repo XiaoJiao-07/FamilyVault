@@ -133,11 +133,11 @@ node scripts/docker-acceptance.mjs
 
 1. `docker compose config` 校验（唯一项目名、独立端口、命名卷、健康检查配置）；
 2. `docker compose build` 真实多阶段镜像构建（前端产物 + 仅 server workspace 生产依赖）；
-2b. 容器内依赖隔离校验：`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios` 等 9 项服务端依赖齐全，`vue`/`vant`/`@capacitor`/`vite`/`@ionic` 等客户端工具链不存在，`sql.js` WASM 初始化与查询、`bcryptjs`、`jsonwebtoken` 运行正常，且 `client/dist` 存在、`client/src` 不存在；
+2b. 容器内依赖隔离校验：`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`multer` 等 9 项服务端依赖齐全且 **Multer 版本 >= 2.5.0**，`vue`/`vant`/`@capacitor`/`vite`/`@ionic` 等客户端工具链不存在，`sql.js` WASM 初始化与查询、`bcryptjs`、`jsonwebtoken` 运行正常，且 `client/dist` 存在、`client/src` 不存在；
 3. 缺少 `JWT_SECRET`、缺少 `MEDIA_SECRET` 时 `compose up` 均按预期失败且不创建容器；
 4. 启动容器并等待 Docker 健康检查 `healthy`、`/api/health` 返回 `ok`、首页 200 且由服务端托管；
 5. 注册、登录、写入并读回家庭数据；
-6. 上传真实 PNG、签名 URL 下载校验 SHA-256、`POST /api/upload/backup` 备份、`/api/upload/integrity` 完整性检查，并校验容器内 `database.sqlite`、`uploads/`、`media-archive/` 文件哈希；
+6. 上传真实 PNG、签名 URL 下载校验 SHA-256、`POST /api/upload/backup` 备份、`/api/upload/integrity` 完整性检查、非法类型上传 415 且无残留、删除验收上传文件后 `POST /api/upload/restore` 从备份恢复并校验哈希，并校验容器内 `database.sqlite`、`uploads/`、`media-archive/` 文件哈希；
 7. `docker compose down`（保留命名卷）后重新 `up -d`，验证新容器实例仍可登录、读回家庭数据、媒体下载与完整性一致；
 8. 检查容器日志与临时状态文件不含密钥；清理本次唯一 project 的容器、网络、命名卷并确认无残留。
 
@@ -301,6 +301,16 @@ curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
 - 每周或上传高峰后：对每个家庭调用 `/backup`，检查全部 `verified`；
 - 发布/切换家庭前：确认 `integrity` 无 `integrityFailed`，避免切换被有意阻断；
 - 备份目录只增不减时，清理必须按保留策略离线审批，禁止用脚本直接覆盖/删除生产媒体源文件。
+
+### 4.4 上传链路安全边界（第十五阶段：Multer 2.5.0）
+
+- **依赖版本**：`server/package.json` 声明 `multer: ^2.5.0`，`package-lock.json` 与安装版本均为 `2.5.0`（原 `1.4.5-lts.2` 被 npm 标注为受多个已修补漏洞影响并已弃用）；`1.x` 的 10 个旧传递依赖（`concat-stream`/`mkdirp`/`xtend`/`minimist`/`readable-stream` 等）已随升级从锁文件移除，未改动其他依赖版本。
+- **上传限制（`server/src/routes/upload.js`）**：`MAX_FILE_SIZE`（默认 100MB，超限 413 `file-too-large`）；`files: 1`、`fields: 20`、`fieldSize: 64KB`、`parts: 24`、`fieldNameSize: 100`、`fieldNestingDepth: 4`、`fieldArrayIndexLimit: 256`。客户端现有图片上传（`image` 字段）与音频上传（`audio` + `duration` 字段）均在这些边界内。
+- **类型三重校验**：扩展名 + MIME（`fileFilter` 阶段，拒绝返回 415 `unsupported-media-type`，不落盘）→ 落盘后真实文件魔数（不匹配返回 415 `media-type-mismatch` 并清理本次新文件）→ 扩展名/MIME/魔数三者一致才计算 SHA-256 并登记 `media_files`。
+- **异常请求语义**：其余 Multer 限制/字段错误（错误字段名、重复文件、超量字段/过长字段名/嵌套过深/数组下标过大等）返回 400 `upload-error`；畸形 multipart（缺 boundary、非法 part header、截断表单等 busboy 解析错误）返回 400 `malformed-multipart`；客户端主动断开返回 `upload-aborted`（连接已关闭时不写响应），绝不落入未处理异常导致进程退出。
+- **清理与资源释放**：Multer 2.5.0 在文件超限、类型拒绝、重复文件、畸形请求、客户端中断等路径会等待写入流关闭并删除本次已写入/部分写入的文件；路由层 `cleanupFailedUpload` 只删除本次上传且严格位于 `UPLOAD_DIR` 内、文件名匹配的单个文件；持久化落盘失败返回 503 `persistence-failed` 后同样清理本次新文件。异常/中断请求不会在 `UPLOAD_DIR` 留下孤儿文件，也不会修改既有媒体文件。
+- **专项验收**：`node --test server/tests/upload-chain-audit.test.mjs` 覆盖版本一致性、合法图片/音频上传与 SHA-256/签名下载/完整性/备份/恢复、非法类型与伪造魔数、超限 413、恶意 multipart/异常字段/原型污染尝试、上传中断清理与持久化失败清理。
+- **依赖审计现状（第十五阶段记录）**：`npm audit` 全部依赖 19 项（critical 2 / high 1 / moderate 16）；`npm audit --omit=dev` 6 项（critical 1 / high 1 / moderate 4，均来自 `client` workspace 的 `@capacitor/cli`、`@capacitor/assets`、`vite-plugin-pwa`/`workbox-build` 工具链，不进入运行镜像）；按 `package-lock.json` 解析出的 **server 生产依赖闭包（109 个包）仅剩 2 项 moderate**：`node-cron@3.0.3` 与 `uuid@8.3.2`（`node-cron` 使用 `uuid.v4()` 字符串模式，不经过公告所述 v3/v5/v6 外部 buffer 路径；修复需升级到 `node-cron@4.6.0` 主版本，需单独验证调度 API/行为后再实施）。其余 `uuid@7`/`glob`/`minimatch`/`tar`/`cross-spawn` 均为客户端/构建工具传递依赖；`semver` 已按审计做非破坏性锁文件补丁升级 `7.8.5→7.8.6`（并同步嵌套 `6.3.1→6.3.2`）。详细清单与处置见验收报告。
 
 ## 5. 密钥轮换流程
 

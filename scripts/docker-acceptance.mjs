@@ -469,6 +469,12 @@ if (!fs.existsSync(wasm) || fs.statSync(wasm).size <= 0) { console.error('WASM_M
 const initSqlJs = req('sql.js')
 const bcrypt = req('bcryptjs')
 const jwt = req('jsonwebtoken')
+const multerPkg = req('multer/package.json')
+const [multerMajor, multerMinor] = String(multerPkg.version).split('.').map(Number)
+if (multerMajor < 2 || (multerMajor === 2 && multerMinor < 5)) {
+  console.error('MULTER_TOO_OLD=' + multerPkg.version)
+  process.exit(5)
+}
 ;(async () => {
   const SQL = await initSqlJs()
   const db = new SQL.Database()
@@ -484,7 +490,7 @@ const jwt = req('jsonwebtoken')
   const pkgCount = entries.length - scoped.length + scoped.reduce((sum, n) => sum + fs.readdirSync(path.join('/app/node_modules', n)).length, 0)
   if (!fs.existsSync('/app/client/dist/index.html')) throw new Error('client/dist missing')
   if (fs.existsSync('/app/client/src')) throw new Error('client/src should not be in runtime image')
-  console.log(JSON.stringify({ runtimeDepsOk: true, wasm: true, bcryptjs: true, jsonwebtoken: true, pkgCount }))
+  console.log(JSON.stringify({ runtimeDepsOk: true, wasm: true, bcryptjs: true, jsonwebtoken: true, multer: multerPkg.version, pkgCount }))
 })().catch(e => { console.error(e.message); process.exit(4) })
 `
       const res = run('docker', ['exec', container, 'node', '-e', code], { env: process.env, timeout: 60000 })
@@ -495,7 +501,8 @@ const jwt = req('jsonwebtoken')
       assert.equal(parsed.wasm, true)
       assert.equal(parsed.bcryptjs, true)
       assert.equal(parsed.jsonwebtoken, true)
-      return `express/sql.js/bcryptjs/jsonwebtoken/axios 等 9 项服务端依赖齐全；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=${parsed.pkgCount}；client/dist 托管且无 client/src`
+      assert.match(String(parsed.multer || ''), /^2\.(?:[5-9]|\d{2,})\.\d+$/, `容器内 Multer 必须为 >= 2.5.0，实际：${parsed.multer}`)
+      return `express/sql.js/bcryptjs/jsonwebtoken/axios/multer 等 9 项服务端依赖齐全（multer=${parsed.multer}）；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=${parsed.pkgCount}；client/dist 托管且无 client/src`
     })
 
     await step('6. 注册、登录与家庭数据写入/读回', async () => {
@@ -568,8 +575,41 @@ const jwt = req('jsonwebtoken')
       const hashLines = containerFileHashes(container, uploadPath, archivePath)
       assert.equal(hashLines.length, 2, '容器内 uploads 与 media-archive 文件必须都存在')
       for (const line of hashLines) assert.equal(line, PNG_SHA256, '容器内媒体文件 SHA-256 不一致')
+
+      // 非法类型请求：生产镜像内同样返回 415，且不得在 uploads 目录留下文件
+      const badForm = new FormData()
+      badForm.append('image', new Blob([Buffer.from('not a real png')], { type: 'text/plain' }), 'bad.png')
+      const bad = await request(base, 'POST', '/api/upload/image', { token: member.token, form: badForm })
+      assert.equal(bad.status, 415, `非法类型应返回 415：${bad.status} ${bad.text}`)
+      assert.equal(bad.json?.reason, 'unsupported-media-type')
+      const countCode = "const fs=require('fs');const n=fs.readdirSync('/app/data/uploads').length;if(n!==1){console.error('UPLOADS_COUNT='+n);process.exit(1)}console.log('uploads='+n)"
+      const afterBad = run('docker', ['exec', container, 'node', '-e', countCode], { env: process.env, timeout: 30000 })
+      assert.equal(afterBad.status, 0, `非法上传后 uploads 目录应仍只有 1 个文件：${afterBad.out}`)
+
+      // 丢失源文件后从备份恢复：删除本验收创建的唯一上传文件 → 完整性报缺失/下载 404 → restore → 下载与哈希恢复
+      run('docker', ['exec', container, 'rm', '-f', uploadPath], { env: process.env, timeout: 30000 })
+      const missingIntegrity = await request(base, 'GET', '/api/upload/integrity', { token: member.token })
+      assert.equal(missingIntegrity.status, 200)
+      assert.ok(Number(missingIntegrity.json?.data?.summary?.missing) >= 1, '删除源文件后完整性必须报告 missing')
+      const missingDl = await request(base, 'GET', data.url, { raw: true })
+      assert.equal(missingDl.status, 404, '源文件缺失时签名下载应返回 404')
+      const restore = await request(base, 'POST', '/api/upload/restore', { token: member.token })
+      assert.equal(restore.status, 200, `媒体恢复失败：${restore.status} ${restore.text}`)
+      assert.equal(restore.json?.data?.ok, true)
+      assert.ok(Number(restore.json?.data?.summary?.restored) >= 1, 'restore 应至少恢复 1 个文件')
+      const restoredDl = await request(base, 'GET', data.url, { raw: true })
+      assert.equal(restoredDl.status, 200)
+      assert.equal(String(restoredDl.headers.get('x-media-sha256') || ''), PNG_SHA256)
+      assert.deepEqual(restoredDl.buffer, PNG)
+      const restoredHash = run('docker', ['exec', container, 'node', '-e', "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync(process.argv[1])).digest('hex'))", uploadPath], { env: process.env, timeout: 30000 }).out.trim()
+      assert.equal(restoredHash, PNG_SHA256, '恢复后的容器内 uploads 文件哈希必须与备份一致')
+      const integrityAfterRestore = await request(base, 'GET', '/api/upload/integrity', { token: member.token })
+      assert.equal(integrityAfterRestore.status, 200)
+      assert.equal(integrityAfterRestore.json?.data?.summary?.integrityFailed, 0)
+      assert.ok(Number(integrityAfterRestore.json?.data?.summary?.ok) >= 1)
+
       media = { filename: data.filename, sha256: PNG_SHA256, uploadPath, archivePath }
-      return `filename=${data.filename} sha256=${PNG_SHA256.slice(0, 12)}… 下载/备份/完整性通过，容器内 uploads+media-archive 哈希一致`
+      return `filename=${data.filename} sha256=${PNG_SHA256.slice(0, 12)}… 下载/备份/完整性通过，容器内 uploads+media-archive 哈希一致；非法类型 415 无残留；删除源文件后 restore 恢复并校验哈希一致`
     })
 
     await step('8. 重建容器（down 保留命名卷 → up）并验证数据库/媒体持久化', async () => {

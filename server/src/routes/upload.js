@@ -50,6 +50,41 @@ const SIGN_TTL = DEFAULT_SIGN_TTL
 const ASR_MAX_SECONDS = 285
 const ASR_MAX_BYTES = 9.5 * 1024 * 1024
 
+// 上传请求硬性边界（第十五阶段审计补充）：单文件 + 少量文本字段 + 受限字段名/长度 + 有界 parts。
+// 防止恶意 multipart 通过超大字段值、超长/嵌套字段名、超大数组下标或大量分片耗尽内存/磁盘。
+const DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
+const UPLOAD_LIMITS = {
+  files: 1,
+  fields: 20,
+  fieldSize: 64 * 1024,
+  parts: 24,
+  fieldNameSize: 100,
+  fieldNestingDepth: 4,
+  fieldArrayIndexLimit: 256
+}
+
+// busboy 解析畸形 multipart 时抛出的固定错误文案（Multer 会原样 next(err)）
+const MALFORMED_MULTIPART_MESSAGES = new Set([
+  'Malformed content type',
+  'Malformed part header',
+  'Multipart: Boundary not found',
+  'Unexpected end of form',
+  'Unexpected end of file'
+])
+
+function isMalformedMultipartError(err) {
+  if (!err || err.name === 'MulterError' || err.status) return false
+  const message = String(err.message || '')
+  return MALFORMED_MULTIPART_MESSAGES.has(message) ||
+    message.startsWith('Malformed ') ||
+    message.startsWith('Multipart:')
+}
+
+function isAbortedUploadError(err) {
+  const message = String(err?.message || '')
+  return message === 'Request aborted' || message === 'Request closed' || err?.code === 'ECONNRESET'
+}
+
 // 扩展名 -> 允许的 MIME/存储类型/真实文件魔数签名。
 // 第七轮：扩展名、MIME、实际文件内容三者必须同时匹配，任一伪造都会被拒绝。
 const TYPE_DEFS = {
@@ -142,9 +177,10 @@ export function createUploadRouter(deps = {}) {
     }
   })
 
+  const maxFileSize = parseInt(process.env.MAX_FILE_SIZE, 10) || DEFAULT_MAX_FILE_SIZE
   const upload = multer({
     storage,
-    limits: { fileSize: parseInt(process.env.MAX_FILE_SIZE, 10) || 100 * 1024 * 1024 },
+    limits: { ...UPLOAD_LIMITS, fileSize: maxFileSize },
     fileFilter: (req, file, cb) => {
       if (resolveType(file)) return cb(null, true)
       cb(unsupportedMediaTypeError())
@@ -540,7 +576,7 @@ export function createUploadRouter(deps = {}) {
     }
   })
 
-  // multer 类型/大小错误：返回明确 4xx，而不是落入通用 500
+  // multer 类型/大小/协议错误：返回明确 4xx，而不是落入通用 500
   router.use((err, req, res, next) => {
     if (err?.code === 'UNSUPPORTED_MEDIA_TYPE') {
       return res.status(415).json({
@@ -562,6 +598,23 @@ export function createUploadRouter(deps = {}) {
         reason: 'upload-error',
         message: err.message || '上传请求无效'
       })
+    }
+    if (isMalformedMultipartError(err)) {
+      return res.status(400).json({
+        success: false,
+        reason: 'malformed-multipart',
+        message: '上传请求格式无效'
+      })
+    }
+    if (isAbortedUploadError(err)) {
+      if (!res.headersSent && !res.destroyed && !req.destroyed) {
+        return res.status(400).json({
+          success: false,
+          reason: 'upload-aborted',
+          message: '上传已中断'
+        })
+      }
+      return res.destroy()
     }
     return next(err)
   })
