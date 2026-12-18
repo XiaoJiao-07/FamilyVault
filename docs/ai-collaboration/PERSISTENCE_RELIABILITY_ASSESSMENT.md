@@ -138,3 +138,18 @@ fs.writeFileSync(dbPath, buffer)  // 直接覆盖写 database.sqlite
 - 其他写接口（注册/登录档案、上传、地图、图谱、胶囊、采访等）仍可能直接调用 `autoSave()` 或在路由内吞掉异常，未全部迁移到 `runPersistedMutation`；
 - 无显式跨请求保存队列/互斥（Node 单线程同步写盘天然串行，但 `export()` 与写文件之间若引入异步操作将失去该性质）；多实例/多进程「最后写入者覆盖」问题依旧，需要 Phase 3 的原生 SQLite/WAL 或单写者架构；
 - `.bak` 数量、保留周期与磁盘配额告警策略未定；Windows 文件句柄占用下的 rename 重试策略未实现（当前失败即回滚并 503）。
+
+
+---
+
+## 8. 第七轮实施进展（认证路由持久化事务）
+
+第七轮补齐认证路由（`server/src/routes/auth.js`）的持久化边界，并将全部写路径统一到 `runPersistedMutation`（不再调用 `autoSave`）：
+
+- **注册**：查询用户名/邀请码、`INSERT users`、更新 `invitation_codes.current_uses/is_active`、`createFamilyForUser` 在同一 SQLite 事务内执行，整体仅一次落盘；写盘失败返回 503 `persistence-failed` 并恢复写前整库快照，不出现“邀请码已消耗但用户/家庭未创建”；事务内主动抛错时先 `ROLLBACK`，`runPersistedMutation` 再以写前快照兜底。
+- **登录**：`UPDATE users SET last_login_at` 经 `runPersistedMutation` 落盘；写盘失败返回 503 且回滚内存时间戳，不在内存/磁盘之间留下不一致；仅在写盘成功后才清除失败计数并签发 token。
+- **生成邀请码**：生成与写入同样走持久化边界，失败回滚，不留未落盘邀请码。
+- **可测试性**：`auth.js` 重构为 `createAuthRouter({ getDatabase, persistenceOptions })` 工厂并保留默认导出，路由测试可注入内存数据库与故障 `save` 驱动。
+- **验收测试**：`server/tests/auth-persistence.test.mjs`（6 项）覆盖注册成功单次落盘、注册写盘失败回滚与重试、注册事务中途 SQL 失败回滚、登录时间戳写盘失败回滚、邀请码生成写盘失败回滚；全部使用内存 SQLite，不触碰生产数据。
+
+**仍未解决/后续**：启动时 `.bak` 完整性校验/自动回退、健康检查端点暴露持久化状态、多实例并发写盘与显式保存队列，以及其余历史写接口的审计仍需后续任务处理。

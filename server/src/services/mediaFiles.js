@@ -21,6 +21,25 @@ function queryOne(db, sql, params = []) {
   }
 }
 
+function queryAll(db, sql, params = []) {
+  const stmt = db.prepare(sql)
+  const rows = []
+  try {
+    stmt.bind(params)
+    while (stmt.step()) rows.push(stmt.getAsObject())
+    return rows
+  } finally {
+    stmt.free()
+  }
+}
+
+/** 列出某家庭的全部媒体记录（只读；供真实二进制备份/恢复与清单使用） */
+export function listFamilyMediaRows(db, familyId) {
+  const fid = Number(familyId)
+  if (!Number.isInteger(fid) || fid <= 0) return []
+  return queryAll(db, 'SELECT * FROM media_files WHERE family_id = ? ORDER BY id ASC', [fid])
+}
+
 function persistenceFailure(failureMessage) {
   return (error, info) => ({
     ok: false,

@@ -6,14 +6,16 @@ import crypto from 'crypto'
 import { getDatabase } from '../models/database.js'
 import { authRequired } from './auth.js'
 import { transcribeAudio } from '../services/whisperService.js'
-import { getUploadDir } from '../config/paths.js'
+import { getUploadDir, getMediaBackupDir } from '../config/paths.js'
 import {
   sha256File,
   inspectMediaFile,
   verifyFamilyMedia,
   buildFamilyMediaManifest,
   resolveMediaPath,
-  isSafeMediaFilename
+  isSafeMediaFilename,
+  backupFamilyMediaSync,
+  restoreFamilyMediaSync
 } from '../services/mediaIntegrity.js'
 import {
   signMediaPath,
@@ -22,8 +24,10 @@ import {
 } from '../services/mediaAccess.js'
 import {
   registerMediaFilePersisted,
-  deleteMediaFilePersisted
+  deleteMediaFilePersisted,
+  listFamilyMediaRows
 } from '../services/mediaFiles.js'
+import { detectMediaSignatureFromFile } from '../services/mediaSignature.js'
 
 // 兼容原导出：其他模块/测试可从 upload.js 导入签名函数
 export { signMediaPath }
@@ -46,39 +50,56 @@ const SIGN_TTL = DEFAULT_SIGN_TTL
 const ASR_MAX_SECONDS = 285
 const ASR_MAX_BYTES = 9.5 * 1024 * 1024
 
-const ALLOWED = {
-  jpeg: { ext: '.jpg', mime: 'image/jpeg', kind: 'image' },
-  jpg: { ext: '.jpg', mime: 'image/jpeg', kind: 'image' },
-  png: { ext: '.png', mime: 'image/png', kind: 'image' },
-  gif: { ext: '.gif', mime: 'image/gif', kind: 'image' },
-  webp: { ext: '.webp', mime: 'image/webp', kind: 'image' },
-  mp3: { ext: '.mp3', mime: 'audio/mpeg', kind: 'audio' },
-  wav: { ext: '.wav', mime: 'audio/wav', kind: 'audio' },
-  m4a: { ext: '.m4a', mime: 'audio/mp4', kind: 'audio' },
-  aac: { ext: '.aac', mime: 'audio/aac', kind: 'audio' },
-  amr: { ext: '.amr', mime: 'audio/amr', kind: 'audio' },
-  ogg: { ext: '.ogg', mime: 'audio/ogg', kind: 'audio' },
-  oga: { ext: '.oga', mime: 'audio/ogg', kind: 'audio' },
-  opus: { ext: '.opus', mime: 'audio/ogg', kind: 'audio' },
-  // 浏览器 MediaRecorder 录音通常是 audio/webm：扩展名与视频相同，按 MIME 再判一次
-  webm: { ext: '.webm', mime: 'audio/webm', kind: 'audio' },
-  mp4: { ext: '.mp4', mime: 'video/mp4', kind: 'video' }
+// 扩展名 -> 允许的 MIME/存储类型/真实文件魔数签名。
+// 第七轮：扩展名、MIME、实际文件内容三者必须同时匹配，任一伪造都会被拒绝。
+const TYPE_DEFS = {
+  jpeg: [{ ext: '.jpg', mime: 'image/jpeg', kind: 'image', signature: 'jpeg' }],
+  jpg: [{ ext: '.jpg', mime: 'image/jpeg', kind: 'image', signature: 'jpeg' }],
+  png: [{ ext: '.png', mime: 'image/png', kind: 'image', signature: 'png' }],
+  gif: [{ ext: '.gif', mime: 'image/gif', kind: 'image', signature: 'gif' }],
+  webp: [{ ext: '.webp', mime: 'image/webp', kind: 'image', signature: 'webp' }],
+  mp3: [{ ext: '.mp3', mime: 'audio/mpeg', kind: 'audio', signature: 'mp3' }],
+  wav: [{ ext: '.wav', mime: 'audio/wav', kind: 'audio', signature: 'wav' }],
+  m4a: [{ ext: '.m4a', mime: 'audio/mp4', kind: 'audio', signature: 'isobmff' }],
+  aac: [{ ext: '.aac', mime: 'audio/aac', kind: 'audio', signature: 'aac' }],
+  amr: [{ ext: '.amr', mime: 'audio/amr', kind: 'audio', signature: 'amr' }],
+  ogg: [{ ext: '.ogg', mime: 'audio/ogg', kind: 'audio', signature: 'ogg' }],
+  oga: [{ ext: '.oga', mime: 'audio/ogg', kind: 'audio', signature: 'ogg' }],
+  opus: [
+    { ext: '.opus', mime: 'audio/ogg', kind: 'audio', signature: 'ogg' },
+    { ext: '.opus', mime: 'audio/opus', kind: 'audio', signature: 'ogg' }
+  ],
+  // 浏览器 MediaRecorder 录音通常是 audio/webm，视频是 video/webm，按 MIME 区分
+  webm: [
+    { ext: '.webm', mime: 'audio/webm', kind: 'audio', signature: 'webm' },
+    { ext: '.webm', mime: 'video/webm', kind: 'video', signature: 'webm' }
+  ],
+  mp4: [
+    { ext: '.mp4', mime: 'video/mp4', kind: 'video', signature: 'isobmff' },
+    { ext: '.mp4', mime: 'audio/mp4', kind: 'audio', signature: 'isobmff' }
+  ]
 }
 
-/** 扩展名 + MIME 联合判定：audio/webm 这类共用扩展名的录音才不会被当成视频 */
+function normalizeMime(mime) {
+  return String(mime || '').split(';')[0].trim().toLowerCase()
+}
+
+/** 扩展名 + MIME 联合判定；不匹配或不受支持返回 null（随后再由魔数校验内容） */
 function resolveType(file) {
-  const mime = String(file?.mimetype || '')
-  if (mime.startsWith('audio/')) {
-    const byExt = pickType(file.originalname)
-    const ext = byExt?.ext || (mime.includes('mp4') ? '.m4a' : '.webm')
-    return { ext, mime, kind: 'audio' }
-  }
-  return pickType(file?.originalname)
+  const extKey = path.extname(String(file?.originalname || '')).toLowerCase().replace(/^\./, '')
+  const candidates = TYPE_DEFS[extKey]
+  if (!candidates) return null
+  const mime = normalizeMime(file?.mimetype)
+  const def = candidates.find(item => item.mime === mime)
+  if (!def) return null
+  return { ...def, extKey }
 }
 
-function pickType(originalName) {
-  const ext = path.extname(String(originalName || '')).toLowerCase().replace('.', '')
-  return ALLOWED[ext] || null
+function unsupportedMediaTypeError() {
+  const error = new Error('文件扩展名与 MIME 类型不匹配或不受支持')
+  error.status = 415
+  error.code = 'UNSUPPORTED_MEDIA_TYPE'
+  return error
 }
 
 function queryOne(db, sql, params = []) {
@@ -99,6 +120,7 @@ function queryOne(db, sql, params = []) {
 export function createUploadRouter(deps = {}) {
   const resolveDb = deps.getDatabase || getDatabase
   const resolveUploadDir = deps.getUploadDir || getUploadDir
+  const resolveBackupDir = deps.getBackupDir || getMediaBackupDir
   const persistenceOptions = deps.persistenceOptions || {}
 
   const router = express.Router()
@@ -125,7 +147,7 @@ export function createUploadRouter(deps = {}) {
     limits: { fileSize: parseInt(process.env.MAX_FILE_SIZE, 10) || 100 * 1024 * 1024 },
     fileFilter: (req, file, cb) => {
       if (resolveType(file)) return cb(null, true)
-      cb(new Error('不支持的文件类型'))
+      cb(unsupportedMediaTypeError())
     }
   })
 
@@ -188,6 +210,22 @@ export function createUploadRouter(deps = {}) {
     const filePath = resolveMediaPath(dir, file.filename)
     if (!filePath || !fs.existsSync(filePath)) {
       return { ok: false, status: 500, body: { success: false, message: '上传文件写入失败' } }
+    }
+
+    // P1-2：扩展名 + MIME 已通过后，再按真实文件字节校验魔数，三者必须一致
+    const detectedSignature = detectMediaSignatureFromFile(filePath)
+    if (detectedSignature !== type.signature) {
+      return {
+        ok: false,
+        status: 415,
+        body: {
+          success: false,
+          reason: 'media-type-mismatch',
+          message: '上传文件内容与扩展名/MIME 类型不一致',
+          expected: type.signature,
+          detected: detectedSignature
+        }
+      }
     }
 
     let sha256
@@ -329,6 +367,58 @@ export function createUploadRouter(deps = {}) {
     }
   })
 
+  /**
+   * 真实媒体二进制备份：只读取上传目录，按 <familyId>/<sha256>/<filename> 写入不可变备份目录。
+   * 备份前校验源文件 SHA-256，失败明确返回失败；已有备份绝不覆盖；不移动/删除源文件。
+   */
+  router.post('/backup', authRequired, withFamily, async (req, res) => {
+    try {
+      const result = backupFamilyMediaSync(req.db, req.familyId, {
+        uploadDir: resolveUploadDir(),
+        backupDir: resolveBackupDir(),
+        mediaRows: listFamilyMediaRows(req.db, req.familyId)
+      })
+      if (!result.ok) {
+        return res.status(result.status || 409).json({
+          success: false,
+          reason: 'media-backup-failed',
+          message: result.message || '媒体备份失败',
+          data: { summary: result.summary, items: result.items }
+        })
+      }
+      return res.json({ success: true, data: result })
+    } catch (error) {
+      console.error('media backup failed:', error)
+      return res.status(503).json({ success: false, reason: 'media-backup-failed', message: '媒体备份失败' })
+    }
+  })
+
+  /**
+   * 从备份恢复缺失媒体：先校验备份 SHA-256，再临时文件+校验+不覆盖落位。
+   * 仅恢复当前登录家庭自己的媒体，已有不同内容的文件绝不覆盖。
+   */
+  router.post('/restore', authRequired, withFamily, async (req, res) => {
+    try {
+      const result = restoreFamilyMediaSync(req.db, req.familyId, {
+        uploadDir: resolveUploadDir(),
+        backupDir: resolveBackupDir(),
+        mediaRows: listFamilyMediaRows(req.db, req.familyId)
+      })
+      if (!result.ok) {
+        return res.status(result.status || 409).json({
+          success: false,
+          reason: 'media-restore-failed',
+          message: result.message || '媒体恢复失败',
+          data: { summary: result.summary, items: result.items }
+        })
+      }
+      return res.json({ success: true, data: result })
+    } catch (error) {
+      console.error('media restore failed:', error)
+      return res.status(503).json({ success: false, reason: 'media-restore-failed', message: '媒体恢复失败' })
+    }
+  })
+
   /** 为已存在的文件批量换取新的签名链接（链接过期后用） */
   router.get('/sign', authRequired, withFamily, async (req, res) => {
     try {
@@ -448,6 +538,32 @@ export function createUploadRouter(deps = {}) {
       console.error('delete media failed:', error)
       return res.status(500).json({ success: false, message: '删除失败' })
     }
+  })
+
+  // multer 类型/大小错误：返回明确 4xx，而不是落入通用 500
+  router.use((err, req, res, next) => {
+    if (err?.code === 'UNSUPPORTED_MEDIA_TYPE') {
+      return res.status(415).json({
+        success: false,
+        reason: 'unsupported-media-type',
+        message: '文件扩展名与 MIME 类型不匹配或不受支持'
+      })
+    }
+    if (err?.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
+        success: false,
+        reason: 'file-too-large',
+        message: '上传文件超过大小限制'
+      })
+    }
+    if (err?.name === 'MulterError') {
+      return res.status(400).json({
+        success: false,
+        reason: 'upload-error',
+        message: err.message || '上传请求无效'
+      })
+    }
+    return next(err)
   })
 
   return router

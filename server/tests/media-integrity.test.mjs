@@ -49,6 +49,11 @@ import {
 import { createUploadRouter } from '../src/routes/upload.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const JPEG_PREFIX = Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+
+function jpegBytes(text) {
+  return Buffer.concat([JPEG_PREFIX, Buffer.from(String(text))])
+}
 
 test.beforeEach(() => resetPersistenceStateForTests())
 test.afterEach(() => resetPersistenceStateForTests())
@@ -350,9 +355,9 @@ function mountUpload(db, dir, persistenceOptions = { save() {} }) {
   return app
 }
 
-async function uploadImage(base, token, content, filename = 'photo.jpg') {
+async function uploadImage(base, token, content, filename = 'photo.jpg', mime = 'image/jpeg') {
   const form = new FormData()
-  form.append('image', new Blob([content], { type: 'image/jpeg' }), filename)
+  form.append('image', new Blob([content], { type: mime }), filename)
   return fetch(`${base}/api/upload/image`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
@@ -363,7 +368,7 @@ async function uploadImage(base, token, content, filename = 'photo.jpg') {
 test('上传→读取→完整性→清单→删除 全链路：SHA-256 落库，读取校验归属与内容，删除先持久化后清理', async () => {
   const db = await seed()
   const dir = tempDir()
-  const content = Buffer.from('real-jpeg-bytes-round6')
+  const content = jpegBytes('real-jpeg-bytes-round6')
   const digest = crypto.createHash('sha256').update(content).digest('hex')
   try {
     await withServer(mountUpload(db, dir), async base => {
@@ -433,7 +438,7 @@ test('上传→读取→完整性→清单→删除 全链路：SHA-256 落库�
 test('下载校验：文件内容被篡改返回 409 且不删除文件；切换家庭后签名链接 403', async () => {
   const db = await seed()
   const dir = tempDir()
-  const content = Buffer.from('original-picture')
+  const content = jpegBytes('original-picture')
   const digest = crypto.createHash('sha256').update(content).digest('hex')
   try {
     await withServer(mountUpload(db, dir), async base => {
@@ -442,7 +447,7 @@ test('下载校验：文件内容被篡改返回 409 且不删除文件；切换
       const filePath = path.join(dir, uploaded.filename)
 
       // 篡改物理内容
-      fs.writeFileSync(filePath, Buffer.from('tampered-picture-different'))
+      fs.writeFileSync(filePath, jpegBytes('tampered-picture-different'))
       const tampered = await fetch(`${base}${uploaded.url}`)
       assert.equal(tampered.status, 409)
       const body = await tampered.json()
@@ -484,7 +489,7 @@ test('持久化失败边界：上传写盘失败返回 503、清理本次新文�
       save() { throw new Error('ENOSPC: simulated upload persist failure') }
     }), async base => {
       const token = tokenFor(1)
-      const res = await uploadImage(base, token, Buffer.from('new-upload-bytes'))
+      const res = await uploadImage(base, token, jpegBytes('new-upload-bytes'))
       assert.equal(res.status, 503)
       const body = await res.json()
       assert.equal(body.reason, 'persistence-failed')
@@ -511,6 +516,98 @@ test('持久化失败边界：上传写盘失败返回 503、清理本次新文�
       assert.equal(fs.existsSync(path.join(dir, existingName)), true, '记录删除未落盘时不得清理物理文件')
       assert.equal(all(db, 'SELECT COUNT(*) AS c FROM media_files WHERE filename = ?', [existingName])[0].c, 1)
       assert.deepEqual(fs.readFileSync(path.join(dir, existingName)), existingContent)
+    })
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('P1-2 魔数校验：正常图片通过；伪造 MIME、伪造扩展名、错误魔数均 415 拒绝，仅本次新文件被清理且不伤及既有媒体', async () => {
+  const db = await seed()
+  const dir = tempDir()
+  const pngPrefix = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const pngBytes = text => Buffer.concat([pngPrefix, Buffer.from(String(text))])
+  const mp3Prefix = Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00', 'latin1')
+  const mp3Bytes = text => Buffer.concat([mp3Prefix, Buffer.from(String(text))])
+  try {
+    await withServer(mountUpload(db, dir), async base => {
+      const token = tokenFor(1)
+
+      // 合法 JPEG 与 PNG：扩展名、MIME、魔数三者一致 → 登记成功
+      const okJpeg = await uploadImage(base, token, jpegBytes('valid-jpeg'), 'ok.jpg', 'image/jpeg')
+      assert.equal(okJpeg.status, 200)
+      const jpegData = (await okJpeg.json()).data
+      assert.equal(jpegData.kind, 'image')
+
+      const okPng = await uploadImage(base, token, pngBytes('valid-png'), 'ok.png', 'image/png')
+      assert.equal(okPng.status, 200)
+      const pngData = (await okPng.json()).data
+      assert.equal(pngData.sha256, crypto.createHash('sha256').update(pngBytes('valid-png')).digest('hex'))
+
+      const filesAfterValid = fs.readdirSync(dir).sort()
+      assert.equal(filesAfterValid.length, 2)
+      assert.equal(all(db, 'SELECT COUNT(*) AS c FROM media_files')[0].c, 2)
+      const existingJpeg = fs.readFileSync(path.join(dir, jpegData.filename))
+
+      // 1) 伪造 MIME：真实 JPEG 内容 + .jpg 扩展名，但声明 image/png
+      const forgedMime = await uploadImage(base, token, jpegBytes('mime-forged'), 'mime.jpg', 'image/png')
+      assert.equal(forgedMime.status, 415)
+      const forgedMimeBody = await forgedMime.json()
+      assert.equal(forgedMimeBody.success, false)
+      assert.equal(forgedMimeBody.reason, 'unsupported-media-type')
+      assert.deepEqual(fs.readdirSync(dir).sort(), filesAfterValid, '伪造 MIME 不应留下新文件')
+
+      // 2) 伪造扩展名：真实 PNG 内容伪装成 .jpg + image/jpeg
+      const forgedExt = await uploadImage(base, token, pngBytes('ext-forged'), 'fake.jpg', 'image/jpeg')
+      assert.equal(forgedExt.status, 415)
+      const forgedExtBody = await forgedExt.json()
+      assert.equal(forgedExtBody.reason, 'media-type-mismatch')
+      assert.equal(forgedExtBody.expected, 'jpeg')
+      assert.equal(forgedExtBody.detected, 'png')
+      assert.deepEqual(fs.readdirSync(dir).sort(), filesAfterValid, '魔数不匹配时必须清理本次新上传文件')
+
+      // 3) 错误/无魔数：纯文本伪装成 .jpg + image/jpeg
+      const wrongMagic = await uploadImage(base, token, Buffer.from('plain text not a jpeg'), 'text.jpg', 'image/jpeg')
+      assert.equal(wrongMagic.status, 415)
+      const wrongMagicBody = await wrongMagic.json()
+      assert.equal(wrongMagicBody.reason, 'media-type-mismatch')
+      assert.equal(wrongMagicBody.detected, null)
+      assert.deepEqual(fs.readdirSync(dir).sort(), filesAfterValid)
+
+      // 4) 音频路径同样校验：PNG 字节伪装成 .mp3 + audio/mpeg
+      const forgedAudioForm = new FormData()
+      forgedAudioForm.append('audio', new Blob([pngBytes('audio-forged')], { type: 'audio/mpeg' }), 'voice.mp3')
+      const forgedAudio = await fetch(`${base}/api/upload/audio`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: forgedAudioForm
+      })
+      assert.equal(forgedAudio.status, 415)
+      assert.equal((await forgedAudio.json()).reason, 'media-type-mismatch')
+      assert.deepEqual(fs.readdirSync(dir).sort(), filesAfterValid)
+
+      // 5) 合法 MP3：扩展名/MIME/魔数一致；duration 过短跳过 ASR，不访问外部服务
+      const form = new FormData()
+      form.append('duration', '0.1')
+      form.append('audio', new Blob([mp3Bytes('valid-mp3')], { type: 'audio/mpeg' }), 'voice.mp3')
+      const okAudio = await fetch(`${base}/api/upload/audio`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form
+      })
+      assert.equal(okAudio.status, 200)
+      const audioData = (await okAudio.json()).data
+      assert.equal(audioData.kind, 'audio')
+
+      // 所有失败尝试都未触碰既有合法媒体文件与登记记录
+      assert.equal(fs.readFileSync(path.join(dir, jpegData.filename)).equals(existingJpeg), true)
+      assert.equal(fs.existsSync(path.join(dir, pngData.filename)), true)
+      assert.equal(all(db, 'SELECT COUNT(*) AS c FROM media_files')[0].c, 3)
+      assert.deepEqual(
+        fs.readdirSync(dir).sort(),
+        [...filesAfterValid, audioData.filename].sort()
+      )
+      assert.equal(fs.readdirSync(dir).some(name => name.includes('.tmp-')), false)
     })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })

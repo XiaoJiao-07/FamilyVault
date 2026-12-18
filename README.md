@@ -282,7 +282,8 @@ FamilyVault/
 │
 ├── data/                      # 本地数据存储（gitignore）
 │   ├── database.sqlite
-│   └── uploads/
+│   ├── uploads/               # 媒体源文件（上传目录）
+│   └── media-archive/         # 媒体不可变备份（<familyId>/<sha256>/<filename>）
 │
 ├── docs/                      # 项目文档
 │   ├── QUICKSTART.md          # 快速开始指南
@@ -340,6 +341,10 @@ DATABASE_PATH=../data/database.sqlite
 # JWT 与媒体签名密钥（生产必填强随机值，例如 openssl rand -hex 32；两者不得相同）
 JWT_SECRET=replace_with_openssl_rand_hex_32
 MEDIA_SECRET=replace_with_openssl_rand_hex_32
+
+# 媒体上传与二进制备份目录（可选，默认 data/uploads 与 data/media-archive）
+UPLOAD_DIR=../data/uploads
+MEDIA_BACKUP_DIR=../data/media-archive
 ```
 
 ### 如何获取 API Key

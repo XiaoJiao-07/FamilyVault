@@ -106,3 +106,27 @@
 7. **验收测试**：`server/tests/media-archive.test.mjs`（5 项）与 `server/tests/media-integrity.test.mjs`（10 项），全部使用内存 SQLite 与系统临时目录夹具，未触碰生产 `data/uploads`。
 
 **仍未解决/后续**：实际二进制副本的离线备份任务、删除两阶段中的延迟清理/引用计数与保留期策略、历史未哈希文件的回溯哈希任务，以及多实例共享上传目录的一致性问题，仍需后续运维/架构任务处理。
+
+
+---
+
+## 7. 第七轮整改实施（真实媒体备份、魔数校验与恢复校验）
+
+第七轮将第 6 节的“仅清单”推进为可执行的二进制备份/恢复服务，仍**不移动、不删除任何生产媒体文件**；备份只读取 `uploads/`，恢复只在目标缺失时写入，已有文件绝不覆盖：
+
+1. **真实备份服务**（`server/src/services/mediaIntegrity.js`）：
+   - `backupMediaFileSync`：校验源文件存在、记录大小与记录 SHA-256；在目标同目录写临时文件（`wx` + 完整写入循环 + `fsyncSync`），再次计算临时文件 SHA-256/大小与源文件及记录一致后，使用 `linkSync`（原子、目标存在即 `EEXIST`，不覆盖）落位；硬链接不受支持时退化为 `COPYFILE_EXCL`（内核保证不覆盖）。任一步失败清理本次临时文件，不产生/覆盖目标文件。
+   - 已有备份一致时幂等返回 `already-present` 且不重写；内容不一致返回 409 `backup-conflict`，保留已有文件。
+   - `backupFamilyMediaSync`：遍历 `media_files`，历史记录无 SHA-256 时明确失败 `missing-recorded-sha256`，整体返回逐项结果与失败汇总；`upload.js` 新增 `POST /api/upload/backup`（需登录、仅当前家庭）。
+2. **归档接入与失败闭锁**（`server/src/services/familyJoin.js`）：
+   - `joinFamily` / `restoreMembershipArchive` 在离开旧家庭前先执行真实备份；备份失败返回 `media-backup-failed`（409/503），不写归档、不切换 membership，不会宣称归档成功。
+   - 归档快照新增 `mediaBackup`（逐项相对路径、哈希、`backed-up/already-present`、校验状态），不写绝对路径；`listMembershipArchives` 增加 `mediaBackupOk`。
+3. **恢复校验 SHA-256**：
+   - `restoreMediaFileSync` 先校验已有目标哈希（一致幂等、不同则 `restore-target-conflict` 不覆盖）；目标缺失时先校验备份 SHA-256，再以同样的临时文件+校验+不覆盖流程写回；备份损坏返回 `backup-hash-mismatch`。
+   - `restoreMembershipArchive` 恢复前对目标归档家庭执行 `restoreFamilyMediaSync`：已有且哈希一致不改写，缺失则从已校验备份恢复，冲突/无记录哈希/备份损坏明确失败并取消成员身份恢复；`upload.js` 新增 `POST /api/upload/restore`。
+4. **上传魔数校验**（`server/src/services/mediaSignature.js`、`server/src/routes/upload.js`）：
+   - 扩展名、MIME、实际文件头魔数三者必须一致；支持 JPEG、PNG、GIF、WebP、MP3、WAV、WebM、MP4/M4A 及 AAC、AMR、Ogg/Opus 等已知格式；文件落盘后校验失败返回 415 `media-type-mismatch`，仅清理本次新上传文件（限定上传目录 + 服务端随机文件名），绝不影响既有媒体。
+   - 伪造 MIME/扩展名在 multer `fileFilter` 阶段返回 415 `unsupported-media-type`，不会写盘。
+5. **测试**：`server/tests/media-backup.test.mjs`（7 项）、`server/tests/media-signature.test.mjs`（3 项）、`server/tests/media-integrity.test.mjs` 新增魔数/伪造测试、`server/tests/media-archive.test.mjs` 与 `family-join`/`persistence-failure` 夹具更新；全部仅用系统临时目录与内存 SQLite。
+
+**仍未解决/后续**：备份/恢复仍为同步阻塞 I/O（在大媒体上会占用事件循环，后续可拆分为后台任务/队列）；备份保留期、离线副本/异地备份、历史未哈希媒体的回溯哈希与补备份、孤儿文件对账与两阶段延迟清理、以及多实例共享上传/备份目录的一致性仍需后续运维/架构任务处理。

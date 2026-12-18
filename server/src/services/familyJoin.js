@@ -12,7 +12,11 @@
  */
 
 import { runPersistedMutation } from '../models/database.js'
-import { buildMediaArchiveManifest } from './mediaIntegrity.js'
+import {
+  buildMediaArchiveManifest,
+  backupFamilyMediaSync,
+  restoreFamilyMediaSync
+} from './mediaIntegrity.js'
 
 function queryOne(db, sql, params = []) {
   const stmt = db.prepare(sql)
@@ -49,7 +53,7 @@ function transaction(db, fn) {
   }
 }
 
-function buildSnapshot(db, membership, { reason, toFamilyId = null, now, mediaDir } = {}) {
+function buildSnapshot(db, membership, { reason, toFamilyId = null, now, mediaDir, mediaBackup = null } = {}) {
   const familyId = membership.family_id
   const mediaFiles = queryAll(db, 'SELECT * FROM media_files WHERE family_id = ?', [familyId])
   return {
@@ -70,14 +74,16 @@ function buildSnapshot(db, membership, { reason, toFamilyId = null, now, mediaDi
     // 第六轮：归档清单记录已持久化的 sha256、归档时存在性与大小、storageKey/备份目标路径；
     // 不在 SQLite 事务内做文件哈希 I/O，也不删除/移动任何媒体二进制。
     mediaManifest: buildMediaArchiveManifest(mediaFiles, { uploadDir: mediaDir, now }),
+    // 第七轮：归档前实际复制二进制到不可变备份目录的结果（失败不会进入归档事务）
+    mediaBackup: mediaBackup ?? null,
     toFamilyId,
     reason,
     archivedAt: now
   }
 }
 
-function writeArchive(db, { userId, membership, reason, toFamilyId = null, now, mediaDir }) {
-  const snapshot = buildSnapshot(db, membership, { reason, toFamilyId, now, mediaDir })
+function writeArchive(db, { userId, membership, reason, toFamilyId = null, now, mediaDir, mediaBackup = null }) {
+  const snapshot = buildSnapshot(db, membership, { reason, toFamilyId, now, mediaDir, mediaBackup })
   db.run(
     `INSERT INTO family_join_archives
        (user_id, from_family_id, to_family_id, role, joined_at, archived_at, reason, snapshot)
@@ -117,11 +123,78 @@ function ensureFamilyOwner(db, familyId, preferredUserId = null) {
   return Number(successor.user_id)
 }
 
+/** 归档快照/响应只保留相对备份路径与校验摘要，不内联绝对路径或二进制 */
+function summarizeMediaBackup(result) {
+  if (!result) return null
+  return {
+    ok: result.ok === true,
+    generatedAt: result.generatedAt || null,
+    backupRoot: result.backupRoot || 'media-archive/',
+    ...(result.reason ? { reason: result.reason } : {}),
+    summary: result.summary || { total: 0, backedUp: 0, alreadyPresent: 0, verified: 0, failed: 0 },
+    items: (result.items || []).map(item => ({
+      filename: item.filename,
+      familyId: item.familyId,
+      size: item.size ?? null,
+      sha256: item.sha256 || null,
+      status: item.status,
+      verified: item.verified === true,
+      created: item.created === true,
+      alreadyPresent: item.alreadyPresent === true,
+      backupRelativePath: item.backupRelativePath || null,
+      ...(item.reason ? { reason: item.reason } : {})
+    }))
+  }
+}
+
+function summarizeMediaRestore(result) {
+  if (!result) return null
+  return {
+    ok: result.ok === true,
+    generatedAt: result.generatedAt || null,
+    summary: result.summary || { total: 0, restored: 0, alreadyPresent: 0, verified: 0, failed: 0 },
+    items: (result.items || []).map(item => ({
+      filename: item.filename,
+      familyId: item.familyId,
+      sha256: item.sha256 || null,
+      status: item.status,
+      verified: item.verified === true,
+      restored: item.restored === true,
+      alreadyPresent: item.alreadyPresent === true,
+      backupRelativePath: item.backupRelativePath || null,
+      ...(item.reason ? { reason: item.reason } : {})
+    }))
+  }
+}
+
+/** 离开家庭前实际备份媒体二进制；失败返回明确失败结果，不进行任何 DB 修改 */
+function backupBeforeLeaving(db, membership, { now, mediaDir, backupDir }) {
+  if (!membership) return { ok: true, backup: null }
+  const backup = backupFamilyMediaSync(db, membership.family_id, {
+    uploadDir: mediaDir,
+    backupDir,
+    now
+  })
+  if (!backup.ok) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        status: backup.status || 503,
+        reason: 'media-backup-failed',
+        message: '离开家庭前的媒体二进制备份失败，已取消操作；原家庭数据、媒体记录与现有文件均保持不变',
+        backup: summarizeMediaBackup(backup)
+      }
+    }
+  }
+  return { ok: true, backup: summarizeMediaBackup(backup) }
+}
+
 /**
  * 用邀请码加入家庭。
  * 返回：{ ok, status?, familyId?, role?, archivedFrom?, confirmationRequired? }
  */
-export function joinFamily(db, { userId, code, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined }) {
+export function joinFamily(db, { userId, code, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined, backupDir = undefined }) {
   const target = queryOne(db, 'SELECT * FROM families WHERE invite_code = ?', [code])
   if (!target) return { ok: false, status: 404, message: '邀请码无效' }
 
@@ -142,6 +215,11 @@ export function joinFamily(db, { userId, code, confirmArchive = false, now = new
     }
   }
 
+  // 第七轮：离开旧家庭前先真正备份媒体二进制并校验 SHA-256；
+  // 备份失败必须明确失败，不能写入归档事务或切换 membership。
+  const prepared = backupBeforeLeaving(db, membership, { now, mediaDir, backupDir })
+  if (!prepared.ok) return prepared.result
+
   try {
     return transaction(db, () => {
       let ownerSuccessorId = null
@@ -152,7 +230,8 @@ export function joinFamily(db, { userId, code, confirmArchive = false, now = new
           reason: 'join-family',
           toFamilyId: Number(target.id),
           now,
-          mediaDir
+          mediaDir,
+          mediaBackup: prepared.backup
         })
         // 只删除 membership 关联，不删除 families / family_data / media_files
         const leaving = membership
@@ -211,6 +290,7 @@ export function listMembershipArchives(db, userId) {
       dataCount: (snapshot.familyData || []).length,
       mediaCount: (snapshot.mediaFiles || []).length,
       mediaMissingCount: snapshot.mediaManifest?.summary?.missing ?? null,
+      mediaBackupOk: snapshot.mediaBackup?.ok ?? null,
       memberCount: (snapshot.members || []).length
     }
   })
@@ -220,7 +300,7 @@ export function listMembershipArchives(db, userId) {
  * 恢复某个归档的 membership。
  * 归档快照本身不会被删除；family_data / media_files 一直留在数据库里。
  */
-export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined }) {
+export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined, backupDir = undefined }) {
   const archive = queryOne(db, 'SELECT * FROM family_join_archives WHERE id = ? AND user_id = ?', [archiveId, userId])
   if (!archive) return { ok: false, status: 404, message: '归档不存在' }
 
@@ -249,6 +329,27 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
 
   const restoredRole = archive.role === 'owner' ? 'owner' : 'member'
 
+  // 离开当前家庭前同样先备份其媒体；失败则取消恢复
+  const prepared = backupBeforeLeaving(db, membership, { now, mediaDir, backupDir })
+  if (!prepared.ok) return prepared.result
+
+  // 恢复前校验目标归档家庭媒体的 SHA-256：已有且一致不改写，缺失则从已校验备份恢复；
+  // 内容不一致/无备份等失败明确返回，不覆盖任何已有文件。
+  const targetMedia = restoreFamilyMediaSync(db, archive.from_family_id, {
+    uploadDir: mediaDir,
+    backupDir,
+    now
+  })
+  if (!targetMedia.ok) {
+    return {
+      ok: false,
+      status: targetMedia.status || 409,
+      reason: 'media-restore-failed',
+      message: '归档家庭的媒体未能通过 SHA-256 校验或恢复，已取消成员身份恢复；原文件未被覆盖',
+      mediaRestore: summarizeMediaRestore(targetMedia)
+    }
+  }
+
   try {
     return transaction(db, () => {
       let ownerSuccessorId = null
@@ -259,7 +360,8 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
           reason: 'restore-archive',
           toFamilyId: Number(archive.from_family_id),
           now,
-          mediaDir
+          mediaDir,
+          mediaBackup: prepared.backup
         })
         const leaving = membership
         // 只删除当前用户自己的 membership，绝不触碰当前家庭其他成员

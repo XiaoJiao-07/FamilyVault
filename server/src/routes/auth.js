@@ -4,9 +4,11 @@ import jwt from 'jsonwebtoken'
 import crypto from 'crypto'
 // 先导入配置模块：确保 .env 在读取密钥前已加载（修复 ESM 下 dotenv 时序缺陷）
 import { getJwtSecret } from '../config/env.js'
-import { getDatabase, autoSave, createFamilyForUser } from '../models/database.js'
-
-const router = express.Router()
+import {
+  getDatabase,
+  createFamilyForUser,
+  runPersistedMutation
+} from '../models/database.js'
 
 const TOKEN_TTL = '7d'
 const BCRYPT_ROUNDS = 10
@@ -18,34 +20,6 @@ const MAX_PASSWORD_LENGTH = 72 // bcrypt 输入上限
 // 登录失败限流：同一 IP + 用户名，10 分钟内最多 5 次失败
 const WINDOW_MS = 10 * 60 * 1000
 const MAX_FAILS = 5
-const failures = new Map()
-
-function failKey(req, username) {
-  return `${req.ip}|${String(username || '').toLowerCase()}`
-}
-
-function isBlocked(key) {
-  const entry = failures.get(key)
-  if (!entry) return false
-  if (Date.now() - entry.first > WINDOW_MS) {
-    failures.delete(key)
-    return false
-  }
-  return entry.count >= MAX_FAILS
-}
-
-function recordFailure(key) {
-  const entry = failures.get(key)
-  if (!entry || Date.now() - entry.first > WINDOW_MS) {
-    failures.set(key, { count: 1, first: Date.now() })
-    return
-  }
-  entry.count += 1
-}
-
-function clearFailures(key) {
-  failures.delete(key)
-}
 
 // sql.js 查询辅助
 function queryOne(db, sql, params = []) {
@@ -110,138 +84,41 @@ export function authRequired(req, res, next) {
   }
 }
 
-// 注册（需要邀请码）
-router.post('/register', async (req, res) => {
-  try {
-    const username = String(req.body.username || '').trim()
-    const displayName = String(req.body.displayName || '').trim()
-    const password = String(req.body.password || '')
-    const invitationCode = String(req.body.invitationCode || '').trim().toUpperCase()
-
-    if (!USERNAME_RE.test(username)) {
-      return res.status(400).json({ success: false, message: '用户名需为 4-20 位字母、数字或下划线' })
-    }
-    if (!displayName || displayName.length > 20) {
-      return res.status(400).json({ success: false, message: '昵称不能为空且不超过 20 个字' })
-    }
-    if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
-      return res.status(400).json({ success: false, message: '密码长度需为 6-72 位' })
-    }
-    if (!invitationCode) {
-      return res.status(400).json({ success: false, message: '请填写邀请码' })
-    }
-
-    const db = await getDatabase()
-
-    if (queryOne(db, 'SELECT id FROM users WHERE username = ?', [username])) {
-      return res.status(409).json({ success: false, message: '该用户名已被使用' })
-    }
-
-    const code = queryOne(db, 'SELECT * FROM invitation_codes WHERE code = ?', [invitationCode])
-    if (!code || !code.is_active) {
-      return res.status(400).json({ success: false, message: '邀请码无效或已失效' })
-    }
-    if (code.expires_at && new Date(code.expires_at).getTime() < Date.now()) {
-      return res.status(400).json({ success: false, message: '邀请码已过期' })
-    }
-    if (Number(code.current_uses) >= Number(code.max_uses)) {
-      return res.status(400).json({ success: false, message: '邀请码使用次数已用尽' })
-    }
-
-    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS)
-    db.run(
-      `INSERT INTO users (username, display_name, password_hash, role, invitation_code_used)
-       VALUES (?, ?, ?, 'member', ?)`,
-      [username, displayName, passwordHash, invitationCode]
-    )
-
-    const nextUses = Number(code.current_uses) + 1
-    db.run('UPDATE invitation_codes SET current_uses = ?, is_active = ? WHERE id = ?', [
-      nextUses,
-      nextUses >= Number(code.max_uses) ? 0 : 1,
-      code.id
-    ])
-    autoSave()
-
-    const user = queryOne(db, 'SELECT * FROM users WHERE username = ?', [username])
-    // 每个新账号自动拥有一个家庭，后续可用家庭邀请码加入别人的家
-    const family = createFamilyForUser(db, user)
-    autoSave()
-
-    return res.json({
-      success: true,
-      token: signToken(user),
-      user: { ...publicUser(user), ...familyOf(db, user.id) },
-      family
-    })
-  } catch (error) {
-    console.error('register failed:', error)
-    return res.status(500).json({ success: false, message: '注册失败，请稍后重试' })
+function invitationCodeError(code) {
+  if (!code || !code.is_active) return '邀请码无效或已失效'
+  if (code.expires_at && new Date(code.expires_at).getTime() < Date.now()) {
+    return '邀请码已过期'
   }
-})
-
-// 登录
-router.post('/login', async (req, res) => {
-  try {
-    const username = String(req.body.username || '').trim()
-    const password = String(req.body.password || '')
-    const key = failKey(req, username)
-
-    if (!username || !password) {
-      return res.status(400).json({ success: false, message: '请填写用户名和密码' })
-    }
-    if (isBlocked(key)) {
-      return res.status(429).json({ success: false, message: '尝试次数过多，请 10 分钟后再试' })
-    }
-
-    const db = await getDatabase()
-    const user = queryOne(db, 'SELECT * FROM users WHERE username = ?', [username])
-
-    // 统一的失败文案，避免账号枚举
-    const invalid = () => {
-      recordFailure(key)
-      return res.status(401).json({ success: false, message: '用户名或密码错误' })
-    }
-
-    if (!user) return invalid()
-
-    const matched = await bcrypt.compare(password, user.password_hash)
-    if (!matched) return invalid()
-
-    clearFailures(key)
-    db.run('UPDATE users SET last_login_at = datetime("now") WHERE id = ?', [user.id])
-    autoSave()
-
-    return res.json({
-      success: true,
-      token: signToken(user),
-      user: { ...publicUser(user), ...familyOf(db, user.id) }
-    })
-  } catch (error) {
-    console.error('login failed:', error)
-    return res.status(500).json({ success: false, message: '登录失败，请稍后重试' })
+  if (Number(code.current_uses) >= Number(code.max_uses)) {
+    return '邀请码使用次数已用尽'
   }
-})
+  return null
+}
 
-// 退出登录（JWT 无状态，客户端丢弃 token 即可）
-router.post('/logout', (req, res) => {
-  res.json({ success: true })
-})
-
-// 当前登录用户
-router.get('/me', authRequired, async (req, res) => {
-  try {
-    const db = await getDatabase()
-    const user = queryOne(db, 'SELECT * FROM users WHERE id = ?', [Number(req.user.sub)])
-    if (!user) {
-      return res.status(401).json({ success: false, message: '账号不存在' })
+function authPersistenceFailure(message) {
+  return (error, info) => {
+    const restored = info.restored === true
+    const degraded = info.degraded === true
+    const retryable = restored && !degraded
+    return {
+      ok: false,
+      status: 503,
+      reason: 'persistence-failed',
+      restored,
+      degraded,
+      retryable,
+      message,
+      body: {
+        success: false,
+        reason: 'persistence-failed',
+        message,
+        restored,
+        degraded,
+        retryable
+      }
     }
-    return res.json({ success: true, user: { ...publicUser(user), ...familyOf(db, user.id) } })
-  } catch (error) {
-    console.error('me failed:', error)
-    return res.status(500).json({ success: false, message: '获取用户信息失败' })
   }
-})
+}
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -253,46 +130,273 @@ function randomCode(length = 8) {
   return code
 }
 
-// 生成邀请码（已登录用户可用）
-router.post('/invitation-codes', authRequired, async (req, res) => {
-  try {
-    const maxUses = Math.min(Math.max(Number(req.body.maxUses) || 1, 1), 100)
-    const expiresDays = Math.min(Math.max(Number(req.body.expiresDays) || 7, 0), 365)
+/**
+ * 认证路由工厂：默认使用生产数据库与落盘驱动；测试可注入内存数据库、
+ * persistenceOptions.save（用于故障注入）与独立的限流状态。
+ */
+export function createAuthRouter(deps = {}) {
+  const resolveDb = deps.getDatabase || getDatabase
+  const persistenceOptions = deps.persistenceOptions || {}
+  const router = express.Router()
+  const failures = new Map()
 
-    const db = await getDatabase()
-    const creator = queryOne(db, 'SELECT id FROM users WHERE id = ?', [Number(req.user.sub)])
-    if (!creator) {
-      return res.status(401).json({ success: false, message: '账号不存在' })
-    }
-
-    let code = ''
-    for (let i = 0; i < 5; i += 1) {
-      const candidate = randomCode()
-      if (!queryOne(db, 'SELECT id FROM invitation_codes WHERE code = ?', [candidate])) {
-        code = candidate
-        break
-      }
-    }
-    if (!code) {
-      return res.status(500).json({ success: false, message: '邀请码生成失败，请重试' })
-    }
-
-    const expiresAt = expiresDays > 0
-      ? new Date(Date.now() + expiresDays * 24 * 60 * 60 * 1000).toISOString()
-      : null
-
-    db.run(
-      `INSERT INTO invitation_codes (code, created_by, max_uses, current_uses, expires_at, is_active)
-       VALUES (?, ?, ?, 0, ?, 1)`,
-      [code, creator.id, maxUses, expiresAt]
-    )
-    autoSave()
-
-    return res.json({ success: true, code, expiresAt, maxUses })
-  } catch (error) {
-    console.error('generate invitation code failed:', error)
-    return res.status(500).json({ success: false, message: '生成失败，请稍后重试' })
+  function failKey(req, username) {
+    return `${req.ip}|${String(username || '').toLowerCase()}`
   }
-})
 
-export default router
+  function isBlocked(key) {
+    const entry = failures.get(key)
+    if (!entry) return false
+    if (Date.now() - entry.first > WINDOW_MS) {
+      failures.delete(key)
+      return false
+    }
+    return entry.count >= MAX_FAILS
+  }
+
+  function recordFailure(key) {
+    const entry = failures.get(key)
+    if (!entry || Date.now() - entry.first > WINDOW_MS) {
+      failures.set(key, { count: 1, first: Date.now() })
+      return
+    }
+    entry.count += 1
+  }
+
+  function clearFailures(key) {
+    failures.delete(key)
+  }
+
+  // 注册（需要邀请码）：用户、邀请码消耗、默认家庭在同一个 SQLite 事务内创建，
+  // 由 runPersistedMutation 统一落盘；任一步失败（包括写盘失败）回滚内存，不产生半完成状态。
+  router.post('/register', async (req, res) => {
+    try {
+      const username = String(req.body.username || '').trim()
+      const displayName = String(req.body.displayName || '').trim()
+      const password = String(req.body.password || '')
+      const invitationCode = String(req.body.invitationCode || '').trim().toUpperCase()
+
+      if (!USERNAME_RE.test(username)) {
+        return res.status(400).json({ success: false, message: '用户名需为 4-20 位字母、数字或下划线' })
+      }
+      if (!displayName || displayName.length > 20) {
+        return res.status(400).json({ success: false, message: '昵称不能为空且不超过 20 个字' })
+      }
+      if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+        return res.status(400).json({ success: false, message: '密码长度需为 6-72 位' })
+      }
+      if (!invitationCode) {
+        return res.status(400).json({ success: false, message: '请填写邀请码' })
+      }
+
+      const db = await resolveDb()
+
+      // 预检查（bcrypt 是异步的；真正生效的校验在持久化事务内重新执行）
+      if (queryOne(db, 'SELECT id FROM users WHERE username = ?', [username])) {
+        return res.status(409).json({ success: false, message: '该用户名已被使用' })
+      }
+      const previewCode = queryOne(db, 'SELECT * FROM invitation_codes WHERE code = ?', [invitationCode])
+      const previewError = invitationCodeError(previewCode)
+      if (previewError) {
+        return res.status(400).json({ success: false, message: previewError })
+      }
+
+      const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS)
+
+      const result = runPersistedMutation(db, () => {
+        if (queryOne(db, 'SELECT id FROM users WHERE username = ?', [username])) {
+          return { ok: false, status: 409, body: { success: false, message: '该用户名已被使用' } }
+        }
+        const code = queryOne(db, 'SELECT * FROM invitation_codes WHERE code = ?', [invitationCode])
+        const codeError = invitationCodeError(code)
+        if (codeError) {
+          return { ok: false, status: 400, body: { success: false, message: codeError } }
+        }
+
+        db.run('BEGIN TRANSACTION')
+        try {
+          db.run(
+            `INSERT INTO users (username, display_name, password_hash, role, invitation_code_used)
+             VALUES (?, ?, ?, 'member', ?)`,
+            [username, displayName, passwordHash, invitationCode]
+          )
+          const user = queryOne(db, 'SELECT * FROM users WHERE username = ?', [username])
+
+          const nextUses = Number(code.current_uses) + 1
+          db.run('UPDATE invitation_codes SET current_uses = ?, is_active = ? WHERE id = ?', [
+            nextUses,
+            nextUses >= Number(code.max_uses) ? 0 : 1,
+            code.id
+          ])
+
+          // 每个新账号自动拥有一个家庭，后续可用家庭邀请码加入别人的家
+          const family = createFamilyForUser(db, user)
+          db.run('COMMIT')
+          return { ok: true, status: 200, user, family }
+        } catch (error) {
+          try { db.run('ROLLBACK') } catch { /* 回滚失败不覆盖原始错误，外层快照仍会兜底 */ }
+          throw error
+        }
+      }, {
+        ...persistenceOptions,
+        shouldPersist: outcome => Boolean(outcome && outcome.ok === true),
+        failureResult: authPersistenceFailure('注册数据未能安全落盘，本次注册已回滚，请稍后重试')
+      })
+
+      if (!result.ok) {
+        return res.status(result.status || 500).json(
+          result.body || { success: false, message: result.message || '注册失败，请稍后重试' }
+        )
+      }
+
+      const { user, family } = result
+      return res.json({
+        success: true,
+        token: signToken(user),
+        user: { ...publicUser(user), ...familyOf(db, user.id) },
+        family
+      })
+    } catch (error) {
+      console.error('register failed:', error)
+      return res.status(500).json({ success: false, message: '注册失败，请稍后重试' })
+    }
+  })
+
+  // 登录：last_login_at 更新走持久化边界，写盘失败会回滚内存并明确返回 503
+  router.post('/login', async (req, res) => {
+    try {
+      const username = String(req.body.username || '').trim()
+      const password = String(req.body.password || '')
+      const key = failKey(req, username)
+
+      if (!username || !password) {
+        return res.status(400).json({ success: false, message: '请填写用户名和密码' })
+      }
+      if (isBlocked(key)) {
+        return res.status(429).json({ success: false, message: '尝试次数过多，请 10 分钟后再试' })
+      }
+
+      const db = await resolveDb()
+      const user = queryOne(db, 'SELECT * FROM users WHERE username = ?', [username])
+
+      // 统一的失败文案，避免账号枚举
+      const invalid = () => {
+        recordFailure(key)
+        return res.status(401).json({ success: false, message: '用户名或密码错误' })
+      }
+
+      if (!user) return invalid()
+
+      const matched = await bcrypt.compare(password, user.password_hash)
+      if (!matched) return invalid()
+
+      const saved = runPersistedMutation(db, () => {
+        db.run('UPDATE users SET last_login_at = datetime(\'now\') WHERE id = ?', [user.id])
+        return { ok: true }
+      }, {
+        ...persistenceOptions,
+        shouldPersist: outcome => Boolean(outcome && outcome.ok === true),
+        failureResult: authPersistenceFailure('登录状态未能安全落盘，本次登录已回滚，请稍后重试')
+      })
+      if (!saved.ok) {
+        return res.status(saved.status || 503).json(
+          saved.body || { success: false, message: saved.message || '登录失败，请稍后重试' }
+        )
+      }
+
+      clearFailures(key)
+      return res.json({
+        success: true,
+        token: signToken(user),
+        user: { ...publicUser(user), ...familyOf(db, user.id) }
+      })
+    } catch (error) {
+      console.error('login failed:', error)
+      return res.status(500).json({ success: false, message: '登录失败，请稍后重试' })
+    }
+  })
+
+  // 退出登录（JWT 无状态，客户端丢弃 token 即可）
+  router.post('/logout', (req, res) => {
+    res.json({ success: true })
+  })
+
+  // 当前登录用户
+  router.get('/me', authRequired, async (req, res) => {
+    try {
+      const db = await resolveDb()
+      const user = queryOne(db, 'SELECT * FROM users WHERE id = ?', [Number(req.user.sub)])
+      if (!user) {
+        return res.status(401).json({ success: false, message: '账号不存在' })
+      }
+      return res.json({ success: true, user: { ...publicUser(user), ...familyOf(db, user.id) } })
+    } catch (error) {
+      console.error('me failed:', error)
+      return res.status(500).json({ success: false, message: '获取用户信息失败' })
+    }
+  })
+
+  // 生成邀请码（已登录用户可用）：同样经持久化边界，失败回滚不留下未落盘邀请码
+  router.post('/invitation-codes', authRequired, async (req, res) => {
+    try {
+      const maxUses = Math.min(Math.max(Number(req.body.maxUses) || 1, 1), 100)
+      const expiresDays = Math.min(Math.max(Number(req.body.expiresDays) || 7, 0), 365)
+      const db = await resolveDb()
+
+      const created = runPersistedMutation(db, () => {
+        const creator = queryOne(db, 'SELECT id FROM users WHERE id = ?', [Number(req.user.sub)])
+        if (!creator) {
+          return { ok: false, status: 401, body: { success: false, message: '账号不存在' } }
+        }
+
+        let code = ''
+        for (let i = 0; i < 5; i += 1) {
+          const candidate = randomCode()
+          if (!queryOne(db, 'SELECT id FROM invitation_codes WHERE code = ?', [candidate])) {
+            code = candidate
+            break
+          }
+        }
+        if (!code) {
+          return { ok: false, status: 500, body: { success: false, message: '邀请码生成失败，请重试' } }
+        }
+
+        const expiresAt = expiresDays > 0
+          ? new Date(Date.now() + expiresDays * 24 * 60 * 60 * 1000).toISOString()
+          : null
+
+        db.run(
+          `INSERT INTO invitation_codes (code, created_by, max_uses, current_uses, expires_at, is_active)
+           VALUES (?, ?, ?, 0, ?, 1)`,
+          [code, creator.id, maxUses, expiresAt]
+        )
+        return { ok: true, status: 200, code, expiresAt, maxUses }
+      }, {
+        ...persistenceOptions,
+        shouldPersist: outcome => Boolean(outcome && outcome.ok === true),
+        failureResult: authPersistenceFailure('邀请码未能安全落盘，本次生成已回滚，请稍后重试')
+      })
+
+      if (!created.ok) {
+        return res.status(created.status || 500).json(
+          created.body || { success: false, message: created.message || '生成失败，请稍后重试' }
+        )
+      }
+      return res.json({
+        success: true,
+        code: created.code,
+        expiresAt: created.expiresAt,
+        maxUses: created.maxUses
+      })
+    } catch (error) {
+      console.error('generate invitation code failed:', error)
+      return res.status(500).json({ success: false, message: '生成失败，请稍后重试' })
+    }
+  })
+
+  return router
+}
+
+const defaultRouter = createAuthRouter()
+
+export default defaultRouter

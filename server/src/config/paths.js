@@ -27,3 +27,9 @@ export function getUploadDir() {
   const raw = String(process.env.UPLOAD_DIR || '').trim()
   return raw ? resolveServerPath(raw) : path.join(REPO_ROOT, 'data', 'uploads')
 }
+
+/** 媒体二进制不可变备份根目录：媒体归档副本按 <familyId>/<sha256>/<filename> 落位 */
+export function getMediaBackupDir() {
+  const raw = String(process.env.MEDIA_BACKUP_DIR || '').trim()
+  return raw ? resolveServerPath(raw) : path.join(REPO_ROOT, 'data', 'media-archive')
+}

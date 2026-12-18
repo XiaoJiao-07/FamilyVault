@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -27,6 +28,22 @@ import { joinFamilyPersisted, restoreMembershipArchivePersisted, listMembershipA
 import { writeFamilyDataPersisted } from '../src/services/familyData.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+// 第七轮：join/restore 归档前会真实备份媒体二进制；测试仅使用系统临时目录。
+const mediaRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-persist-media-'))
+const envBackup = {
+  UPLOAD_DIR: process.env.UPLOAD_DIR,
+  MEDIA_BACKUP_DIR: process.env.MEDIA_BACKUP_DIR
+}
+process.env.UPLOAD_DIR = path.join(mediaRoot, 'uploads')
+process.env.MEDIA_BACKUP_DIR = path.join(mediaRoot, 'media-archive')
+test.after(() => {
+  for (const key of ['UPLOAD_DIR', 'MEDIA_BACKUP_DIR']) {
+    if (envBackup[key] === undefined) delete process.env[key]
+    else process.env[key] = envBackup[key]
+  }
+  fs.rmSync(mediaRoot, { recursive: true, force: true })
+})
 
 test.beforeEach(() => resetPersistenceStateForTests())
 test.afterEach(() => resetPersistenceStateForTests())
@@ -52,7 +69,14 @@ async function seed() {
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (2, 2, 'owner')")
   db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (1, 'family_members', '[{\"id\":1,\"name\":\"A家祖父\"}]', 'v-A-1', 1)")
   db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (2, 'family_members', '[{\"id\":2,\"name\":\"B家成员\"}]', 'v-B-1', 2)")
-  db.run("INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by) VALUES ('a-photo.jpg', '老照片.jpg', 'image/jpeg', 1024, 'image', 1, 1)")
+  const mediaContent = Buffer.from('persistence-failure-media-fixture')
+  fs.mkdirSync(process.env.UPLOAD_DIR, { recursive: true })
+  fs.writeFileSync(path.join(process.env.UPLOAD_DIR, 'a-photo.jpg'), mediaContent)
+  const sha256 = crypto.createHash('sha256').update(mediaContent).digest('hex')
+  db.run(
+    "INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by, sha256) VALUES ('a-photo.jpg', '老照片.jpg', 'image/jpeg', ?, 'image', 1, 1, ?)",
+    [mediaContent.length, sha256]
+  )
   return db
 }
 

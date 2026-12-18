@@ -6,9 +6,11 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import os from 'node:os'
+import crypto from 'node:crypto'
 
 import { createMemoryDatabase } from '../src/models/database.js'
 import {
@@ -18,6 +20,34 @@ import {
 } from '../src/services/familyJoin.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+// 第七轮：归档前会真实备份媒体二进制。所有测试只使用系统临时目录，绝不触碰生产 uploads。
+const mediaRoot = mkdtempSync(path.join(os.tmpdir(), 'fv-family-join-'))
+const envBackup = {
+  UPLOAD_DIR: process.env.UPLOAD_DIR,
+  MEDIA_BACKUP_DIR: process.env.MEDIA_BACKUP_DIR
+}
+process.env.UPLOAD_DIR = path.join(mediaRoot, 'uploads')
+process.env.MEDIA_BACKUP_DIR = path.join(mediaRoot, 'media-archive')
+test.after(() => {
+  for (const key of ['UPLOAD_DIR', 'MEDIA_BACKUP_DIR']) {
+    if (envBackup[key] === undefined) delete process.env[key]
+    else process.env[key] = envBackup[key]
+  }
+  rmSync(mediaRoot, { recursive: true, force: true })
+})
+
+function seedMediaFile(db, filename = 'a-photo.jpg') {
+  const content = Buffer.from(`family-join-media-fixture:${filename}`)
+  mkdirSync(process.env.UPLOAD_DIR, { recursive: true })
+  writeFileSync(path.join(process.env.UPLOAD_DIR, filename), content)
+  const sha256 = crypto.createHash('sha256').update(content).digest('hex')
+  db.run(
+    'INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [filename, '老照片.jpg', 'image/jpeg', content.length, 'image', 1, 1, sha256]
+  )
+  return { filename, sha256, size: content.length }
+}
 
 function all(db, sql) {
   const result = db.exec(sql)
@@ -37,7 +67,7 @@ async function seed() {
   db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (2, 'B 家', 'BBBB2222', 1)")
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
   db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (1, 'family_members', '[{\"id\":1,\"name\":\"A家祖父\"}]', 'v-1', 1)")
-  db.run("INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by) VALUES ('a-photo.jpg', '老照片.jpg', 'image/jpeg', 1024, 'image', 1, 1)")
+  seedMediaFile(db)
   return db
 }
 
@@ -176,7 +206,7 @@ async function seedWithMembers() {
   db.run("INSERT INTO family_memberships (family_id, user_id, role, joined_at) VALUES (1, 3, 'member', '2024-01-03 00:00:00')")
   db.run("INSERT INTO family_memberships (family_id, user_id, role, joined_at) VALUES (2, 4, 'owner', '2024-01-04 00:00:00')")
   db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (1, 'family_members', '[{\"id\":1,\"name\":\"A家祖父\"}]', 'v-1', 1)")
-  db.run("INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by) VALUES ('a-photo.jpg', '老照片.jpg', 'image/jpeg', 1024, 'image', 1, 1)")
+  seedMediaFile(db)
   return db
 }
 
@@ -275,7 +305,7 @@ test('P1-1：owner 独自离开时家庭数据保留，恢复后重新获得 own
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (2, 4, 'owner')")
   db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (1, 'family_members', '[]', 'v-1', 1)")
-  db.run("INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by) VALUES ('a-photo.jpg', '老照片.jpg', 'image/jpeg', 1024, 'image', 1, 1)")
+  seedMediaFile(db)
 
   const joined = joinFamily(db, { userId: 1, code: 'BBBB2222', confirmArchive: true })
   assert.equal(joined.ok, true)
