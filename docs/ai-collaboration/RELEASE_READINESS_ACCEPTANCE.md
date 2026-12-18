@@ -376,3 +376,129 @@ NODE24=/path/to/node-v24.24.0/node.exe
 - **Capacitor 原生构建未执行**：仅验证 `@capacitor/cli --version` 在 Node 24 可运行及前端 Vite 构建成功；未执行 Android Gradle 打包/真机安装（本阶段不涉及）。
 - **依赖瘦身未实施**：仅完成分析并验证隔离安装方案；Dockerfile 未改为 `--workspace=server`，镜像仍包含上述客户端生产依赖与移动端工具链。
 - **未做生产压测/长期稳定性/多副本并发/HTTPS 反向代理/多主机编排/卷备份调度**；未操作生产数据库、生产媒体或真实用户进程。
+
+---
+
+# 第十四阶段：CI Action 现代化与生产镜像依赖优化（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；代码提交：`41161951859d489cfd27b15a90735242d106eed2`（父提交 `3341be82e7baf62ac06f7566044c9610f3cbb2b0`）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR #2 `state=open`、`merged=false`。所有测试、升级/Staging 验收均在隔离临时目录或测试自建子进程内执行；Docker 验收在 GitHub Actions 独立 runner 上以唯一 project（`fvci-*`）和随机独立密钥执行；未部署生产、未操作真实用户数据库/媒体/真实用户进程，未提交任何 PAT/密码/密钥。`package-lock.json`、`client/package.json`、`server/package.json` 均未修改。
+
+## 1. P0：GitHub Actions 升级到 Node 24 Action 运行时
+
+| 检查项 | 结果 | 证据 |
+|---|---|---|
+| 两个 Job 全部 Action 引用 | 通过 | `.github/workflows/ci.yml` 唯一工作流；`build-and-smoke` 与 `docker-deploy-acceptance` 均为 `actions/checkout@v6` + `actions/setup-node@v7`（无 v4/Node 20 运行时 Action 残留） |
+| Action 实际解析版本 | 通过 | CI 日志：`actions/checkout@v6`（SHA `d23441a48e516b6c34aea4fa41551a30e30af803`）、`actions/setup-node@v7`（SHA `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`）；两个 `action.yml` 的 `runs.using` 均为 `node24` |
+| Node.js 24 测试版本不变 | 通过 | 两个 Job 均保持 `node-version: 24`；CI 实际命中 runner 缓存 `Node v24.24.0` |
+| npm 缓存与安装行为不变 | 通过 | `build-and-smoke` 保持 `cache: npm`，日志显示 `Cache hit for: node-cache-Linux-x64-npm-…`；`docker-deploy-acceptance` 仍未配置 `cache`（与原行为一致）；安装命令未变 |
+| Runner 最低版本要求 | 已核对 | `setup-node@v7` / `checkout@v6` 的 node24 运行时最低要求 Actions Runner `v2.327.1`；`checkout@v6` 的容器 Action 凭据特性需 `v2.329.0`；GitHub 托管 `ubuntu-latest` 已满足，自托管 runner 需先升级（已写入运行手册） |
+| Node 20 Action 运行时警告消失 | 通过 | 两个 Job 日志检索 `Node.js 20`、`node20`、`Deprecation` 均 0 命中；仅剩 npm 依赖自身的 `npm warn deprecated`（`multer@1.4.5-lts.2`/`uuid@7`/`uuid@8`/`glob@11`，与 Action 运行时无关，未改依赖锁定） |
+| 新增静态校验 | 通过 | `server/tests/ci-actions-docker-deps.test.mjs` 第 1 项：全部 Action 版本、无旧版本残留、node-version=24、npm 缓存位置均断言 |
+
+## 2. P0：Docker 运行阶段仅安装 server 生产依赖
+
+**实现**：`Dockerfile` 运行阶段由
+
+```
+RUN npm ci --omit=dev --no-audit --no-fund
+```
+
+改为
+
+```
+RUN npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+```
+
+构建阶段保持完整 `npm ci` 与 `npm run build --workspace=client`；运行阶段仍复制 `server/` 与 `COPY --from=build /app/client/dist client/dist`，启动命令 `node server/src/app.js` 不变。`--ignore-scripts` 安全性：锁文件 `hasInstallScript` 仅存在于 `esbuild`/`fsevents`/`vue-demi`（均为客户端/开发依赖），测试确认 server 生产依赖闭包内不含任何安装脚本。
+
+### 2.1 本地隔离实测（Node.js v24.20.0 / npm 11.19.0，同一锁文件）
+
+| 指标 | 优化前 `npm ci --omit=dev` | 优化后 `--workspace=server --include-workspace-root=false --ignore-scripts` | 变化 |
+|---|---|---|---|
+| npm 安装包数 | 307 | 127 | −180 包（−58.6%） |
+| `node_modules` 文件体积 | 120.7MB | 36.58MB | −84.12MB（−69.7%） |
+| `node_modules` 文件数 | 7856 | 1427 | −6429 |
+| 客户端依赖 `vue`/`vant`/`@capacitor/*`/`@ionic/*`/`d3`/`leaflet`/`pinia`/`typescript`/`@tencent-ai/*` | 存在 | 全部不存在 | 已移除 |
+| 服务端依赖 `express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`cors`/`dotenv`/`multer`/`node-cron` | 存在 | 全部存在（`sql-wasm.wasm` 就位） | 完整 |
+| `vite`/`vite-plugin-pwa`/`@capacitor/assets`/`playwright`/`concurrently`（devDependencies） | 不存在 | 不存在 | 原本即不安装 |
+
+> 说明：`vite` 属于客户端 devDependencies，优化前的 `--omit=dev` 已将其排除；优化后运行镜像中同样不含 `Vite`，且进一步移除 Vue/Vant/Capacitor CLI/Android 工具链/@ionic/native-run 等全部客户端生产依赖。
+
+### 2.2 隔离运行时冒烟（仅 server 依赖目录 + 构建后的 client/dist，Node v24.20.0）
+
+在只有 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts` 产物与 `client/dist` 的临时目录中启动 `server/src/app.js`（生产模式、独立随机 `JWT_SECRET`/`MEDIA_SECRET`/管理员密码/邀请码、临时 SQLite/uploads/media-archive）：`/api/health` ok、首页 200 且由服务端托管、管理员登录/家庭读取/数据写入读回、邀请码注册与成员登录、真实 PNG 上传（SHA-256 一致）、签名 URL 下载、`POST /api/upload/backup`、`GET /api/upload/integrity`（`integrityFailed=0`）、`database.sqlite`/`uploads/`/`media-archive/<familyId>/<sha256>/<filename>` 落盘全部通过；进程日志不含 `JWT_SECRET`/`MEDIA_SECRET`。本地 `npm run build`（Vite）在 Node 24 下构建成功（`built in 4.18s`），workspace 开发/构建流程未改变。
+
+### 2.3 真实 Docker 镜像优化前后对比
+
+| 阶段 | CI run / Job | 镜像 | 镜像体积 | 运行镜像依赖 |
+|---|---|---|---|---|
+| 优化前（第十三阶段） | run `50232896401` / job `154926909968` | `fvci-mxsjwgj6-1c15a1-familyvault` id `eef9205e644c` | **138MB**（buildMs 29736） | server + client 全部生产依赖（307 包） |
+| 优化后（第十四阶段） | run `50235464558` / job `154935296081` | `fvci-mxskmocj-b41453-familyvault` id `76f1da07dd72` | **91MB**（buildMs 26473） | 仅 server 生产依赖（`npm ci` 127 包；容器内 `node_modules` 目录包数 117） |
+| 差值 | — | — | **−47MB（−34.1%）** | 移除 Vue/Vant/Capacitor/@ionic 等客户端工具链 |
+
+## 3. 真实 Docker 回归（CI run 50235464558 / docker-deploy-acceptance Job 154935296081，Node v24.24.0，docker 29.4.2 / compose 5.1.3）
+
+全部步骤 PASS（新增 `5b` 依赖隔离校验，原编号保留）：
+
+```
+[PASS] 0. Docker 运行环境检查：docker=29.4.2 compose=5.1.3
+[PASS] 1. Docker Compose 配置检查：project=fvci-mxskmocj-b41453 container=fvci-mxskmocj-b41453-app hostPort=46069 image=fvci-mxskmocj-b41453-familyvault
+[PASS] 2. Docker 镜像构建：id=76f1da07dd72 size=91MB buildMs=26473
+[PASS] 3. 缺少 JWT_SECRET：compose up exit≠0，错误指明 JWT_SECRET，容器数为 0
+[PASS] 4. 缺少 MEDIA_SECRET：compose up exit≠0，错误指明 MEDIA_SECRET，容器数为 0
+[PASS] 5. 启动容器、Docker 健康检查与前端托管：container=5cb8dcfc891c node=v24.24.0 health=healthy /api/health=ok 首页=200 mount=fvci-mxskmocj-b41453_familyvault-data:/app/data
+[PASS] 5b. 生产镜像依赖隔离校验：express/sql.js/bcryptjs/jsonwebtoken/axios 等 9 项服务端依赖齐全；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=117；client/dist 存在且无 client/src
+[PASS] 6. 注册、登录与家庭数据写入/读回：user=docker_member familyId=2 marker=docker-persist-bafcd6710930
+[PASS] 7. 媒体上传/签名下载/备份/完整性：sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致
+[PASS] 8. 重建容器（down 保留命名卷 → up）：5cb8dcfc891c → ff7e612fccad，命名卷保留并重新挂载，health=healthy
+[PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留
+[PASS] 10. 密钥泄漏检查：容器日志不含 JWT_SECRET/MEDIA_SECRET；状态文件仅含非敏感字段
+[PASS] 11. 清理本次唯一 project：containers=0 networks=0 volumes=0，verifiedNoResidue=true
+[PASS] 无需兜底清理：未发现本次验收状态文件（主流程已清理）
+DOCKER_ACCEPTANCE_RESULT.ok=true；persistence={database:true,uploads:true,mediaArchive:true}；missingSecretChecks={jwt:true,media:true}；secretLeakCheck={containerLogs:false,stateFile:false}；cleanup.verifiedNoResidue=true
+```
+
+## 4. 全量回归结果
+
+| 测试项 | 本地（Node v24.20.0） | CI build-and-smoke（Node v24.24.0） |
+|---|---|---|
+| server tests（含新增 `ci-actions-docker-deps.test.mjs` 4 项） | 131/131 通过 | 131/131 通过 |
+| client tests | 37/37 通过 | 37/37 通过 |
+| 前端构建（Vite） | 成功（4.18s） | 成功（4.31s） |
+| 历史媒体哈希回填专项 + 切换兼容 | — | 8/8 + 3/3 通过 |
+| 浏览器 E2E（Playwright） | 6/6 通过 | 6/6 通过 |
+| Staging acceptance | 10/10 PASS | 10/10 PASS |
+| Schema upgrade acceptance | 6/6 PASS | 6/6 PASS |
+| Staging PID safety | 7/7（含于 server 131） | 7/7 通过 |
+| API 冒烟（登录/家庭/带 `expectedFamilyId` PUT/缺字段 409/读回/旧接口 410） | 通过 | 通过 |
+| Docker 真实部署验收 | 本机无 Docker，未执行；已用隔离 server-only 依赖目录完成等价运行时冒烟 | 全部 PASS（见第 3 节） |
+| 新增配置/依赖静态测试 | 4/4 通过 | 4/4 通过（含于 server 131） |
+
+本地测试命令：
+
+```bash
+node --test server/tests/*.test.mjs             # 131/131 pass
+node --test client/tests/*.test.mjs             # 37/37 pass
+node --test e2e/release-browser-e2e.test.mjs    # 6/6 pass
+npm run staging:acceptance                      # 10/10 PASS
+npm run upgrade:acceptance                      # 6/6 PASS
+npm run build                                   # ✓ built in 4.18s
+node work/smoke-local-r14.cjs                   # familyId=1 PUT 200 / missing 409 / readback ok / legacy 410 / LOCAL_SMOKE_OK
+node work/runtime-smoke-r14.cjs <server-only-dir> # ok:true node=v24.20.0 integrityOk=1 logsContainSecrets=false
+```
+
+## 5. CI 运行链接与提交
+
+- 代码提交：`41161951859d489cfd27b15a90735242d106eed2`（分支 `fix/family-switch-data-leak`）
+- CI Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50235464558 （success，`pull_request`，head `41161951859d489cfd27b15a90735242d106eed2`）
+- build-and-smoke：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50235464558/job/154935296528 （success；`Run actions/checkout@v6`、`Run actions/setup-node@v7` 均为 success）
+- docker-deploy-acceptance：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50235464558/job/154935296081 （success；`Run actions/checkout@v6`、`Run actions/setup-node@v7` 均为 success）
+
+## 6. 未覆盖项与限制
+
+- **本机无 Docker**：镜像构建/容器/持久化/清理由 CI 真实执行；本地以隔离 server-only 依赖目录启动服务完成等价运行时冒烟，未验证容器命名卷、Compose 网络与缺密钥门禁（均由 CI 覆盖）。
+- **Node 补丁版本差异**：本地 `v24.20.0`、CI `v24.24.0`（均为 Node 24 LTS；CI 未固定精确补丁版本）。
+- **自托管 Runner 未实测**：仅核对 Action 官方最低 Runner 版本要求（`v2.327.1`/`v2.329.0`），GitHub 托管 `ubuntu-latest` 实跑通过；未在旧版自托管 Runner 上验证失败/兼容行为。
+- **镜像平台与供应链**：仅在 `linux/amd64`（GitHub 托管 runner 默认平台）构建验证；未构建 arm64/多架构镜像、未做镜像漏洞扫描/SBOM、未做拉取耗时压测；镜像体积对比为 `docker image inspect` 报告的整数 MB。
+- **未改动业务与锁定依赖**：`package-lock.json`、`client/package.json`、`server/package.json` 未修改；`npm warn deprecated`（multer 1.x/uuid/glob）属于既有依赖版本问题，不在本阶段升级范围。
+- **未部署生产/未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未操作真实用户数据库、媒体文件或生产进程。
