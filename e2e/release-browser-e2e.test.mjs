@@ -294,6 +294,8 @@ test('1. A 家庭未同步数据时切换到 B：先冲刷到旧家庭 A，B 不
     await putStarted // 500ms 防抖已触发上传，但请求被测试持有，仍处于未同步状态
 
     await spaNavigateToAbout(page)
+    // AboutPage 初始可能先渲染默认名「我的家庭」，等待真实的 A 家庭名完成 hydrate 后再断言
+    await waitFamilyName(page, userA.family.name)
     assert.equal((await page.locator('.family-name').innerText()).trim(), userA.family.name)
 
     // 点击加入 B；此时 flushPending 必须等待并处理被持有的旧家庭上传

@@ -205,3 +205,79 @@ npm run staging:acceptance            # 10/10 PASS，含身份核验后的 stop/
 - **跨版本范围**：当前仅验证 `v1（基线）→ v2` 增量迁移；尚未执行未来 v3+ 破坏性/重写数据迁移与直接 Schema 降级（文档明确不支持直接降级，要求快照恢复）。
 - **Docker Compose 实跑**：环境仍无 Docker，未执行 `docker compose config/up`；与上一阶段相同。
 - **并发/性能/长期运行**：未做生产压测、长时间稳定性；SQLite 单文件同步快照与多实例一致性架构限制仍在。
+
+---
+
+# 第十二阶段：Docker 真实部署验收与代码差异降噪（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 未合并。所有 CI 容器验收均在 GitHub Actions 独立 runner 上使用唯一 Compose project（`fvci-*`）与随机独立密钥执行；本地测试仅使用系统临时目录与测试隔离环境；未部署生产、未操作真实用户数据或生产文件，未提交任何 PAT/密码/密钥。下表逐项标记：**通过 / 失败 / 未覆盖**。
+
+## 1. 逐项验收结果
+
+| 项目 | 状态 | 证据与说明 |
+|---|---|---|
+| P0：新增独立 GitHub Actions Docker Job | 通过 | `.github/workflows/ci.yml` 新增 `docker-deploy-acceptance` Job（ubuntu-latest，timeout 30 分钟），独立于 `build-and-smoke`；执行 `node scripts/docker-acceptance.mjs`，并带 `if: always()` 兜底清理步骤 |
+| P0：真实 Docker 镜像构建 | 通过 | CI run 50228689751 的 `docker-deploy-acceptance` Job：`docker compose build` 真实多阶段构建成功（`image=fvci-mxsiqwf2-5601df-familyvault id=c9c3bc37cdd4 size=124MB buildMs=37251`） |
+| P0：Docker Compose 配置检查 | 通过 | `docker compose -p fvci-* --env-file <empty> -f docker-compose.yml config --quiet` 通过；唯一项目 `fvci-mxsiqwf2-5601df`、容器 `...-app`、独立主机端口 37099、命名卷 `..._familyvault-data:/app/data`、健康检查配置齐全 |
+| P0：使用独立临时项目名启动容器 | 通过 | 每次运行生成 `fvci-<time36>-<rand6>` 唯一 project、`${project}-app` 容器名与随机空闲主机端口；不触碰其他 Compose 资源 |
+| P0：验证容器健康检查 | 通过 | 容器 `4c4b504bf5b2` Docker 状态 `running` / `healthy`，`GET /api/health` 返回 `status=ok`，首页 200 且 `text/html` 由服务端托管 |
+| P0：注册、登录和家庭数据写入 | 通过 | `POST /api/auth/register` → `POST /api/auth/login` → `GET /api/auth/me`、`GET /api/family`（familyId=2）→ `PUT /api/data/docker_smoke_data`（带 `expectedFamilyId`）→ `GET` 读回 `marker=docker-persist-aba760902e0d` |
+| P0：上传媒体文件 | 通过 | 真实 PNG 上传成功，响应 `sha256=431ced6916a2…` 与文件真实哈希一致；签名 URL 下载 200，`X-Media-SHA256` 与内容字节完全一致 |
+| P0：容器重启后数据库与媒体持久化 | 通过 | `docker compose down`（保留命名卷）→ `up -d` 重建新容器 `4c4b504bf5b2 → 51faeed065a6`；命名卷 `..._familyvault-data` 保留并重新挂载到 `/app/data`；重启后登录、家庭数据、`/api/upload/integrity`、重新签名下载与容器内 `uploads/`、`media-archive/` 文件哈希全部一致；容器内 `database.sqlite` 非空存在 |
+| P0：清理本次创建的容器、网络和命名卷 | 通过 | `docker compose down -v --remove-orphans` 后按唯一 project 标签/名称兜底检查并清理；`verifiedNoResidue=true`，CI 后续 `--cleanup-state` 步骤确认无状态文件残留 |
+| 安全：随机独立 JWT_SECRET 与 MEDIA_SECRET | 通过 | 每次验收用 `crypto.randomBytes(32)` 生成独立 64 位 hex 密钥；不读取仓库 `.env`/`server/.env`，调用 compose 时仅传 `--env-file <临时空文件>`，并清除外部同名环境变量 |
+| 安全：不使用生产密钥/数据库/媒体目录 | 通过 | 仅使用唯一命名卷 `/app/data` 与临时空 env 文件；脚本不读取生产路径；测试结束销毁本次 project 资源与临时目录 |
+| 安全：缺少必要密钥时启动按预期失败 | 通过 | 步骤 3/4：去掉 `JWT_SECRET` 或 `MEDIA_SECRET` 后 `docker compose up -d --no-build` 均退出码 ≠ 0，错误分别指明 `JWT_SECRET` / `MEDIA_SECRET`，且 `docker ps` 该 project 容器数为 0（未创建容器） |
+| 安全：日志与 Actions artifact 不泄漏密钥 | 通过 | 脚本不打印密钥（包括不输出 `::add-mask::` 原文）；子进程输出统一按已登记密钥脱敏；步骤 10 断言容器日志不含 `JWT_SECRET`/`MEDIA_SECRET`，状态文件不含任何密钥/密码，仅含 project/container/port 等非敏感字段 |
+| 安全：唯一 project 防止误删其他资源 | 通过 | 所有 compose 命令带 `-p <唯一 fvci-*>`；清理只按该 project label 及精确名称 `${project}_familyvault-data`/`${project}-app`，不使用全局 prune 或模糊匹配；兜底清理校验状态文件 project 以 `fvci-` 开头且 container 以 project 开头 |
+| 安全：CI 失败时也执行清理 | 通过 | 验收脚本 `finally` 中失败自动执行 `cleanupDocker`；CI Job 追加 `if: always()` 的 `--cleanup-state` 步骤，按状态文件中的唯一 project 清理；状态文件在成功后删除 |
+| Dockerfile：生产依赖安装正确 | 通过 | 运行阶段执行 `npm ci --omit=dev --no-audit --no-fund`，仅安装 `server` 生产依赖（express/sql.js/bcryptjs/jsonwebtoken 等），不携带 devDependencies/Playwright；构建阶段设置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` |
+| Dockerfile：前端构建产物路径正确 | 通过 | 构建阶段 `npm run build --workspace=client` 生成 `/app/client/dist`，运行阶段 `COPY --from=build /app/client/dist client/dist`；CI 实测首页 200 且返回构建后的 HTML（含 `<div id="app">` 与 FamilyVault 标题） |
+| Dockerfile：服务端启动命令正确 | 通过 | `CMD ["node", "server/src/app.js"]`，WORKDIR `/app`；CI 实测容器启动、健康检查与 API 正常 |
+| Dockerfile：SQLite/uploads/media-archive 均在持久化卷保护内 | 通过 | 镜像固定 `DATABASE_PATH=/app/data/database.sqlite`、`UPLOAD_DIR=/app/data/uploads`、`MEDIA_BACKUP_DIR=/app/data/media-archive`；compose 命名卷 `familyvault-data:/app/data`；CI 重建容器后三类数据均保留并校验哈希一致 |
+| P1：定位无意义差异真实原因 | 通过 | 根因：`main` 上 5 个文件为 LF，分支提交被 Windows 本地编辑器/检出写成整文件 CRLF（如 README 515 行、GraphPage 1794 行、MapPage 1541 行全为 CRLF），GitHub 按逐行差异计算导致近似等量增删；非业务逻辑改动 |
+| P1：规范文件行尾且不改变业务语义 | 通过 | 将分支中被 CRLF 污染的 15 个文本文件统一转换为 LF；对比远端原 blob 归一化后内容逐字节一致（业务内容无变化）；未删改任何业务逻辑与既有安全修复 |
+| P1：必要时添加 `.gitattributes` | 通过 | 新增 `.gitattributes`：`* text=auto eol=lf`，并为 png/jpg/gif/webp/ico/字体/pdf/压缩包/音视频等声明二进制，防止后续 Windows 检出再次引入 CRLF 噪声 |
+| P1：差异降噪前后统计 | 通过 | 5 个高噪声文件 GitHub PR diff 变更行数：README.md 1018 → 23、App.vue 253 → 11、ArchivePage.vue 728 → 6、GraphPage.vue 3607 → 21、MapPage.vue 3089 → 15；合计 8695 → 76（约 -99.1%）；真实业务 diff 保留（如 README 实际约 +18/-5） |
+| 全量回归：服务端测试 | 通过 | 本地 `node --test server/tests/*.test.mjs` 124/124 通过；CI `运行自动化测试` 步骤通过 |
+| 全量回归：客户端测试 | 通过 | 本地 `node --test client/tests/*.test.mjs` 37/37 通过；CI 通过 |
+| 全量回归：Playwright 浏览器 E2E | 通过 | 本地修复等待竞态后 6/6 通过；CI 首轮暴露 E2E 测试竞态（AboutPage hydrate 前读到默认名「我的家庭」），修复为等待真实家庭名后通过（仅测试等待逻辑，未改业务代码） |
+| 全量回归：Staging acceptance | 通过 | 本地 `npm run staging:acceptance` 10/10 PASS；CI 通过 |
+| 全量回归：Schema upgrade acceptance | 通过 | 本地 `npm run upgrade:acceptance` 6/6 PASS；CI 通过 |
+| 全量回归：Staging PID safety | 通过 | 服务端测试集含 `staging-process-safety.test.mjs` 7/7，CI 对应步骤通过 |
+| 全量回归：Docker Compose 真实部署验收 | 通过 | CI `docker-deploy-acceptance` Job 实际运行成功（非静态检查），12 个步骤全部 `[PASS]`，`DOCKER_ACCEPTANCE_RESULT.ok=true` |
+
+## 2. 实际执行命令与真实输出摘要
+
+```bash
+# 本地回归
+node --test server/tests/*.test.mjs             # 124/124 pass
+node --test client/tests/*.test.mjs             # 37/37 pass
+node --test e2e/release-browser-e2e.test.mjs    # 6/6 pass
+npm run staging:acceptance                      # 10/10 PASS
+npm run upgrade:acceptance                      # 6/6 PASS
+# 本机 docker: command not found，未在本机执行 Docker；真实 Docker 验收由 GitHub Actions 执行
+
+# GitHub Actions：docker-deploy-acceptance Job（run 50228689751，commit e0988c03d8d48ea1433a8e9d84bef25bcaaaa56a）
+# [PASS] 0. Docker 运行环境检查：docker=29.4.2 compose=5.1.3
+# [PASS] 1. Docker Compose 配置检查：project=fvci-mxsiqwf2-5601df container=...-app hostPort=37099 image=...
+# [PASS] 2. Docker 镜像构建：id=c9c3bc37cdd4 size=124MB buildMs=37251
+# [PASS] 3. 缺少 JWT_SECRET 时启动失败且不创建容器：exit≠0，容器数为 0
+# [PASS] 4. 缺少 MEDIA_SECRET 时启动失败且不创建容器：exit≠0，容器数为 0
+# [PASS] 5. 启动容器、健康检查与前端托管：container=4c4b504bf5b2 health=healthy /api/health=ok 首页=200 mount=..._familyvault-data:/app/data
+# [PASS] 6. 注册、登录与家庭数据写入/读回：familyId=2 marker=docker-persist-aba760902e0d
+# [PASS] 7. 上传媒体/签名下载/备份/完整性：sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致
+# [PASS] 8. 重建容器（down 保留命名卷 → up）：4c4b504bf5b2 → 51faeed065a6，命名卷保留并重新挂载，health=healthy
+# [PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留
+# [PASS] 10. 密钥泄漏检查：容器日志与状态文件均不含密钥
+# [PASS] 11. 清理本次唯一 project 资源：verifiedNoResidue=true
+# DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads":true,"mediaArchive":true},"missingSecretChecks":{"jwt":true,"media":true},"secretLeakCheck":{"containerLogs":false,"stateFile":false},...}
+```
+
+## 3. 未覆盖项与限制
+
+- **本地无 Docker**：本机未安装 Docker/Compose，`npm run docker:acceptance` 的实际执行由 GitHub Actions `docker-deploy-acceptance` Job 完成；本地只做语法/逻辑检查与其余全量回归。
+- **未覆盖真实生产环境/TLS 反向代理/多主机编排**：验收为单机 Docker Compose + 回环端口，不含 HTTPS 终止、域名、防火墙、跨主机存储或容器编排平台。
+- **未做生产数据迁移/真实用户流量压测/长期稳定性/容器日志轮转与卷备份调度**：运维需按运行手册另行配置并演练。
+- **Docker 验收范围**：覆盖镜像构建、Compose 配置、缺密钥门禁、健康检查、注册登录家庭数据、媒体上传/下载/备份/完整性、容器重建后的命名卷持久化与清理；未覆盖多副本并发写入、Docker Swarm/K8s、非 Linux 容器平台。
+- **行尾降噪范围**：只统一文本文件为 LF 与新增 `.gitattributes`；未改动业务逻辑，未重写代码；已核对归一化后内容与远端原内容一致。
