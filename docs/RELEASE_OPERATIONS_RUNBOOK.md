@@ -110,6 +110,33 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
    登录返回 `token` 后请求 `GET /api/family` 确认已有家庭与邀请码。
 7. 数据持久化：Compose 使用命名卷 `familyvault-data` 挂载 `/app/data`（含 `database.sqlite`、`.bak`、`uploads/`、`media-archive/`）。必须为该卷建立宿主机/异地只读备份；不要只备份源代码。
 8. 首次部署后立即做一次媒体备份基线（若已有媒体）：对每个家庭登录后调用 `POST /api/upload/backup` 并检查返回 `ok:true`；后续按第 4 节周期执行。
+9. 镜像构建与容器运行约束（当前 `Dockerfile`/`docker-compose.yml`）：
+   - 多阶段构建：`node:20-alpine` 构建阶段安装全部依赖并执行 `npm run build --workspace=client` 生成前端产物；运行阶段仅 `npm ci --omit=dev` 安装生产依赖，复制 `server/` 与构建出的 `client/dist`，启动命令 `node server/src/app.js`；服务端从 `/app/client/dist` 托管前端静态文件。
+   - 持久化：`/app/data` 挂载命名卷 `familyvault-data`，同时覆盖 `database.sqlite`（及 `.bak`）、`uploads/`、`media-archive/`；不要只挂载其中某个子目录而漏掉其他数据。
+   - 密钥门禁：`docker-compose.yml` 对 `JWT_SECRET`、`MEDIA_SECRET` 使用 `${VAR:?...}` 必填校验；缺少任一密钥时 `docker compose up` 直接失败且不会创建容器；不要把密钥写入镜像、`docker-compose.yml` 或提交到仓库。
+   - 健康检查：镜像 `HEALTHCHECK` 与 compose `healthcheck` 均请求 `GET /api/health`；`docker compose ps` 应显示 `healthy`。
+
+#### 2.1.1 Docker 真实部署验收（镜像构建 + 容器重启持久化）
+
+在具备 Docker 与 Docker Compose v2 的主机/CI runner 上执行：
+
+```bash
+node scripts/docker-acceptance.mjs
+# 或 npm run docker:acceptance
+```
+
+该脚本会真实构建镜像并以唯一 Compose project（`fvci-*`）启动容器，所有资源均在唯一 project 名下，使用随机独立 `JWT_SECRET`/`MEDIA_SECRET`/管理员密码/邀请码与独立主机端口，不读取仓库 `.env`、不打印密钥，失败时也会清理；CI 另有 `if: always()` 兜底清理步骤（只按本次状态文件中的唯一 project 清理）。验收项：
+
+1. `docker compose config` 校验（唯一项目名、独立端口、命名卷、健康检查配置）；
+2. `docker compose build` 真实多阶段镜像构建（前端产物 + 生产依赖）；
+3. 缺少 `JWT_SECRET`、缺少 `MEDIA_SECRET` 时 `compose up` 均按预期失败且不创建容器；
+4. 启动容器并等待 Docker 健康检查 `healthy`、`/api/health` 返回 `ok`、首页 200 且由服务端托管；
+5. 注册、登录、写入并读回家庭数据；
+6. 上传真实 PNG、签名 URL 下载校验 SHA-256、`POST /api/upload/backup` 备份、`/api/upload/integrity` 完整性检查，并校验容器内 `database.sqlite`、`uploads/`、`media-archive/` 文件哈希；
+7. `docker compose down`（保留命名卷）后重新 `up -d`，验证新容器实例仍可登录、读回家庭数据、媒体下载与完整性一致；
+8. 检查容器日志与临时状态文件不含密钥；清理本次唯一 project 的容器、网络、命名卷并确认无残留。
+
+CI 工作流中的 `docker-deploy-acceptance` Job 执行 `node scripts/docker-acceptance.mjs`；本地无 Docker 环境时不得用静态配置检查替代，应在具备 Docker 的 CI/主机上实际运行并记录运行链接。
 
 ### 2.2 非 Docker（Node 20 推荐）
 
@@ -388,7 +415,7 @@ CI 的 `Staging 部署验收（隔离环境）` 步骤会执行 `npm run staging
 
 - [ ] `main` 未被修改；发布变更在发布分支并通过审查；
 - [ ] `NODE_ENV=production`，`JWT_SECRET`/`MEDIA_SECRET` 为独立强随机值，管理员密码已设置或已记录随机值；
-- [ ] `npm ci && npm run build` 成功；服务端测试（含 Staging 进程身份安全测试）、客户端测试、浏览器 E2E、`npm run staging:acceptance`、`npm run upgrade:acceptance` 全部通过；
+- [ ] `npm ci && npm run build` 成功；服务端测试（含 Staging 进程身份安全测试）、客户端测试、浏览器 E2E、`npm run staging:acceptance`、`npm run upgrade:acceptance`、`npm run docker:acceptance`（真实镜像构建 + 容器启动/重启持久化/缺密钥失败/唯一 project 清理）全部通过；
 - [ ] 跨版本升级验收覆盖旧版本 fixture → 当前 Schema 版本（v2）升级、重复启动幂等与迁移失败无半完成库；已确认数据库 `PRAGMA user_version`、`schema_migrations` 与升级前完整快照（database + uploads + media-archive）；不支持直接 Schema 降级，回滚按 3.4 节快照流程执行；
 - [ ] 迁移预检/正式迁移命令只作用于副本或已备份数据；Docker Compose 使用根目录 `.env` 或 `--env-file server/.env` 已确认一致；
 - [ ] 已建立数据库 + `uploads/` + `media-archive/` 的离线备份并验证可读；

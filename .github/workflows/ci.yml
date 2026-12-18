@@ -99,3 +99,29 @@ jobs:
             -H "Authorization: Bearer $TOKEN" | grep -q '"ok":true'
 
           echo "✅ 全部通过"
+
+  docker-deploy-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 检查 Docker 与 Docker Compose
+        run: |
+          docker version
+          docker compose version
+
+      - name: Docker 真实部署验收（镜像构建/启动/持久化/密钥门禁/清理）
+        env:
+          DOCKER_ACCEPTANCE_STATE_FILE: ${{ runner.temp }}/familyvault-docker-state.json
+        run: node scripts/docker-acceptance.mjs
+
+      - name: Docker 资源兜底清理（仅本次唯一 project）
+        if: always()
+        env:
+          DOCKER_ACCEPTANCE_STATE_FILE: ${{ runner.temp }}/familyvault-docker-state.json
+        run: node scripts/docker-acceptance.mjs --cleanup-state "$DOCKER_ACCEPTANCE_STATE_FILE"

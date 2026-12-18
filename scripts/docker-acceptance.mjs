@@ -1,0 +1,651 @@
+#!/usr/bin/env node
+/**
+ * FamilyVault Docker 真实部署验收（镜像构建 / 容器启动 / 持久化 / 密钥门禁 / 清理）
+ *
+ * 运行：node scripts/docker-acceptance.mjs 或 npm run docker:acceptance
+ * 清理兜底：node scripts/docker-acceptance.mjs --cleanup-state <state.json>
+ *
+ * 实际执行：
+ * 1. 检查 Docker / Docker Compose 可用，生成唯一 Compose project 名、容器名与独立主机端口；
+ * 2. 使用独立随机 JWT_SECRET / MEDIA_SECRET / 管理员密码 / 邀请码（不读取仓库 .env，不打印密钥）；
+ * 3. 校验 Docker Compose 配置（唯一项目名、独立端口、命名卷、健康检查）；
+ * 4. 真实构建镜像（Dockerfile 多阶段构建 + 生产依赖安装 + 前端产物）；
+ * 5. 验证缺少 JWT_SECRET / 缺少 MEDIA_SECRET 时启动按预期失败且不创建容器；
+ * 6. 启动容器并验证 Docker 健康检查、`/api/health` 与前端首页；
+ * 7. 注册、登录、写入并读回家庭数据；
+ * 8. 上传媒体文件、签名下载校验 SHA-256、媒体备份与完整性检查；
+ * 9. 重建容器（down 保留命名卷 → up）验证数据库数据、uploads、media-archive 持久化；
+ * 10. 校验容器日志与状态文件不含密钥；
+ * 11. 只清理本次唯一 project 的容器、网络、命名卷与临时文件，并确认无残留。
+ *
+ * 所有资源都在唯一 project 名下；不触碰任何生产数据、生产媒体或已有 Docker 资源。
+ */
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import net from 'node:net'
+import crypto from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import assert from 'node:assert/strict'
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const REPO_ROOT = path.resolve(__dirname, '..')
+const COMPOSE_FILE = path.join(REPO_ROOT, 'docker-compose.yml')
+const STATE_FILE = process.env.DOCKER_ACCEPTANCE_STATE_FILE || ''
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64'
+)
+const PNG_SHA256 = crypto.createHash('sha256').update(PNG).digest('hex')
+
+let SECRET_VALUES = []
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function sanitize(text) {
+  let out = String(text ?? '')
+  for (const secret of SECRET_VALUES) {
+    if (secret && out.includes(secret)) out = out.split(secret).join('[REDACTED]')
+  }
+  return out
+}
+
+function registerSecret(value) {
+  if (!value) return
+  // 只在内存中登记用于脱敏，绝不打印或提交密钥（包括不写 ::add-mask::）
+  SECRET_VALUES.push(value)
+}
+
+function run(cmd, args, options = {}) {
+  const env = options.env || process.env
+  const timeout = options.timeout ?? 600000
+  const allowFail = options.allowFail === true
+  const res = spawnSync(cmd, args, {
+    cwd: options.cwd || REPO_ROOT,
+    env,
+    encoding: 'utf8',
+    timeout,
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true
+  })
+  const raw = `${res.stdout || ''}${res.stderr || ''}`
+  const out = sanitize(raw)
+  if (res.error) {
+    if (allowFail) return { status: res.status, out, raw, error: res.error }
+    throw new Error(`执行失败：${cmd}（${res.error.message}）`)
+  }
+  if (res.status !== 0 && !allowFail) {
+    const tail = out.slice(-4000)
+    throw new Error(`命令失败（exit=${res.status}）：${cmd} ${args.join(' ')}\n${tail}`)
+  }
+  return { status: res.status, out, raw, signal: res.signal }
+}
+
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.on('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address().port
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+function writeStateFile(state) {
+  if (!STATE_FILE) return
+  fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true })
+  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600 })
+}
+
+function removeStateFile() {
+  if (!STATE_FILE) return
+  try { fs.rmSync(STATE_FILE, { force: true }) } catch { /* ignore */ }
+}
+
+function baseEnv({ jwt, media, adminPassword, inviteCode, adminUsername, container, port }) {
+  const env = { ...process.env }
+  for (const key of [
+    'JWT_SECRET', 'MEDIA_SECRET', 'ADMIN_USERNAME', 'ADMIN_PASSWORD', 'INITIAL_INVITATION_CODE',
+    'CONTAINER_NAME', 'HOST_PORT', 'PORT', 'NODE_ENV', 'COMPOSE_PROJECT_NAME', 'COMPOSE_FILE',
+    'DATABASE_PATH', 'UPLOAD_DIR', 'MEDIA_BACKUP_DIR'
+  ]) {
+    delete env[key]
+  }
+  if (jwt !== undefined) env.JWT_SECRET = jwt
+  if (media !== undefined) env.MEDIA_SECRET = media
+  if (adminUsername !== undefined) env.ADMIN_USERNAME = adminUsername
+  if (adminPassword !== undefined) env.ADMIN_PASSWORD = adminPassword
+  if (inviteCode !== undefined) env.INITIAL_INVITATION_CODE = inviteCode
+  env.CONTAINER_NAME = container
+  env.HOST_PORT = String(port)
+  return env
+}
+
+function composeArgs(extra, project, emptyEnv) {
+  return ['compose', '-p', project, '--env-file', emptyEnv, '-f', COMPOSE_FILE, ...extra]
+}
+
+function dockerJson(args, env) {
+  // 内部读取原始 JSON（如 Config.Env 含密钥），只用于断言，绝不打印
+  const res = run('docker', args, { env })
+  return JSON.parse(res.raw)
+}
+
+async function request(base, method, pathname, options = {}) {
+  const headers = {}
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`
+    headers['X-Auth-Token'] = options.token
+  }
+  let body
+  if (options.form) {
+    body = options.form
+  } else if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(options.body)
+  }
+  const res = await fetch(`${base}${pathname}`, {
+    method,
+    headers,
+    body,
+    signal: AbortSignal.timeout(options.timeoutMs || 30000)
+  })
+  if (options.raw) {
+    return { status: res.status, headers: res.headers, buffer: Buffer.from(await res.arrayBuffer()) }
+  }
+  const text = await res.text()
+  let json = null
+  try { json = JSON.parse(text) } catch { json = null }
+  return { status: res.status, headers: res.headers, json, text }
+}
+
+async function waitHealthy(container, base, timeoutMs = 120000) {
+  const deadline = Date.now() + timeoutMs
+  let last = ''
+  while (Date.now() < deadline) {
+    const res = run(
+      'docker',
+      ['inspect', '--format', '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}', container],
+      { env: process.env, allowFail: true, timeout: 15000 }
+    )
+    if (res.status === 0) {
+      last = res.out.trim()
+      const [status, health] = last.split('|')
+      if (status === 'exited' || status === 'dead') {
+        const logs = run('docker', ['logs', '--tail', '80', container], { env: process.env, allowFail: true, timeout: 15000 })
+        throw new Error(`容器提前退出（${last}）；日志尾部：\n${logs.out.slice(-3000)}`)
+      }
+      if (status === 'running' && health === 'healthy') {
+        try {
+          const healthRes = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(5000) })
+          if (healthRes.ok) {
+            const json = await healthRes.json()
+            if (json && json.status === 'ok') {
+              return { containerStatus: status, health, healthJson: json }
+            }
+          }
+        } catch { /* 容器尚未就绪，继续等待 */ }
+      }
+    }
+    await sleep(1000)
+  }
+  throw new Error(`等待容器健康检查超时（${timeoutMs}ms），最后状态：${last || 'unknown'}`)
+}
+
+function listResources(project, container) {
+  const env = process.env
+  const containers = run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], { env }).out
+    .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const byName = run('docker', ['ps', '-aq', '--filter', `name=^/${container}$`], { env }).out
+    .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const networks = run('docker', ['network', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`], { env }).out
+    .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const netByName = run('docker', ['network', 'ls', '-q', '--filter', `name=^${project}_default$`], { env }).out
+    .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const volumes = run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`], { env }).out
+    .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const volByName = run('docker', ['volume', 'ls', '-q', '--filter', `name=^${project}_familyvault-data$`], { env }).out
+    .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  return {
+    containers: [...new Set([...containers, ...byName])],
+    networks: [...new Set([...networks, ...netByName])],
+    volumes: [...new Set([...volumes, ...volByName])]
+  }
+}
+
+function containerFileHashes(container, fileA, fileB) {
+  const code = "const fs=require('fs'),c=require('crypto');const h=p=>c.createHash('sha256').update(fs.readFileSync(p)).digest('hex');console.log(h(process.argv[1]));console.log(h(process.argv[2]));"
+  const res = run('docker', ['exec', container, 'node', '-e', code, fileA, fileB], { env: process.env, timeout: 30000 })
+  return res.out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+}
+
+function cleanupDocker(state, emptyEnv) {
+  const project = state.project
+  const container = state.container
+  const removed = { containers: [], networks: [], volumes: [] }
+  const dummyEnv = baseEnv({
+    jwt: 'cleanup-placeholder-jwt-0123456789abcdef',
+    media: 'cleanup-placeholder-media-0123456789abcdef',
+    adminPassword: '',
+    inviteCode: '',
+    adminUsername: 'cleanup',
+    container,
+    port: state.port
+  })
+  // 先用 compose down -v 清理本次唯一 project（down 不会启动应用）
+  const down = run('docker', composeArgs(['down', '-v', '--remove-orphans', '--timeout', '10'], project, emptyEnv), {
+    env: dummyEnv,
+    allowFail: true,
+    timeout: 60000
+  })
+  // 再按唯一 project 标签/唯一名称兜底清理，绝不使用全局 prune 或模糊匹配
+  const before = listResources(project, container)
+  if (before.containers.length) {
+    run('docker', ['rm', '-f', ...before.containers], { env: process.env, allowFail: true, timeout: 60000 })
+    removed.containers.push(...before.containers)
+  }
+  const midContainers = listResources(project, container).containers
+  if (midContainers.length) {
+    run('docker', ['rm', '-f', ...midContainers], { env: process.env, allowFail: true, timeout: 60000 })
+    removed.containers.push(...midContainers)
+  }
+  const midNetworks = listResources(project, container).networks
+  if (midNetworks.length) {
+    const r = run('docker', ['network', 'rm', ...midNetworks], { env: process.env, allowFail: true, timeout: 60000 })
+    if (r.status === 0) removed.networks.push(...midNetworks)
+  }
+  const midVolumes = listResources(project, container).volumes
+  if (midVolumes.length) {
+    const r = run('docker', ['volume', 'rm', '-f', ...midVolumes], { env: process.env, allowFail: true, timeout: 60000 })
+    if (r.status === 0) removed.volumes.push(...midVolumes)
+  }
+  const after = listResources(project, container)
+  if (after.containers.length || after.networks.length || after.volumes.length) {
+    throw new Error(`清理后仍有本次 project 资源残留：${JSON.stringify({ after, down: down.out.slice(-500) })}`)
+  }
+  return {
+    project,
+    removedContainers: removed.containers.length,
+    removedNetworks: removed.networks.length,
+    removedVolumes: removed.volumes.length,
+    composeDownExit: down.status,
+    verifiedNoResidue: true
+  }
+}
+
+function printCleanupOnlyResult(project, result) {
+  console.log(`[PASS] Docker 兜底清理：project=${project} containers=${result.removedContainers} networks=${result.removedNetworks} volumes=${result.removedVolumes}，无残留`)
+}
+
+async function cleanupOnly(statePath) {
+  if (!statePath || !fs.existsSync(statePath)) {
+    console.log('[PASS] 无需兜底清理：未发现本次验收状态文件（主流程已清理或尚未创建资源）')
+    return
+  }
+  const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+  assert.ok(state && typeof state.project === 'string' && state.project.startsWith('fvci-'), '状态文件中的 project 不合法')
+  assert.ok(typeof state.container === 'string' && state.container.startsWith(state.project), '状态文件中的 container 不合法')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'familyvault-docker-cleanup-'))
+  const emptyEnv = path.join(tmpDir, 'empty.env')
+  fs.writeFileSync(emptyEnv, '# intentionally empty\n')
+  try {
+    const dockerInfo = run('docker', ['info', '--format', '{{.ServerVersion}}'], { env: process.env, allowFail: true, timeout: 15000 })
+    if (dockerInfo.status !== 0) {
+      console.log('[PASS] Docker 不可用，未创建/无法清理容器资源；跳过兜底清理')
+      fs.rmSync(statePath, { force: true })
+      return
+    }
+    const result = cleanupDocker(state, emptyEnv)
+    fs.rmSync(statePath, { force: true })
+    printCleanupOnlyResult(state.project, result)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+}
+
+async function main() {
+  const results = []
+  const startedAt = Date.now()
+  const step = async (name, fn) => {
+    const t0 = Date.now()
+    const detail = await fn()
+    results.push({ name, ok: true, durationMs: Date.now() - t0, detail: detail || '' })
+    console.log(`[PASS] ${name}${detail ? `：${detail}` : ''}（${Date.now() - t0}ms）`)
+  }
+
+  const step0 = await (async () => {
+    const dockerInfo = run('docker', ['info', '--format', '{{.ServerVersion}}'], { env: process.env, allowFail: true, timeout: 20000 })
+    if (dockerInfo.status !== 0) {
+      throw new Error(`Docker 不可用，无法执行真实部署验收：${dockerInfo.out.slice(-1000)}`)
+    }
+    const composeVersion = run('docker', ['compose', 'version', '--short'], { env: process.env, allowFail: true, timeout: 20000 })
+    if (composeVersion.status !== 0) {
+      throw new Error(`Docker Compose v2 不可用，无法执行真实部署验收：${composeVersion.out.slice(-1000)}`)
+    }
+    return `docker=${dockerInfo.out.trim()} compose=${composeVersion.out.trim()}`
+  })()
+  console.log(`[PASS] 0. Docker 运行环境检查：${step0}`)
+  results.push({ name: '0. Docker 运行环境检查', ok: true, detail: step0 })
+
+  const project = `fvci-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`
+  const container = `${project}-app`
+  const port = await findFreePort()
+  const jwtSecret = crypto.randomBytes(32).toString('hex')
+  const mediaSecret = crypto.randomBytes(32).toString('hex')
+  const adminUsername = 'docker_admin'
+  const adminPassword = `Adm-${crypto.randomBytes(12).toString('base64url')}`
+  const inviteCode = `DK${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+  const memberUsername = 'docker_member'
+  const memberPassword = `Mem-${crypto.randomBytes(12).toString('base64url')}`
+  registerSecret(jwtSecret)
+  registerSecret(mediaSecret)
+  registerSecret(adminPassword)
+  registerSecret(memberPassword)
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'familyvault-docker-acceptance-'))
+  const emptyEnv = path.join(tmpDir, 'empty.env')
+  fs.writeFileSync(emptyEnv, '# intentionally empty\n')
+  const state = { project, container, port, composeFile: COMPOSE_FILE, startedAt: new Date().toISOString() }
+  writeStateFile(state)
+
+  const fullEnv = baseEnv({ jwt: jwtSecret, media: mediaSecret, adminUsername, adminPassword, inviteCode, container, port })
+  let cleaned = false
+  let cleanupResult = null
+  let imageName = ''
+  let containerId = ''
+  let member = null
+  let media = null
+  let marker = ''
+
+  try {
+    await step('1. Docker Compose 配置检查（唯一项目名 / 独立端口 / 命名卷 / 健康检查）', async () => {
+      const config = run('docker', composeArgs(['config', '--quiet'], project, emptyEnv), { env: fullEnv, timeout: 60000 })
+      assert.equal(config.status, 0)
+      const images = run('docker', composeArgs(['config', '--images'], project, emptyEnv), { env: fullEnv, timeout: 60000 })
+        .out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+      assert.ok(images.length >= 1, 'docker compose config --images 未返回镜像名')
+      imageName = images[0]
+      assert.ok(!imageName.includes(' ') && imageName.length < 200)
+      assert.ok(project.startsWith('fvci-'), 'project 名必须以 fvci- 开头')
+      assert.equal(container, `${project}-app`)
+      assert.notEqual(port, 3000, '验收必须使用独立随机主机端口')
+      assert.notEqual(jwtSecret, mediaSecret)
+      assert.ok(jwtSecret.length >= 64 && mediaSecret.length >= 64)
+      return `project=${project} container=${container} hostPort=${port} image=${imageName}`
+    })
+
+    await step('2. Docker 镜像构建（多阶段：前端产物 + 生产依赖）', async () => {
+      const t0 = Date.now()
+      run('docker', composeArgs(['build', '--progress', 'plain'], project, emptyEnv), { env: fullEnv, timeout: 900000 })
+      const info = run('docker', ['image', 'inspect', '--format', '{{.Id}}|{{.Size}}', imageName], { env: process.env, timeout: 30000 })
+      const [id, size] = info.out.trim().split('|')
+      return `image=${imageName} id=${String(id).slice(7, 19)} size=${Math.round(Number(size) / 1024 / 1024)}MB buildMs=${Date.now() - t0}`
+    })
+
+    await step('3. 缺少 JWT_SECRET 时启动失败且不创建容器', async () => {
+      const env = { ...fullEnv }
+      delete env.JWT_SECRET
+      const res = run('docker', composeArgs(['up', '-d', '--no-build'], project, emptyEnv), { env, allowFail: true, timeout: 60000 })
+      assert.notEqual(res.status, 0, '缺少 JWT_SECRET 时 compose up 必须失败')
+      assert.match(res.out, /JWT_SECRET/, '失败信息应指明缺少 JWT_SECRET')
+      const containers = run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], { env: process.env })
+      assert.equal(containers.out.trim(), '', '缺少 JWT_SECRET 时不得创建任何容器')
+      return 'compose up exit≠0，错误指明 JWT_SECRET，容器数为 0'
+    })
+
+    await step('4. 缺少 MEDIA_SECRET 时启动失败且不创建容器', async () => {
+      const env = { ...fullEnv }
+      delete env.MEDIA_SECRET
+      const res = run('docker', composeArgs(['up', '-d', '--no-build'], project, emptyEnv), { env, allowFail: true, timeout: 60000 })
+      assert.notEqual(res.status, 0, '缺少 MEDIA_SECRET 时 compose up 必须失败')
+      assert.match(res.out, /MEDIA_SECRET/, '失败信息应指明缺少 MEDIA_SECRET')
+      const containers = run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], { env: process.env })
+      assert.equal(containers.out.trim(), '', '缺少 MEDIA_SECRET 时不得创建任何容器')
+      return 'compose up exit≠0，错误指明 MEDIA_SECRET，容器数为 0'
+    })
+
+    await step('5. 启动容器、Docker 健康检查与前端托管', async () => {
+      run('docker', composeArgs(['up', '-d', '--no-build'], project, emptyEnv), { env: fullEnv, timeout: 120000 })
+      const base = `http://127.0.0.1:${port}`
+      const health = await waitHealthy(container, base, 120000)
+      const id = run('docker', ['inspect', '--format', '{{.Id}}', container], { env: process.env }).out.trim()
+      containerId = id
+      const mounts = dockerJson(['inspect', '--format', '{{json .Mounts}}', container], process.env)
+      const dataMount = mounts.find(m => m.Destination === '/app/data')
+      assert.ok(dataMount, '容器必须挂载 /app/data')
+      assert.equal(dataMount.Type, 'volume')
+      assert.ok(dataMount.Name.includes(project), `命名卷必须属于本次 project: ${dataMount.Name}`)
+      assert.equal(dataMount.Name, `${project}_familyvault-data`)
+      const envList = dockerJson(['inspect', '--format', '{{json .Config.Env}}', container], process.env)
+      for (const expected of [
+        'NODE_ENV=production',
+        'DATABASE_PATH=/app/data/database.sqlite',
+        'UPLOAD_DIR=/app/data/uploads',
+        'MEDIA_BACKUP_DIR=/app/data/media-archive',
+        `JWT_SECRET=${jwtSecret}`,
+        `MEDIA_SECRET=${mediaSecret}`
+      ]) {
+        assert.ok(envList.includes(expected), '容器环境缺少预期配置项')
+      }
+      const home = await request(base, 'GET', '/')
+      assert.equal(home.status, 200)
+      assert.match(String(home.headers.get('content-type') || ''), /text\/html/)
+      assert.ok(home.text.includes('<div id="app">') && home.text.includes('FamilyVault'), '前端首页未由服务端正确托管')
+      assert.equal(health.containerStatus, 'running')
+      assert.equal(health.health, 'healthy')
+      assert.equal(health.healthJson.status, 'ok')
+      return `container=${containerId.slice(0, 12)} health=healthy /api/health=ok 首页=200 mount=${dataMount.Name}:/app/data`
+    })
+
+    const base = `http://127.0.0.1:${port}`
+
+    await step('6. 注册、登录与家庭数据写入/读回', async () => {
+      const reg = await request(base, 'POST', '/api/auth/register', {
+        body: { username: memberUsername, displayName: 'Docker验收', password: memberPassword, invitationCode: inviteCode }
+      })
+      assert.equal(reg.status, 200, `注册失败：${reg.status} ${reg.text}`)
+      assert.equal(reg.json?.success, true)
+      const login = await request(base, 'POST', '/api/auth/login', {
+        body: { username: memberUsername, password: memberPassword }
+      })
+      assert.equal(login.status, 200, `登录失败：${login.status} ${login.text}`)
+      assert.equal(login.json?.success, true)
+      assert.ok(login.json?.token)
+      const me = await request(base, 'GET', '/api/auth/me', { token: login.json.token })
+      assert.equal(me.status, 200)
+      const family = await request(base, 'GET', '/api/family', { token: login.json.token })
+      assert.equal(family.status, 200, `读取家庭失败：${family.status} ${family.text}`)
+      const familyId = Number(family.json?.data?.id)
+      assert.ok(Number.isInteger(familyId) && familyId > 0)
+      assert.ok(family.json?.data?.inviteCode)
+      marker = `docker-persist-${crypto.randomBytes(6).toString('hex')}`
+      const value = { marker, note: 'Docker 真实部署验收数据', items: [1, 2, 3] }
+      const put = await request(base, 'PUT', '/api/data/docker_smoke_data', {
+        token: login.json.token,
+        body: { value, baseVersion: null, expectedFamilyId: familyId }
+      })
+      assert.equal(put.status, 200, `写入家庭数据失败：${put.status} ${put.text}`)
+      const get = await request(base, 'GET', '/api/data/docker_smoke_data', { token: login.json.token })
+      assert.equal(get.status, 200, `读取家庭数据失败：${get.status} ${get.text}`)
+      assert.ok(JSON.stringify(get.json?.data).includes(marker), '读回数据不包含刚写入的 marker')
+      member = {
+        username: memberUsername,
+        password: memberPassword,
+        familyId,
+        token: login.json.token
+      }
+      return `user=${memberUsername} familyId=${familyId} 数据写入并读回 marker=${marker}`
+    })
+
+    await step('7. 上传媒体文件、签名下载、备份与完整性检查', async () => {
+      const form = new FormData()
+      form.append('image', new Blob([PNG], { type: 'image/png' }), 'docker-acceptance.png')
+      const up = await request(base, 'POST', '/api/upload/image', { token: member.token, form })
+      assert.equal(up.status, 200, `上传失败：${up.status} ${up.text}`)
+      const data = up.json?.data
+      assert.ok(data)
+      assert.equal(data.sha256, PNG_SHA256)
+      assert.equal(Number(data.size), PNG.length)
+      assert.equal(Number(data.familyId), member.familyId)
+      assert.match(String(data.filename), /^[A-Za-z0-9._-]+$/, '媒体文件名不安全，拒绝拼接容器路径')
+      assert.ok(data.url)
+      const dl = await request(base, 'GET', data.url, { raw: true })
+      assert.equal(dl.status, 200)
+      assert.equal(String(dl.headers.get('x-media-sha256') || ''), PNG_SHA256)
+      assert.deepEqual(dl.buffer, PNG)
+      const backup = await request(base, 'POST', '/api/upload/backup', { token: member.token })
+      assert.equal(backup.status, 200, `媒体备份失败：${backup.status} ${backup.text}`)
+      assert.equal(backup.json?.data?.ok, true)
+      assert.ok(Number(backup.json?.data?.summary?.backedUp) >= 1)
+      const integrity = await request(base, 'GET', '/api/upload/integrity', { token: member.token })
+      assert.equal(integrity.status, 200)
+      assert.equal(integrity.json?.data?.summary?.integrityFailed, 0)
+      assert.ok(Number(integrity.json?.data?.summary?.ok) >= 1)
+
+      const dbCheck = run('docker', ['exec', container, 'node', '-e', "process.exit(require('fs').statSync('/app/data/database.sqlite').size > 0 ? 0 : 1)"], { env: process.env, timeout: 30000 })
+      assert.equal(dbCheck.status, 0, '容器内 /app/data/database.sqlite 不存在或为空')
+      const uploadPath = `/app/data/uploads/${data.filename}`
+      const archivePath = `/app/data/media-archive/${member.familyId}/${PNG_SHA256}/${data.filename}`
+      const hashLines = containerFileHashes(container, uploadPath, archivePath)
+      assert.equal(hashLines.length, 2, '容器内 uploads 与 media-archive 文件必须都存在')
+      for (const line of hashLines) assert.equal(line, PNG_SHA256, '容器内媒体文件 SHA-256 不一致')
+      media = { filename: data.filename, sha256: PNG_SHA256, uploadPath, archivePath }
+      return `filename=${data.filename} sha256=${PNG_SHA256.slice(0, 12)}… 下载/备份/完整性通过，容器内 uploads+media-archive 哈希一致`
+    })
+
+    await step('8. 重建容器（down 保留命名卷 → up）并验证数据库/媒体持久化', async () => {
+      const oldId = containerId
+      const down = run('docker', composeArgs(['down'], project, emptyEnv), { env: fullEnv, timeout: 60000 })
+      assert.equal(down.status, 0)
+      const names = run('docker', ['ps', '-a', '--format', '{{.Names}}'], { env: process.env }).out.split(/\r?\n/).map(s => s.trim())
+      assert.equal(names.includes(container), false, 'down 后旧容器应已删除')
+      const volumeName = `${project}_familyvault-data`
+      const vol = run('docker', ['volume', 'inspect', volumeName], { env: process.env, allowFail: true, timeout: 20000 })
+      assert.equal(vol.status, 0, 'down 后命名卷必须保留')
+      run('docker', composeArgs(['up', '-d', '--no-build'], project, emptyEnv), { env: fullEnv, timeout: 120000 })
+      const health = await waitHealthy(container, base, 120000)
+      const newId = run('docker', ['inspect', '--format', '{{.Id}}', container], { env: process.env }).out.trim()
+      assert.notEqual(newId, oldId, '应重建出新的容器实例')
+      assert.equal(health.health, 'healthy')
+      containerId = newId
+      const mounts = dockerJson(['inspect', '--format', '{{json .Mounts}}', container], process.env)
+      const dataMount = mounts.find(m => m.Destination === '/app/data')
+      assert.ok(dataMount && dataMount.Name === volumeName)
+      return `container ${oldId.slice(0, 12)} → ${newId.slice(0, 12)}，命名卷 ${volumeName} 保留并重新挂载，health=healthy`
+    })
+
+    await step('9. 重启后登录/家庭数据/媒体文件与完整性全部保留', async () => {
+      assert.ok(member && media)
+      const login = await request(base, 'POST', '/api/auth/login', {
+        body: { username: member.username, password: member.password }
+      })
+      assert.equal(login.status, 200, `重启后登录失败：${login.status} ${login.text}`)
+      const token = login.json?.token
+      assert.ok(token)
+      member.token = token
+      const family = await request(base, 'GET', '/api/family', { token })
+      assert.equal(family.status, 200)
+      assert.equal(Number(family.json?.data?.id), member.familyId)
+      const get = await request(base, 'GET', '/api/data/docker_smoke_data', { token })
+      assert.equal(get.status, 200)
+      assert.ok(JSON.stringify(get.json?.data).includes(marker), '重启后家庭数据丢失')
+      const integrity = await request(base, 'GET', '/api/upload/integrity', { token })
+      assert.equal(integrity.status, 200)
+      assert.equal(integrity.json?.data?.summary?.integrityFailed, 0)
+      assert.ok(Number(integrity.json?.data?.summary?.ok) >= 1)
+      const signed = await request(base, 'GET', `/api/upload/sign?names=${encodeURIComponent(media.filename)}`, { token })
+      assert.equal(signed.status, 200, `重启后重新签名失败：${signed.status} ${signed.text}`)
+      const freshUrl = signed.json?.urls?.[media.filename]
+      assert.ok(freshUrl, '重启后未返回签名 URL')
+      const dl = await request(base, 'GET', freshUrl, { raw: true })
+      assert.equal(dl.status, 200)
+      assert.equal(String(dl.headers.get('x-media-sha256') || ''), PNG_SHA256)
+      assert.deepEqual(dl.buffer, PNG)
+      const lines = containerFileHashes(container, media.uploadPath, media.archivePath)
+      assert.equal(lines.length, 2)
+      for (const line of lines) assert.equal(line, PNG_SHA256)
+      const dbCheck = run('docker', ['exec', container, 'node', '-e', "process.exit(require('fs').statSync('/app/data/database.sqlite').size > 0 ? 0 : 1)"], { env: process.env, timeout: 30000 })
+      assert.equal(dbCheck.status, 0)
+      return `登录/家庭(${member.familyId})/数据 marker/媒体下载/integrity/uploads+media-archive 哈希全部一致`
+    })
+
+    await step('10. 密钥泄漏检查（容器日志、验收状态文件）', async () => {
+      const logs = run('docker', ['logs', container], { env: process.env, timeout: 30000 })
+      const rawLogs = `${logs.raw || ''}`
+      for (const [label, secret] of [['JWT_SECRET', jwtSecret], ['MEDIA_SECRET', mediaSecret]]) {
+        assert.equal(rawLogs.includes(secret), false, `容器日志泄漏了 ${label}`)
+      }
+      if (STATE_FILE && fs.existsSync(STATE_FILE)) {
+        const stateRaw = fs.readFileSync(STATE_FILE, 'utf8')
+        for (const secret of [jwtSecret, mediaSecret, adminPassword, memberPassword]) {
+          assert.equal(stateRaw.includes(secret), false, '状态文件不得包含任何密钥/密码')
+        }
+      }
+      return '容器日志不含 JWT_SECRET/MEDIA_SECRET；状态文件仅含 project/container/port 等非敏感信息'
+    })
+
+    await step('11. 清理本次唯一 project 的容器、网络、命名卷与临时资源', async () => {
+      const result = cleanupDocker(state, emptyEnv)
+      cleanupResult = result
+      cleaned = true
+      removeStateFile()
+      return `project=${project} 已清理 containers=${result.removedContainers} networks=${result.removedNetworks} volumes=${result.removedVolumes}，验证无残留`
+    })
+  } finally {
+    if (!cleaned) {
+      try {
+        const result = cleanupDocker(state, emptyEnv)
+        cleanupResult = result
+        removeStateFile()
+        console.log(`[CLEANUP] 失败后已清理本次 project=${project} 资源：${JSON.stringify(result)}`)
+      } catch (error) {
+        console.error(`[FAIL] 失败后自动清理未完成（保留状态文件供 CI 兜底清理）：${sanitize(error.message)}`)
+      }
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+
+  const summary = {
+    ok: true,
+    project,
+    image: imageName,
+    steps: results.map(r => r.name),
+    persistence: { database: true, uploads: true, mediaArchive: true },
+    missingSecretChecks: { jwt: true, media: true },
+    secretLeakCheck: { containerLogs: false, stateFile: false },
+    cleanup: cleanupResult,
+    durationMs: Date.now() - startedAt
+  }
+  console.log(`DOCKER_ACCEPTANCE_RESULT=${JSON.stringify(summary)}`)
+}
+
+const rawArgs = process.argv.slice(2)
+if (rawArgs[0] === '--cleanup-state') {
+  cleanupOnly(rawArgs[1] || STATE_FILE).then(
+    () => process.exit(0),
+    error => {
+      console.error(`[FAIL] 兜底清理失败：${sanitize(error.message)}`)
+      process.exit(1)
+    }
+  )
+} else {
+  main().then(
+    () => {
+      const timer = setTimeout(() => process.exit(0), 50)
+      timer.unref()
+    },
+    error => {
+      console.error(`[FAIL] ${sanitize(error && error.stack ? error.stack : String(error))}`)
+      process.exitCode = 1
+      const timer = setTimeout(() => process.exit(1), 50)
+      timer.unref()
+    }
+  )
+}

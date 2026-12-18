@@ -1,9 +1,11 @@
 services:
   familyvault:
     build: .
-    container_name: familyvault
+    # 默认容器名为 familyvault（兼容既有文档）；CI/多环境可用 CONTAINER_NAME 隔离
+    container_name: ${CONTAINER_NAME:-familyvault}
     ports:
-      - "3000:3000"
+      # 默认 3000:3000；CI/临时环境可用 HOST_PORT 指定独立主机端口
+      - "${HOST_PORT:-3000}:3000"
     environment:
       - NODE_ENV=production
       # 生产必填强密钥：未显式提供时 compose 直接报错，不再回退任何弱默认值
@@ -21,7 +23,14 @@ services:
       - QWEN_API_KEY=${QWEN_API_KEY:-}
       - QWEN_MODEL=${QWEN_MODEL:-}
     volumes:
+      # /app/data 统一覆盖 database.sqlite、uploads/、media-archive/ 三类持久化数据
       - familyvault-data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
     restart: unless-stopped
 
 volumes:

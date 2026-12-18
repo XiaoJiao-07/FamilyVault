@@ -15,7 +15,8 @@
     "start": "npm run start --workspace=server",
     "staging": "node scripts/staging.mjs",
     "staging:acceptance": "node scripts/staging-acceptance.mjs",
-    "upgrade:acceptance": "node scripts/upgrade-acceptance.mjs"
+    "upgrade:acceptance": "node scripts/upgrade-acceptance.mjs",
+    "docker:acceptance": "node scripts/docker-acceptance.mjs"
   },
   "keywords": [
     "family",
