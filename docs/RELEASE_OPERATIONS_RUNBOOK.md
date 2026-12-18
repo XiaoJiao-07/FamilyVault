@@ -56,7 +56,7 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
 
 ## 2. 首次部署步骤
 
-> 运行时要求：Node.js 24 LTS（`engines.node >= 24.0.0`，仓库根 `.nvmrc` 为 `24`；Docker 镜像与 GitHub Actions 均使用 Node.js 24）。Node.js 20 已于 2026-04-30 停止维护，不得继续用于正式发布。
+> 运行时要求：Node.js >= 24.0.0（`engines.node >= 24.0.0`，仓库根 `.nvmrc` 固定为 `24`）。LTS 状态（依据 `nodejs/Release` 官方排期）：Node 24 LTS 处于 Maintenance 阶段（2025-10-28 进入 LTS，2026-10-20 进入维护期，2028-04-30 结束），Node.js 26 为当前 Active LTS（2026-10-28 进入 LTS）。生产 Docker 镜像与 GitHub Actions 主构建仍固定 Node.js 24，CI 运行时兼容矩阵同时验证 Node.js 24 与 Node.js 26；未完成完整发布验收前不得直接把生产 Docker 镜像升级到 Node 26。Node.js 20 已于 2026-04-30 停止维护，不得继续用于正式发布。
 
 ### 2.1 推荐：Docker Compose
 
@@ -143,7 +143,7 @@ node scripts/docker-acceptance.mjs
 
 CI 工作流中的 `docker-deploy-acceptance` Job 执行 `node scripts/docker-acceptance.mjs`；本地无 Docker 环境时不得用静态配置检查替代，应在具备 Docker 的 CI/主机上实际运行并记录运行链接。
 
-### 2.2 非 Docker（Node 24 LTS 推荐）
+### 2.2 非 Docker（Node 24 LTS 推荐，Node 26 亦在 CI 兼容矩阵内）
 
 ```bash
 npm ci --no-audit --no-fund

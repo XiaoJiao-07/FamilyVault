@@ -1,23 +1,40 @@
 #!/usr/bin/env node
 /**
- * Android 构建链路验收（第十六阶段：Capacitor 8.6.0 -> 9.2.0）
+ * Android 构建链路验收（第十六阶段：Capacitor 8.6.0 -> 9.2.0；第十七阶段：Release APK/AAB 与产物元数据/签名验收）
  *
  * 默认流程（CI 使用）：
  *   1. npx --no-install cap sync android（同步 Web 产物、生成 capacitor.config.json、更新 Gradle 工程）
  *   2. ./gradlew assembleDebug --no-daemon（需要 JDK 21 + Android SDK，CI setup-java@v6 + ubuntu-latest Android SDK）
- *   3. 解析 app-debug.apk 的 ZIP 中央目录，校验：
+ *   3. 解析 app-debug.apk 的 ZIP 中央目录并校验 aapt2 / apksigner / manifest 策略：
  *      - AndroidManifest.xml / classes.dex / resources.arsc
  *      - assets/public/index.html、assets/public/assets/*.js、assets/public/manifest.webmanifest、
  *        assets/public/sw.js、assets/public/icons/*.png
- *      - assets/capacitor.config.json（appId=com.familyvault.app）
+ *      - assets/capacitor.config.json（appId=com.familyvault.app，生产服务器地址，cleartext=false）
  *      - APK 体积与条目数量合理
+ *      - 包名/versionCode/versionName/minSdk/targetSdk、权限白名单、无明文流量配置、allowBackup=false
+ *      - Debug 签名证书为 Android Debug 证书
+ *
+ * `--release` 额外执行（第十七阶段）：
+ *   4. 在系统临时目录生成仅供本次 CI 使用的临时测试签名（keytool 生成，结束即删除，绝不提交），
+ *      临时写入 client/android/keystore.properties，执行 ./gradlew assembleRelease bundleRelease
+ *   5. 校验 Release APK 与 AAB：
+ *      - ZIP 条目与 Web 产物、生产版 capacitor.config.json
+ *      - aapt2 badging / xmltree 校验包名、版本号、SDK 范围、权限白名单、allowBackup=false、无明文流量配置
+ *      - apksigner 校验 Release APK 签名证书为 CI 临时证书（非 Android Debug 证书）
+ *      - jarsigner + keytool 校验 AAB 签名证书
+ *      - bundletool（固定版本 1.18.3 + SHA-256 校验）解析 AAB manifest 并校验同样的包名/版本/权限策略
+ *   6. finally 中删除临时 keystore.properties 与临时签名文件（不残留任何签名材料）
  *
  * 本地无 Android SDK 时可执行 `node scripts/android-build-acceptance.mjs --sync-only`：
  * 仅验证 Capacitor 9 配置生成、Gradle 工程接线（Java 21 / @capacitor/android 路径）与 Web 产物拷贝。
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import zlib from 'node:zlib'
+import crypto from 'node:crypto'
+import https from 'node:https'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
@@ -25,6 +42,37 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const DEFAULT_ROOT = path.resolve(__dirname, '..')
 const APK_REL = 'client/android/app/build/outputs/apk/debug/app-debug.apk'
+const RELEASE_APK_REL = 'client/android/app/build/outputs/apk/release/app-release.apk'
+const RELEASE_AAB_REL = 'client/android/app/build/outputs/bundle/release/app-release.aab'
+
+export const PRODUCTION_CAP_CONFIG = {
+  appId: 'com.familyvault.app',
+  serverUrl: 'https://familyvault.app.workbuddy.host/?sharecode=E62LSHXLJY',
+  androidScheme: 'https'
+}
+
+export const EXPECTED_MANIFEST = {
+  packageName: 'com.familyvault.app',
+  versionCode: 1,
+  versionName: '1.0',
+  minSdk: 26,
+  targetSdk: 37,
+  requiredPermissions: [
+    'android.permission.INTERNET',
+    'android.permission.RECORD_AUDIO',
+    'android.permission.MODIFY_AUDIO_SETTINGS'
+  ],
+  // 危险/不必要权限：出现任何一项即判定失败（录音仅允许 RECORD_AUDIO，不申请 CAMERA/存储/位置等）
+  forbiddenPermissionPattern: /(\.CAMERA$|ACCESS_(?:FINE|COARSE|BACKGROUND)_LOCATION$|READ_EXTERNAL_STORAGE$|WRITE_EXTERNAL_STORAGE$|READ_MEDIA_[A-Z_]+$|POST_NOTIFICATIONS$|READ_CONTACTS$|WRITE_CONTACTS$|READ_PHONE_STATE$|READ_CALL_LOG$|SEND_SMS$|SYSTEM_ALERT_WINDOW$|REQUEST_INSTALL_PACKAGES$|QUERY_ALL_PACKAGES$|BODY_SENSORS$|BLUETOOTH(?:_[A-Z_]+)?$|RECORD_AUDIO_BACKGROUND$)/,
+  // AndroidX Core 在 targetSdk >= 33 时会合并该签名级自定义权限（仅限本包内部动态接收器，不涉及用户隐私）
+  dynamicPermissionSuffix: '.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+}
+
+export const BUNDLETOOL = {
+  version: '1.18.3',
+  url: 'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar',
+  sha256: 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29'
+}
 
 export function listZipEntries(zipPath) {
   const buf = fs.readFileSync(zipPath)
@@ -54,11 +102,28 @@ export function listZipEntries(zipPath) {
     const nameLen = buf.readUInt16LE(p + 28)
     const extraLen = buf.readUInt16LE(p + 30)
     const commentLen = buf.readUInt16LE(p + 32)
+    const localOffset = buf.readUInt32LE(p + 42)
     const name = buf.toString('utf8', p + 46, p + 46 + nameLen)
-    entries.push({ name, method, compressedSize, uncompressedSize })
+    entries.push({ name, method, compressedSize, uncompressedSize, localOffset })
     p += 46 + nameLen + extraLen + commentLen
   }
   return entries
+}
+
+// 从 ZIP/APK/AAB 中读取指定条目（支持 stored 与 deflate，忽略 ZIP64 与大文件边界）
+export function readZipEntry(zipPath, entryName) {
+  const buf = fs.readFileSync(zipPath)
+  const entry = listZipEntries(zipPath).find(e => e.name === entryName)
+  if (!entry) throw new Error(`ZIP 中缺少条目 ${entryName}`)
+  const p = entry.localOffset
+  if (p + 30 > buf.length || buf.readUInt32LE(p) !== 0x04034b50) throw new Error(`本地文件头损坏：${entryName}`)
+  const nameLen = buf.readUInt16LE(p + 26)
+  const extraLen = buf.readUInt16LE(p + 28)
+  const dataStart = p + 30 + nameLen + extraLen
+  const data = buf.subarray(dataStart, dataStart + entry.compressedSize)
+  if (entry.method === 0) return data
+  if (entry.method === 8) return zlib.inflateRawSync(data)
+  throw new Error(`不支持的 ZIP 压缩方法 ${entry.method}：${entryName}`)
 }
 
 function stripGradleComments(text) {
@@ -240,6 +305,394 @@ export function verifyApk(apkPath) {
   }
 }
 
+// ---------- 第十七阶段：APK / AAB 元数据与签名校验（纯函数，便于单测） ----------
+
+export function parseAaptBadging(text) {
+  const out = { packageName: null, versionCode: null, versionName: null, minSdk: null, targetSdk: null, permissions: [] }
+  const pkg = String(text).match(/^package:\s+name='([^']+)'\s+versionCode='(\d+)'\s+versionName='([^']*)'/m)
+  if (pkg) {
+    out.packageName = pkg[1]
+    out.versionCode = Number(pkg[2])
+    out.versionName = pkg[3]
+  }
+  const min = String(text).match(/^sdkVersion:'(\d+)'/m)
+  if (min) out.minSdk = Number(min[1])
+  const target = String(text).match(/^targetSdkVersion:'(\d+)'/m)
+  if (target) out.targetSdk = Number(target[1])
+  for (const m of String(text).matchAll(/^uses-permission(?:-sdk-\d+)?:\s+name='([^']+)'/gm)) {
+    if (!out.permissions.includes(m[1])) out.permissions.push(m[1])
+  }
+  return out
+}
+
+// 解析 bundletool dump manifest 的 textproto / XML 输出（兼容 snake_case 与 camelCase 字段名）
+export function parseBundletoolManifest(text) {
+  const raw = String(text)
+  const out = { packageName: null, versionCode: null, versionName: null, minSdk: null, targetSdk: null, permissions: [] }
+  const pkg = raw.match(/package\s*[:=]\s*"([^"]+)"/) || raw.match(/package="([^"]+)"/)
+  if (pkg) out.packageName = pkg[1]
+  const vc = raw.match(/version_?[Cc]ode\s*[:=]\s*"?(\d+)"?/)
+  if (vc) out.versionCode = Number(vc[1])
+  const vn = raw.match(/version_?[Nn]ame\s*[:=]\s*"([^"]*)"/)
+  if (vn) out.versionName = vn[1]
+  const min = raw.match(/min_?[Ss]dk_?[Vv]ersion\s*[:=]\s*"?(\d+)"?/)
+  if (min) out.minSdk = Number(min[1])
+  const target = raw.match(/target_?[Ss]dk_?[Vv]ersion\s*[:=]\s*"?(\d+)"?/)
+  if (target) out.targetSdk = Number(target[1])
+  for (const m of raw.matchAll(/uses[-_]?[Pp]ermission\s*(?:\{|\n?[^}]*?name\s*[:=]\s*)"([^"]+)"/g)) {
+    if (!out.permissions.includes(m[1])) out.permissions.push(m[1])
+  }
+  return out
+}
+
+export function evaluateManifestPolicy(parsed) {
+  const errors = []
+  const exp = EXPECTED_MANIFEST
+  if (parsed.packageName !== exp.packageName) errors.push(`包名不符：期望 ${exp.packageName}，实际 ${parsed.packageName ?? '缺失'}`)
+  if (parsed.versionCode !== exp.versionCode) errors.push(`versionCode 不符：期望 ${exp.versionCode}，实际 ${parsed.versionCode ?? '缺失'}`)
+  if (parsed.versionName !== exp.versionName) errors.push(`versionName 不符：期望 ${exp.versionName}，实际 ${parsed.versionName ?? '缺失'}`)
+  if (parsed.minSdk !== exp.minSdk) errors.push(`minSdk 不符：期望 ${exp.minSdk}，实际 ${parsed.minSdk ?? '缺失'}`)
+  if (parsed.targetSdk !== exp.targetSdk) errors.push(`targetSdk 不符：期望 ${exp.targetSdk}，实际 ${parsed.targetSdk ?? '缺失'}`)
+  const permissions = parsed.permissions || []
+  for (const req of exp.requiredPermissions) {
+    if (!permissions.includes(req)) errors.push(`缺少必需权限：${req}`)
+  }
+  const allowedExtra = `${exp.packageName}${exp.dynamicPermissionSuffix}`
+  for (const perm of permissions) {
+    if (exp.requiredPermissions.includes(perm)) continue
+    if (perm === allowedExtra) continue
+    if (exp.forbiddenPermissionPattern.test(perm)) {
+      errors.push(`出现不必要/危险权限：${perm}`)
+    } else {
+      errors.push(`出现未在权限白名单内的权限：${perm}`)
+    }
+  }
+  return {
+    ok: errors.length === 0,
+    errors,
+    info: { packageName: parsed.packageName, versionCode: parsed.versionCode, versionName: parsed.versionName, minSdk: parsed.minSdk, targetSdk: parsed.targetSdk, permissions: [...permissions].sort() }
+  }
+}
+
+// aapt2 dump xmltree AndroidManifest.xml 输出校验：生产构建不得开启明文流量，且关闭 allowBackup
+export function evaluateManifestHardening(xmlTreeText) {
+  const errors = []
+  const raw = String(xmlTreeText)
+  if (/networkSecurityConfig/.test(raw)) errors.push('生产 manifest 不得包含 networkSecurityConfig（仅验收测试源覆盖时临时生成）')
+  if (/usesCleartextTraffic[\s\S]{0,120}0xffffffff/.test(raw) || /usesCleartextTraffic[\s\S]{0,60}=true/i.test(raw)) {
+    errors.push('生产 manifest 不得开启 usesCleartextTraffic=true')
+  }
+  const allowBackupTrue = /allowBackup[\s\S]{0,80}0xffffffff/.test(raw) || /allowBackup[\s\S]{0,60}=true/i.test(raw)
+  const allowBackupFalse = /allowBackup[\s\S]{0,80}0x0\b/.test(raw) || /allowBackup[\s\S]{0,60}=false/i.test(raw)
+  if (allowBackupTrue) errors.push('manifest 必须关闭 allowBackup（避免 WebView 会话与缓存被系统备份导出）')
+  else if (!allowBackupFalse) errors.push('未能从 manifest 确认 allowBackup=false')
+  return { ok: errors.length === 0, errors }
+}
+
+export function parseApksignerOutput(text) {
+  const raw = String(text)
+  const verified = /^Verifies$/m.test(raw)
+  const signers = []
+  for (const m of raw.matchAll(/Signer #(\d+) certificate DN:\s*(.+)/g)) {
+    signers.push({ index: Number(m[1]), dn: m[2].trim(), sha256: null })
+  }
+  for (const m of raw.matchAll(/Signer #(\d+) certificate SHA-256 digest:\s*([0-9a-fA-F:]+)/g)) {
+    const s = signers.find(x => x.index === Number(m[1]))
+    if (s) s.sha256 = m[2].toLowerCase()
+  }
+  return { verified, signers }
+}
+
+export function evaluateSignerPolicy(parsed, kind) {
+  const errors = []
+  if (!parsed.verified) errors.push('签名校验未通过（apksigner/jarsigner 未返回 Verifies）')
+  if (!parsed.signers || parsed.signers.length === 0) errors.push('未解析到签名证书')
+  for (const signer of parsed.signers || []) {
+    const dn = String(signer.dn || '')
+    if (kind === 'ci') {
+      if (!/CN=FamilyVault CI Temporary Test/.test(dn)) errors.push(`Release 产物必须由 CI 临时测试证书签名，实际证书：${dn}`)
+      if (/CN=Android Debug/.test(dn)) errors.push('Release 产物不得使用 Android Debug 证书签名')
+    } else if (kind === 'debug') {
+      if (!/CN=Android Debug/.test(dn)) errors.push(`Debug 产物应使用 Android Debug 证书，实际证书：${dn}`)
+    } else {
+      errors.push(`未知签名校验类型：${kind}`)
+    }
+  }
+  return {
+    ok: errors.length === 0,
+    errors,
+    info: { signerCount: (parsed.signers || []).length, signers: (parsed.signers || []).map(s => ({ dn: s.dn, sha256: s.sha256 })) }
+  }
+}
+
+export function verifyProductionCapConfig(text) {
+  const errors = []
+  let cfg = null
+  try {
+    cfg = JSON.parse(text)
+  } catch (e) {
+    return { ok: false, errors: [`capacitor.config.json 无效：${e.message}`], info: {} }
+  }
+  if (cfg.appId !== PRODUCTION_CAP_CONFIG.appId) errors.push(`capacitor.config.json appId 不符：${cfg.appId}`)
+  const server = cfg.server || {}
+  if (server.url !== PRODUCTION_CAP_CONFIG.serverUrl) errors.push(`产物加载的服务器地址不是生产地址：${server.url}`)
+  if (server.cleartext === true) errors.push('产物开启 cleartext=true，生产构建不得允许明文流量')
+  if (server.androidScheme !== PRODUCTION_CAP_CONFIG.androidScheme) errors.push(`androidScheme 应为 https，实际 ${server.androidScheme}`)
+  if (cfg.android && cfg.android.allowMixedContent === true) errors.push('生产构建不得开启 allowMixedContent')
+  return { ok: errors.length === 0, errors, info: { serverUrl: server.url || null, cleartext: server.cleartext === true, androidScheme: server.androidScheme || null } }
+}
+
+// ---------- 第十七阶段：Release APK / AAB 验收（需要 Android SDK build-tools 与 JDK 21） ----------
+
+function runCapture(cmd, args, cwd, extraEnv = {}) {
+  const res = spawnSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, ...extraEnv }, maxBuffer: 64 * 1024 * 1024 })
+  if (res.error) throw res.error
+  return { status: res.status, stdout: res.stdout || '', stderr: res.stderr || '' }
+}
+
+export function findBuildToolsDir() {
+  const candidates = []
+  const sdkRoots = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT, '/usr/local/lib/android/sdk', '/opt/android-sdk'].filter(Boolean)
+  for (const sdk of sdkRoots) {
+    const dir = path.join(sdk, 'build-tools')
+    if (!fs.existsSync(dir)) continue
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^37\./.test(name)) continue
+      const full = path.join(dir, name)
+      if (fs.existsSync(full)) candidates.push(full)
+    }
+  }
+  if (!candidates.length) return null
+  const versionOf = p => path.basename(p).split('.').map(n => Number(n) || 0)
+  candidates.sort((a, b) => {
+    const va = versionOf(a)
+    const vb = versionOf(b)
+    for (let i = 0; i < Math.max(va.length, vb.length); i += 1) {
+      if ((va[i] || 0) !== (vb[i] || 0)) return (vb[i] || 0) - (va[i] || 0)
+    }
+    return 0
+  })
+  return candidates[0]
+}
+
+function toolIn(dir, name) {
+  for (const candidate of [name, `${name}.exe`, `${name}.bat`]) {
+    const full = path.join(dir, candidate)
+    if (fs.existsSync(full)) return full
+  }
+  return null
+}
+
+function javaTool(name) {
+  const exe = process.platform === 'win32' ? `${name}.exe` : name
+  if (process.env.JAVA_HOME) {
+    const candidate = path.join(process.env.JAVA_HOME, 'bin', exe)
+    if (fs.existsSync(candidate)) return candidate
+  }
+  return exe
+}
+
+function downloadToFile(url, dest, redirects = 5) {
+  return new Promise((resolve, reject) => {
+    if (redirects < 0) return reject(new Error('下载重定向次数过多'))
+    https.get(url, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume()
+        const next = new URL(res.headers.location, url).toString()
+        return downloadToFile(next, dest, redirects - 1).then(resolve, reject)
+      }
+      if (res.statusCode !== 200) {
+        res.resume()
+        return reject(new Error(`下载失败 HTTP ${res.statusCode}：${url}`))
+      }
+      const out = fs.createWriteStream(dest)
+      res.pipe(out)
+      out.on('finish', () => out.close(() => resolve(dest)))
+      out.on('error', reject)
+    }).on('error', reject)
+  })
+}
+
+export async function ensureBundletool(tmpDir) {
+  const dest = process.env.BUNDLETOOL_JAR || path.join(tmpDir, `bundletool-all-${BUNDLETOOL.version}.jar`)
+  const verify = p => {
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')
+    if (hash !== BUNDLETOOL.sha256) throw new Error(`bundletool SHA-256 校验失败：${hash}`)
+  }
+  if (fs.existsSync(dest)) {
+    verify(dest)
+    return dest
+  }
+  console.log(`  [release] 下载 bundletool ${BUNDLETOOL.version}（校验 SHA-256）...`)
+  await downloadToFile(BUNDLETOOL.url, dest)
+  verify(dest)
+  return dest
+}
+
+export function parseKeytoolOwner(text) {
+  const owners = [...String(text).matchAll(/Owner:\s*(.+)/g)].map(m => m[1].trim())
+  return owners
+}
+
+export function prepareCiSigning(root) {
+  const androidDir = path.join(root, 'client/android')
+  const propsPath = path.join(androidDir, 'keystore.properties')
+  if (fs.existsSync(propsPath)) throw new Error('已存在 client/android/keystore.properties（可能是生产签名配置），验收脚本拒绝覆盖')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-ci-signing-'))
+  const keystorePath = path.join(tmpDir, 'ci-release.keystore')
+  const password = crypto.randomBytes(18).toString('base64url')
+  const alias = 'fv-ci-release'
+  const res = runCapture(javaTool('keytool'), [
+    '-genkeypair', '-v',
+    '-keystore', keystorePath,
+    '-storetype', 'PKCS12',
+    '-alias', alias,
+    '-keyalg', 'RSA',
+    '-keysize', '2048',
+    '-validity', '2',
+    '-storepass', password,
+    '-keypass', password,
+    '-dname', 'CN=FamilyVault CI Temporary Test, OU=CI Only, O=FamilyVault CI, L=CI, ST=CI, C=CN'
+  ], tmpDir)
+  if (res.status !== 0 || !fs.existsSync(keystorePath)) {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    throw new Error(`生成 CI 临时测试签名失败：${(res.stderr || res.stdout || '').slice(-500)}`)
+  }
+  const storeFile = keystorePath.replace(/\\/g, '/')
+  const props = `storeFile=${storeFile}\nstorePassword=${password}\nkeyAlias=${alias}\nkeyPassword=${password}\n`
+  fs.writeFileSync(propsPath, props, 'utf8')
+  return {
+    tmpDir,
+    keystorePath,
+    propsPath,
+    cleanup() {
+      try { fs.rmSync(propsPath, { force: true }) } catch { /* ignore */ }
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
+    }
+  }
+}
+
+// 校验单个 APK 的元数据 / 权限 / 签名 / 生产配置
+export function verifyInstalledApk({ apkPath, buildToolsDir, kind }) {
+  const errors = []
+  const info = {}
+  const apk = verifyApk(apkPath)
+  errors.push(...apk.errors)
+  Object.assign(info, apk.info)
+  if (!fs.existsSync(apkPath)) return { ok: false, errors, info }
+
+  // 生产版 capacitor.config.json 必须加载生产地址且 cleartext=false
+  try {
+    const cfgText = readZipEntry(apkPath, 'assets/capacitor.config.json').toString('utf8')
+    const cfg = verifyProductionCapConfig(cfgText)
+    errors.push(...cfg.errors.map(e => `APK ${e}`))
+    info.capConfig = cfg.info
+  } catch (e) {
+    errors.push(`读取 APK 内 capacitor.config.json 失败：${e.message}`)
+  }
+
+  const aapt2 = toolIn(buildToolsDir, 'aapt2')
+  const apksigner = toolIn(buildToolsDir, 'apksigner')
+  if (!aapt2) errors.push('找不到 aapt2（Android build-tools 37.x）')
+  if (!apksigner) errors.push('找不到 apksigner（Android build-tools 37.x）')
+  if (aapt2) {
+    const badging = runCapture(aapt2, ['dump', 'badging', apkPath], path.dirname(apkPath))
+    const parsed = parseAaptBadging(`${badging.stdout}\n${badging.stderr}`)
+    const policy = evaluateManifestPolicy(parsed)
+    errors.push(...policy.errors.map(e => `APK ${e}`))
+    info.manifest = policy.info
+
+    const tree = runCapture(aapt2, ['dump', 'xmltree', apkPath, '--file', 'AndroidManifest.xml'], path.dirname(apkPath))
+    if (tree.status !== 0) {
+      errors.push(`aapt2 dump xmltree 失败：${(tree.stderr || '').slice(0, 300)}`)
+    } else {
+      const hardening = evaluateManifestHardening(`${tree.stdout}\n${tree.stderr}`)
+      errors.push(...hardening.errors.map(e => `APK ${e}`))
+    }
+  }
+  if (apksigner) {
+    const sign = runCapture(apksigner, ['verify', '--verbose', '--print-certs', apkPath], path.dirname(apkPath))
+    const text = `${sign.stdout}\n${sign.stderr}`
+    const parsed = parseApksignerOutput(text)
+    // apksigner 退出码非 0 同样视为签名校验失败
+    if (sign.status !== 0) parsed.verified = false
+    const policy = evaluateSignerPolicy(parsed, kind)
+    errors.push(...policy.errors.map(e => `APK ${e}`))
+    info.signature = policy.info
+  }
+  return { ok: errors.length === 0, errors, info }
+}
+
+// 校验 AAB 的条目 / 生产配置 / 签名 / bundletool manifest
+export async function verifyBundleArtifact({ aabPath, buildToolsDir, tmpDir }) {
+  const errors = []
+  const info = {}
+  if (!fs.existsSync(aabPath)) return { ok: false, errors: [`AAB 不存在：${aabPath}`], info }
+  const stat = fs.statSync(aabPath)
+  let entries = []
+  try {
+    entries = listZipEntries(aabPath)
+  } catch (e) {
+    return { ok: false, errors: [`AAB ZIP 解析失败：${e.message}`], info }
+  }
+  const names = entries.map(e => e.name)
+  const has = re => names.some(n => re.test(n))
+  const required = [
+    [/^base\/manifest\/AndroidManifest\.xml$/, 'base/manifest/AndroidManifest.xml'],
+    [/^base\/dex\/classes\d*\.dex$/, 'base/dex/classes.dex'],
+    [/^base\/resources\.pb$/, 'base/resources.pb'],
+    [/^base\/assets\/public\/index\.html$/, 'base/assets/public/index.html'],
+    [/^base\/assets\/public\/assets\/index-[A-Za-z0-9_-]+\.js$/, 'base/assets/public/assets/index-*.js'],
+    [/^base\/assets\/public\/sw\.js$/, 'base/assets/public/sw.js'],
+    [/^base\/assets\/public\/manifest\.webmanifest$/, 'base/assets/public/manifest.webmanifest'],
+    [/^base\/assets\/capacitor\.config\.json$/, 'base/assets/capacitor.config.json']
+  ]
+  for (const [re, label] of required) {
+    if (!has(re)) errors.push(`AAB 缺少 ${label}`)
+  }
+  if (stat.size < 1024 * 1024) errors.push(`AAB 体积异常（${stat.size} bytes < 1MB）`)
+  if (entries.length < 100) errors.push(`AAB 条目数量异常（${entries.length}）`)
+  info.aabBytes = stat.size
+  info.entryCount = entries.length
+
+  try {
+    const cfgText = readZipEntry(aabPath, 'base/assets/capacitor.config.json').toString('utf8')
+    const cfg = verifyProductionCapConfig(cfgText)
+    errors.push(...cfg.errors.map(e => `AAB ${e}`))
+    info.capConfig = cfg.info
+  } catch (e) {
+    errors.push(`读取 AAB 内 capacitor.config.json 失败：${e.message}`)
+  }
+
+  // AAB 使用 JAR 签名（v1）：jarsigner 校验完整性 + keytool 读取证书主题
+  if (!has(/^META-INF\/.+\.(RSA|EC|DSA)$/)) errors.push('AAB 缺少 META-INF 签名块')
+  const jarsigner = runCapture(javaTool('jarsigner'), ['-verify', '-strict', aabPath], tmpDir)
+  const jsText = `${jarsigner.stdout}\n${jarsigner.stderr}`
+  const jarVerified = jarsigner.status === 0 && /jar verified/i.test(jsText)
+  const keytool = runCapture(javaTool('keytool'), ['-printcert', '-jarfile', aabPath], tmpDir)
+  const owners = parseKeytoolOwner(`${keytool.stdout}\n${keytool.stderr}`)
+  const signerPolicy = evaluateSignerPolicy({ verified: jarVerified, signers: owners.map((dn, i) => ({ index: i + 1, dn, sha256: null })) }, 'ci')
+  errors.push(...signerPolicy.errors.map(e => `AAB ${e}`))
+  info.signature = signerPolicy.info
+
+  // bundletool 解析 AAB manifest（下载固定版本并校验 SHA-256）
+  try {
+    const jar = await ensureBundletool(tmpDir)
+    const dump = runCapture(javaTool('java'), ['-jar', jar, 'dump', 'manifest', `--bundle=${aabPath}`], tmpDir)
+    if (dump.status !== 0) {
+      errors.push(`bundletool dump manifest 失败：${(dump.stderr || dump.stdout || '').slice(0, 400)}`)
+    } else {
+      const parsed = parseBundletoolManifest(dump.stdout)
+      const policy = evaluateManifestPolicy(parsed)
+      errors.push(...policy.errors.map(e => `AAB ${e}`))
+      info.manifest = policy.info
+    }
+  } catch (e) {
+    errors.push(`AAB manifest 校验失败：${e.message}`)
+  }
+  return { ok: errors.length === 0, errors, info }
+}
+
 function run(cmd, args, cwd, extraEnv = {}) {
   const res = spawnSync(cmd, args, { cwd, stdio: 'inherit', env: { ...process.env, ...extraEnv } })
   if (res.error) throw res.error
@@ -254,19 +707,35 @@ function resolveCapacitorBin(root) {
   throw new Error('未找到 @capacitor/cli/bin/capacitor')
 }
 
-function main() {
+function gradleRun(androidDir, tasks) {
+  const args = [...tasks, '--no-daemon', '--stacktrace']
+  if (process.platform === 'win32') {
+    run('cmd.exe', ['/c', 'gradlew.bat', ...args], androidDir)
+  } else {
+    // 通过 bash 调用，避免依赖仓库中 gradlew 的可执行位
+    run('bash', ['gradlew', ...args], androidDir)
+  }
+}
+
+async function main() {
   const args = process.argv.slice(2)
   let root = DEFAULT_ROOT
   let syncOnly = false
+  let release = false
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--root') root = path.resolve(args[++i])
     else if (args[i] === '--sync-only') syncOnly = true
+    else if (args[i] === '--release') release = true
   }
   const clientDir = path.join(root, 'client')
   const androidDir = path.join(clientDir, 'android')
   const distIndex = path.join(clientDir, 'dist/index.html')
   if (!fs.existsSync(distIndex)) {
     console.error('[android-build-acceptance] 需要先执行 npm run build 生成 client/dist')
+    process.exit(1)
+  }
+  if (process.env.CAPACITOR_SERVER_URL) {
+    console.error('[android-build-acceptance] 检测到 CAPACITOR_SERVER_URL：该变量仅用于 Android 模拟器验收构建，正式构建验收不得设置')
     process.exit(1)
   }
 
@@ -284,25 +753,79 @@ function main() {
     return
   }
 
-  if (process.platform === 'win32') {
-    run('cmd.exe', ['/c', 'gradlew.bat', 'assembleDebug', '--no-daemon', '--stacktrace'], androidDir)
-  } else {
-    // 通过 bash 调用，避免依赖仓库中 gradlew 的可执行位
-    run('bash', ['gradlew', 'assembleDebug', '--no-daemon', '--stacktrace'], androidDir)
-  }
+  const buildToolsDir = findBuildToolsDir()
+  if (!buildToolsDir) throw new Error('找不到 Android build-tools 37.x（请设置 ANDROID_HOME 或确保 CI SDK 就绪）')
+  console.log(`  build-tools=${buildToolsDir}`)
+
+  // ---------- Debug APK ----------
+  gradleRun(androidDir, ['assembleDebug'])
   const apkPath = path.join(root, APK_REL)
-  const apk = verifyApk(apkPath)
+  const apk = verifyInstalledApk({ apkPath, buildToolsDir, kind: 'debug' })
   for (const e of apk.errors) console.log(`  [FAIL] ${e}`)
-  console.log(`  APK 校验：${apk.ok ? 'PASS' : 'FAIL'} bytes=${apk.info.apkBytes} entries=${apk.info.entryCount} publicFiles=${apk.info.publicFileCount}`)
-  console.log(`ANDROID_ACCEPTANCE_RESULT=${JSON.stringify({ ok: apk.ok, mode: 'full', apkPath: APK_REL, ...layout.info, ...apk.info })}`)
-  if (!apk.ok) process.exit(1)
+  console.log(`  Debug APK 校验：${apk.ok ? 'PASS' : 'FAIL'} bytes=${apk.info.apkBytes} entries=${apk.info.entryCount} publicFiles=${apk.info.publicFileCount}`)
+  console.log(`  Debug APK manifest：${JSON.stringify(apk.info.manifest)} signer=${JSON.stringify(apk.info.signature)}`)
+  const debugResult = { ok: apk.ok, mode: 'full', apkPath: APK_REL, ...layout.info, ...apk.info }
+  if (!apk.ok) {
+    console.log(`ANDROID_ACCEPTANCE_RESULT=${JSON.stringify(debugResult)}`)
+    process.exit(1)
+  }
+
+  if (!release) {
+    console.log(`ANDROID_ACCEPTANCE_RESULT=${JSON.stringify(debugResult)}`)
+    return
+  }
+
+  // ---------- Release APK / AAB（仅 CI 临时测试签名） ----------
+  console.log('  [release] 生成仅本次 CI 使用的临时测试签名并构建 Release APK/AAB ...')
+  const signing = prepareCiSigning(root)
+  let releaseApk = { ok: false, errors: [], info: {} }
+  let releaseAab = { ok: false, errors: [], info: {} }
+  try {
+    gradleRun(androidDir, ['assembleRelease', 'bundleRelease'])
+  } finally {
+    signing.cleanup()
+    if (fs.existsSync(path.join(androidDir, 'keystore.properties'))) {
+      console.log('  [FAIL] 临时 keystore.properties 清理失败')
+    } else {
+      console.log('  [release] 临时测试签名与 keystore.properties 已清理（未保留任何签名材料）')
+    }
+  }
+  if (fs.existsSync(path.join(androidDir, 'keystore.properties'))) {
+    throw new Error('临时 keystore.properties 未清理')
+  }
+
+  const releaseApkPath = path.join(root, RELEASE_APK_REL)
+  releaseApk = verifyInstalledApk({ apkPath: releaseApkPath, buildToolsDir, kind: 'ci' })
+  for (const e of releaseApk.errors) console.log(`  [FAIL] ${e}`)
+  console.log(`  Release APK 校验：${releaseApk.ok ? 'PASS' : 'FAIL'} bytes=${releaseApk.info.apkBytes} entries=${releaseApk.info.entryCount}`)
+  console.log(`  Release APK manifest：${JSON.stringify(releaseApk.info.manifest)} signer=${JSON.stringify(releaseApk.info.signature)}`)
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-aab-verify-'))
+  try {
+    releaseAab = await verifyBundleArtifact({ aabPath: path.join(root, RELEASE_AAB_REL), buildToolsDir, tmpDir })
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+  for (const e of releaseAab.errors) console.log(`  [FAIL] ${e}`)
+  console.log(`  Release AAB 校验：${releaseAab.ok ? 'PASS' : 'FAIL'} bytes=${releaseAab.info.aabBytes} entries=${releaseAab.info.entryCount}`)
+  console.log(`  Release AAB manifest：${JSON.stringify(releaseAab.info.manifest)} signer=${JSON.stringify(releaseAab.info.signature)}`)
+
+  const allOk = apk.ok && releaseApk.ok && releaseAab.ok
+  const result = {
+    ok: allOk,
+    mode: 'full+release',
+    debug: debugResult,
+    releaseApk: { ok: releaseApk.ok, path: RELEASE_APK_REL, bytes: releaseApk.info.apkBytes, manifest: releaseApk.info.manifest, signature: releaseApk.info.signature, capConfig: releaseApk.info.capConfig },
+    releaseAab: { ok: releaseAab.ok, path: RELEASE_AAB_REL, bytes: releaseAab.info.aabBytes, manifest: releaseAab.info.manifest, signature: releaseAab.info.signature, capConfig: releaseAab.info.capConfig }
+  }
+  console.log(`ANDROID_RELEASE_RESULT=${JSON.stringify(result)}`)
+  console.log(`ANDROID_ACCEPTANCE_RESULT=${JSON.stringify({ ok: allOk, mode: 'full+release', apkPath: APK_REL, releaseApkPath: RELEASE_APK_REL, releaseAabPath: RELEASE_AAB_REL, ...layout.info, ...apk.info })}`)
+  if (!allOk) process.exit(1)
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
-  try {
-    main()
-  } catch (err) {
+  main().catch(err => {
     console.error(`[android-build-acceptance] 执行失败：${err.message}`)
     process.exit(1)
-  }
+  })
 }

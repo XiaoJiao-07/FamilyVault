@@ -168,7 +168,7 @@ AI: 奶奶的红烧肉有什么秘诀吗？您还记得她怎么做的吗？
 
 ### 环境要求
 
-- Node.js >= 24.x（当前 LTS；Docker 镜像与 CI 均使用 Node.js 24，Node.js 20 已停止支持）
+- Node.js >= 24.x（Node.js 24 为 Maintenance LTS，Node.js 26 为当前 Active LTS；Docker 镜像与 CI 主构建仍使用 Node.js 24，CI 运行时兼容矩阵同时验证 Node.js 24/26；Node.js 20 已停止支持）
 - npm >= 10.x
 - Git
 

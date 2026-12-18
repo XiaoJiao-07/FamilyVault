@@ -161,6 +161,21 @@ export const authAPI = {
           reason: cleared.ok ? null : cleared.reason
         }
       }
+      // 网络中断 / 服务暂时不可用：不得因一次断网就清空本地会话或归档旧作用域。
+      // 保留本地已知用户交由路由守卫的 hydrate 失败路径进入隔离恢复页（仍不渲染旧缓存数据），
+      // 网络恢复后可在阻断页重试同步恢复。
+      if (!error?.response) {
+        let storedUser = null
+        try {
+          const raw = localStorage.getItem(USER_KEY)
+          storedUser = raw ? JSON.parse(raw) : null
+        } catch {
+          storedUser = null
+        }
+        if (storedUser) {
+          return { loggedIn: true, user: storedUser, networkError: true }
+        }
+      }
       const cleared = clearSession('auth-check-failed')
       return {
         loggedIn: false,

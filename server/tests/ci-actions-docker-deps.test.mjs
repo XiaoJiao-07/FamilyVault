@@ -28,52 +28,119 @@ function splitDockerStages(dockerfile) {
   return stages
 }
 
-test('CI 工作流全部 Action 升级为 Node 24 运行时版本（checkout@v6 / setup-node@v7 / setup-java@v6）', () => {
+// 按顶层 Job 名拆分 ci.yml（jobs: 下的两空格缩进键），返回 { jobName: jobText }
+function splitJobs(ci) {
+  const lines = ci.split(/\r?\n/)
+  const jobs = {}
+  let current = null
+  let inJobs = false
+  for (const line of lines) {
+    if (/^jobs:\s*$/.test(line)) {
+      inJobs = true
+      continue
+    }
+    if (!inJobs) continue
+    if (/^\S/.test(line)) break
+    const m = line.match(/^  ([A-Za-z0-9_-]+):\s*$/)
+    if (m) {
+      current = []
+      jobs[m[1]] = current
+      continue
+    }
+    if (current) current.push(line)
+  }
+  const out = {}
+  for (const [name, jobLines] of Object.entries(jobs)) out[name] = jobLines.join('\n')
+  return out
+}
+
+test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 + 固定版本 Android 模拟器 Action）', () => {
   const ci = read('.github/workflows/ci.yml')
+  const jobs = splitJobs(ci)
+  const expectedJobs = ['build-and-smoke', 'node-runtime-compat', 'android-build-acceptance', 'android-emulator-acceptance', 'docker-deploy-acceptance']
+  assert.deepEqual(Object.keys(jobs).sort(), expectedJobs.sort(), 'CI Job 集合应符合第十七阶段结构')
+
   const checkouts = [...ci.matchAll(/uses:\s*actions\/checkout@(\S+)/g)].map(m => m[1])
   const setupNodes = [...ci.matchAll(/uses:\s*actions\/setup-node@(\S+)/g)].map(m => m[1])
   const setupJavas = [...ci.matchAll(/uses:\s*actions\/setup-java@(\S+)/g)].map(m => m[1])
-  assert.equal(checkouts.length, 3, 'build / android / docker 三个 Job 都应使用 actions/checkout')
-  assert.equal(setupNodes.length, 3, 'build / android / docker 三个 Job 都应使用 actions/setup-node')
-  assert.deepEqual(setupJavas, ['v6'], 'Android 构建 Job 应使用 actions/setup-java@v6')
+  assert.equal(checkouts.length, 5, '五个 Job 都应使用 actions/checkout')
+  assert.equal(setupNodes.length, 5, '五个 Job 都应使用 actions/setup-node')
+  assert.deepEqual(setupJavas, ['v6', 'v6'], 'android-build-acceptance 与 android-emulator-acceptance 应使用 actions/setup-java@v6')
   for (const ref of checkouts) {
-    assert.equal(ref, 'v6', `actions/checkout 必须升级到支持 Node 24 运行时的 v6，实际 ${ref}`)
+    assert.equal(ref, 'v6', `actions/checkout 必须使用支持 Node 24 运行时的 v6，实际 ${ref}`)
   }
   for (const ref of setupNodes) {
-    assert.equal(ref, 'v7', `actions/setup-node 必须升级到支持 Node 24 运行时的 v7，实际 ${ref}`)
+    assert.equal(ref, 'v7', `actions/setup-node 必须使用支持 Node 24 运行时的 v7，实际 ${ref}`)
   }
-  assert.doesNotMatch(ci, /actions\/(checkout|setup-node)@v[1-4]\b/, 'CI 不得残留 Node 20 运行时的旧版本 Action')
-  assert.doesNotMatch(ci, /uses:\s*actions\/(?!checkout@v6|setup-node@v7|setup-java@v6)\S+/, '不应引入其他未审查的 Action')
-  assert.match(ci, /distribution:\s*temurin/, 'Android 构建必须使用 Temurin JDK')
-  assert.match(ci, /java-version:\s*['"]?21['"]?/, 'Capacitor 9 要求 Java 21 编译（cap sync 生成 JavaVersion.VERSION_21）')
+  assert.doesNotMatch(ci, /actions\/(checkout|setup-node|setup-java)@v[1-5]\b/, 'CI 不得残留旧版本 Action')
+  const allowedUse = /uses:\s*(?:actions\/(?:checkout@v6|setup-node@v7|setup-java@v6|upload-artifact@v7)|reactivecircus\/android-emulator-runner@v2\.38\.0)(?:\s|$)/
+  for (const line of ci.split(/\r?\n/).filter(l => /^\s*-?\s*uses:/.test(l))) {
+    assert.match(line.trim(), allowedUse, `引入了未经审查或未固定版本的 Action：${line.trim()}`)
+  }
+  assert.match(ci, /distribution:\s*temurin/, 'Android 构建与模拟器验收必须使用 Temurin JDK')
+  assert.equal((ci.match(/java-version:\s*['"]?21['"]?/g) || []).length, 2, 'Capacitor 9 要求 Java 21 编译（cap sync 生成 JavaVersion.VERSION_21）')
 
-  // Node 24 测试版本与缓存行为保持：build / android 使用 npm 缓存，docker Job 保持无缓存
-  const versions = [...ci.matchAll(/node-version:\s*(\S+)/g)].map(m => m[1])
-  assert.deepEqual(versions, ['24', '24', '24'], '三个 Job 的 node-version 必须保持 24')
-  assert.equal((ci.match(/cache:\s*npm/g) || []).length, 2, 'build-and-smoke 与 android-build-acceptance 应配置 npm 缓存')
-  const buildJob = ci.split('android-build-acceptance:')[0]
-  const androidJob = ci.split('android-build-acceptance:')[1].split('docker-deploy-acceptance:')[0]
-  const dockerJob = ci.split('docker-deploy-acceptance:')[1]
-  assert.match(buildJob, /cache:\s*npm/, 'npm 缓存必须保留在 build-and-smoke Job')
-  assert.match(androidJob, /cache:\s*npm/, 'Android 构建 Job 应复用 npm 缓存')
-  assert.doesNotMatch(dockerJob, /cache:\s*npm/, 'docker Job 原缓存行为保持不变（未配置 cache）')
-  assert.doesNotMatch(androidJob, /docker/, 'Android 构建 Job 不应依赖 Docker')
+  // 模拟器 Action 必须固定精确版本且运行于 Node 24 运行时（v2.38.0 的 action.yml 声明 using: node24）
+  assert.match(jobs['android-emulator-acceptance'], /uses:\s*reactivecircus\/android-emulator-runner@v2\.38\.0/, '模拟器验收必须固定 android-emulator-runner@v2.38.0')
+  const emulatorActionRefs = [...ci.matchAll(/android-emulator-runner@(\S+)/g)].map(m => m[1])
+  assert.ok(emulatorActionRefs.length >= 1, '必须使用 android-emulator-runner')
+  for (const ref of emulatorActionRefs) {
+    assert.equal(ref, 'v2.38.0', `模拟器 Action 不得使用浮动版本，实际 ${ref}`)
+  }
+
+  // Node 版本：主构建/Docker/Android 构建/模拟器固定 24，兼容矩阵覆盖 24/26
+  assert.match(jobs['build-and-smoke'], /node-version:\s*24\b/, 'build-and-smoke 固定 Node 24')
+  assert.match(jobs['android-build-acceptance'], /node-version:\s*24\b/, 'Android 构建固定 Node 24')
+  assert.match(jobs['android-emulator-acceptance'], /node-version:\s*24\b/, '模拟器验收固定 Node 24')
+  assert.match(jobs['docker-deploy-acceptance'], /node-version:\s*24\b/, 'Docker Job 固定 Node 24')
+  assert.match(jobs['node-runtime-compat'], /node-version:\s*\$?\{\{\s*matrix\.node-version\s*\}\}/, '兼容矩阵 Job 必须使用 matrix.node-version')
+  assert.match(jobs['node-runtime-compat'], /node-version:\s*\[24,\s*26\]/, '兼容矩阵必须覆盖 Node 24 与 Node 26')
+
+  const cacheCount = (ci.match(/cache:\s*npm/g) || []).length
+  assert.equal(cacheCount, 4, 'build-and-smoke / node-runtime-compat / android-build-acceptance / android-emulator-acceptance 应配置 npm 缓存')
+  assert.doesNotMatch(jobs['docker-deploy-acceptance'], /cache:\s*npm/, 'docker Job 原缓存行为保持不变（未配置 cache）')
+  assert.doesNotMatch(jobs['android-build-acceptance'], /docker/, 'Android 构建 Job 不应依赖 Docker')
 })
 
-test('CI 安装依赖门禁：依赖安全门禁在测试前运行，构建产物校验在构建后运行，Android Job 执行真实 Gradle 构建验收', () => {
+test('CI 门禁与验收步骤顺序：依赖门禁在测试前、构建校验在构建后、PWA 离线 E2E 与 Android 真实验收均接入', () => {
   const ci = read('.github/workflows/ci.yml')
-  const buildJob = ci.split('android-build-acceptance:')[0]
+  const jobs = splitJobs(ci)
+  const buildJob = jobs['build-and-smoke']
   const gateIdx = buildJob.indexOf('node scripts/dependency-security-gate.mjs')
   const testIdx = buildJob.indexOf('node --test server/tests/*.test.mjs')
   const buildIdx = buildJob.indexOf('npm run build')
   const verifyIdx = buildJob.indexOf('node scripts/verify-client-build.mjs')
+  const installIdx = buildJob.indexOf('npx playwright install --with-deps chromium')
+  const e2eIdx = buildJob.indexOf('node --test e2e/release-browser-e2e.test.mjs')
+  const pwaIdx = buildJob.indexOf('node --test e2e/pwa-offline-e2e.test.mjs')
   assert.ok(gateIdx > 0, 'build-and-smoke 必须执行依赖安全门禁')
   assert.ok(gateIdx < testIdx, '依赖安全门禁必须在自动化测试前执行并在失败时阻断 CI')
   assert.ok(verifyIdx > buildIdx, '客户端构建产物校验必须在 npm run build 之后执行')
-  const androidJob = ci.split('android-build-acceptance:')[1].split('docker-deploy-acceptance:')[0]
-  assert.match(androidJob, /node scripts\/android-build-acceptance\.mjs/, 'Android Job 必须执行 Android 构建验收脚本')
+  assert.ok(installIdx > buildIdx, '浏览器 E2E 依赖必须在构建后安装')
+  assert.ok(e2eIdx > installIdx, '浏览器 E2E 必须在安装 Chromium 之后执行')
+  assert.ok(pwaIdx > e2eIdx, 'PWA 离线/网络恢复 E2E 必须在浏览器 E2E 之后执行')
+
+  const compatJob = jobs['node-runtime-compat']
+  assert.match(compatJob, /node scripts\/dependency-security-gate\.mjs/, '兼容矩阵必须执行依赖安全门禁')
+  assert.match(compatJob, /node --test server\/tests\/\*\.test\.mjs/, '兼容矩阵必须运行服务端全量测试')
+  assert.match(compatJob, /node --test client\/tests\/\*\.test\.mjs/, '兼容矩阵必须运行客户端测试')
+  assert.match(compatJob, /npm run build/, '兼容矩阵必须执行前端构建')
+  assert.match(compatJob, /node scripts\/verify-client-build\.mjs/, '兼容矩阵必须校验 PWA 构建产物')
+  assert.match(compatJob, /node scripts\/android-build-acceptance\.mjs --sync-only/, '兼容矩阵必须执行 Capacitor 9 同步链路校验')
+
+  const androidJob = jobs['android-build-acceptance']
+  assert.match(androidJob, /node scripts\/android-build-acceptance\.mjs --release/, 'Android Job 必须执行含 Release APK/AAB 的构建验收脚本')
   assert.match(androidJob, /node scripts\/verify-client-build\.mjs/, 'Android Job 应先校验 Web 构建产物')
-  const dockerJob = ci.split('docker-deploy-acceptance:')[1]
+  assert.match(androidJob, /git ls-files \| grep -Ei/, 'Android Job 必须检查未提交签名密钥')
+
+  const emulatorJob = jobs['android-emulator-acceptance']
+  assert.match(emulatorJob, /node scripts\/android-emulator-acceptance\.mjs --build-only/, '模拟器 Job 必须先构建验收 APK')
+  assert.match(emulatorJob, /node scripts\/android-emulator-acceptance\.mjs --run/, '模拟器 Job 必须在模拟器内执行验收脚本')
+  assert.match(emulatorJob, /api-level:\s*\[26,\s*34,\s*36\]/, '模拟器矩阵必须覆盖 Android 8.0（API 26）及当前主流版本 API 34/36')
+  assert.match(emulatorJob, /uses:\s*actions\/upload-artifact@v7/, '模拟器 Job 必须上传验收证据')
+  assert.match(emulatorJob, /if:\s*always\(\)/, '验收证据必须始终上传（含失败场景）')
+
+  const dockerJob = jobs['docker-deploy-acceptance']
   assert.match(dockerJob, /node scripts\/docker-acceptance\.mjs/, 'Docker Job 保持不变')
 })
 
