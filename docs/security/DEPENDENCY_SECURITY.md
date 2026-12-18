@@ -1,0 +1,91 @@
+# 依赖安全与供应链门禁（第十六阶段）
+
+## 1. 策略
+
+1. **服务端生产依赖零容忍**：`server` workspace 生产依赖闭包（按 `package-lock.json` 解析）中出现任何 `critical` / `high` 漏洞时，CI 在测试前直接阻断；不接受、不延期。
+2. **全量 Critical / High 必须有处置记录**：`npm audit` 对全部依赖（含 client / devDependencies / 构建工具链）报告的每项 `critical` / `high` 必须在 `docs/security/dependency-dispositions.json` 登记依赖路径、影响范围、修复版本、处置方案、验证方式与剩余风险；未登记即失败。标记为 `fixed` 的记录若仍出现在当前审计结果中，视为记录与事实矛盾并失败。
+3. **精准修复优先**：优先使用兼容范围内的定向 `npm update` 与主版本升级；`overrides` 仅用于上游暂无修复版本的传递依赖，且必须逐项通过实际调用方式/构建产物验证，禁止仅写 override 不做验证（禁止 `npm audit fix --force`）。
+4. **锁文件一致性**：root / server / client 三个 `package.json` 的依赖声明必须与 `package-lock.json` 完全一致（lockfileVersion 3），实际安装版本与锁文件一致，`overrides` 必须在锁文件解析结果中生效。
+5. **运行镜像依赖隔离**：`Dockerfile` 运行阶段只能 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts`，只从构建阶段复制 `client/dist`，不得复制 `client/` 源码；server 生产闭包不得含客户端/移动端/构建工具链依赖，不得含安装脚本（`hasInstallScript`），不得含 `uuid`。
+
+## 2. 门禁执行
+
+```bash
+# 依赖安全门禁（内部执行 npm audit --json 并校验锁文件、处置记录、overrides、Dockerfile 隔离）
+node scripts/dependency-security-gate.mjs
+npm run security:gate
+
+# 客户端构建产物（Vite 8 + vite-plugin-pwa）
+npm run build
+node scripts/verify-client-build.mjs
+
+# Android 构建链路（Capacitor 9；CI 使用真实 Gradle+Android SDK）
+node scripts/android-build-acceptance.mjs            # CI Job：cap sync + ./gradlew assembleDebug + APK 校验
+node scripts/android-build-acceptance.mjs --sync-only # 本地无 Android SDK 时仅校验同步布局与 Java 21 配置
+```
+
+CI（`.github/workflows/ci.yml`）：
+
+| Job | 依赖安全/构建验收步骤 |
+|---|---|
+| `build-and-smoke` | `npm ci` 后、测试前执行 `node scripts/dependency-security-gate.mjs`；`npm run build` 后执行 `node scripts/verify-client-build.mjs` |
+| `android-build-acceptance` | `actions/setup-java@v6`（Temurin 21）+ 校验预装 Android SDK（Platform 37.x / Build-Tools 37.x）+ `npm run build` + `verify-client-build` + `node scripts/android-build-acceptance.mjs`（`cap sync android`、Gradle 9.8.2 模板 wrapper + AGP 9.4.1、`gradlew assembleDebug`、APK ZIP 内容校验） |
+| `docker-deploy-acceptance` | 真实镜像构建与启动；校验运行镜像仅含 server 生产依赖、`multer>=2.5.0`、`node-cron>=4.6.0` 且无 `uuid`、无客户端工具链、无安装脚本依赖、WASM/bcryptjs/jsonwebtoken 可运行 |
+
+门禁实现位于 `scripts/dependency-security-gate.mjs`，单测位于 `server/tests/dependency-security-gate.test.mjs`（覆盖：服务端生产闭包 Critical/High 阻断、未登记 Critical/High 阻断、`accepted` 记录限制与剩余风险必填、`fixed` 记录矛盾、锁文件不一致、override 未生效、Dockerfile 退回客户端依赖/缺失 server-only 参数）。
+
+## 3. 当前审计结果（2026-12-18，升级后）
+
+| 范围 | 结果 |
+|---|---|
+| `npm audit`（全部依赖） | **0**（critical 0 / high 0 / moderate 0 / low 0） |
+| `npm audit --omit=dev` | **0** |
+| `npm audit --omit=dev --workspace=server` | **0** |
+| server 生产依赖闭包 | **108 包、0 个安装脚本**，无 `uuid`，仅含 server 运行依赖 |
+| 第十五阶段基线 | 19 项（critical 2 / high 1 / moderate 16）→ 全部 `fixed` |
+
+> 升级前基线：`npm audit` 19 项；其中服务端生产闭包实际仅 2 项 moderate（`node-cron@3.0.3 -> uuid@8.3.2`），其余为 client / dev / 构建工具链传递依赖。
+
+## 4. 第十六阶段处置清单（基线 19 项）
+
+完整结构化记录（含每条依赖路径、`advisoryIds`、修复版本、验证方式、剩余风险）见 `docs/security/dependency-dispositions.json`。摘要：
+
+| 漏洞包 | 基线严重级别 | 影响范围 | 依赖归属 | 修复版本 | 处置 |
+|---|---|---|---|---|---|
+| `cross-spawn` | critical | `7.0.0 - 7.1.0` | client 构建/CLI + dev（`@capacitor/cli`、`@capacitor/assets`） | `>=7.1.1` | 锁定 `7.1.2`；Capacitor 9.2.0 + 定向 update |
+| `tar` | high | `<=8.0.1` | client 构建（`@capacitor/cli -> tar`） | `>=8.0.2` | `@capacitor/cli` 9.2.0 → 锁定 `8.1.9` |
+| `vite` | critical | `<=6.4.5` | client 构建（devDependency） | `8.4.4` | 升级 `vite@8.4.4` + `@vitejs/plugin-vue@6.1.2` |
+| `uuid` | moderate | `<11.1.1` | server 运行（`node-cron -> uuid`）+ dev（`xcode -> uuid`） | `>=11.1.1` | `node-cron@4.6.0` 零依赖；`@trapezedev/project@7.1.13 -> xcode@4.0.0`，两条链路均移除 |
+| `node-cron` | moderate | `3.0.2 - 3.0.3` | server 运行 | `4.6.0` | 升级 `4.6.0`，专项验证 4.x 触发/取消/时区/防重入 |
+| `@capacitor/assets` / `node-html-parser` / `css-select` / `css-what` | moderate | 见记录 | dev 工具（本地资源生成 CLI） | `node-html-parser >=9.0.20` | 精确 override `@capacitor/assets > node-html-parser=9.0.22`，验证解析 API 与模块加载 |
+| `@trapezedev/project` / `xcode` | moderate | 见记录 | dev 工具 | `7.1.13` / `4.0.0` | 定向 `npm update` |
+| `glob` | moderate | `<=14.0.5` | client 构建（`workbox-build`、`rimraf`） | `>=14.0.6` | override `workbox-build > glob=15.0.8`；`rimraf@6.1.5` 自然解析 `glob@15.0.8`；验证 PWA 构建 |
+| `minimatch` | moderate | `7.0.0 - 11.0.7` | client 构建 + dev（devDependency） | `>=11.0.8` | `unplugin-vue-components@32.1.0` 去除链路；override `nodemon > minimatch=11.0.18`；验证匹配行为 |
+| `esbuild` | moderate | `<=0.24.2` | client 构建（`vite@5`） | 随 Vite 8 移除 | Vite 8 使用 rolldown，`esbuild@0.21.5` 已移除 |
+| `terser` | moderate | `5.0.0 - 5.51.2` | client 构建 | `>=5.51.3` | 定向 update 至 `5.51.4` |
+| `unplugin-vue-components` | moderate | `0.24.1 - 28.0.0` | client 构建（devDependency） | `32.1.0` | 升级 `32.1.0` |
+| `vite-plugin-pwa` / `workbox-build` | moderate | 见记录 | client 构建 | 传递依赖修复 | 保留 `vite-plugin-pwa@2.0.0`，通过 `glob` override 清除传递告警 |
+| `nodemon` | moderate | `>=3.1.12` | dev（devDependency） | 传递依赖修复 | `nodemon@3.1.14` + `minimatch` override |
+
+### overrides 清单与验证（根 `package.json`）
+
+| override | 目标版本 | 原因 | 验证 |
+|---|---|---|---|
+| `workbox-build > glob` | `15.0.8` | `workbox-build@7.4.1`（最新）声明 `glob ^11.0.1`，上游无修复版 | 实际 `npm run build` 生成 `sw.js`（78 条 precache）与 `workbox-*.js`；`getFileDetails`/`globSync` 调用方式单测通过 |
+| `nodemon > minimatch` | `11.0.18` | `nodemon@3.1.14`（最新）声明 `minimatch ^10.2.1`，上游无修复版 | `minimatch(path, rule, opts)` 与 nodemon `match()` watch/ignore 规则单测通过；仅开发热重载使用 |
+| `@capacitor/assets > node-html-parser` | `9.0.22` | `@capacitor/assets@4.0.0`（最新）精确锁定 `5.4.2`，上游无修复版 | `@capacitor/assets` 模块加载、`PwaAssetGenerator` 导出、`default(html)/querySelector/querySelectorAll/innerText` 单测通过；仅本地图标生成 CLI 使用 |
+
+## 5. node-cron 4.x 迁移要点
+
+- 零依赖：4.6.0 不再依赖 `uuid`（原 `uuid@8.3.2` 从 server 生产闭包移除）。
+- API：保留 `schedule`/`validate`/`validateDetailed`/`parse`；新增 `createTask`（初始 `stopped`，`start()` 后才触发）、`destroy()`（永久移除）、`getTasks()`/`getTask()`、事件机制。
+- 控制语义：`stop()` 可 `start()` 恢复；`destroy()` 不可恢复并从任务表移除；`getStatus()` 为 `stopped/idle/running/destroyed`。
+- 时区：`timezone` 使用 IANA 时区并按墙钟计算，非法时区抛错；`getNextRun()` 返回对应 UTC 时刻。
+- 防重入：`noOverlap: true` 时重叠触发被跳过并发出 `execution:overlap`；回调异常触发 `execution:failed`，不导致进程崩溃且后续调度继续。
+- 现状：`server/src` 未导入 `node-cron`、未注册定时任务；升级不影响现有运行时行为。专项验证见 `server/tests/dependency-upgrade-r16.test.mjs`。
+
+## 6. 残余风险与后续
+
+- 当前 `npm audit` 全部范围 0 项；3 处 overrides 为上游暂无修复版本时的精确锁定，均已做兼容性验证，后续上游发布修复版本后应移除 override 并恢复原生版本范围。
+- Android 真机/模拟器运行、iOS 构建与多架构镜像不在本阶段范围；Android Debug APK 构建在 CI `android-build-acceptance` Job 验证。
+- 依赖安全门禁依赖 `npm audit` 的在线 advisories 数据（CI 网络可用）；若 registry 不可达，门禁按失败处理（fail-closed），不跳过检查。

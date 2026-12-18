@@ -20,7 +20,7 @@ dependencyResolutionManagement {
 }
 
 include ':app'
-include ':capacitor-cordova-android-plugins'
-project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
 
+// Capacitor 9：Cordova 兼容工程由生成的 capacitor.settings.gradle 按需（存在 Cordova 插件或 forceCordova）动态引入，
+// 不得在此静态 include ':capacitor-cordova-android-plugins'，否则未启用 Cordova 时会加载缺少 cordova.variables.gradle 的模板工程。
 apply from: 'capacitor.settings.gradle'

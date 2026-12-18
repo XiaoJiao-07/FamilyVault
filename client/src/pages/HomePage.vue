@@ -215,7 +215,15 @@ const generating = ref(false)
 const capsuleDueCount = ref(0)
 
 const logout = async () => {
-  await authAPI.logout()
+  const result = await authAPI.logout()
+  if (!result.success) {
+    showToast(result.message || '退出时旧家庭缓存归档失败，已停止进入其他页面')
+    router.replace({
+      path: '/isolation-failure',
+      query: { reason: result.reason || 'logout-archive-failed' }
+    })
+    return
+  }
   showToast('已退出登录')
   router.push('/login')
 }

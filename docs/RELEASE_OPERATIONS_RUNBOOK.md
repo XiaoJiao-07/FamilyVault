@@ -1,0 +1,485 @@
+# FamilyVault 发布运行手册（Release Operations Runbook）
+
+本手册覆盖正式发布前验收要求的运维流程：环境变量清单、首次部署、数据库迁移、媒体备份与恢复、密钥轮换、版本回滚、灾难恢复演练。所有示例命令只用于受控环境；涉及真实数据时必须先备份并在隔离副本上演练。
+
+> 安全底线：不把 `JWT_SECRET`、`MEDIA_SECRET`、管理员密码、邀请码、API Key、PAT 写入仓库、工单或聊天记录；不在生产环境直接执行会覆盖数据或媒体文件的命令。
+
+## 1. 环境变量清单
+
+所有变量均可通过进程环境或 `.env` 文件提供（`server/.env.example` 为模板）。相对路径按 `server/` 目录解析，例如 `../data/database.sqlite` → `<仓库>/data/database.sqlite`；在 Docker 镜像内仓库根为 `/app`。
+
+### 1.1 不同部署模式下 `.env` 的读取位置
+
+`server/src/config/env.js` 启动时按以下顺序调用 `dotenv.config({ override: false })`：
+
+1. 当前工作目录下的 `.env`（`process.cwd()/.env`）；
+2. 服务端目录的 `server/.env`（相对 `server/src/config/env.js` 解析）。
+
+`override: false` 且进程已注入同名环境变量时，**进程环境变量始终优先**；后加载的文件不会覆盖已有值。不同部署模式的差异：
+
+| 部署模式 | 启动命令示例 | 读取的 `.env` |
+|---|---|---|
+| 本地开发（仓库根） | `npm run dev`（`cwd` = 仓库根） | `<仓库>/.env`，随后 `server/.env`（推荐维护 `server/.env`） |
+| 本地生产（仓库根） | `NODE_ENV=production node server/src/app.js` | `<仓库>/.env`，随后 `server/.env`；进程环境变量优先 |
+| 本地生产（server 目录） | `cd server && NODE_ENV=production node src/app.js` | 仅 `server/.env`（`cwd` 即 `server/`，两次候选均指向它），**不会读取仓库根 `.env`** |
+| Docker Compose | `docker compose up -d` 或 `docker compose --env-file server/.env up -d` | Compose 仅用 `.env` / `--env-file` 做 `docker-compose.yml` 中的 `${VAR}` 插值；容器内应用只收到 compose `environment:` 显式列出的变量（当前为 `NODE_ENV`、`JWT_SECRET`、`MEDIA_SECRET`、`ADMIN_*`、`INITIAL_INVITATION_CODE`、AI Key 等），不会自动读取 `server/.env` 中的 `DATABASE_PATH`/`UPLOAD_DIR`/`MEDIA_BACKUP_DIR`（容器固定使用 `/app/data/...` 与命名卷） |
+| Staging 脚本 | `node scripts/staging.mjs start --root <dir>` | 不读取仓库 `.env`；由 staging state 显式注入独立路径与密钥，并清除外层同名变量 |
+
+Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定的文件 > 项目根目录 `.env`；若同时存在多个来源，请确认实际生效值（不要用 `docker compose config` 把密钥打印到共享终端/日志）。
+
+| 变量 | 必填 | 默认值 | 说明 |
+|---|---|---|---|
+| `PORT` | 否 | `3000` | HTTP 监听端口（`startServer()` 参数可覆盖） |
+| `NODE_ENV` | 生产必填 | `development` | 生产必须为 `production`：启用强密钥门禁并托管 `client/dist` |
+| `DATABASE_PATH` | 否 | `<repo>/data/database.sqlite` | SQLite 数据库路径；写入采用临时文件 + fsync + `.bak` 轮换 + 原子 rename |
+| `UPLOAD_DIR` | 否 | `<repo>/data/uploads` | 媒体源文件目录（只存媒体二进制，不再公开静态访问） |
+| `MEDIA_BACKUP_DIR` | 否 | `<repo>/data/media-archive` | 媒体不可变备份目录，布局 `<familyId>/<sha256>/<filename>` |
+| `MAX_FILE_SIZE` | 否 | `104857600`（100MB） | 上传单文件最大字节数；超出返回 413 `file-too-large` |
+| `PUBLIC_BASE_URL` | 否 | 从请求推导 | 拼接外部可访问媒体绝对 URL（供第三方 ASR 拉取）时使用，如 `https://vault.example.com` |
+| `SHARE_CODE` | 否 | 空 | 仅当托管网关要求 `sharecode` 时配置，不提交真实值 |
+| `JWT_SECRET` | 生产必填 | 开发模式进程内随机 | 至少 16 位强随机，缺失/弱值/占位值拒绝启动；生成 `openssl rand -hex 32` |
+| `MEDIA_SECRET` | 生产必填 | 开发模式由 JWT 域分离派生 | 媒体签名独立密钥，不得与 `JWT_SECRET` 相同；生成 `openssl rand -hex 32` |
+| `ADMIN_USERNAME` | 否 | `admin` | 首次启动创建的管理员用户名 |
+| `ADMIN_PASSWORD` | 建议必填 | 随机生成并打印日志 | 首次启动管理员密码；未配置时随机生成，仅首次日志可见 |
+| `INITIAL_INVITATION_CODE` | 否 | 随机生成并打印日志 | 首次启动的初始邀请码（不再使用公开固定值）；仅首次/无可用邀请码时生效 |
+| `DOUBAO_API_KEY` / `DOUBAO_MODEL` | 否 | 空 / `doubao-pro-32k` | 豆包 AI 采访（可选） |
+| `QWEN_API_KEY` / `QWEN_MODEL` | 否 | 空 / `qwen-turbo` | 通义千问 AI 采访/ASR 复用（可选） |
+| `DASHSCOPE_API_KEY` | 否 | 空 | 通义 ASR 独立 Key（未填时可复用 `QWEN_API_KEY`） |
+| `WHISPER_API_URL` / `WHISPER_API_KEY` | 否 | 空 | OpenAI 兼容 Whisper 转写服务（可选） |
+| `ASR_MODEL` | 否 | `qwen3-asr-flash` | 通义 ASR 模型名 |
+| `ASR_TIMEOUT` | 否 | `45000` | ASR 请求超时（毫秒） |
+| `AMAP_KEY` | 否 | 空 | 高德 Web 服务 Key，用于提升中文地名检索准确度（可选） |
+| `GEOCODE_API_URL` | 否 | `https://photon.komoot.io` | 地名检索服务地址（可指向自建兼容服务） |
+| `GEOCODE_TIMEOUT` | 否 | `7000` | 地名检索超时（毫秒） |
+
+说明：旧版示例中的 `CAPSULE_CHECK_INTERVAL` 已无代码引用（时光胶囊改由前端/接口驱动），不再需要配置。
+
+## 2. 首次部署步骤
+
+> 运行时要求：Node.js >= 24.0.0（`engines.node >= 24.0.0`，仓库根 `.nvmrc` 固定为 `24`）。LTS 状态（依据 `nodejs/Release` 官方排期）：Node 24 LTS 处于 Maintenance 阶段（2025-10-28 进入 LTS，2026-10-20 进入维护期，2028-04-30 结束），Node.js 26 为当前 Active LTS（2026-10-28 进入 LTS）。生产 Docker 镜像与 GitHub Actions 主构建仍固定 Node.js 24，CI 运行时兼容矩阵同时验证 Node.js 24 与 Node.js 26；未完成完整发布验收前不得直接把生产 Docker 镜像升级到 Node 26。Node.js 20 已于 2026-04-30 停止维护，不得继续用于正式发布。
+
+### 2.1 推荐：Docker Compose
+
+1. 准备主机：安装 Docker / Docker Compose，建议由反向代理（Nginx/Caddy）提供 HTTPS 并仅暴露 443。
+2. 拉取代码并固定发布提交（在仓库根目录执行 compose 命令）：
+   ```bash
+   git fetch origin
+   git checkout <release-sha>
+   ```
+3. 配置环境变量文件（二选一，勿提交真实值，权限建议 `chmod 600`）：
+   - **方式 A（推荐，Compose 默认）**：项目根目录 `.env`
+     ```bash
+     cp server/.env.example .env
+     # 编辑 .env：将 JWT_SECRET、MEDIA_SECRET 改为 openssl rand -hex 32 生成的独立强随机值，
+     # 设置 ADMIN_PASSWORD 等；NODE_ENV 由 compose 固定为 production
+     chmod 600 .env
+     ```
+     注意：`server/.env.example` 中的相对路径（`../data/...`）只对本地 Node 启动有意义；compose 容器内固定使用 `/app/data/...` 与命名卷，除非在 `docker-compose.yml` 中显式增加对应 `environment`/`volumes`。
+   - **方式 B**：使用 `server/.env` 并通过 `--env-file` 显式指定：
+     ```bash
+     cp server/.env.example server/.env
+     # 编辑 server/.env 填入独立强随机 JWT_SECRET / MEDIA_SECRET / ADMIN_PASSWORD 等
+     chmod 600 server/.env
+     ```
+     之后所有 compose 命令都带 `--env-file server/.env`：
+     ```bash
+     docker compose --env-file server/.env up -d --build
+     docker compose --env-file server/.env ps
+     docker compose --env-file server/.env logs --tail=200 familyvault
+     ```
+   - 也可以在 shell 中 `export JWT_SECRET=$(openssl rand -hex 32)`、`export MEDIA_SECRET=$(openssl rand -hex 32)`（shell 变量优先于 `.env`/`--env-file`，注意不要留在共享历史中）。
+   - Compose 只把 `docker-compose.yml` 的 `environment:` 中列出的变量注入容器；修改 `.env`/`server/.env` 后需 `up -d --force-recreate` 或重建容器才会生效。
+4. 启动：
+   ```bash
+   # 方式 A（根目录 .env）：
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs --tail=200 familyvault
+
+   # 方式 B（server/.env）：
+   # docker compose --env-file server/.env up -d --build
+   # docker compose --env-file server/.env ps
+   # docker compose --env-file server/.env logs --tail=200 familyvault
+   ```
+5. 记录首次日志中的管理员账号/密码/邀请码（仅首次启动打印；若漏记，删除数据卷会丢失数据，不可取，应改用已有管理员重置流程或离线检查数据库）。
+6. 验证：
+   ```bash
+   curl -sf http://127.0.0.1:3000/api/health
+   curl -sf -X POST http://127.0.0.1:3000/api/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"username":"admin","password":"<管理员密码>"}'
+   ```
+   登录返回 `token` 后请求 `GET /api/family` 确认已有家庭与邀请码。
+7. 数据持久化：Compose 使用命名卷 `familyvault-data` 挂载 `/app/data`（含 `database.sqlite`、`.bak`、`uploads/`、`media-archive/`）。必须为该卷建立宿主机/异地只读备份；不要只备份源代码。
+8. 首次部署后立即做一次媒体备份基线（若已有媒体）：对每个家庭登录后调用 `POST /api/upload/backup` 并检查返回 `ok:true`；后续按第 4 节周期执行。
+9. 镜像构建与容器运行约束（当前 `Dockerfile`/`docker-compose.yml`）：
+   - 多阶段构建：`node:24-alpine` 构建阶段安装全部依赖并执行 `npm run build --workspace=client` 生成前端产物；运行阶段仅执行 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund` 安装 **server workspace 的生产依赖**，复制 `server/` 与构建出的 `client/dist`，启动命令 `node server/src/app.js`；服务端从 `/app/client/dist` 托管前端静态文件（镜像内不含 `client/src` 源码）。
+   - 持久化：`/app/data` 挂载命名卷 `familyvault-data`，同时覆盖 `database.sqlite`（及 `.bak`）、`uploads/`、`media-archive/`；不要只挂载其中某个子目录而漏掉其他数据。
+   - 密钥门禁：`docker-compose.yml` 对 `JWT_SECRET`、`MEDIA_SECRET` 使用 `${VAR:?...}` 必填校验；缺少任一密钥时 `docker compose up` 直接失败且不会创建容器；不要把密钥写入镜像、`docker-compose.yml` 或提交到仓库。
+   - 健康检查：镜像 `HEALTHCHECK` 与 compose `healthcheck` 均请求 `GET /api/health`；`docker compose ps` 应显示 `healthy`。
+   - 运行镜像依赖隔离（第十四阶段优化）：运行阶段只安装 `server` workspace 的生产依赖，不再携带 `client` workspace 的 `vue`/`vant`/`d3`/`leaflet`/`pinia`/`vue-router`、`@capacitor/core`/`@capacitor/android`/`@capacitor/cli` 及其 `@ionic/*`/`native-run`/`tar`/`xml2js` 移动端工具链、`@tencent-ai/workbuddy-cloud-sdk`、`typescript` 等客户端依赖（`vite`/`playwright`/`concurrently` 等 devDependencies 原本也不安装）。`server` 生产依赖闭包在 `package-lock.json` 中均无 `hasInstallScript` 安装脚本，故 `--ignore-scripts` 不会遗漏构建步骤；服务端依赖（`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`cors`/`dotenv`/`multer`/`node-cron`）仍解析到 `/app/node_modules`，`sql.js` 的 `sql-wasm.wasm` 随包就位。隔离实测：优化前 `npm ci --omit=dev` 安装 307 个包（`node_modules` 约 120.7MB，文件 7856 个）；优化后安装 127 个包（约 36.58MB，文件 1427 个），npm 安装包数减少 180 个，`node_modules` 文件体积减少约 84.12MB（−69.7%）。CI `docker-deploy-acceptance` 会在真实镜像内断言无客户端工具链且 `sql.js` WASM/`bcryptjs`/`jsonwebtoken` 可运行（真实镜像实测通过，镜像体积由 138MB 降至 91MB，见验收报告）。
+   - CI Actions 运行时（第十四至十六阶段升级）：`.github/workflows/ci.yml` 三个 Job（`build-and-smoke`、`android-build-acceptance`、`docker-deploy-acceptance`）统一使用 `actions/checkout@v6` 与 `actions/setup-node@v7`（均为 `node24` Action 运行时，消除 Node 20 Action 运行时警告）；Android 构建 Job 另使用 `actions/setup-java@v6`（Temurin JDK 21，Capacitor 9 要求 `JavaVersion.VERSION_21`），`build-and-smoke` 与 `android-build-acceptance` 的 `cache: npm` 配置，Docker Job 保持无缓存；`node-version: 24` 保持不变。Runner 最低要求：`actions/setup-node@v7` 需 Actions Runner >= `v2.327.1`，`actions/checkout@v6` 的 node24 运行时需 >= `v2.327.1`（其容器 Action 凭据特性需 >= `v2.329.0`）；GitHub 托管 `ubuntu-latest` 满足要求（预装 Android SDK Platform 37.x 与 Build-Tools 37.0.0，Android Job 仅校验其存在），自托管 Runner 需先升级并具备 JDK 21 与 Android SDK（Platform 37.x / Build-Tools 37.x）。
+
+#### 2.1.1 Docker 真实部署验收（镜像构建 + 容器重启持久化）
+
+在具备 Docker 与 Docker Compose v2 的主机/CI runner 上执行：
+
+```bash
+node scripts/docker-acceptance.mjs
+# 或 npm run docker:acceptance
+```
+
+该脚本会真实构建镜像并以唯一 Compose project（`fvci-*`）启动容器，所有资源均在唯一 project 名下，使用随机独立 `JWT_SECRET`/`MEDIA_SECRET`/管理员密码/邀请码与独立主机端口，不读取仓库 `.env`、不打印密钥，失败时也会清理；CI 另有 `if: always()` 兜底清理步骤（只按本次状态文件中的唯一 project 清理）。验收项：
+
+1. `docker compose config` 校验（唯一项目名、独立端口、命名卷、健康检查配置）；
+2. `docker compose build` 真实多阶段镜像构建（前端产物 + 仅 server workspace 生产依赖）；
+2b. 容器内依赖隔离校验：`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`multer`/`node-cron` 等 9 项服务端依赖齐全且 **Multer 版本 >= 2.5.0、node-cron 版本 >= 4.6.0（且零依赖、容器内无 uuid）**，`vue`/`vant`/`@capacitor`/`vite`/`@ionic` 等客户端工具链不存在，`sql.js` WASM 初始化与查询、`bcryptjs`、`jsonwebtoken` 运行正常，且 `client/dist` 存在、`client/src` 不存在；
+3. 缺少 `JWT_SECRET`、缺少 `MEDIA_SECRET` 时 `compose up` 均按预期失败且不创建容器；
+4. 启动容器并等待 Docker 健康检查 `healthy`、`/api/health` 返回 `ok`、首页 200 且由服务端托管；
+5. 注册、登录、写入并读回家庭数据；
+6. 上传真实 PNG、签名 URL 下载校验 SHA-256、`POST /api/upload/backup` 备份、`/api/upload/integrity` 完整性检查、非法类型上传 415 且无残留、删除验收上传文件后 `POST /api/upload/restore` 从备份恢复并校验哈希，并校验容器内 `database.sqlite`、`uploads/`、`media-archive/` 文件哈希；
+7. `docker compose down`（保留命名卷）后重新 `up -d`，验证新容器实例仍可登录、读回家庭数据、媒体下载与完整性一致；
+8. 检查容器日志与临时状态文件不含密钥；清理本次唯一 project 的容器、网络、命名卷并确认无残留。
+
+CI 工作流中的 `docker-deploy-acceptance` Job 执行 `node scripts/docker-acceptance.mjs`；本地无 Docker 环境时不得用静态配置检查替代，应在具备 Docker 的 CI/主机上实际运行并记录运行链接。
+
+### 2.2 非 Docker（Node 24 LTS 推荐，Node 26 亦在 CI 兼容矩阵内）
+
+```bash
+npm ci --no-audit --no-fund
+npm run build
+# 推荐：在仓库根使用 server/.env（相对路径按 server/ 解析）或 server/.env；
+# 也可直接 export；进程环境变量优先于 .env
+export NODE_ENV=production
+export JWT_SECRET=$(openssl rand -hex 32)
+export MEDIA_SECRET=$(openssl rand -hex 32)
+export ADMIN_PASSWORD='<强密码>'
+node server/src/app.js
+```
+
+说明：上述命令在仓库根执行，会读取 `<仓库>/.env` 与 `server/.env`（若存在）；若改为 `cd server && NODE_ENV=production node src/app.js`，则只读取 `server/.env` 与进程环境变量，不读取仓库根 `.env`。应用会先执行启动门禁 `assertSecurityConfig()`（生产缺密钥/弱密钥直接拒绝启动），再加载数据库、执行幂等建表/迁移、种子管理员与邀请码、启动时回填历史媒体 SHA-256，最后落盘启动；任一启动落盘失败会直接抛错退出，不带未持久化状态假装成功。
+
+## 3. 数据库迁移步骤
+
+数据库为单文件 SQLite（sql.js 载入内存后原子落盘），Schema 迁移只做幂等建表/增量加列，不删除、不改写既有业务数据。
+
+### 3.1 Schema 版本与迁移机制
+
+- **当前 Schema 版本：`CURRENT_SCHEMA_VERSION = 2`**（定义于 `server/src/models/schema.js`）。
+- **版本记录**：SQLite 文件头 `PRAGMA user_version` 保存当前版本；`schema_migrations(version, description, applied_at)` 审计表记录已应用迁移。
+- **版本定义**：
+  - 版本 1（基线）：引入版本控制前的旧库（`user_version = 0`）按基线 v1 处理；
+  - 版本 2：纯增量迁移——为旧库 `media_files` 增加 nullable 的 `sha256 TEXT` 列、补建 `family_join_archives` 表与索引；缺失的基线表由 `CREATE TABLE IF NOT EXISTS` 补齐。
+- **事务与失败语义**：启动时 `applySchema()` 在 `BEGIN IMMEDIATE ... COMMIT` 单个 SQLite 事务内执行建表、按版本顺序执行未应用迁移、写入 `schema_migrations` 并更新 `user_version`。任一步失败立即 `ROLLBACK` 并中止启动；由于启动流程在 `applySchema()` 成功前不会调用数据库保存，磁盘上的原数据库文件保持不变，**不会产生半完成数据库**。失败后修复原因即可重试。
+- **幂等**：数据库已处于目标版本时跳过迁移函数（版本 2 迁移本身也逐列/逐表检查），重复启动不会重复执行迁移、不会重复写入审计记录，既有数据不变。
+- **拒绝降级**：若数据库 `user_version` 高于当前代码支持的 `CURRENT_SCHEMA_VERSION`（例如用旧代码启动新库），`applySchema()` 直接抛错拒绝启动，不修改数据库；需改用匹配版本或按 3.4 节恢复升级前快照。
+- **历史媒体 SHA-256 回填**（数据级迁移）：Schema 迁移本身只补列，历史媒体记录的 `sha256` 仍为 NULL；启动时 `backfillHistoricalMediaHashes()` 读取真实文件校验后回填，失败不阻断启动、不伪造哈希、已有非空 SHA-256 绝不覆盖（详见本节下方与第 4 节）。
+
+### 3.2 自动迁移（随启动执行）
+
+1. `applySchema()` 在单事务内完成建表、版本迁移与 `user_version` 更新（见 3.1）；
+   - `SCHEMA_SQL` 只执行 `CREATE TABLE IF NOT EXISTS` 与索引创建，不删除/覆盖既有表；
+   - `applySchemaMigrations()`（版本 2）检测 `media_files.sha256` 缺失时执行 `ALTER TABLE media_files ADD COLUMN sha256 TEXT`，并 `CREATE TABLE IF NOT EXISTS family_join_archives`（均由事务保护、幂等）；
+   - `seedInitialData()` 仅在无用户时创建管理员/邀请码；已有用户但无可用邀请码时补一个有效邀请码；
+   - `ensureFamilies()` 为早期无家庭账号补建家庭；
+   - 启动时调用 `backfillHistoricalMediaHashes()` 为 `sha256 IS NULL/空` 的历史媒体记录回填真实内容哈希（失败不阻断启动、不伪造哈希）；
+   - 历史媒体回填使用单个只读文件句柄完成 `lstat` 拒绝符号链接/非普通文件、`fstat` 身份与元数据核对、读取真实内容 SHA-256 以及读取后再次 `fstat` 复核；文件在检查或读取期间被替换/修改（`source-changed`）时拒绝回填，已有非空 SHA-256 绝不覆盖。
+
+### 3.3 发布前预检、正式迁移与验证
+
+2. **发布前预检（必须复制数据库、uploads、media-archive 三份副本，脚本只操作副本）**：
+   ```bash
+   # 在仓库根目录执行；PREFLIGHT 为系统临时目录中新建的副本目录，不触碰生产原文件
+   PREFLIGHT=$(mktemp -d "${TMPDIR:-/tmp}/fv-migration-preflight-XXXXXX")
+   cp data/database.sqlite "$PREFLIGHT/database.sqlite"
+   cp -R data/uploads "$PREFLIGHT/uploads"
+   mkdir -p "$PREFLIGHT/media-archive"
+   if [ -d data/media-archive ]; then cp -R data/media-archive/. "$PREFLIGHT/media-archive/"; fi
+   # 可选：复制 .bak 作为对照；迁移脚本只读取副本路径
+   if [ -f data/database.sqlite.bak ]; then cp data/database.sqlite.bak "$PREFLIGHT/database.sqlite.bak"; fi
+
+   DATABASE_PATH="$PREFLIGHT/database.sqlite" \
+   UPLOAD_DIR="$PREFLIGHT/uploads" \
+   MEDIA_BACKUP_DIR="$PREFLIGHT/media-archive" \
+   NODE_ENV=production \
+   node server/src/scripts/backfill-media-hashes.js
+   STATUS=$?
+   echo "exit=$STATUS"
+   # 确认副本目录路径后按精确路径清理：echo "$PREFLIGHT"; rm -rf -- "$PREFLIGHT"
+   ```
+   预检必须同时复制 `uploads` 与 `media-archive`，并将三个路径都指向副本；不得把 `DATABASE_PATH`/`UPLOAD_DIR`/`MEDIA_BACKUP_DIR` 指向生产目录运行维护脚本。退出码：`0` 全部成功或无需回填；`2` 存在无法回填的记录（如源文件缺失、大小不一致、路径不安全/符号链接/非普通文件、文件在检查或读取期间变化）；`3` 持久化或 IO 失败；`1` 脚本异常。
+3. **正式迁移步骤**：
+   - 先对 `data/` 做完整只读快照（数据库 + `uploads/` + `media-archive/`）；
+   - 按第 2 节步骤发布新版本并观察启动日志：历史媒体回填成功/失败数量、管理员/邀请码仅首次打印；
+   - 若日志提示回填未全部完成，记录失败文件名与原因（多为源文件缺失/大小不一致/检查期间变化），修复源文件后重跑显式维护任务（在仓库根目录执行，显式使用绝对路径避免相对路径解析歧义）：
+     ```bash
+     NODE_ENV=production \
+     DATABASE_PATH="$PWD/data/database.sqlite" \
+     UPLOAD_DIR="$PWD/data/uploads" \
+     MEDIA_BACKUP_DIR="$PWD/data/media-archive" \
+     node server/src/scripts/backfill-media-hashes.js
+     ```
+     该任务只读源文件，成功项在单事务内经持久化边界落盘；写盘失败返回非 0 且内存回滚，可安全重试；重复执行幂等，已有非空 SHA-256 绝不覆盖。
+4. **迁移验证**：启动后 `GET /api/health`、管理员登录、`GET /api/family`、`GET /api/upload/integrity` 检查 `summary.integrityFailed`；如存在 `missing/hash-mismatch` 记录，家庭切换时会被有意阻断，需按第 4 节修复或从离线副本补齐后再切换。
+
+### 3.4 跨版本兼容性与回滚边界
+
+**支持向前兼容（已由自动化测试与真实进程验收覆盖）**：
+
+- 旧版本数据库 fixture（Schema v1：`user_version=0`、`media_files` 无 `sha256` 列、无 `family_join_archives` 表、旧用户/家庭/家庭数据/历史媒体记录）→ 新版本代码启动后自动在事务内升级到 v2；旧用户可登录、旧家庭与家庭数据完整、媒体记录保留并由真实文件回填 SHA-256；
+- 重复启动幂等：不重复执行迁移函数、`schema_migrations` 不增加记录、旧数据与新写入数据保持一致；
+- 迁移失败/不兼容版本（`user_version` 高于当前支持版本）拒绝启动且磁盘原文件字节不变，不产生半完成数据库；
+- 新代码在 v2 结构上继续读写旧数据与升级后数据。
+
+**不支持直接回滚 / 需要停机快照**：
+
+- **不支持降级 Schema**：不得手工删除列/表或把 `user_version` 改小来“退回”旧结构；新代码遇到 `user_version > CURRENT_SCHEMA_VERSION` 会拒绝启动。
+- **应用回滚与 Schema 回滚区分**：当前 v1→v2 为纯增量（新增 nullable 列与独立表），v1 二进制读取 v2 数据库时忽略新增列/表，通常可作为应用回滚的临时措施；但这**不是** Schema 可逆承诺，回滚期间应避免依赖新列/新表的写入并尽快验证，下一版迁移不得假定可逆。
+- **未来任何破坏性/重写数据的迁移**：必须按以下流程执行，不满足则不得发布——
+  1. 停机并完整快照 `database.sqlite`（含 `.bak`）+ `uploads/` + `media-archive/`（同时间点、离线校验可读）；
+  2. 仅以新版本前滚执行迁移并验证；
+  3. 回滚只能从升级前同时间点快照同时恢复数据库、`uploads/` 与 `media-archive/`（不能只回滚代码或只恢复数据库）；
+  4. 在迁移发布说明中明确列出不兼容旧版本的行为与恢复步骤，禁止假设迁移可逆。
+- 当前阶段明确：`v1 → v2` 为向前兼容的增量迁移，支持自动升级与重复启动幂等；**不支持直接 Schema 降级/手工回退**，跨大版本破坏性迁移（如未来 v3+）尚未覆盖，发布前必须补齐对应快照/回滚演练。
+
+### 3.5 跨版本升级验收命令
+
+```bash
+# 单元/集成：Schema 版本控制、旧版本 fixture 升级、重复启动幂等、失败回滚、降级拒绝
+node --test server/tests/schema-migration-compat.test.mjs
+
+# 真实服务进程端到端：旧版 fixture 数据库 + 历史媒体 → 新版本代码启动升级 → 读写验证 → 重启幂等 → 失败场景无半完成库
+npm run upgrade:acceptance
+```
+
+`npm run upgrade:acceptance` 在系统临时目录执行并输出逐项 `[PASS]` 与 `UPGRADE_ACCEPTANCE_RESULT={"ok":true,...}`（失败退出码非 0）；fixture 位于 `server/tests/fixtures/legacy-schema-v1.sql`，只使用测试专用账号与弱口令，不访问生产数据库。
+
+## 4. 媒体备份与恢复步骤
+
+媒体接口均要求登录 token，且只作用于 token 对应用户当前所属家庭（`withFamily`）；签名下载链接绑定 `filename/familyId/userId/expires`，TTL 为 1 小时，用户切换家庭后旧链接立即失效（403 `media-family-membership-required`）。
+
+### 4.1 备份（只读源文件、不可变副本）
+
+1. 检查完整性（只读，不修改文件）：
+   ```bash
+   TOKEN='<登录token>'
+   curl -sf http://127.0.0.1:3000/api/upload/integrity \
+     -H "Authorization: Bearer $TOKEN"
+   ```
+   状态值：`ok`（存在且 SHA-256/大小一致）、`unverified`（历史记录无 SHA-256，仅校验存在/大小）、`missing`、`size-mismatch`、`hash-mismatch`、`unreadable`。
+2. 生成只读清单（可选，用于对账/离线归档）：
+   ```bash
+   curl -sf http://127.0.0.1:3000/api/upload/manifest \
+     -H "Authorization: Bearer $TOKEN"
+   ```
+3. 执行真实二进制备份：
+   ```bash
+   curl -sf -X POST http://127.0.0.1:3000/api/upload/backup \
+     -H "Authorization: Bearer $TOKEN"
+   ```
+   - 备份落位 `MEDIA_BACKUP_DIR/<familyId>/<sha256>/<filename>`；写临时文件 + fsync + 不覆盖原子落位；
+   - 成功返回 `ok:true` 与 `summary {total, backedUp, alreadyPresent, verified, failed}`；
+   - 失败返回 409 或 503，`reason: media-backup-failed` 且逐项给出失败原因：`missing-recorded-sha256`（历史记录未回填 SHA-256，先执行第 3 节维护任务）、`source-missing`/`source-size-mismatch`/`source-hash-mismatch`/`source-unreadable`（源文件异常，先修复/取证）、`backup-conflict`（目标已有不同内容备份，绝不覆盖）、`backup-io-error`/`backup-verification-failed`（磁盘/权限/校验异常，先排查存储）；
+   - 任一记录失败整体 `ok:false`，已成功备份的不可变副本保留，修复后可重试且幂等。
+
+### 4.2 恢复（仅当前家庭；不覆盖已有不同内容文件）
+
+```bash
+curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+- 恢复前逐项校验备份真实 SHA-256，再经临时文件校验后不覆盖落位；
+- 已有且哈希一致的文件视为幂等成功（`already-present`）；目标位置存在不同内容时返回 409 `restore-target-conflict`，绝不覆盖；
+- 备份缺失返回 404 `backup-missing`；备份内容不一致返回 409 `backup-hash-mismatch`（拒绝恢复且不写目标）；无已记录 SHA-256 返回 409 `missing-recorded-sha256`；IO/校验异常返回 503。
+- **损坏文件处置**：先保留证据，不直接删除/覆盖。将损坏文件重命名隔离（如 `mv <uploadDir>/<file> <uploadDir>/<file>.corrupt-evidence`），确认 `integrity` 报告 `missing` 后调用 `/restore`；恢复完成再核对 `GET /api/upload/integrity` 全部 `ok`。若需人工从离线副本补齐，必须校验 SHA-256 后再放入 `uploadDir` 并确认所有记录一致。
+- **与数据库一致性**：媒体文件与 `media_files` 记录、`family_data` 必须成对备份。建议周期 = 数据库快照（含 `.bak`）+ `uploads/` 只读副本 + `media-archive/` 只读副本，并按 `GET /api/upload/manifest` 对账；媒体备份接口不替代数据库备份。注意 `database.sqlite.bak` 仅是上一次成功保存的上一代版本，不是长期多代备份。
+
+### 4.3 建议运维节奏
+
+- 每日：数据库文件与 `.bak` 离线/异地复制；对活跃家庭调用 `/integrity` 抽查；
+- 每周或上传高峰后：对每个家庭调用 `/backup`，检查全部 `verified`；
+- 发布/切换家庭前：确认 `integrity` 无 `integrityFailed`，避免切换被有意阻断；
+- 备份目录只增不减时，清理必须按保留策略离线审批，禁止用脚本直接覆盖/删除生产媒体源文件。
+
+### 4.4 上传链路安全边界（第十五阶段：Multer 2.5.0）
+
+- **依赖版本**：`server/package.json` 声明 `multer: ^2.5.0`，`package-lock.json` 与安装版本均为 `2.5.0`（原 `1.4.5-lts.2` 被 npm 标注为受多个已修补漏洞影响并已弃用）；`1.x` 的 10 个旧传递依赖（`concat-stream`/`mkdirp`/`xtend`/`minimist`/`readable-stream` 等）已随升级从锁文件移除，未改动其他依赖版本。
+- **上传限制（`server/src/routes/upload.js`）**：`MAX_FILE_SIZE`（默认 100MB，超限 413 `file-too-large`）；`files: 1`、`fields: 20`、`fieldSize: 64KB`、`parts: 24`、`fieldNameSize: 100`、`fieldNestingDepth: 4`、`fieldArrayIndexLimit: 256`。客户端现有图片上传（`image` 字段）与音频上传（`audio` + `duration` 字段）均在这些边界内。
+- **类型三重校验**：扩展名 + MIME（`fileFilter` 阶段，拒绝返回 415 `unsupported-media-type`，不落盘）→ 落盘后真实文件魔数（不匹配返回 415 `media-type-mismatch` 并清理本次新文件）→ 扩展名/MIME/魔数三者一致才计算 SHA-256 并登记 `media_files`。
+- **异常请求语义**：其余 Multer 限制/字段错误（错误字段名、重复文件、超量字段/过长字段名/嵌套过深/数组下标过大等）返回 400 `upload-error`；畸形 multipart（缺 boundary、非法 part header、截断表单等 busboy 解析错误）返回 400 `malformed-multipart`；客户端主动断开返回 `upload-aborted`（连接已关闭时不写响应），绝不落入未处理异常导致进程退出。
+- **清理与资源释放**：Multer 2.5.0 在文件超限、类型拒绝、重复文件、畸形请求、客户端中断等路径会等待写入流关闭并删除本次已写入/部分写入的文件；路由层 `cleanupFailedUpload` 只删除本次上传且严格位于 `UPLOAD_DIR` 内、文件名匹配的单个文件；持久化落盘失败返回 503 `persistence-failed` 后同样清理本次新文件。异常/中断请求不会在 `UPLOAD_DIR` 留下孤儿文件，也不会修改既有媒体文件。
+- **专项验收**：`node --test server/tests/upload-chain-audit.test.mjs` 覆盖版本一致性、合法图片/音频上传与 SHA-256/签名下载/完整性/备份/恢复、非法类型与伪造魔数、超限 413、恶意 multipart/异常字段/原型污染尝试、上传中断清理与持久化失败清理。
+- **依赖审计现状（第十五阶段记录）**：`npm audit` 全部依赖 19 项（critical 2 / high 1 / moderate 16）；`npm audit --omit=dev` 6 项（critical 1 / high 1 / moderate 4，均来自 `client` workspace 的 `@capacitor/cli`、`@capacitor/assets`、`vite-plugin-pwa`/`workbox-build` 工具链，不进入运行镜像）；按 `package-lock.json` 解析出的 **server 生产依赖闭包（109 个包）仅剩 2 项 moderate**：`node-cron@3.0.3` 与 `uuid@8.3.2`（`node-cron` 使用 `uuid.v4()` 字符串模式，不经过公告所述 v3/v5/v6 外部 buffer 路径；修复需升级到 `node-cron@4.6.0` 主版本，需单独验证调度 API/行为后再实施）。其余 `uuid@7`/`glob`/`minimatch`/`tar`/`cross-spawn` 均为客户端/构建工具传递依赖；`semver` 已按审计做非破坏性锁文件补丁升级 `7.8.5→7.8.6`（并同步嵌套 `6.3.1→6.3.2`）。详细清单与处置见验收报告。**第十六阶段已对上述剩余 19 项完成定向治理，现状为 0 项，见 4.5。**
+
+### 4.5 依赖安全债务治理与依赖安全门禁（第十六阶段）
+
+**依赖升级清单（仅定向升级，未执行 `npm audit fix --force`）**
+
+| 范围 | 依赖 | 变更前 | 变更后 | 说明 |
+|---|---|---|---|---|
+| server 运行依赖 | `node-cron` | `3.0.3`（依赖 `uuid@8.3.2`） | `4.6.0`（零依赖） | 移除 `uuid@8.3.2`；生产代码当前未注册任何 cron 任务 |
+| client 依赖/构建 | `@capacitor/cli` / `core` / `android` | `8.6.0` | `9.2.0` | 淘汰 `tar@7.5.22`(high) 与旧 `cross-spawn@7.0.6`(critical)；要求 Node >=24，Android 编译 Java 21 |
+| client 构建 | `vite` | `5.4.21` | `8.4.4` | 修复 critical RCE 等 9 项；Vite 8 改用 rolldown，不再安装 `esbuild@0.21.5` |
+| client 构建 | `@vitejs/plugin-vue` | `5.2.4` | `6.1.2` | 配套 Vite 8 peer 范围 |
+| client 构建 | `unplugin-vue-components` | `0.26.0` | `32.1.0` | 消除 `minimatch@9.0.9` 链路，VantResolver 配置不变 |
+| 传递（tapezedev 等） | `@trapezedev/project` / `xcode` / `cross-spawn` / `rimraf` / `tar` / `terser` | `7.1.11` / `3.0.1` / `7.0.6` / `6.1.3` / `7.5.22` / `5.51.2` | `7.1.13` / `4.0.0` / `7.1.2` / `6.1.5` / `8.1.9` / `5.51.4` | 定向 `npm update` 锁文件刷新；移除嵌套 `uuid@7.0.3`、`glob@13.0.6` |
+| 精确 override（构建/开发工具） | `workbox-build > glob` | `11.1.0` | `15.0.8` | 无上游修复版本；验证 `globSync` API 与真实 PWA 构建（78 条 precache） |
+| 精确 override（构建/开发工具） | `nodemon > minimatch` | `10.2.6` | `11.0.18` | 无上游修复版本；验证 nodemon `minimatch`/ignore 匹配行为 |
+| 精确 override（开发工具） | `@capacitor/assets > node-html-parser` | `5.4.2`（css-select 4.3.0/css-what 6.2.2） | `9.0.22`（css-select 7.0.0/css-what 8.1.0） | 仅本地图标生成 CLI；验证模块加载与选择器/innerText API |
+
+**node-cron 4.x API 与调度语义变化（已用专项测试验证）**
+
+- 保留默认导出 `schedule(expr, fn, opts)`、`validate`/`validateDetailed`、`parse`；4.x 新增 `createTask`、`getTasks`/`getTask`、`destroy()`、`noOverlap`、命名任务与事件（`execution:started/finished/failed/overlap/skipped` 等）。
+- 起始语义：`schedule()` 立即进入调度；v3 的 `scheduled:false` 对应 v4 的 `createTask()`（初始 `stopped`，显式 `start()` 后才触发）。
+- 取消语义：`stop()` 暂停且可 `start()` 恢复；`destroy()` 永久销毁并从任务表移除；`getStatus()` 返回 `idle/running/stopped/destroyed`。
+- 时区：`options.timezone` 支持 IANA 时区并按 wall-clock 计算（如 `0 0 1 1 *` + `Asia/Shanghai` 的 `getNextRun()` 为 UTC 前一日 16:00）；非法时区抛错。
+- 防重入/异常：`noOverlap:true` 时上一轮未结束会跳过重叠触发并发出 `execution:overlap`；回调抛错仅触发 `execution:failed`，不使进程崩溃且后续调度继续。
+- 现状核查：`server/src` 当前未导入 `node-cron`、未注册任何定时任务，故本次主版本升级对现有运行时行为无影响；如后续启用，需按上述 v4 语义接入并补充业务级验收。
+
+**依赖安全门禁（CI 阻断）**
+
+- 门禁脚本：`node scripts/dependency-security-gate.mjs`（CI `build-and-smoke` 在 `npm ci` 后、测试前执行；本地 `npm run security:gate`）。
+- 阻断规则：
+  1. **server 生产依赖闭包出现任何 Critical / High 立即失败**（即使存在 accepted 记录也拒绝）；
+  2. 全部依赖中的 Critical / High 必须在 `docs/security/dependency-dispositions.json` 有明确处置记录；未登记则失败；`fixed` 记录若仍出现在当前审计中视为矛盾并失败；
+  3. 处置记录必须包含 `package`、`range`、`severity`、`scope`、`dependencyPath`、`advisoryIds`、`fixVersion`、`resolution`、`status`、`remainingRisk`；`accepted` 仅允许非 `server-runtime` 范围并必须写明剩余风险；
+  4. `package-lock.json` 与 `package.json`（root/server/client）依赖声明完全一致、锁文件 v3、实际安装版本一致；`overrides` 必须在锁文件解析结果中真实生效；
+  5. Dockerfile 运行阶段必须且仅能 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts`，仅从构建阶段复制 `client/dist`，不得复制 `client/` 源码；server 生产闭包不得含客户端/构建依赖或 `hasInstallScript` 安装脚本、不得含 `uuid`。
+- 当前审计结果（升级后）：`npm audit`、`npm audit --omit=dev`、`npm audit --omit=dev --workspace=server` 均为 **0 项（critical 0 / high 0 / moderate 0）**；server 生产闭包 108 包、0 安装脚本、无 `uuid`。
+- 处置记录基线：`docs/security/dependency-dispositions.json` 保留第十六阶段基线 19 项（critical 2 / high 1 / moderate 16）的依赖路径、影响范围、修复版本、验证方式与剩余风险；详细说明见 `docs/security/DEPENDENCY_SECURITY.md`。
+- 客户端构建产物校验：`node scripts/verify-client-build.mjs`（`npm run verify:build`；CI 构建后执行）校验带 hash 的 JS/CSS、PWA `sw.js` precache 条目、workbox 运行时、manifest 与 `registerSW.js`。
+- Android 构建链路验收：`node scripts/android-build-acceptance.mjs`（CI `android-build-acceptance` Job：`npm run build` → `verify-client-build` → `cap sync android` → `./gradlew assembleDebug` → 解析 APK 校验 manifest/dex/public 资源/capacitor.config.json）；本地无 Android SDK 可执行 `node scripts/android-build-acceptance.mjs --sync-only` 校验 Capacitor 9 布局/工具链/Web 产物同步，不得以 `--sync-only` 替代 CI 真实 Gradle 构建。
+- Capacitor 9 Android 工程迁移（第十六阶段，CI 首次真实验收暴露后补齐）：
+  - 工具链：Gradle Wrapper `8.14.3 → 9.8.2`（模板 `gradlew`/`gradlew.bat`/`gradle-wrapper.jar` 与 `gradle-wrapper.properties` 同步替换）、AGP `8.13.0 → 9.4.1`、google-services `4.4.4 → 4.5.0`（与 `@capacitor/android@9.2.0` 模块及官方模板一致）。
+  - SDK/Java：`variables.gradle` 更新为 Capacitor 9 模板基线 `minSdkVersion 24 → 26`、`compileSdkVersion/targetSdkVersion 36 → 37`、`androidxActivityVersion 1.13.0`/`androidxAppCompatVersion 1.8.0`/`androidxCoreVersion 1.19.1`/`androidxFragmentVersion 1.9.1`/`androidxWebkitVersion 1.17.1`/`androidxWindowVersion 1.5.1`/`cordovaAndroidVersion 15.1.0`；Java 21 编译（CI Temurin 21）。Android Job 在构建前校验 runner 已预装 Android Platform 37.x 与 Build-Tools 37.x（新版 SDK 平台包按次版本命名 `platforms;android-37.0/37.1/37.2`，不存在 `platforms;android-37`，无需在线安装）。
+  - Cordova 兼容工程：`settings.gradle` 移除 Cap 8 遗留的静态 `include ':capacitor-cordova-android-plugins'`（Cap 9 仅在存在 Cordova 插件或 `forceCordova` 时由生成的 `capacitor.settings.gradle` 动态引入，否则会评估缺少 `cordova.variables.gradle` 的模板工程并在 `cdvPluginPostBuildExtras` 处失败）；`app/build.gradle` 移除静态 `implementation project(':capacitor-cordova-android-plugins')`（Cap 9 由 `capacitor.build.gradle` 按 Cordova 开关注入），保留 `apply from: 'capacitor.build.gradle'` 与项目签名/aaptOptions 配置；release 的默认 ProGuard 文件由 AGP 8/9 已移除的 `proguard-android.txt` 改为 `proguard-android-optimize.txt`。
+  - 布局校验防回退：`--sync-only`/布局校验断言 `settings.gradle` 不得静态引入 Cordova 工程、`app/build.gradle` 不得静态依赖 Cordova 工程、`minSdkVersion >= 26`、`compileSdkVersion >= 37`、AGP 9.x、Gradle Wrapper 9.x、`JavaVersion.VERSION_21`。
+- Docker 5b 生产镜像依赖隔离校验：`node-cron@4.6.0` 的 `exports` 不再导出 `./package.json`，校验脚本改为从 `require.resolve('node-cron')` 入口向上定位包目录读取 `package.json`（`multer` 同步使用同一解析逻辑），避免 `ERR_PACKAGE_PATH_NOT_EXPORTED`，并继续断言 `node-cron >= 4.6.0`、零依赖、镜像内无 `uuid`。
+- 本地无法执行的 Android Gradle 与 Docker 真实验收由 CI 两个对应 Job 完成，验收证据记录在 `docs/ai-collaboration/RELEASE_READINESS_ACCEPTANCE.md`。
+
+## 5. 密钥轮换流程
+
+适用密钥：`JWT_SECRET`、`MEDIA_SECRET`（生产必填且必须不同）、管理员密码、初始/家庭邀请码、第三方 AI/ASR Key。
+
+### 5.1 `JWT_SECRET` / `MEDIA_SECRET`
+
+1. 生成新密钥：`openssl rand -hex 32`（分别生成；不得复用旧值或彼此相同）。
+2. 更新部署密钥存储（Compose 环境、系统密钥管理或受控 `.env`，权限最小化，不写入仓库/日志）。
+3. 滚动重启服务（按部署时使用的环境变量来源选择命令；在仓库根目录执行）：
+   ```bash
+   # 方式 A：根目录 .env（compose 默认读取）
+   docker compose up -d --force-recreate familyvault
+   docker compose logs --tail=100 familyvault
+
+   # 方式 B：server/.env（显式 --env-file，必须携带该参数）
+   # docker compose --env-file server/.env up -d --force-recreate familyvault
+   # docker compose --env-file server/.env logs --tail=100 familyvault
+   ```
+   若通过 shell `export` 注入，需在同一 shell 环境执行；重启后确认 `docker compose ps` 显示新容器已运行。
+4. 影响：所有旧登录 token 立即失效（用户需重新登录）；所有旧媒体签名 URL 立即失效（前端会重新换取签名）。请选择低峰窗口并提前通知成员。
+5. 验证：`/api/health` 正常；新登录成功；旧 token 访问返回 401；新上传/下载签名正常；确认新密钥未出现在日志/仓库。
+6. 若仅怀疑 `MEDIA_SECRET` 泄漏，可只轮换 `MEDIA_SECRET`，不强制所有用户重新登录；若 `JWT_SECRET` 泄漏则两者都应轮换。
+
+### 5.2 管理员密码与邀请码
+
+- 管理员密码：当前版本未提供在线改密接口时，在隔离环境生成新 bcrypt 哈希并谨慎更新数据库（先备份，停止写入），或按发布流程重新初始化管理员；不要明文写入仓库。
+- 初始邀请码：仅首个部署使用；上线后由管理员在应用内使用家庭邀请码，必要时调用 `POST /api/family/invite/rotate`（仅 owner）作废旧家庭邀请码并生成新码。
+- 第三方 API Key：在对应云控制台轮换后更新环境变量并重启；先确认旧 Key 已禁用。
+
+## 6. 版本回滚流程
+
+1. **准备**：回滚前先快照当前 `data/`（数据库、`uploads/`、`media-archive/`），记录当前提交 SHA 与镜像标签。
+2. **应用回滚**：
+   - 二进制/镜像部署：切回上一个已验证镜像标签并重启（根目录 `.env` 使用 `docker compose up -d --force-recreate`；`server/.env` 使用 `docker compose --env-file server/.env up -d --force-recreate`）；或 `git checkout <上一验证提交>` 后重新构建；
+   - 禁止强推 `main` 或跳过验证；回滚提交记录与原因。
+3. **数据库兼容**：新版本迁移只做幂等建表/加 `media_files.sha256` 列；旧版本代码可读取含该列的库（忽略该列），但回滚前必须确认旧版不会因新增表/列失败，并避免在回滚窗口继续写入。若确需恢复旧库快照，必须停服后从已验证的离线备份恢复，并保持 `uploads/`/`media-archive/` 同时间点一致。
+4. **回滚后验证**：`/api/health`、登录、`/api/family`、读写 `/api/data`、`/api/upload/integrity`；核对没有 `persistence-failed` 或 503 日志。
+5. **禁止**：不要在服务运行中直接覆盖 `database.sqlite`（会被内存状态覆盖）；不要删除 `uploads/` 或 `media-archive/` 作为回滚手段。
+
+## 7. 可重复的 Staging 部署与验收（隔离环境）
+
+提供两个可执行脚本：`scripts/staging.mjs`（Staging 生命周期）与 `scripts/staging-acceptance.mjs`（完整验收流程）。Staging 每次在系统临时目录创建唯一目录 `familyvault-staging-*`，包含独立的 `data/database.sqlite`、`data/uploads`、`data/media-archive`、独立 `JWT_SECRET`/`MEDIA_SECRET`/管理员/初始邀请码与随机端口；启动前校验所有路径均位于本次 root 内且未指向仓库/生产数据目录，不读取仓库 `.env`（避免误用生产密钥）。`clean` 只会清理带本次创建标记、位于系统临时目录且目录名前缀匹配的精确 root，不使用通配符删除。
+
+### 7.0 进程身份验证与停止安全
+
+- `start` 为每次运行生成唯一 staging 实例 token，写入权限 0600 的 state 并通过环境变量注入子进程；同时记录 `pid`、`releaseId`、release 入口绝对路径、Node 可执行文件路径、启动时间标记与 `osStartMarker`。
+- 服务端仅在注入 staging 实例环境时启用本机回环专用的 `GET /api/staging/identity`：对 `[nonce, pid, entry, execPath, releaseId, root]` 计算 `HMAC-SHA256(token)`，不返回 token 本身。
+- `stop` / `clean` 在发送任何信号前执行身份核验：PID 必须存在；OS 级探测确认该 PID 是 Node.js、命令行入口指向当前 staging release、启动时间与记录一致（Linux `/proc/<pid>`、Windows `tasklist` 辅助确认镜像名、macOS `ps`）；身份端点响应必须通过 HMAC 且 `pid/entry/execPath/releaseId/root` 与 state 及当前 root 完全一致；Linux 还校验 `/proc/<pid>/environ` 中的实例 token。
+- **fail-closed**：身份缺失/损坏、token 不匹配、PID 被复用、端点不可达或平台无法探测时，一律拒绝发送 `SIGTERM`/`SIGKILL` 并保留目录与状态；若 PID 已不存在，仅安全清理 state 中的过期 PID 记录，不向任何进程发送信号；向 `SIGKILL` 升级前会再次复核身份。
+- `clean` 仅在记录进程不存在或通过身份核验并成功停止后才删除本次带标记 root；不会删除或影响无关进程、无关目录。
+
+### 7.1 Staging 生命周期命令
+
+```bash
+# 1) 创建隔离环境（输出 STAGING_ROOT 与各目录；不启动服务）
+OUT=$(node scripts/staging.mjs init)
+echo "$OUT"
+ROOT=$(printf '%s\n' "$OUT" | sed -n 's/^STAGING_ROOT=//p')
+
+# 2) 启动、健康检查、查看状态（服务进程使用独立端口与独立密钥）
+node scripts/staging.mjs start --root "$ROOT"
+node scripts/staging.mjs health --root "$ROOT"
+node scripts/staging.mjs status --root "$ROOT"
+
+# 3) 停止（不删除数据，便于重启恢复验证）
+node scripts/staging.mjs stop --root "$ROOT"
+
+# 4) 精确清理本次创建的临时目录（先停止该目录记录的进程，再校验标记后删除）
+node scripts/staging.mjs clean --root "$ROOT"
+```
+
+说明：`init/start/health/stop/clean/status` 均接受 `--root <dir>`（或 `STAGING_ROOT` 环境变量）；`start` 输出 `STAGING_URL`、`STAGING_PID`、`RELEASE_ID`、`LOG_FILE`，不打印密钥。首次初始化日志位于临时 root 的 `logs/server.log`（可能包含 staging 专用随机管理员密码，权限 0600，随 `clean` 删除；不要复制到仓库或聊天）。`clean` 对缺少创建标记、位于系统临时目录之外或目录名前缀不匹配的路径一律拒绝，不会触碰生产目录。
+
+### 7.2 一键全流程验收（实际执行项）
+
+```bash
+node scripts/staging-acceptance.mjs
+# 或 npm run staging:acceptance
+```
+
+该命令在全新的隔离 Staging 根目录中实际执行并逐项输出 `[PASS]`，末尾输出 `STAGING_ACCEPTANCE_RESULT={"ok":true,...}`（失败时退出码非 0 且打印失败步骤）：
+
+1. 创建独立 Staging 环境 + 路径防护（独立 DB/uploads/media-archive/双密钥；生产与仓库数据路径拒绝；非 staging 目录拒绝清理且不删除）；
+2. 首次初始化、启动、健康检查与管理员/邀请码种子；
+3. 通过初始邀请码注册两个账号并登录/校验 `/api/auth/me`；
+4. 家庭切换：A 写入数据后加入 B，验证旧家庭归档、B 数据可见、A 旧数据不可见；
+5. 媒体：真实 PNG 上传、签名 URL 下载、`/api/upload/backup`、删除 staging 源文件后 `/integrity` 报缺失、`/api/upload/restore` 恢复并校验字节/SHA-256；
+6. 停止并确认健康检查失败 → 重启同一 Staging 数据目录 → 登录、数据、媒体完整性与重新签名下载均通过；
+7. 发布版本升级演练：停止、准备独立 release v2 目录、用 v2 启动并验证既有数据/媒体保留、写入升级后标记数据；
+8. 应用回滚演练：切回 release v1 启动，验证升级后数据仍兼容可读、媒体完整性通过；
+9. 快照回滚演练：恢复升级前的 `database.sqlite` + `uploads` + `media-archive` 快照并启动 v1，验证升级后标记回退、既有数据与媒体一致；
+10. 停止并精确清理：验证无标记临时目录被拒绝清理且未被删除，本次 Staging root 被停止并清理（目录不存在）。
+
+CI 的 `Staging 部署验收（隔离环境）` 步骤会执行 `npm run staging:acceptance`；本地执行同样只使用系统临时目录，不访问、不删除、不覆盖任何生产数据库或生产媒体。
+
+## 8. 灾难恢复演练流程（隔离环境）
+
+目标：验证数据库损坏/丢失、媒体丢失/损坏、密钥丢失场景下的恢复能力，不触碰生产。
+
+1. **环境隔离**：在独立临时目录或独立主机/容器网络中进行；使用 `DATABASE_PATH`、`UPLOAD_DIR`、`MEDIA_BACKUP_DIR` 指向演练副本；严禁指向生产目录；演练用密钥单独生成。
+2. **搭建演练副本**：从生产只读复制 `database.sqlite`（及 `.bak`）、`uploads/`、`media-archive/`；记录复制时间与 SHA-256 校验值。
+3. **场景 A：数据库损坏/丢失**：
+   - 停止演练服务，保存损坏副本作为证据；
+   - 用 `database.sqlite.bak` 或离线数据库快照替换演练库；
+   - 启动演练服务，验证登录、`/api/family`、`/api/data`、家庭归档与 `/api/upload/integrity`；
+   - 若启动回填提示历史媒体失败，按第 3 节修复/补齐后重跑，确认 `/integrity` 无 `integrityFailed`。
+4. **场景 B：媒体缺失/损坏**：
+   - 删除或篡改演练 `uploads/` 中某文件，确认 `/integrity` 报告 `missing`/`hash-mismatch`、下载返回 404/409；
+   - 调用 `POST /api/upload/restore` 从 `media-archive/` 恢复；若目标存在损坏冲突，按 4.2 节重命名证据后重试；
+   - 再次检查 `/integrity` 全部 `ok`，篡改备份文件应得到 `backup-hash-mismatch` 且不写入目标。
+5. **场景 C：密钥轮换/丢失**：在演练环境轮换 `JWT_SECRET`/`MEDIA_SECRET`，确认旧 token/旧媒体链接失效、重新登录/重新签名可用；确认错误或弱密钥启动被拒（非零退出且无服务监听）。
+6. **场景 D：持久化故障**：在临时目录模拟磁盘写满/权限失败（只对演练目录），确认写接口返回 503 `persistence-failed`、内存回滚、失败后重启从磁盘读到上一个一致版本；不得在生产验证故障注入。
+7. **收尾**：记录演练时间、恢复点（RPO）、恢复耗时（RTO）、失败项与整改项；销毁演练副本（仅限临时目录，确认路径后执行）；核对生产未受影响。
+
+## 9. 发布前检查清单
+
+- [ ] `main` 未被修改；发布变更在发布分支并通过审查；
+- [ ] `NODE_ENV=production`，`JWT_SECRET`/`MEDIA_SECRET` 为独立强随机值，管理员密码已设置或已记录随机值；
+- [ ] `npm ci && npm run build` 成功；服务端测试（含 Staging 进程身份安全测试）、客户端测试、浏览器 E2E、`npm run staging:acceptance`、`npm run upgrade:acceptance`、`npm run docker:acceptance`（真实镜像构建 + 容器启动/重启持久化/缺密钥失败/唯一 project 清理）全部通过；
+- [ ] 跨版本升级验收覆盖旧版本 fixture → 当前 Schema 版本（v2）升级、重复启动幂等与迁移失败无半完成库；已确认数据库 `PRAGMA user_version`、`schema_migrations` 与升级前完整快照（database + uploads + media-archive）；不支持直接 Schema 降级，回滚按 3.4 节快照流程执行；
+- [ ] 迁移预检/正式迁移命令只作用于副本或已备份数据；Docker Compose 使用根目录 `.env` 或 `--env-file server/.env` 已确认一致；
+- [ ] 已建立数据库 + `uploads/` + `media-archive/` 的离线备份并验证可读；
+- [ ] `GET /api/upload/integrity` 无未解决失败项；`POST /api/upload/backup` 对活跃家庭返回 `ok:true`；
+- [ ] 回滚镜像/提交与恢复步骤已确认，演练记录归档；
+- [ ] 日志与工单中无密钥、token、密码明文。

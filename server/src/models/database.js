@@ -1,30 +1,109 @@
 import initSqlJs from 'sql.js'
 import fs from 'fs'
 import path from 'path'
+import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import bcrypt from 'bcryptjs'
+import { applySchema } from './schema.js'
+import { getDatabasePath } from '../config/paths.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-const dbPath = path.join(__dirname, '../../../data/database.sqlite')
-
 let db = null
 let SQL = null
+let saveSequence = 0
+
+/**
+ * 持久化健康状态：
+ * - healthy=false 表示最近一次写盘失败（错误已向调用方暴露）；
+ * - degraded=true 表示写盘失败后连内存回滚也失败，进程进入只读降级，
+ *   所有经 runPersistedMutation 的写操作在修改前即被拒绝（返回 503）。
+ * 常规失败会先回滚内存到写前快照，保持「内存 = 磁盘」，下一次写仍可重试。
+ */
+const persistenceState = {
+  healthy: true,
+  degraded: false,
+  lastError: null,
+  lastFailureAt: null,
+  lastSuccessAt: null,
+  failureCount: 0,
+  lastRestoreError: null
+}
+
+/**
+ * 数据库句柄：对 sql.js Database 的稳定包装。
+ * 持久化失败时可在不替换调用方引用的情况下恢复写前快照（关闭旧实例并载入快照），
+ * 保证路由/服务持有的句柄后续仍指向一致的内存数据库。
+ */
+class DatabaseHandle {
+  constructor(database, { isProduction = false } = {}) {
+    this._db = database
+    this.isProduction = isProduction
+    this.closed = false
+  }
+
+  run(...args) {
+    return this._db.run(...args)
+  }
+
+  exec(...args) {
+    return this._db.exec(...args)
+  }
+
+  prepare(...args) {
+    return this._db.prepare(...args)
+  }
+
+  export() {
+    return this._db.export()
+  }
+
+  getRowsModified() {
+    return this._db.getRowsModified()
+  }
+
+  captureSnapshot() {
+    return Buffer.from(this._db.export())
+  }
+
+  restoreSnapshot(buffer) {
+    if (!SQL) throw new Error('sql.js is not initialised')
+    const next = new SQL.Database(buffer)
+    next.run('PRAGMA foreign_keys = ON')
+    try { this._db.close() } catch { /* 关闭旧实例失败不阻断恢复 */ }
+    this._db = next
+    this.closed = false
+  }
+
+  close() {
+    this.closed = true
+    return this._db.close()
+  }
+}
 
 export async function getDatabase() {
   if (!db) {
     if (!SQL) {
       SQL = await initSqlJs()
     }
+    const dbPath = getDatabasePath()
 
+    let raw
     // 如果数据库文件存在，加载它
     if (fs.existsSync(dbPath)) {
       const fileBuffer = fs.readFileSync(dbPath)
-      db = new SQL.Database(fileBuffer)
+      raw = new SQL.Database(fileBuffer)
     } else {
-      db = new SQL.Database()
+      raw = new SQL.Database()
     }
+    db = new DatabaseHandle(raw, { isProduction: true })
+
+    // 【第二阶段修复】显式启用外键约束。
+    // sql.js 默认 PRAGMA foreign_keys = OFF，导致所有 FOREIGN KEY 声明形同虚设：
+    // 删除 family 时不会级联/阻断孤儿数据，引用完整性无法保证。
+    // 外键必须在每次打开连接后设置（PRAGMA 不随库文件持久化）。
+    db.run('PRAGMA foreign_keys = ON')
 
     // 确保 data 目录存在
     const dataDir = path.dirname(dbPath)
@@ -35,220 +114,222 @@ export async function getDatabase() {
   return db
 }
 
-// 保存数据库到文件
-function saveDatabase() {
-  if (db) {
-    const data = db.export()
-    const buffer = Buffer.from(data)
-    fs.writeFileSync(dbPath, buffer)
+/** 内存数据库：供事务/外键/持久化失败回归测试使用，不落盘、不触碰生产数据 */
+export async function createMemoryDatabase() {
+  if (!SQL) SQL = await initSqlJs()
+  const handle = new DatabaseHandle(new SQL.Database())
+  handle.run('PRAGMA foreign_keys = ON')
+  applySchema(handle)
+  return handle
+}
+
+function writeBufferFully(fsImpl, fd, buffer) {
+  let offset = 0
+  while (offset < buffer.length) {
+    const written = fsImpl.writeSync(fd, buffer, offset, buffer.length - offset, offset)
+    if (!written) throw new Error('short write while persisting database')
+    offset += written
   }
+}
+
+/**
+ * 原子落盘协议：
+ * 1. 新快照写入同目录临时文件并 fsync；
+ * 2. 旧正式文件复制到同目录临时备份并 fsync，再原子替换 .bak；
+ * 3. 临时新文件 rename 覆盖正式文件（同分区原子替换）。
+ * 任一步在 rename 前失败，正式文件保持上一个有效版本，并清理临时文件。
+ * 返回成功即表示正式文件已替换完成；rename 之后的目录 fsync 仅 best-effort，
+ * 不抛错，避免出现「磁盘已新、调用方却被当成失败并回滚」的分裂状态。
+ */
+export function saveSnapshotToFile(snapshot, targetPath = getDatabasePath(), options = {}) {
+  const fsImpl = options.fsImpl || fs
+  const buffer = Buffer.isBuffer(snapshot) ? snapshot : Buffer.from(snapshot)
+  if (!buffer.length) throw new Error('refusing to persist an empty database snapshot')
+  const dir = path.dirname(targetPath)
+  if (!fsImpl.existsSync(dir)) fsImpl.mkdirSync(dir, { recursive: true })
+
+  const token = `${process.pid}-${Date.now()}-${++saveSequence}-${crypto.randomBytes(4).toString('hex')}`
+  const tmpPath = `${targetPath}.tmp-${token}`
+  const bakPath = `${targetPath}.bak`
+  const bakTmp = `${targetPath}.bak.tmp-${token}`
+  let tmpFd = null
+  let bakFd = null
+
+  const safeUnlink = (file) => {
+    try { fsImpl.unlinkSync(file) } catch { /* 清理失败不覆盖原始错误 */ }
+  }
+
+  try {
+    tmpFd = fsImpl.openSync(tmpPath, 'w', 0o600)
+    writeBufferFully(fsImpl, tmpFd, buffer)
+    fsImpl.fsyncSync(tmpFd)
+    fsImpl.closeSync(tmpFd)
+    tmpFd = null
+
+    if (fsImpl.existsSync(targetPath)) {
+      const previous = fsImpl.readFileSync(targetPath)
+      bakFd = fsImpl.openSync(bakTmp, 'w', 0o600)
+      writeBufferFully(fsImpl, bakFd, previous)
+      fsImpl.fsyncSync(bakFd)
+      fsImpl.closeSync(bakFd)
+      bakFd = null
+      fsImpl.renameSync(bakTmp, bakPath)
+    }
+
+    fsImpl.renameSync(tmpPath, targetPath)
+  } catch (error) {
+    if (tmpFd != null) { try { fsImpl.closeSync(tmpFd) } catch { /* ignore */ } }
+    if (bakFd != null) { try { fsImpl.closeSync(bakFd) } catch { /* ignore */ } }
+    safeUnlink(tmpPath)
+    safeUnlink(bakTmp)
+    throw error
+  }
+
+  // best-effort 目录 fsync（部分平台不支持目录 fd，失败不影响已完成的原子替换）
+  try {
+    if (typeof fsImpl.openSync === 'function' && fs.constants?.O_RDONLY != null) {
+      const dirFd = fsImpl.openSync(dir, 'r')
+      try { fsImpl.fsyncSync(dirFd) } finally { fsImpl.closeSync(dirFd) }
+    }
+  } catch { /* ignore */ }
+
+  return { path: targetPath, bytes: buffer.length }
+}
+
+// 保存数据库到文件（调用方负责在成功/失败时维护 persistenceState）
+function saveDatabase() {
+  if (!db) return
+  const dbPath = getDatabasePath()
+  const snapshot = db.captureSnapshot()
+  saveSnapshotToFile(snapshot, dbPath)
+}
+
+function markPersistSuccess() {
+  persistenceState.healthy = true
+  persistenceState.lastError = null
+  persistenceState.lastFailureAt = null
+  persistenceState.lastSuccessAt = new Date().toISOString()
+}
+
+function markPersistFailure(error, { restored = false } = {}) {
+  persistenceState.healthy = false
+  persistenceState.failureCount += 1
+  persistenceState.lastError = error?.message || String(error)
+  persistenceState.lastFailureAt = new Date().toISOString()
+  if (!restored) {
+    persistenceState.lastRestoreError = 'memory rollback failed'
+  }
+}
+
+export function getPersistenceState() {
+  return { ...persistenceState }
+}
+
+/** 仅测试使用：重置注入/状态，避免用例间互相污染 */
+export function resetPersistenceStateForTests() {
+  persistenceState.healthy = true
+  persistenceState.degraded = false
+  persistenceState.lastError = null
+  persistenceState.lastFailureAt = null
+  persistenceState.lastSuccessAt = null
+  persistenceState.failureCount = 0
+  persistenceState.lastRestoreError = null
+}
+
+function defaultPersistenceFailureResult(error, info) {
+  return {
+    ok: false,
+    status: 503,
+    reason: 'persistence-failed',
+    persisted: false,
+    retryable: info.restored === true && info.degraded !== true,
+    restored: info.restored === true,
+    degraded: info.degraded === true,
+    message: '数据未能安全落盘，本次修改已回滚，请稍后重试'
+  }
+}
+
+/**
+ * 写操作持久化边界：
+ * 1. 写前抓取整库快照；
+ * 2. 执行 mutation（可能含 SQLite 事务；返回结果决定是否需要写盘）；
+ * 3. 需要写盘时调用 save，成功才向调用方返回成功；
+ * 4. 写盘失败：用写前快照恢复内存数据库（回滚），返回结构化 503 失败结果；
+ *    若连恢复也失败，进入 degraded 只读降级，后续写操作在修改前直接拒绝。
+ *
+ * @param {DatabaseHandle} database
+ * @param {() => any} mutate
+ * @param {{ save?: (db: DatabaseHandle) => void, shouldPersist?: (result:any)=>boolean, failureResult?: (error:Error, info:object)=>any }} options
+ */
+export function runPersistedMutation(database, mutate, options = {}) {
+  const shouldPersist = options.shouldPersist || (() => true)
+  const failureResult = options.failureResult || defaultPersistenceFailureResult
+  if (!database || typeof database.captureSnapshot !== 'function' || typeof database.restoreSnapshot !== 'function') {
+    throw new Error('runPersistedMutation requires a restorable DatabaseHandle')
+  }
+  const saveFn = options.save || (database === db ? () => saveDatabase() : null)
+  if (typeof saveFn !== 'function') {
+    throw new Error('no persistence driver available for this database handle')
+  }
+
+  if (persistenceState.degraded) {
+    const error = new Error('persistence degraded: writes disabled until restart')
+    return failureResult(error, { restored: false, degraded: true, stage: 'precheck' })
+  }
+
+  const before = database.captureSnapshot()
+  let result
+  try {
+    result = mutate()
+  } catch (error) {
+    try {
+      database.restoreSnapshot(before)
+    } catch (restoreError) {
+      persistenceState.degraded = true
+      persistenceState.lastRestoreError = restoreError?.message || String(restoreError)
+      console.error('[persistence] rollback after mutation failure failed:', restoreError)
+    }
+    throw error
+  }
+
+  if (!shouldPersist(result)) return result
+
+  try {
+    saveFn(database)
+  } catch (error) {
+    let restored = false
+    let restoreError = null
+    try {
+      database.restoreSnapshot(before)
+      restored = true
+    } catch (err) {
+      restoreError = err
+      persistenceState.degraded = true
+      persistenceState.lastRestoreError = err?.message || String(err)
+      console.error('[persistence] rollback FAILED; entering read-only degraded mode:', err)
+    }
+    markPersistFailure(error, { restored })
+    if (!restored) persistenceState.lastRestoreError = restoreError?.message || String(restoreError)
+    console.error(JSON.stringify({
+      level: 'error',
+      scope: 'persistence',
+      event: 'save_failed',
+      message: error?.message || String(error),
+      restored,
+      degraded: persistenceState.degraded
+    }))
+    return failureResult(error, { restored, degraded: persistenceState.degraded, stage: 'save', restoreError })
+  }
+
+  markPersistSuccess()
+  return result
 }
 
 export async function initDatabase() {
   const database = await getDatabase()
 
   // 创建表
-  database.run(`
-    -- 采访对象表
-    CREATE TABLE IF NOT EXISTS interviewees (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      age INTEGER,
-      hometown TEXT,
-      avatar TEXT,
-      relationship TEXT,
-      notes TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-
-    -- 采访会话表
-    CREATE TABLE IF NOT EXISTS interview_sessions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      interviewee_id INTEGER NOT NULL,
-      title TEXT,
-      status TEXT DEFAULT 'active',
-      started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      ended_at DATETIME,
-      FOREIGN KEY (interviewee_id) REFERENCES interviewees(id)
-    );
-
-    -- 消息表
-    CREATE TABLE IF NOT EXISTS messages (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      session_id INTEGER NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('ai', 'user')),
-      text TEXT NOT NULL,
-      audio_url TEXT,
-      duration INTEGER,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (session_id) REFERENCES interview_sessions(id)
-    );
-
-    -- 家族成员表（知识图谱节点）
-    CREATE TABLE IF NOT EXISTS family_members (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      gender TEXT,
-      birth_year INTEGER,
-      death_year INTEGER,
-      hometown TEXT,
-      occupation TEXT,
-      bio TEXT,
-      avatar TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-
-    -- 家族关系表（知识图谱边）
-    CREATE TABLE IF NOT EXISTS family_relationships (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      from_member_id INTEGER NOT NULL,
-      to_member_id INTEGER NOT NULL,
-      relationship_type TEXT NOT NULL,
-      description TEXT,
-      source_message_id INTEGER,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (from_member_id) REFERENCES family_members(id),
-      FOREIGN KEY (to_member_id) REFERENCES family_members(id),
-      FOREIGN KEY (source_message_id) REFERENCES messages(id)
-    );
-
-    -- 记忆地点表
-    CREATE TABLE IF NOT EXISTS memory_locations (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      latitude REAL NOT NULL,
-      longitude REAL NOT NULL,
-      address TEXT,
-      description TEXT,
-      year INTEGER,
-      source_message_id INTEGER,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (source_message_id) REFERENCES messages(id)
-    );
-
-    -- 时光胶囊表
-    CREATE TABLE IF NOT EXISTS time_capsules (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      from_person TEXT NOT NULL,
-      to_person TEXT NOT NULL,
-      message_type TEXT NOT NULL CHECK(message_type IN ('audio', 'text', 'video')),
-      content TEXT NOT NULL,
-      media_url TEXT,
-      unlock_date DATETIME NOT NULL,
-      is_unlocked INTEGER DEFAULT 0,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-
-    -- 传家宝表
-    CREATE TABLE IF NOT EXISTS heirlooms (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT NOT NULL,
-      category TEXT NOT NULL CHECK(category IN ('recipe', 'craft', 'motto', 'other')),
-      content TEXT NOT NULL,
-      media_urls TEXT,
-      author_name TEXT,
-      author_id INTEGER,
-      tags TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (author_id) REFERENCES family_members(id)
-    );
-
-    -- 用户表
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      username TEXT NOT NULL UNIQUE,
-      display_name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'member',
-      invitation_code_used TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      last_login_at DATETIME
-    );
-
-    -- 邀请码表
-    CREATE TABLE IF NOT EXISTS invitation_codes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      code TEXT NOT NULL UNIQUE,
-      created_by INTEGER,
-      max_uses INTEGER DEFAULT 1,
-      current_uses INTEGER DEFAULT 0,
-      expires_at DATETIME,
-      is_active INTEGER DEFAULT 1,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (created_by) REFERENCES users(id)
-    );
-
-    -- 用户数据表（跨设备同步）
-    CREATE TABLE IF NOT EXISTS user_data (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL,
-      data_key TEXT NOT NULL,
-      value TEXT,
-      synced_at DATETIME,
-      UNIQUE (user_id, data_key),
-      FOREIGN KEY (user_id) REFERENCES users(id)
-    );
-
-    -- 家庭表：数据的归属单位（一个家庭 = 一份共享的家史库）
-    CREATE TABLE IF NOT EXISTS families (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      invite_code TEXT NOT NULL UNIQUE,
-      created_by INTEGER,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-
-    -- 家庭成员：一个用户同一时间只属于一个家庭
-    CREATE TABLE IF NOT EXISTS family_memberships (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      family_id INTEGER NOT NULL,
-      user_id INTEGER NOT NULL UNIQUE,
-      role TEXT NOT NULL DEFAULT 'member',
-      joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (family_id) REFERENCES families(id),
-      FOREIGN KEY (user_id) REFERENCES users(id)
-    );
-
-    -- 家庭数据：按 family_id 作用域存储，家人共享，version 用于冲突检测
-    CREATE TABLE IF NOT EXISTS family_data (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      family_id INTEGER NOT NULL,
-      data_key TEXT NOT NULL,
-      value TEXT,
-      version TEXT NOT NULL,
-      updated_by INTEGER,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE (family_id, data_key),
-      FOREIGN KEY (family_id) REFERENCES families(id)
-    );
-
-    -- 媒体文件：登记归属家庭，禁止匿名访问
-    CREATE TABLE IF NOT EXISTS media_files (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      filename TEXT NOT NULL UNIQUE,
-      original_name TEXT,
-      mime_type TEXT,
-      size INTEGER,
-      kind TEXT NOT NULL DEFAULT 'image',
-      family_id INTEGER NOT NULL,
-      uploaded_by INTEGER,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (family_id) REFERENCES families(id)
-    );
-
-    -- 创建索引
-    CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
-    CREATE INDEX IF NOT EXISTS idx_relationships_from ON family_relationships(from_member_id);
-    CREATE INDEX IF NOT EXISTS idx_relationships_to ON family_relationships(to_member_id);
-    CREATE INDEX IF NOT EXISTS idx_capsules_unlock ON time_capsules(unlock_date, is_unlocked);
-    CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
-    CREATE INDEX IF NOT EXISTS idx_codes_code ON invitation_codes(code);
-    CREATE INDEX IF NOT EXISTS idx_memberships_family ON family_memberships(family_id);
-    CREATE INDEX IF NOT EXISTS idx_memberships_user ON family_memberships(user_id);
-    CREATE INDEX IF NOT EXISTS idx_family_data_family ON family_data(family_id);
-    CREATE INDEX IF NOT EXISTS idx_media_family ON media_files(family_id);
-  `)
+  applySchema(database)
 
   // 种子数据：保证全新部署也能立即注册/登录，避免「没有邀请码也没有管理员」的死锁
   await seedInitialData(database)
@@ -256,8 +337,36 @@ export async function initDatabase() {
   // 保证每个用户都有归属家庭（兼容早期只有账号、没有家庭的数据）
   await ensureFamilies(database)
 
-  // 保存数据库
-  saveDatabase()
+  // 第八轮：启动时安全回填历史媒体 SHA-256（旧记录 sha256 为 NULL 时识别并校验真实文件）。
+  // 缺失/大小不一致/读取失败的历史文件保持未验证状态，不伪造哈希；失败项不影响启动，
+  // 但后续家庭切换时仍会被备份校验阻断，可按日志或维护脚本重试。
+  try {
+    const { backfillHistoricalMediaHashes } = await import('../services/mediaHashMigration.js')
+    const report = backfillHistoricalMediaHashes(database, {
+      save: () => saveDatabase()
+    })
+    if (report.summary && (report.summary.updated > 0 || report.summary.failed > 0)) {
+      if (report.ok) {
+        console.log(`✅ 历史媒体 SHA-256 回填完成：更新 ${report.summary.updated} 条`)
+      } else {
+        console.warn(
+          `⚠️ 历史媒体 SHA-256 回填未全部完成：更新 ${report.summary.updated} 条，失败 ${report.summary.failed} 条` +
+          '（失败记录保持未验证，不会伪造哈希，可在文件修复后重试）'
+        )
+      }
+    }
+  } catch (error) {
+    console.error('历史媒体 SHA-256 启动回填异常（不影响启动，可稍后重试/执行维护任务）:', error?.message || error)
+  }
+
+  // 保存数据库；启动阶段落盘失败直接向上抛出，不带着未持久化状态假装启动成功
+  try {
+    saveDatabase()
+    markPersistSuccess()
+  } catch (error) {
+    markPersistFailure(error, { restored: false })
+    throw error
+  }
 
   console.log('✅ Database initialized successfully')
 }
@@ -267,20 +376,47 @@ function countRows(database, sql) {
   return result.length ? result[0].values[0][0] : 0
 }
 
-function createSeedCode(database, createdBy) {
-  const code = (process.env.INITIAL_INVITATION_CODE || 'FAMILY2026').toUpperCase()
-  const exists = countRows(
-    database,
-    `SELECT COUNT(*) FROM invitation_codes WHERE code = '${code.replace(/'/g, "''")}'`
-  )
-  if (exists) return code
-
-  database.run(
-    `INSERT INTO invitation_codes (code, created_by, max_uses, current_uses, expires_at, is_active)
-     VALUES (?, ?, ?, 0, NULL, 1)`,
-    [code, createdBy, 50]
-  )
+function randomInviteCode(length = 8) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  let code = ''
+  for (let i = 0; i < length; i += 1) {
+    code += chars[crypto.randomInt(chars.length)]
+  }
   return code
+}
+
+function createSeedCode(database, createdBy) {
+  const configured = String(process.env.INITIAL_INVITATION_CODE || '').trim().toUpperCase()
+  if (configured) {
+    const exists = countRows(
+      database,
+      `SELECT COUNT(*) FROM invitation_codes WHERE code = '${configured.replace(/'/g, "''")}'`
+    )
+    if (exists) return configured
+    database.run(
+      `INSERT INTO invitation_codes (code, created_by, max_uses, current_uses, expires_at, is_active)
+       VALUES (?, ?, ?, 0, NULL, 1)`,
+      [configured, createdBy, 50]
+    )
+    return configured
+  }
+
+  // 未显式配置时随机生成一次性初始邀请码，不再使用公开固定的 FAMILY2026 默认值
+  for (let i = 0; i < 10; i += 1) {
+    const code = randomInviteCode(10)
+    const exists = countRows(
+      database,
+      `SELECT COUNT(*) FROM invitation_codes WHERE code = '${code}'`
+    )
+    if (exists) continue
+    database.run(
+      `INSERT INTO invitation_codes (code, created_by, max_uses, current_uses, expires_at, is_active)
+       VALUES (?, ?, ?, 0, NULL, 1)`,
+      [code, createdBy, 50]
+    )
+    return code
+  }
+  throw new Error('无法生成唯一的初始邀请码')
 }
 
 /**
@@ -291,7 +427,7 @@ async function seedInitialData(database) {
   const userCount = countRows(database, 'SELECT COUNT(*) FROM users')
   const adminUsername = process.env.ADMIN_USERNAME || 'admin'
   // 安全：不提供默认密码。未配置时随机生成，避免真实密码泄露在代码里
-  const adminPassword = process.env.ADMIN_PASSWORD || `Fv-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 10)}`
+  const adminPassword = process.env.ADMIN_PASSWORD || `Fv-${crypto.randomBytes(12).toString('base64url')}`
 
   if (userCount > 0) {
     // 已有用户但没有可用邀请码时，补一个，否则新成员无法加入
@@ -325,14 +461,8 @@ async function seedInitialData(database) {
   console.log('')
 }
 
-const FAMILY_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-
 export function generateFamilyCode(length = 8) {
-  let code = ''
-  for (let i = 0; i < length; i += 1) {
-    code += FAMILY_CODE_CHARS[Math.floor(Math.random() * FAMILY_CODE_CHARS.length)]
-  }
-  return code
+  return randomInviteCode(length)
 }
 
 /** 生成一个库内唯一的家庭邀请码 */
@@ -411,7 +541,22 @@ export function closeDatabase() {
   }
 }
 
-// 自动保存（每次修改后）
+// 自动保存（兼容尚未迁移到 runPersistedMutation 的写路径）。
+// 失败会抛出；新写路径应使用 runPersistedMutation 以获得内存回滚/只读降级语义。
 export function autoSave() {
-  saveDatabase()
+  try {
+    saveDatabase()
+    markPersistSuccess()
+  } catch (error) {
+    markPersistFailure(error, { restored: false })
+    console.error(JSON.stringify({
+      level: 'error',
+      scope: 'persistence',
+      event: 'autosave_failed',
+      message: error?.message || String(error),
+      restored: false,
+      degraded: persistenceState.degraded
+    }))
+    throw error
+  }
 }

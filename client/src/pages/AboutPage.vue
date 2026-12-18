@@ -247,6 +247,7 @@ import { showToast, showConfirmDialog } from 'vant'
 import exportUtils from '@/utils/export'
 import storage from '@/utils/storage'
 import { authAPI, familyAPI } from '@/utils/api'
+import { joinFamilySafely, joinFailureMessage } from '@/utils/familySwitch'
 import { getCloudSession, saveCloudBackup, loadCloudBackup, startWorkBuddyLogin } from '@/services/cloud'
 
 const router = useRouter()
@@ -391,18 +392,37 @@ const joinFamily = async () => {
     showToast('请输入邀请码')
     return
   }
+
+  // 用户已属于某个家庭时，先取得明确确认。服务端同样强制要求 confirmArchive，
+  // 防止误点邀请码就把当前家庭上下文切走。
+  let confirmArchive = false
+  if (family.value) {
+    try {
+      await showConfirmDialog({
+        title: '加入新家庭',
+        message: '你会离开当前家庭，但旧家庭的家史数据会完整保留在服务端，并生成可恢复归档。确定继续吗？',
+        confirmButtonText: '确认加入',
+        cancelButtonText: '取消'
+      })
+      confirmArchive = true
+    } catch {
+      return
+    }
+  }
+
   joining.value = true
   try {
-    const result = await familyAPI.join(code)
-    if (!result.success) {
-      showToast(result.message)
+    // 严格顺序：冲刷旧家庭未完成上传 → 本地归档成功 → 服务端加入 → 切换作用域。
+    // 任一步失败由 joinFamilySafely 返回结构化错误，此处停止 join 并提示用户。
+    const result = await joinFamilySafely({ code, storage, familyAPI, confirmArchive })
+    if (!result.ok) {
+      showToast(joinFailureMessage(result))
       return
     }
     family.value = result.family
-    role.value = 'member'
+    role.value = result.role || 'member'
     joinCode.value = ''
     showToast('已加入家庭，正在同步家史…')
-    await storage.syncNow()
     window.location.reload()
   } finally {
     joining.value = false

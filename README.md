@@ -168,8 +168,8 @@ AI: 奶奶的红烧肉有什么秘诀吗？您还记得她怎么做的吗？
 
 ### 环境要求
 
-- Node.js >= 18.x
-- npm >= 9.x
+- Node.js >= 24.x（Node.js 24 为 Maintenance LTS，Node.js 26 为当前 Active LTS；Docker 镜像与 CI 主构建仍使用 Node.js 24，CI 运行时兼容矩阵同时验证 Node.js 24/26；Node.js 20 已停止支持）
+- npm >= 10.x
 - Git
 
 ### Docker 一键部署（推荐）
@@ -177,13 +177,20 @@ AI: 奶奶的红烧肉有什么秘诀吗？您还记得她怎么做的吗？
 ```bash
 git clone https://github.com/XiaoJiao-07/FamilyVault.git
 cd FamilyVault
-JWT_SECRET=$(openssl rand -hex 32) docker compose up -d
+export JWT_SECRET=$(openssl rand -hex 32)
+export MEDIA_SECRET=$(openssl rand -hex 32)
+docker compose up -d
 
-# 首次启动会创建管理员并打印账号信息
+# 首次启动会创建管理员并打印账号信息（初始邀请码也会随机生成并打印在日志）
 docker logs familyvault
 ```
 
 访问 `http://localhost:3000`（生产模式，单端口同时提供前端与 API）。
+
+> 正式发布前请按 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 执行环境变量配置、数据库迁移、媒体备份/恢复、密钥轮换、回滚与灾难恢复演练。
+> 可重复的隔离 Staging 部署与验收：`node scripts/staging-acceptance.mjs`（生命周期：`node scripts/staging.mjs init|start|health|stop|status|clean`）。
+> 跨版本 Schema 升级验收（旧版本数据库 fixture → 当前 Schema v2）：`node scripts/upgrade-acceptance.mjs`（或 `npm run upgrade:acceptance`）；Schema 版本与兼容/回滚边界见运行手册第 3 节。
+> Docker 真实部署验收（镜像构建、Compose 配置、缺密钥失败、注册/登录/家庭数据、媒体上传与备份、容器重建后数据/媒体持久化、唯一 project 清理）：`npm run docker:acceptance`（需要 Docker 与 Docker Compose v2，CI 的 `docker-deploy-acceptance` Job 会实际执行）；容器内 `database.sqlite`、`uploads/`、`media-archive/` 统一由命名卷 `familyvault-data` 挂载到 `/app/data`，缺少 `JWT_SECRET`/`MEDIA_SECRET` 时 `docker compose up` 直接失败。
 
 ### 本地开发
 
@@ -280,7 +287,8 @@ FamilyVault/
 │
 ├── data/                      # 本地数据存储（gitignore）
 │   ├── database.sqlite
-│   └── uploads/
+│   ├── uploads/               # 媒体源文件（上传目录）
+│   └── media-archive/         # 媒体不可变备份（<familyId>/<sha256>/<filename>）
 │
 ├── docs/                      # 项目文档
 │   ├── QUICKSTART.md          # 快速开始指南
@@ -335,8 +343,13 @@ WHISPER_API_URL=http://localhost:8080/inference
 # 数据库
 DATABASE_PATH=../data/database.sqlite
 
-# JWT 密钥
-JWT_SECRET=your_jwt_secret_change_this_in_production
+# JWT 与媒体签名密钥（生产必填强随机值，例如 openssl rand -hex 32；两者不得相同）
+JWT_SECRET=replace_with_openssl_rand_hex_32
+MEDIA_SECRET=replace_with_openssl_rand_hex_32
+
+# 媒体上传与二进制备份目录（可选，默认 data/uploads 与 data/media-archive）
+UPLOAD_DIR=../data/uploads
+MEDIA_BACKUP_DIR=../data/media-archive
 ```
 
 ### 如何获取 API Key

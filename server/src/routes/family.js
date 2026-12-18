@@ -1,6 +1,11 @@
 import express from 'express'
-import { getDatabase, autoSave, generateFamilyCode } from '../models/database.js'
+import { getDatabase, generateFamilyCode, runPersistedMutation } from '../models/database.js'
 import { authRequired } from './auth.js'
+import {
+  joinFamilyPersisted,
+  listMembershipArchives,
+  restoreMembershipArchivePersisted
+} from '../services/familyJoin.js'
 
 const router = express.Router()
 
@@ -103,8 +108,13 @@ router.put('/', async (req, res) => {
       return res.status(403).json({ success: false, message: '只有家庭创建者可以改名' })
     }
 
-    db.run('UPDATE families SET name = ? WHERE id = ?', [name, membership.family_id])
-    autoSave()
+    const saved = runPersistedMutation(db, () => {
+      db.run('UPDATE families SET name = ? WHERE id = ?', [name, membership.family_id])
+      return { ok: true }
+    })
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.message, reason: saved.reason, retryable: saved.retryable })
+    }
 
     return res.json({ success: true, data: familyPayload(db, membership.family_id) })
   } catch (error) {
@@ -113,7 +123,16 @@ router.put('/', async (req, res) => {
   }
 })
 
-/** 用家庭邀请码加入另一个家庭 */
+/**
+ * 用家庭邀请码加入另一个家庭。
+ *
+ * 【P0-1 整改】旧实现会在旧家庭只有自己一人时删除 family_data / membership / families。
+ * 现在由 familyJoin.joinFamily() 在单个事务内：
+ *   1. 服务端完整归档旧 membership 与 family_data / media_files 快照；
+ *   2. 仅移除旧 membership 关联；
+ *   3. 写入新 membership。
+ * 旧家庭数据（含 media_files 外键引用）始终保留在数据库中，可通过归档恢复。
+ */
 router.post('/join', async (req, res) => {
   try {
     const code = String(req.body.code || '').trim().toUpperCase()
@@ -122,48 +141,87 @@ router.post('/join', async (req, res) => {
     }
 
     const db = await getDatabase()
-    const userId = currentUserId(req)
-    const target = queryOne(db, 'SELECT * FROM families WHERE invite_code = ?', [code])
-    if (!target) {
-      return res.status(404).json({ success: false, message: '邀请码无效' })
-    }
+    const result = joinFamilyPersisted(db, {
+      userId: currentUserId(req),
+      code,
+      confirmArchive: req.body.confirmArchive === true
+    })
 
-    const membership = getMembership(db, userId)
-    if (membership && Number(membership.family_id) === Number(target.id)) {
-      return res.status(400).json({ success: false, message: '你已在这个家庭中' })
-    }
-
-    if (membership) {
-      const others = queryOne(
-        db,
-        'SELECT COUNT(*) AS c FROM family_memberships WHERE family_id = ? AND user_id <> ?',
-        [membership.family_id, userId]
-      )
-      const otherCount = Number(others?.c || 0)
-
-      if (otherCount > 0) {
+    if (!result.ok) {
+      if (result.confirmationRequired) {
         return res.status(409).json({
           success: false,
-          message: '你当前家庭还有其他成员，请先由创建者移除你，或使用另一个账号加入'
+          confirmationRequired: true,
+          archivedFrom: result.archivedFrom ?? null,
+          message: result.message
         })
       }
-
-      // 只有自己一人的旧家庭：连同数据一起清理，避免产生孤儿家庭
-      db.run('DELETE FROM family_data WHERE family_id = ?', [membership.family_id])
-      db.run('DELETE FROM family_memberships WHERE family_id = ?', [membership.family_id])
-      db.run('DELETE FROM families WHERE id = ?', [membership.family_id])
+      return res.status(result.status || 500).json({
+        success: false,
+        message: result.message,
+        ...(result.reason ? { reason: result.reason } : {}),
+        ...(result.retryable != null ? { retryable: result.retryable } : {}),
+        ...(result.restored != null ? { restored: result.restored } : {})
+      })
     }
 
-    db.run(
-      "INSERT INTO family_memberships (family_id, user_id, role) VALUES (?, ?, 'member')",
-      [target.id, userId]
-    )
-    autoSave()
-
-    return res.json({ success: true, data: familyPayload(db, target.id), role: 'member' })
+    return res.json({
+      success: true,
+      data: familyPayload(db, result.familyId),
+      role: result.role,
+      archivedFrom: result.archivedFrom,
+      ownerSuccessorId: result.ownerSuccessorId ?? null
+    })
   } catch (error) {
     console.error('join family failed:', error)
     return res.status(500).json({ success: false, message: '加入失败，请稍后重试' })
+  }
+})
+
+/** 列出服务端归档（用于恢复入口，不泄露完整快照） */
+router.get('/archives', async (req, res) => {
+  try {
+    const db = await getDatabase()
+    return res.json({ success: true, archives: listMembershipArchives(db, currentUserId(req)) })
+  } catch (error) {
+    console.error('list archives failed:', error)
+    return res.status(500).json({ success: false, message: '读取归档失败' })
+  }
+})
+
+/** 恢复某条归档的家庭成员身份（数据本身从未删除） */
+router.post('/archives/:id/restore', async (req, res) => {
+  try {
+    const db = await getDatabase()
+    const result = restoreMembershipArchivePersisted(db, {
+      userId: currentUserId(req),
+      archiveId: Number(req.params.id),
+      confirmArchive: req.body.confirmArchive === true
+    })
+
+    if (!result.ok) {
+      if (result.confirmationRequired) {
+        return res.status(409).json({ success: false, confirmationRequired: true, message: result.message })
+      }
+      return res.status(result.status || 500).json({
+        success: false,
+        message: result.message,
+        ...(result.reason ? { reason: result.reason } : {}),
+        ...(result.retryable != null ? { retryable: result.retryable } : {}),
+        ...(result.restored != null ? { restored: result.restored } : {})
+      })
+    }
+
+    return res.json({
+      success: true,
+      data: familyPayload(db, result.familyId),
+      role: result.role,
+      ownerSuccessorId: result.ownerSuccessorId ?? null,
+      alreadyRestored: result.alreadyRestored
+    })
+  } catch (error) {
+    console.error('restore archive failed:', error)
+    return res.status(500).json({ success: false, message: '恢复失败' })
   }
 })
 
@@ -191,8 +249,13 @@ router.post('/invite/rotate', async (req, res) => {
       return res.status(500).json({ success: false, message: '生成失败，请重试' })
     }
 
-    db.run('UPDATE families SET invite_code = ? WHERE id = ?', [code, membership.family_id])
-    autoSave()
+    const saved = runPersistedMutation(db, () => {
+      db.run('UPDATE families SET invite_code = ? WHERE id = ?', [code, membership.family_id])
+      return { ok: true }
+    })
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.message, reason: saved.reason, retryable: saved.retryable })
+    }
 
     return res.json({ success: true, data: familyPayload(db, membership.family_id) })
   } catch (error) {

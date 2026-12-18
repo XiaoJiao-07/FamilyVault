@@ -87,56 +87,6 @@ export const uploadApi = {
 }
 
 /**
- * 图谱相关 API
- */
-export const graphApi = {
-  // 获取完整图谱数据
-  getFullGraph() {
-    return request.get('/graph/full')
-  },
-
-  // 获取家族成员
-  getMembers() {
-    return request.get('/graph/members')
-  },
-
-  // 获取家族关系
-  getRelationships() {
-    return request.get('/graph/relationships')
-  },
-
-  // 添加家族成员
-  addMember(data) {
-    return request.post('/graph/members', data)
-  },
-
-  // 添加家族关系
-  addRelationship(data) {
-    return request.post('/graph/relationships', data)
-  }
-}
-
-/**
- * 时光胶囊 API
- */
-export const capsuleApi = {
-  // 创建胶囊
-  createCapsule(data) {
-    return request.post('/capsule', data)
-  },
-
-  // 获取所有胶囊
-  getCapsules() {
-    return request.get('/capsule')
-  },
-
-  // 解锁胶囊
-  unlockCapsule(id) {
-    return request.post(`/capsule/${id}/unlock`)
-  }
-}
-
-/**
  * 地图相关 API
  */
 export const geoApi = {
@@ -160,7 +110,5 @@ export const geoApi = {
 export default {
   interview: interviewApi,
   upload: uploadApi,
-  graph: graphApi,
-  capsule: capsuleApi,
   geo: geoApi
 }

@@ -1,0 +1,923 @@
+/**
+ * 媒体文件完整性检查、归档清单、真实二进制备份与恢复（第六/七轮）。
+ *
+ * 设计原则：
+ * - 完整性检查只读文件，不删除、不移动、不覆盖任何生产媒体文件；
+ * - 新上传文件记录 SHA-256，读取/校验时可与磁盘内容逐字节比对；
+ * - 历史记录 sha256 为空时报告 unverified（不伪造“已验证”）；
+ * - 第七轮：备份服务真正复制二进制：先校验源文件 SHA-256，临时文件完整写入+fsync，
+ *   校验临时文件哈希后用 link/EXCL 原子落位，已有目标文件绝不覆盖；备份失败明确返回失败；
+ *   恢复时先校验备份哈希，再以“临时文件+校验+不覆盖”方式写回，绝不覆盖既有目标文件。
+ */
+
+import fs from 'fs'
+import path from 'path'
+import crypto from 'crypto'
+import { pipeline } from 'stream/promises'
+import { getUploadDir, getMediaBackupDir } from '../config/paths.js'
+
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/
+const COPY_CHUNK_SIZE = 64 * 1024
+
+function queryAll(db, sql, params = []) {
+  const stmt = db.prepare(sql)
+  const rows = []
+  try {
+    stmt.bind(params)
+    while (stmt.step()) rows.push(stmt.getAsObject())
+    return rows
+  } finally {
+    stmt.free()
+  }
+}
+
+export function isSafeMediaFilename(filename) {
+  const name = String(filename || '')
+  if (!name || name.length > 255) return false
+  if (name.includes('/') || name.includes('\\') || name.includes('..')) return false
+  if (name.includes('\0')) return false
+  return /^[A-Za-z0-9._-]+$/.test(name)
+}
+
+/** 将媒体文件名解析到上传目录内；拒绝路径穿越与任意子路径 */
+export function resolveMediaPath(uploadDir, filename) {
+  if (!isSafeMediaFilename(filename)) return null
+  const base = path.resolve(uploadDir)
+  const full = path.resolve(base, filename)
+  if (full !== path.join(base, filename)) return null
+  if (!full.startsWith(base + path.sep)) return null
+  return full
+}
+
+/** 流式计算文件 SHA-256（十六进制小写）；文件不存在时抛出 */
+export async function sha256File(filePath) {
+  const hash = crypto.createHash('sha256')
+  await pipeline(fs.createReadStream(filePath), hash)
+  return hash.digest('hex')
+}
+
+export function sha256Buffer(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex')
+}
+
+/**
+ * 检查单个媒体文件的存在性与 SHA-256 完整性。
+ * status:
+ *   - missing        文件不存在
+ *   - unreadable     文件存在但读取/哈希失败
+ *   - hash-mismatch  记录的 sha256 或 size 与磁盘不一致
+ *   - size-mismatch  历史记录无 sha256，但记录的大小与磁盘不一致
+ *   - ok             存在且 sha256（及 size）与记录一致
+ *   - unverified     存在但历史记录没有 sha256，只能校验大小/存在性
+ */
+export async function inspectMediaFile(filePath, row = {}) {
+  const recordedSha256 = row.sha256 ? String(row.sha256).toLowerCase() : null
+  const expectedSize = row.size === null || row.size === undefined ? null : Number(row.size)
+
+  let stat
+  try {
+    stat = await fs.promises.stat(filePath)
+  } catch {
+    return {
+      exists: false,
+      size: null,
+      expectedSize,
+      actualSha256: null,
+      recordedSha256,
+      status: 'missing'
+    }
+  }
+  if (!stat.isFile()) {
+    return {
+      exists: false,
+      size: null,
+      expectedSize,
+      actualSha256: null,
+      recordedSha256,
+      status: 'missing'
+    }
+  }
+
+  let actualSha256
+  try {
+    actualSha256 = await sha256File(filePath)
+  } catch (error) {
+    return {
+      exists: true,
+      size: stat.size,
+      expectedSize,
+      actualSha256: null,
+      recordedSha256,
+      status: 'unreadable',
+      error: error?.message || String(error)
+    }
+  }
+
+  let status
+  if (recordedSha256) {
+    const sizeOk = expectedSize === null || stat.size === expectedSize
+    status = actualSha256 === recordedSha256 && sizeOk ? 'ok' : 'hash-mismatch'
+  } else if (expectedSize !== null && stat.size !== expectedSize) {
+    status = 'size-mismatch'
+  } else {
+    status = 'unverified'
+  }
+
+  return {
+    exists: true,
+    size: stat.size,
+    expectedSize,
+    actualSha256,
+    recordedSha256,
+    status
+  }
+}
+
+/**
+ * 只读校验某家庭全部媒体记录：返回逐项结果与汇总。
+ * 不会修改数据库或任何文件。
+ */
+export async function verifyFamilyMedia(db, familyId, options = {}) {
+  const uploadDir = options.uploadDir || getUploadDir()
+  const now = options.now || new Date().toISOString()
+  const rows = queryAll(
+    db,
+    'SELECT * FROM media_files WHERE family_id = ? ORDER BY id ASC',
+    [Number(familyId)]
+  )
+  const items = []
+  for (const row of rows) {
+    const filePath = resolveMediaPath(uploadDir, row.filename)
+    const check = filePath
+      ? await inspectMediaFile(filePath, row)
+      : {
+          exists: false,
+          size: null,
+          expectedSize: row.size ?? null,
+          actualSha256: null,
+          recordedSha256: row.sha256 || null,
+          status: 'missing'
+        }
+    items.push({
+      filename: row.filename,
+      familyId: row.family_id,
+      originalName: row.original_name,
+      mimeType: row.mime_type,
+      kind: row.kind,
+      size: row.size,
+      recordedSha256: row.sha256 || null,
+      actualSha256: check.actualSha256,
+      exists: check.exists,
+      status: check.status
+    })
+  }
+
+  const summary = {
+    total: items.length,
+    ok: items.filter(i => i.status === 'ok').length,
+    unverified: items.filter(i => i.status === 'unverified').length,
+    missing: items.filter(i => i.status === 'missing').length,
+    sizeMismatch: items.filter(i => i.status === 'size-mismatch').length,
+    hashMismatch: items.filter(i => i.status === 'hash-mismatch').length,
+    unreadable: items.filter(i => i.status === 'unreadable').length
+  }
+  summary.integrityFailed = summary.missing + summary.sizeMismatch + summary.hashMismatch + summary.unreadable
+
+  return {
+    familyId: Number(familyId),
+    checkedAt: now,
+    summary,
+    items
+  }
+}
+
+/**
+ * 备份/归档清单：给出每个媒体文件的可校验信息与建议的只读备份目标路径。
+ * 仅生成清单，不复制、不移动、不删除生产文件。
+ */
+export async function buildFamilyMediaManifest(db, familyId, options = {}) {
+  const uploadDir = options.uploadDir || getUploadDir()
+  const now = options.now || new Date().toISOString()
+  const report = await verifyFamilyMedia(db, familyId, { uploadDir, now })
+  const items = report.items.map(item => ({
+    filename: item.filename,
+    familyId: item.familyId,
+    mimeType: item.mimeType,
+    kind: item.kind,
+    size: item.size,
+    recordedSha256: item.recordedSha256,
+    actualSha256: item.actualSha256,
+    exists: item.exists,
+    status: item.status,
+    storageKey: `uploads/${item.filename}`,
+    backupRelativePath: item.recordedSha256
+      ? `media-archive/${item.familyId}/${item.recordedSha256}/${item.filename}`
+      : null,
+    backupRequired: !item.exists || item.status !== 'ok'
+  }))
+
+  return {
+    manifestVersion: 1,
+    familyId: Number(familyId),
+    generatedAt: now,
+    sourceRoot: 'uploads/',
+    backupRoot: 'media-archive/',
+    items,
+    summary: {
+      ...report.summary,
+      backupPending: items.filter(i => i.backupRequired).length
+    }
+  }
+}
+
+/**
+ * 同步归档清单（供 familyJoin 在 SQLite 事务内生成快照，避免在事务中做文件哈希 I/O）：
+ * 记录已持久化的 SHA-256、归档时存在性与磁盘大小，缺失文件明确标记，供恢复与运维发现。
+ */
+export function buildMediaArchiveManifest(mediaRows = [], options = {}) {
+  const uploadDir = options.uploadDir || getUploadDir()
+  const now = options.now || new Date().toISOString()
+  const items = (mediaRows || []).map(row => {
+    const recordedSha256 = row.sha256 || null
+    let exists = false
+    let sizeOnDisk = null
+    const filePath = resolveMediaPath(uploadDir, row.filename)
+    if (filePath) {
+      try {
+        const stat = fs.statSync(filePath)
+        exists = stat.isFile()
+        sizeOnDisk = exists ? stat.size : null
+      } catch {
+        exists = false
+      }
+    }
+    const expectedSize = row.size === null || row.size === undefined ? null : Number(row.size)
+    let status
+    if (!exists) status = 'missing'
+    else if (expectedSize !== null && sizeOnDisk !== expectedSize) status = 'size-mismatch'
+    else status = recordedSha256 ? 'present-unverified' : 'present-unhashed'
+
+    return {
+      filename: row.filename,
+      familyId: row.family_id ?? null,
+      mimeType: row.mime_type ?? null,
+      kind: row.kind ?? null,
+      size: row.size ?? null,
+      recordedSha256,
+      storageKey: `uploads/${row.filename}`,
+      backupRelativePath: recordedSha256
+        ? `media-archive/${row.family_id}/${recordedSha256}/${row.filename}`
+        : null,
+      existsAtArchiveTime: exists,
+      sizeAtArchiveTime: sizeOnDisk,
+      status
+    }
+  })
+
+  return {
+    manifestVersion: 1,
+    generatedAt: now,
+    uploadBase: 'uploads/',
+    items,
+    summary: {
+      total: items.length,
+      existsAtArchiveTime: items.filter(i => i.existsAtArchiveTime).length,
+      missing: items.filter(i => i.status === 'missing').length,
+      sizeMismatch: items.filter(i => i.status === 'size-mismatch').length,
+      withRecordedSha256: items.filter(i => Boolean(i.recordedSha256)).length
+    }
+  }
+}
+
+/* ----------------------------- 第七轮：真实媒体二进制备份与恢复 ----------------------------- */
+
+function normalizeSha256(value) {
+  const sha = String(value || '').trim().toLowerCase()
+  return SHA256_HEX_RE.test(sha) ? sha : null
+}
+
+function safeUnlinkSync(fsImpl, filePath) {
+  if (!filePath) return
+  try { fsImpl.unlinkSync(filePath) } catch { /* 清理临时文件失败不覆盖原始错误 */ }
+}
+
+function writeAllSync(fsImpl, fd, buffer) {
+  let offset = 0
+  while (offset < buffer.length) {
+    const written = fsImpl.writeSync(fd, buffer, offset, buffer.length - offset)
+    if (!written) throw new Error('short write while copying media')
+    offset += written
+  }
+}
+
+function fsyncDirBestEffort(fsImpl, dir) {
+  try {
+    if (typeof fsImpl.openSync === 'function' && fs.constants?.O_RDONLY != null) {
+      const dirFd = fsImpl.openSync(dir, 'r')
+      try { fsImpl.fsyncSync(dirFd) } finally { fsImpl.closeSync(dirFd) }
+    }
+  } catch { /* 目录 fsync 不支持时不影响已完成的落位 */ }
+}
+
+/** 同步流式计算 SHA-256（用于同步事务路径的备份/恢复校验） */
+export function sha256FileSync(filePath, fsImpl = fs) {
+  const hash = crypto.createHash('sha256')
+  const buffer = Buffer.allocUnsafe(COPY_CHUNK_SIZE)
+  const fd = fsImpl.openSync(filePath, 'r')
+  try {
+    for (;;) {
+      const bytesRead = fsImpl.readSync(fd, buffer, 0, buffer.length, null)
+      if (!bytesRead) break
+      hash.update(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead))
+    }
+  } finally {
+    try { fsImpl.closeSync(fd) } catch { /* ignore close error */ }
+  }
+  return hash.digest('hex')
+}
+
+function copyToTempFileSync(sourcePath, tempPath, fsImpl) {
+  let srcFd = null
+  let dstFd = null
+  try {
+    srcFd = fsImpl.openSync(sourcePath, 'r')
+    dstFd = fsImpl.openSync(tempPath, 'wx', 0o600)
+    const buffer = Buffer.allocUnsafe(COPY_CHUNK_SIZE)
+    let total = 0
+    for (;;) {
+      const bytesRead = fsImpl.readSync(srcFd, buffer, 0, buffer.length, null)
+      if (!bytesRead) break
+      const chunk = bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead)
+      writeAllSync(fsImpl, dstFd, chunk)
+      total += bytesRead
+    }
+    fsImpl.fsyncSync(dstFd)
+    return total
+  } finally {
+    if (dstFd != null) { try { fsImpl.closeSync(dstFd) } catch { /* ignore */ } }
+    if (srcFd != null) { try { fsImpl.closeSync(srcFd) } catch { /* ignore */ } }
+  }
+}
+
+function safeBackupPath(backupDir, familyId, expectedSha256, filename) {
+  if (!backupDir || !isSafeMediaFilename(filename) || !SHA256_HEX_RE.test(String(expectedSha256 || ''))) return null
+  const fid = Number(familyId)
+  if (!Number.isInteger(fid) || fid <= 0) return null
+  const base = path.resolve(String(backupDir))
+  const full = path.resolve(base, String(fid), expectedSha256, filename)
+  if (!full.startsWith(base + path.sep)) return null
+  return full
+}
+
+function inspectExistingRegularFileSync(filePath, expectedSha256, fsImpl) {
+  try {
+    const stat = fsImpl.lstatSync(filePath)
+    if (!stat.isFile()) return { exists: true, regular: false, matches: false, size: null, sha256: null }
+    const actual = sha256FileSync(filePath, fsImpl)
+    return { exists: true, regular: true, matches: actual === expectedSha256, size: stat.size, sha256: actual }
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { exists: false, regular: false, matches: false, size: null, sha256: null }
+    return {
+      exists: true,
+      regular: false,
+      matches: false,
+      size: null,
+      sha256: null,
+      unreadable: true,
+      error: error?.message || String(error)
+    }
+  }
+}
+
+function backupRelativePathFor(familyId, sha256, filename) {
+  return `media-archive/${familyId}/${sha256}/${filename}`
+}
+
+function backupFailure(status, reason, message, extra = {}) {
+  return { ok: false, status, reason, message, ...extra }
+}
+
+/**
+ * 原子写入临时文件并校验后，以“绝不覆盖”的方式落位到目标路径。
+ * 返回 { ok:true, created, alreadyPresent } 或 { ok:false, status, reason, message }。
+ * 任何失败只清理本次创建的临时文件，不触碰已有目标与源文件。
+ */
+function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPath, fsImpl }) {
+  const destDir = path.dirname(destPath)
+  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}`
+  const tempPath = path.join(destDir, `.${path.basename(destPath)}.tmp-${token}`)
+
+  const inspectDestination = () => {
+    const existing = inspectExistingRegularFileSync(destPath, sourceSha256, fsImpl)
+    if (existing.exists && existing.regular && existing.matches) {
+      return {
+        ok: true,
+        status: 200,
+        created: false,
+        alreadyPresent: true,
+        noOverwrite: true,
+        verified: true,
+        size: existing.size ?? expectedSize
+      }
+    }
+    return backupFailure(
+      409,
+      'backup-conflict',
+      '目标备份文件已存在且内容与预期不一致，拒绝覆盖已有文件',
+      {
+        created: false,
+        alreadyPresent: false,
+        noOverwrite: true,
+        verified: false,
+        existingSha256: existing.regular ? existing.sha256 : null,
+        existingUnreadable: existing.unreadable === true
+      }
+    )
+  }
+
+  try {
+    fsImpl.mkdirSync(destDir, { recursive: true })
+  } catch (error) {
+    return backupFailure(503, 'backup-io-error', '创建媒体备份目录失败', {
+      error: error?.message || String(error),
+      created: false
+    })
+  }
+
+  try {
+    const writtenBytes = copyToTempFileSync(sourcePath, tempPath, fsImpl)
+    if (Number.isFinite(expectedSize) && writtenBytes !== expectedSize) {
+      safeUnlinkSync(fsImpl, tempPath)
+      return backupFailure(409, 'backup-verification-failed', '临时文件写入字节数与源文件不一致', {
+        created: false,
+        tempCleaned: true
+      })
+    }
+    const tempStat = fsImpl.statSync(tempPath)
+    if (!tempStat.isFile() || (Number.isFinite(expectedSize) && tempStat.size !== expectedSize)) {
+      safeUnlinkSync(fsImpl, tempPath)
+      return backupFailure(409, 'backup-verification-failed', '临时文件落盘后大小校验失败', {
+        created: false,
+        tempCleaned: true
+      })
+    }
+    const tempSha256 = sha256FileSync(tempPath, fsImpl)
+    if (tempSha256 !== sourceSha256) {
+      safeUnlinkSync(fsImpl, tempPath)
+      return backupFailure(409, 'backup-verification-failed', '临时文件 SHA-256 与源文件不一致', {
+        created: false,
+        tempCleaned: true,
+        expectedSha256: sourceSha256,
+        actualSha256: tempSha256
+      })
+    }
+  } catch (error) {
+    safeUnlinkSync(fsImpl, tempPath)
+    return backupFailure(503, 'backup-io-error', '写入媒体临时文件失败', {
+      error: error?.message || String(error),
+      created: false,
+      tempCleaned: true
+    })
+  }
+
+  let placed = false
+  try {
+    // 同目录硬链接是原子操作：要么目标完整出现，要么失败；目标已存在时必定 EEXIST，不会覆盖。
+    // 不支持硬链接的文件系统直接明确失败，不退化为非原子/可能覆盖的复制。
+    fsImpl.linkSync(tempPath, destPath)
+    placed = true
+  } catch (error) {
+    safeUnlinkSync(fsImpl, tempPath)
+    if (error?.code === 'EEXIST') return inspectDestination()
+    return backupFailure(503, 'backup-io-error', '媒体备份原子落位失败（目标文件系统需支持原子硬链接且不覆盖已有文件）', {
+      error: error?.message || String(error),
+      created: false,
+      tempCleaned: true
+    })
+  }
+
+  // 落位成功：清理临时路径（硬链接仍保留目标文件）
+  safeUnlinkSync(fsImpl, tempPath)
+  fsyncDirBestEffort(fsImpl, destDir)
+  return {
+    ok: true,
+    status: 200,
+    created: placed,
+    alreadyPresent: !placed,
+    noOverwrite: true,
+    verified: true,
+    size: expectedSize
+  }
+}
+
+/**
+ * 备份单个媒体文件：
+ * 1) 校验源文件存在、大小（若记录提供）与 SHA-256 等于记录值；
+ * 2) 目标已存在：内容一致则幂等成功（不重写）；不一致返回 backup-conflict，绝不覆盖；
+ * 3) 临时文件完整写入 + fsync + 哈希校验后原子落位。
+ */
+export function backupMediaFileSync(options = {}) {
+  const fsImpl = options.fsImpl || fs
+  const filename = String(options.filename || '')
+  const familyId = Number(options.familyId)
+  const expectedSha256 = normalizeSha256(options.expectedSha256)
+  const uploadDir = String(options.uploadDir || '')
+  const backupDir = String(options.backupDir || '')
+
+  if (!isSafeMediaFilename(filename) || !Number.isInteger(familyId) || familyId <= 0 ||
+      !expectedSha256 || !uploadDir || !backupDir) {
+    return backupFailure(400, 'invalid-backup-arguments', '媒体备份参数无效')
+  }
+
+  const sourcePath = resolveMediaPath(uploadDir, filename)
+  const destPath = safeBackupPath(backupDir, familyId, expectedSha256, filename)
+  if (!sourcePath || !destPath) {
+    return backupFailure(400, 'invalid-backup-path', '媒体备份路径无效')
+  }
+
+  let sourceStat
+  try {
+    sourceStat = fsImpl.lstatSync(sourcePath)
+  } catch (error) {
+    return backupFailure(404, 'source-missing', '源媒体文件不存在，无法备份', {
+      filename,
+      familyId,
+      error: error?.message || String(error)
+    })
+  }
+  if (!sourceStat.isFile()) {
+    return backupFailure(409, 'source-missing', '源媒体路径不是普通文件，拒绝备份', { filename, familyId })
+  }
+
+  const expectedSize = options.size === null || options.size === undefined ? null : Number(options.size)
+  if (expectedSize !== null && Number.isFinite(expectedSize) && sourceStat.size !== expectedSize) {
+    return backupFailure(409, 'source-size-mismatch', '源媒体文件大小与记录不一致，拒绝备份', {
+      filename,
+      familyId,
+      expectedSize,
+      actualSize: sourceStat.size,
+      sha256: expectedSha256
+    })
+  }
+
+  let sourceSha256
+  try {
+    sourceSha256 = sha256FileSync(sourcePath, fsImpl)
+  } catch (error) {
+    return backupFailure(503, 'source-unreadable', '读取源媒体文件失败', {
+      filename,
+      familyId,
+      error: error?.message || String(error)
+    })
+  }
+  if (sourceSha256 !== expectedSha256) {
+    return backupFailure(409, 'source-hash-mismatch', '源媒体文件 SHA-256 与记录不一致，拒绝备份', {
+      filename,
+      familyId,
+      expectedSha256,
+      actualSha256: sourceSha256
+    })
+  }
+
+  // 已有备份绝不覆盖：一致则幂等成功，不一致则明确失败
+  const existing = inspectExistingRegularFileSync(destPath, expectedSha256, fsImpl)
+  if (existing.exists) {
+    if (existing.regular && existing.matches) {
+      return {
+        ok: true,
+        status: 200,
+        created: false,
+        alreadyPresent: true,
+        noOverwrite: true,
+        verified: true,
+        filename,
+        familyId,
+        sha256: expectedSha256,
+        size: existing.size ?? sourceStat.size,
+        backupRelativePath: backupRelativePathFor(familyId, expectedSha256, filename)
+      }
+    }
+    return backupFailure(409, 'backup-conflict', '目标备份文件已存在且内容与预期不一致，拒绝覆盖已有文件', {
+      filename,
+      familyId,
+      sha256: expectedSha256,
+      existingSha256: existing.regular ? existing.sha256 : null,
+      created: false,
+      alreadyPresent: false,
+      noOverwrite: true
+    })
+  }
+
+  const placed = placeVerifiedCopySync({
+    sourcePath,
+    sourceSha256,
+    expectedSize: sourceStat.size,
+    destPath,
+    fsImpl
+  })
+  if (!placed.ok) {
+    return {
+      ...placed,
+      filename,
+      familyId,
+      sha256: expectedSha256
+    }
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    created: placed.created,
+    alreadyPresent: placed.alreadyPresent,
+    noOverwrite: true,
+    verified: true,
+    filename,
+    familyId,
+    sha256: expectedSha256,
+    size: sourceStat.size,
+    backupRelativePath: backupRelativePathFor(familyId, expectedSha256, filename)
+  }
+}
+
+/**
+ * 从备份恢复单个媒体文件：
+ * 1) 校验备份存在且 SHA-256 等于记录值（不一致立即失败，不写目标）；
+ * 2) 目标已存在：一致则幂等成功（不重写）；不一致返回 restore-target-conflict，绝不覆盖；
+ * 3) 临时文件完整写入 + fsync + 哈希校验后原子落位。
+ */
+export function restoreMediaFileSync(options = {}) {
+  const fsImpl = options.fsImpl || fs
+  const filename = String(options.filename || '')
+  const familyId = Number(options.familyId)
+  const expectedSha256 = normalizeSha256(options.expectedSha256)
+  const uploadDir = String(options.uploadDir || '')
+  const backupDir = String(options.backupDir || '')
+
+  if (!isSafeMediaFilename(filename) || !Number.isInteger(familyId) || familyId <= 0 ||
+      !expectedSha256 || !uploadDir || !backupDir) {
+    return backupFailure(400, 'invalid-restore-arguments', '媒体恢复参数无效')
+  }
+
+  const backupPath = safeBackupPath(backupDir, familyId, expectedSha256, filename)
+  const targetPath = resolveMediaPath(uploadDir, filename)
+  if (!backupPath || !targetPath) {
+    return backupFailure(400, 'invalid-restore-path', '媒体恢复路径无效')
+  }
+
+  // 目标已存在绝不覆盖：先校验目标自身 SHA-256；一致则幂等成功（无需重写/依赖备份），不一致明确失败
+  const existingTarget = inspectExistingRegularFileSync(targetPath, expectedSha256, fsImpl)
+  if (existingTarget.exists) {
+    if (existingTarget.regular && existingTarget.matches) {
+      return {
+        ok: true,
+        status: 200,
+        restored: false,
+        alreadyPresent: true,
+        noOverwrite: true,
+        verified: true,
+        filename,
+        familyId,
+        sha256: expectedSha256,
+        size: existingTarget.size,
+        backupRelativePath: backupRelativePathFor(familyId, expectedSha256, filename)
+      }
+    }
+    return backupFailure(409, 'restore-target-conflict', '目标位置已有不同内容的文件，拒绝覆盖', {
+      filename,
+      familyId,
+      sha256: expectedSha256,
+      existingSha256: existingTarget.regular ? existingTarget.sha256 : null,
+      restored: false,
+      noOverwrite: true
+    })
+  }
+
+  // 目标缺失才从备份恢复：先校验备份存在且 SHA-256 与记录一致，再写入
+  let backupStat
+  try {
+    backupStat = fsImpl.lstatSync(backupPath)
+  } catch (error) {
+    return backupFailure(404, 'backup-missing', '备份媒体文件不存在，无法恢复', {
+      filename,
+      familyId,
+      error: error?.message || String(error)
+    })
+  }
+  if (!backupStat.isFile()) {
+    return backupFailure(409, 'backup-missing', '备份路径不是普通文件，拒绝恢复', { filename, familyId })
+  }
+
+  let backupSha256
+  try {
+    backupSha256 = sha256FileSync(backupPath, fsImpl)
+  } catch (error) {
+    return backupFailure(503, 'backup-unreadable', '读取备份媒体文件失败', {
+      filename,
+      familyId,
+      error: error?.message || String(error)
+    })
+  }
+  if (backupSha256 !== expectedSha256) {
+    return backupFailure(409, 'backup-hash-mismatch', '备份媒体文件 SHA-256 校验失败，拒绝恢复', {
+      filename,
+      familyId,
+      expectedSha256,
+      actualSha256: backupSha256
+    })
+  }
+
+  const placed = placeVerifiedCopySync({
+    sourcePath: backupPath,
+    sourceSha256: expectedSha256,
+    expectedSize: backupStat.size,
+    destPath: targetPath,
+    fsImpl
+  })
+  if (!placed.ok) {
+    return {
+      ...placed,
+      filename,
+      familyId,
+      sha256: expectedSha256,
+      restored: false
+    }
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    restored: placed.created,
+    alreadyPresent: placed.alreadyPresent,
+    noOverwrite: true,
+    verified: true,
+    filename,
+    familyId,
+    sha256: expectedSha256,
+    size: backupStat.size,
+    backupRelativePath: backupRelativePathFor(familyId, expectedSha256, filename)
+  }
+}
+
+/**
+ * 备份某家庭的全部媒体记录（只读取 uploads、写入 media-archive，绝不移动/删除源文件）。
+ * 任一记录失败则整体 ok=false；已成功备份的不可变副本保留，重试幂等。
+ */
+export function backupFamilyMediaSync(db, familyId, options = {}) {
+  const fid = Number(familyId)
+  const now = options.now || new Date().toISOString()
+  if (!Number.isInteger(fid) || fid <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      reason: 'invalid-family',
+      message: '家庭编号无效',
+      familyId: fid,
+      generatedAt: now,
+      summary: { total: 0, backedUp: 0, alreadyPresent: 0, failed: 0 },
+      items: []
+    }
+  }
+  const uploadDir = options.uploadDir || getUploadDir()
+  const backupDir = options.backupDir || getMediaBackupDir()
+  const rows = Array.isArray(options.mediaRows)
+    ? options.mediaRows
+    : queryAll(db, 'SELECT * FROM media_files WHERE family_id = ? ORDER BY id ASC', [fid])
+
+  const items = rows.map(row => {
+    const expectedSha256 = normalizeSha256(row.sha256)
+    let result
+    if (!expectedSha256) {
+      result = backupFailure(409, 'missing-recorded-sha256', '媒体记录缺少已持久化 SHA-256，无法校验备份')
+    } else {
+      result = backupMediaFileSync({
+        uploadDir,
+        backupDir,
+        filename: row.filename,
+        familyId: fid,
+        expectedSha256,
+        size: row.size,
+        fsImpl: options.fsImpl
+      })
+    }
+    return {
+      filename: row.filename,
+      familyId: fid,
+      mimeType: row.mime_type ?? null,
+      kind: row.kind ?? null,
+      size: result.ok ? result.size : (row.size ?? null),
+      sha256: expectedSha256,
+      status: result.ok ? (result.created ? 'backed-up' : 'already-present') : 'failed',
+      verified: result.ok === true,
+      created: result.created === true,
+      alreadyPresent: result.alreadyPresent === true,
+      backupRelativePath: result.backupRelativePath ||
+        (expectedSha256 && isSafeMediaFilename(row.filename)
+          ? backupRelativePathFor(fid, expectedSha256, row.filename)
+          : null),
+      reason: result.ok ? null : result.reason,
+      message: result.ok ? null : result.message
+    }
+  })
+
+  const failed = items.filter(item => item.status === 'failed')
+  const backedUp = items.filter(item => item.status === 'backed-up').length
+  const alreadyPresent = items.filter(item => item.status === 'already-present').length
+  const ioFailure = failed.some(item => ['backup-io-error', 'backup-verification-failed'].includes(item.reason))
+  const summary = {
+    total: items.length,
+    backedUp,
+    alreadyPresent,
+    verified: backedUp + alreadyPresent,
+    failed: failed.length,
+    integrityFailed: failed.length
+  }
+  return {
+    ok: failed.length === 0,
+    status: failed.length === 0 ? 200 : (ioFailure ? 503 : 409),
+    ...(failed.length === 0 ? {} : { reason: 'media-backup-failed', message: '部分或全部媒体未能通过校验并完成备份' }),
+    familyId: fid,
+    generatedAt: now,
+    backupRoot: 'media-archive/',
+    summary,
+    items
+  }
+}
+
+/**
+ * 从备份恢复某家庭缺失的媒体文件（恢复前校验 SHA-256；已有文件绝不覆盖）。
+ * 已有且哈希一致的媒体不改写；哈希不一致/目标冲突明确失败。
+ */
+export function restoreFamilyMediaSync(db, familyId, options = {}) {
+  const fid = Number(familyId)
+  const now = options.now || new Date().toISOString()
+  if (!Number.isInteger(fid) || fid <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      reason: 'invalid-family',
+      message: '家庭编号无效',
+      familyId: fid,
+      generatedAt: now,
+      summary: { total: 0, restored: 0, alreadyPresent: 0, failed: 0 },
+      items: []
+    }
+  }
+  const uploadDir = options.uploadDir || getUploadDir()
+  const backupDir = options.backupDir || getMediaBackupDir()
+  const rows = Array.isArray(options.mediaRows)
+    ? options.mediaRows
+    : queryAll(db, 'SELECT * FROM media_files WHERE family_id = ? ORDER BY id ASC', [fid])
+
+  const items = rows.map(row => {
+    const expectedSha256 = normalizeSha256(row.sha256)
+    let result
+    if (!expectedSha256) {
+      result = backupFailure(409, 'missing-recorded-sha256', '媒体记录缺少已持久化 SHA-256，无法校验后恢复')
+    } else {
+      result = restoreMediaFileSync({
+        uploadDir,
+        backupDir,
+        filename: row.filename,
+        familyId: fid,
+        expectedSha256,
+        fsImpl: options.fsImpl
+      })
+    }
+    return {
+      filename: row.filename,
+      familyId: fid,
+      sha256: expectedSha256,
+      status: result.ok ? (result.restored ? 'restored' : 'already-present') : 'failed',
+      verified: result.ok === true,
+      restored: result.restored === true,
+      alreadyPresent: result.alreadyPresent === true,
+      backupRelativePath: result.backupRelativePath ||
+        (expectedSha256 && isSafeMediaFilename(row.filename)
+          ? backupRelativePathFor(fid, expectedSha256, row.filename)
+          : null),
+      reason: result.ok ? null : result.reason,
+      message: result.ok ? null : result.message
+    }
+  })
+
+  const failed = items.filter(item => item.status === 'failed')
+  const restored = items.filter(item => item.status === 'restored').length
+  const alreadyPresent = items.filter(item => item.status === 'already-present').length
+  const ioFailure = failed.some(item => ['backup-io-error', 'backup-verification-failed'].includes(item.reason))
+  return {
+    ok: failed.length === 0,
+    status: failed.length === 0 ? 200 : (ioFailure ? 503 : 409),
+    ...(failed.length === 0 ? {} : { reason: 'media-restore-failed', message: '部分或全部媒体未能通过校验并恢复' }),
+    familyId: fid,
+    generatedAt: now,
+    backupRoot: 'media-archive/',
+    summary: {
+      total: items.length,
+      restored,
+      alreadyPresent,
+      verified: restored + alreadyPresent,
+      failed: failed.length
+    },
+    items
+  }
+}

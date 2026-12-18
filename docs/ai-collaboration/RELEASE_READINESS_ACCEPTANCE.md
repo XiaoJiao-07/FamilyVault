@@ -1,0 +1,792 @@
+# 第九阶段：正式发布前验收（Release Readiness）记录
+
+分支：`fix/family-switch-data-leak` → PR #2；`main` 未修改、PR 未合并。所有测试使用系统临时目录、临时 SQLite 与临时媒体目录，不触碰生产数据/媒体文件；未提交任何 PAT、密码或密钥。
+
+## 1. 验收范围与结果总览
+
+| 任务 | 交付 | 结果 |
+|---|---|---|
+| 任务一：真实浏览器 E2E | `e2e/release-browser-e2e.test.mjs`（Playwright + 真实生产服务端 + 构建后的真实前端） | 6/6 通过 |
+| 任务二：媒体端到端验收 | `server/tests/release-media-e2e.test.mjs` | 2/2 通过（覆盖全部 7 项子场景） |
+| 任务三：持久化故障注入 | `server/tests/release-persistence-failure.test.mjs`、`server/tests/release-restart-recovery.test.mjs` | 6/6 + 1/1 通过 |
+| 任务四：发布运行手册 | `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 已交付 |
+| 回归 | 服务端既有 + 新增测试、客户端测试 | 服务端 106/106、客户端 37/37 |
+
+CI 新增步骤：`npx playwright install --with-deps chromium` 与 `node --test e2e/release-browser-e2e.test.mjs`；根 `package.json`/`package-lock.json` 将 `playwright@1.66.1` 声明为 devDependency（`npm ci` 可复现）。
+
+## 2. 任务一：真实浏览器 E2E
+
+测试方式：启动真实 Express 服务（`NODE_ENV=production`，随机端口）并托管构建后的 `client/dist`，使用 Playwright 驱动真实 Chromium 内核浏览器（本地 Windows 使用已安装 Edge，Linux CI 使用 Playwright Chromium），通过真实页面操作、真实网络请求与 localStorage 检查验证：
+
+1. **A 家庭未同步数据时切换到 B**：在 A 页面添加传家宝，网络层持有 `PUT /api/data/heirlooms` 使其保持未同步；点击加入 B。确认旧上传未完成前 UI 不切到 B；释放后旧数据先以 A 的 `expectedFamilyId` 落盘到 A，`/api/family/join` 200 后才切到 B；服务端 `family_data(A)`、membership(B)、`family_join_archives` 快照均含该数据；本地活动作用域为 B、A 活动键清理、仅保留含旧数据的本地归档、B 作用域不含 A 数据。
+2. **A 退出登录后 B 登录**：退出后活动家庭键与 token 清理、A 作用域归档；B 登录后 UI 与页面只显示 B 数据，不出现 A 的文案；A 本地归档仍保留。
+3. **归档失败时阻断切换**：页面内让 `familyvault__archive_*` 写入抛 `QuotaExceededError`；加入确认后提示“本地归档旧家庭数据失败”，停留原页、UI 仍为 A；服务端未调用 join、membership 仍 A、无归档记录、A 数据仍在且 B 数据为空。
+4. **页面刷新后家庭作用域恢复**：刷新前后均恢复当前家庭作用域与数据；加入 B（真实 reload）后作用域稳定为 B，无 A 活动作用域且不显示 A 数据。
+5. **localStorage 空间不足**：退出时所有 `familyvault_` 写入抛配额错误，进入 `/isolation-failure` 隔离阻断页（`archive-failed`），旧家庭活动键与旧数据仍保留、token 已清、无 B 作用域；刷新后仍阻断；释放空间后点击重试归档恢复，跳转登录页并生成旧家庭归档。
+6. **两个家庭数据完全隔离**：同键不同数据在本地作用域、UI、API 读写三处均不串；A token 携带 B 的 `expectedFamilyId` 写 B 数据被 409 `family-scope-mismatch` 拒绝，B 数据未被污染；B 登录后只看到 B 数据。
+
+### 真实浏览器发现并修复的缺陷
+
+首次运行时用例 2/6 暴露：`client/src/App.vue` 原使用 `<keep-alive>` 包裹 `<component :key="route.path" />`。A 退出后 B 登录进入同一路径 `/` 时，首页复用旧账号的页面实例，`onMounted` 不再执行，首页仍显示 A 的 `当前用户`（跨账号 UI 数据泄漏）。
+
+修复：
+- `App.vue` 移除 `<keep-alive>`，改为 `<component :is="Component" :key="route.fullPath" />`，每次进入路由重新挂载页面并按当前 localStorage 作用域初始化；
+- `MapPage.vue` 移除 `onActivated` 逻辑，在 `onMounted` 初始化后调用 `focusFromQuery()` 保留 `/map?focus=<id>` 行为；
+- `ArchivePage.vue`/`GraphPage.vue` 移除依赖 keep-alive 的 `onActivated` 刷新逻辑，保留 `onMounted` 加载。
+
+## 3. 任务二：媒体端到端验收
+
+`release-media-e2e.test.mjs` 使用真实 PNG 字节、真实服务进程、临时 `UPLOAD_DIR`/`MEDIA_BACKUP_DIR`：
+
+- 上传/下载与 SHA-256：上传返回 `sha256/size/kind/mimeType/familyId/url`；签名 URL 下载字节一致，响应头 `x-media-sha256`、`x-media-integrity: verified`、`content-type` 正确；`integrity` 汇总 `ok`。
+- 媒体备份/恢复：`POST /api/upload/backup` 在 `<familyId>/<sha256>/<filename>` 创建真实副本并校验，源文件只读未被移动/删除；删除源文件后 `integrity` 报 `missing`、下载 404；`POST /api/upload/restore` 从备份恢复并保持备份不变。
+- 缺失/损坏：同长度篡改 1 字节后 `integrity` 报 `hash-mismatch`，下载 409 `media-integrity-failed`；再次 backup 409 `source-hash-mismatch` 且不覆盖已有正确备份；restore 409 `restore-target-conflict` 不覆盖损坏目标；将损坏目标重命名为 `.corrupt-evidence` 证据后 restore 200 恢复；篡改备份后 restore 409 `backup-hash-mismatch` 且不写目标，修复备份后恢复成功；伪造 PNG 被 415 `media-type-mismatch` 拒绝且上传目录不增加文件；跨家庭总数不串。
+- 签名 URL 与跨家庭拒绝：有效签名可下载；篡改 `s`/`f` 或过期（TTL 30ms）返回 403 `media-link-invalid`；B 对 A 文件名 `/sign` 返回空、DELETE 404 且文件未动、B `/restore` 不影响 A；无签名 403；A 加入 B 后旧签名 URL 403 `media-family-membership-required`，A 原文件与备份保持完整。
+
+## 4. 任务三：持久化故障注入
+
+- `release-persistence-failure.test.mjs`（6 项）：通过 `createDataRouter({ getDatabase, persistenceOptions: { save } })` 在 HTTP 层注入故障，覆盖磁盘写入失败（`writeSync ENOSPC`）、临时文件写入失败（`openSync EACCES`）、正式文件 rename 失败（`EPERM`）、`.bak.tmp-` 写失败、`.bak` rename 失败（`EIO`）、故障修复后重试。每项验证：注入失败抛错；`PUT /api/data/:key` 返回 503 `persistence-failed` 且 `restored:true/degraded:false`、`retryable:true`；内存版本保持旧值；正式文件与 `.bak` 保持基线；无临时文件残留；用 sql.js 直接读取磁盘内容与内存一致（无假成功、无内存/磁盘分裂）；修复后写入成功且磁盘/内存/新连接一致。
+- `release-restart-recovery.test.mjs`（1 项）：真实子进程启动 `startServer(0)`；进程 1 写入 v1 后停止；独立子进程注入写盘失败尝试写 v2 返回 503 且磁盘仍为 v1；进程 2 重启后登录读到 v1（失败写入未泄漏），随后写入 v2 成功；再次停止后磁盘为 v2，`.bak` 可打开且为 v1，无临时文件残留。
+
+## 5. 任务四：发布运行手册
+
+`docs/RELEASE_OPERATIONS_RUNBOOK.md` 包含：完整环境变量清单（含默认值/必填/敏感说明）、Docker 与本地首次部署步骤、数据库自动迁移与显式历史媒体回填步骤/退出码、媒体备份与恢复步骤及故障处置、`JWT_SECRET`/`MEDIA_SECRET`/管理员密码/邀请码/API Key 轮换流程、版本回滚流程、隔离环境灾难恢复演练流程与发布前检查清单。`server/.env.example` 同步补全并移除已无代码引用的 `CAPSULE_CHECK_INTERVAL`；README 增加手册入口。
+
+## 6. 未覆盖风险与后续建议
+
+- 浏览器 E2E 仅覆盖核心 Chromium 内核（本地 Edge / CI Playwright Chromium），未覆盖 Firefox/Safari、真机移动端、PWA 离线与视觉回归。
+- localStorage 配额不足/归档失败通过页面内覆写 `Storage.prototype.setItem` 模拟；未覆盖所有浏览器底层配额驱逐策略。
+- 持久化与媒体故障注入均在隔离进程/临时目录完成，未在生产或真实磁盘故障下演练；SQLite 单文件 + 同步整库快照写入在大库/高并发下可能阻塞，仍无多实例/对象存储一致性方案。
+- 媒体备份需手动/调度触发，无内置保留期与异地复制；数据库 `.bak` 仅保留上一代，灾难恢复依赖运维离线快照。
+- 历史缺失/大小不一致的媒体文件仍无法回填 SHA-256，会按设计阻断家庭切换，需人工修复源文件或从离线副本补齐后重跑维护任务；已有非空 SHA-256 不做二次复核。
+- 管理员改密暂无在线接口，密钥/密码轮换与回滚流程需运维按手册执行；未做生产压测与长时间稳定性测试。
+
+---
+
+# 第十阶段：Staging 部署验收与运维修复（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 未合并。所有 Staging 与迁移演练均在系统临时目录副本中执行，未访问/删除/覆盖/迁移生产数据库与生产媒体。下表逐项标记：**通过 / 失败 / 未覆盖**。
+
+## 1. 逐项验收结果
+
+| 项目 | 状态 | 证据与说明 |
+|---|---|---|
+| 提供可重复执行的 Staging 部署脚本 | 通过 | `scripts/staging.mjs`（`init/start/health/stop/status/clean`）与 `scripts/staging-acceptance.mjs`；`package.json` 提供 `staging`、`staging:acceptance` |
+| 独立 SQLite / uploads / media-archive / JWT_SECRET / MEDIA_SECRET | 通过 | 每次在系统临时目录创建唯一 `familyvault-staging-*` root；acceptance 步骤 1 校验路径互不重叠、两密钥独立且长度 ≥64 hex、互不相同；state 文件 0600；不读取仓库 `.env`，子进程环境显式覆盖并剥离外层同名变量 |
+| 启动前路径检查，拒绝生产数据库/生产媒体目录 | 通过 | 校验 root 必须位于系统临时目录、前缀匹配、含创建标记且 state token 一致；拒绝仓库 `data/`、`/app/data`、`PRODUCTION_*` 及当前 `DATABASE_PATH`/`UPLOAD_DIR`/`MEDIA_BACKUP_DIR` 指向目录；acceptance 步骤 1 实测 4/4 生产/仓库路径被拒绝，`clean` 对仓库路径被拒绝 |
+| 提供 start / health / stop / clean 操作 | 通过 | 实测 CLI：`STAGING_HEALTH=ok`、`STAGING_STOPPED=true`、`STAGING_CLEANED=true`、清理后 `ROOT_EXISTS_AFTER_CLEAN=no`；健康检查另实测 `curl -sf $STAGING_URL/api/health` 返回 `{"status":"ok",...}`，管理员 `curl` 登录/`/api/family` 成功 |
+| 清理仅删除本次创建的临时目录、禁止模糊路径删除 | 通过 | `cleanStaging` 校验系统临时目录 + `familyvault-staging-` 前缀 + 创建标记/ token + 拒绝通配符路径，先停止记录进程再对精确路径 `fs.rmSync`；acceptance 步骤 10 用无标记临时目录 `not-a-staging-dir-*` 实测被拒绝且未删除 |
+| Staging 实际执行：首次初始化 | 通过 | acceptance 步骤 2：启动后 `api/health` ok、数据库文件存在（159744 字节）、日志含首次初始化完成、管理员登录并读取家庭/邀请码成功 |
+| Staging 实际执行：注册与登录 | 通过 | 步骤 3：使用初始邀请码注册 A/B 两个账号，家庭 ID 不同（2/3），重新登录并校验 `/api/auth/me` |
+| Staging 实际执行：家庭切换 | 通过 | 步骤 4：A 写入数据后加入 B（`confirmArchive:true`），A 家庭切换为 B，读到 B 数据且读不到 A 旧数据，`/api/family/archives` 存在 A→B 归档记录（dataCount≥1） |
+| Staging 实际执行：媒体上传和恢复 | 通过 | 步骤 5：真实 PNG 上传（SHA-256 `431ced69…`）、签名 URL 下载校验、`POST /api/upload/backup` 生成真实副本；删除 staging 源文件后完整性报 `missing`、下载 404；`POST /api/upload/restore` 恢复成功，字节与备份/SHA-256 一致 |
+| Staging 实际执行：数据库重启恢复 | 通过 | 步骤 6：stop 后健康检查失败；重启同一数据目录（pid 254860→245880），重新登录，家庭数据仍在，完整性 `integrityFailed=0`，重新签发签名 URL 下载 SHA-256 一致 |
+| Staging 实际执行：发布版本升级与回滚演练 | 通过 | 步骤 7：复制独立 release v2 目录并切换启动（`initial-…` → `upgrade-v2-…`），既有数据/媒体保留，写入升级后标记数据成功；步骤 8：切回 release v1 启动，升级后标记数据仍兼容可读、完整性通过；步骤 9：从升级前快照恢复 `database.sqlite`+`uploads`+`media-archive` 并启动 v1，升级后标记回退、既有数据与媒体/SHA-256 一致 |
+| Staging 一键验收全流程 | 通过 | `npm run staging:acceptance` 真实输出 10/10 `[PASS]`，`STAGING_ACCEPTANCE_RESULT={"ok":true,...}`，耗时约 5.4s；CI 新增步骤 `Staging 部署验收（隔离环境）` 执行同一命令 |
+| Docker Compose Staging 配置/实际执行 | 未覆盖 | 本阶段选择交付脚本式 Staging（满足“脚本或 Compose 配置”）；当前本地与 CI 环境未安装 Docker，未实际执行 `docker compose` 命令；已按 `docker-compose.yml` 实际变量静态核对并修正手册中的 `--env-file server/.env` / 根目录 `.env` 加载说明 |
+| 手册：历史媒体迁移预检复制 database.sqlite + uploads + media-archive 并只操作副本 | 通过 | 手册已改为 `mktemp` 副本目录 + 同时复制三目录；实测在隔离 fixture 执行预检命令：退出码 0、`summary.updated=1`、`failed=0`；原 fixture 数据库 `sha256` 仍为 NULL，预检副本更新为真实 SHA-256 `431ced69…`；临时副本已按精确路径清理 |
+| 手册：明确 Docker Compose 环境变量加载（`--env-file server/.env` 或根 `.env`） | 通过（文档/静态） | 第 1.1 节与 2.1/5.1/6 节明确 Compose 默认读项目根 `.env`、或使用 `--env-file server/.env`，并说明仅 `environment:` 列出的变量进入容器；shell 变量优先；未安装 Docker，未做容器实跑（见“未覆盖”） |
+| 手册：不同部署模式 `.env` 读取位置 | 通过（文档/代码核对） | 第 1.1 节按 `config/env.js` 实际加载顺序列出：仓库根启动读 `<repo>/.env` + `server/.env`；`cd server` 启动只读 `server/.env`；Docker Compose 走插值环境；Staging 脚本显式注入独立环境；进程环境变量优先 |
+| 手册：示例命令可执行性检查 | 部分通过（未覆盖项已标明） | 已实际执行验证：Staging init/start/health/status/stop/clean、`curl /api/health`、`curl /api/auth/login`、`curl /api/family`、历史媒体预检命令（隔离 fixture）及 `npm run staging:acceptance`；Docker 命令因环境无 Docker 未执行，仅静态核对 |
+| 迁移加固：同一文件句柄完成检查与 SHA-256 | 通过 | `mediaHashMigration.js` 单个 `openSync` 句柄上执行 `fstat` 与分块读取计算哈希，读取结束再次 `fstat`；新增测试断言目标文件 `openCount=1`、`fstatCount≥2`、`readCount≥1`、`closeCount=1` |
+| 迁移加固：fstat 核对身份、大小与元数据 | 通过 | 核对 `dev/ino/mode/size/mtimeMs/ctimeMs/birthtimeMs`；lstat 与 fstat 身份/大小不一致拒绝回填（`source-changed`） |
+| 迁移加固：拒绝符号链接与非普通文件 | 通过 | 新增符号链接测试（Windows 无文件符号链接权限时使用目录 junction，lstat 同样识别为符号链接；CI Linux 使用真实符号链接）断言 `symlink-rejected`、不写哈希、不删链接/目标；既有目录测试仍断言 `not-regular-file` |
+| 迁移加固：文件在检查或读取期间变化时拒绝回填 | 通过 | 新增 3 项测试：lstat 后 open 前被替换（识别身份变化）、读取期间变长、读取期间同长度改写（读取后 fstat 元数据变化），均返回 409 `source-changed`、不写哈希、不改数据库 |
+| 迁移加固：读取失败 | 通过 | 新增 `readSync` 注入 EIO 测试：返回 503 `source-unreadable`、关闭句柄、数据库不修改；既有 `openSync` 失败测试仍通过 |
+| 迁移加固：保持已有非空 SHA-256 不覆盖、幂等、写盘失败完整回滚 | 通过 | 既有 `media-hash-migration.test.mjs`（8 项）与 `media-switch-compat.test.mjs`（3 项）全部通过；候选查询与 UPDATE 双重保护、事务与 `runPersistedMutation` 回滚逻辑未弱化 |
+| 新增测试覆盖文件替换/读取失败/大小变化/符号链接/正常迁移 | 通过 | `server/tests/media-hash-migration-hardening.test.mjs` 6/6 通过；服务端全量 112/112 通过 |
+| 仅在 PR 分支修改；不改 main、不合并 PR | 通过 | 提交仅推送 `fix/family-switch-data-leak`；验证 `main` 仍为 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507`，PR #2 `open`/`merged: false` |
+| 不访问/删除/覆盖/迁移生产数据库与生产媒体 | 通过 | 所有 Staging、迁移预检、测试仅使用系统临时目录与隔离副本；未对仓库/生产 `data/` 执行写操作；未提交密钥/PAT/密码 |
+
+## 2. 实际执行命令与真实输出摘要
+
+```bash
+# Staging 生命周期（真实输出摘录）
+node scripts/staging.mjs init
+# STAGING_ROOT=<系统临时目录>/familyvault-staging-*
+# STAGING_HEALTH=ok / STAGING_STOPPED=true / STAGING_CLEANED=true
+# ROOT_EXISTS_AFTER_CLEAN=no
+
+# Staging 全流程验收（10/10 PASS）
+npm run staging:acceptance
+# [PASS] 1..10 全部通过；STAGING_ACCEPTANCE_RESULT={"ok":true,...,"durationMs":~5406}
+
+# 历史媒体迁移预检（隔离 fixture，只操作副本）
+# PREFLIGHT 副本执行 backfill-media-hashes.js → exit=0, updated=1, failed=0
+# 原 fixture DB legacy sha256 仍为 null；预检副本更新为真实 SHA-256（431ced69…）
+
+# 单元/集成/E2E（本地真实结果）
+node --test server/tests/*.test.mjs   # tests 112 / pass 112 / fail 0
+node --test client/tests/*.test.mjs   # tests 37 / pass 37 / fail 0
+node --test e2e/release-browser-e2e.test.mjs  # tests 6 / pass 6 / fail 0
+```
+
+## 3. 仍未覆盖 / 环境限制
+
+- **Docker Compose 实跑未覆盖**：本地与 CI 环境没有 Docker daemon，未执行 `docker compose up`/镜像构建；已保证 Compose 文件与手册变量说明一致，Staging 路径通过脚本实跑验证。正式发布前应在有 Docker 的主机按手册方式 A/B 至少执行一次 `docker compose config` 与容器启动验证。
+- **升级/回滚演练为同源码多 release 目录**：升级演练基于从当前工作树复制的独立 release 目录与真实数据/媒体快照，未覆盖跨大版本 schema 变更；数据库回滚依赖升级前 `database.sqlite`+`uploads`+`media-archive` 同步快照，`.bak` 仍仅保留上一代。
+- **Windows 符号链接**：本地 Windows 无文件符号链接权限时测试改用目录 junction 验证拒绝逻辑；CI Linux 使用真实符号链接。未在 macOS 上执行。
+- **Staging 验收仅 API/进程级**：真实浏览器 UI 的 E2E 由独立 CI 步骤覆盖，Staging 脚本自身不启动浏览器。
+- **并发/性能/长期运行**：未做生产负载、长时间稳定性或真实磁盘故障注入；SQLite 单文件同步快照与多实例一致性的架构限制仍在。
+- **备份保留/异地**：媒体备份与离线快照仍由运维按手册调度，无内置自动保留期/异地复制；管理员改密暂无在线接口。
+
+---
+
+# 第十一阶段：Staging 进程安全与升级兼容性补强（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 未合并。所有测试、升级验收与进程身份测试均只使用系统临时目录、隔离 fixture 与测试自行启动的子进程；未操作生产数据库、生产媒体或真实用户进程；未提交任何 PAT/密码/密钥。下表逐项标记：**通过 / 失败 / 未覆盖**。
+
+## 1. 逐项验收结果
+
+| 项目 | 状态 | 证据与说明 |
+|---|---|---|
+| P0：修复 Staging PID 误杀风险 | 通过 | `scripts/staging.mjs` 新增可验证进程身份与 fail-closed 停止/清理逻辑；旧版 `stopStaging` 仅凭 PID 存活即发送信号的问题已移除 |
+| P0：启动时为进程建立可验证身份并关联唯一 staging token | 通过 | `startStaging` 每次生成唯一 `processIdentity.token`（48 hex），记录 `pid/releaseId/entry/nodeExecutable/startedAt/osStartMarker` 到 0600 state；通过环境变量 `FAMILYVAULT_STAGING_INSTANCE_TOKEN/RELEASE_ID/ROOT` 注入子进程（启动前清除外层同名变量） |
+| P0：服务端身份证明端点 | 通过 | `server/src/app.js` 新增仅回环可访问的 `GET /api/staging/identity`；仅当注入 staging 环境时启用（否则 404）；校验随机 `nonce`，返回对 `[nonce, pid, entry, execPath, releaseId, root]` 的 HMAC-SHA256（不回传 token） |
+| P0：发送信号前验证 PID 是 Node.js | 通过 | `verifyStagingProcess` 执行操作系统探测：Linux `/proc/<pid>/exe|cmdline|stat|environ`；Windows `tasklist` 确认镜像名与记录的 Node 路径一致；macOS `ps` 辅助；并用身份端点返回的 `execPath` 校验 |
+| P0：验证进程入口指向当前 Staging release | 通过 | Linux 校验 `/proc/<pid>/cmdline` 的 argv[1]；macOS 校验 `ps args`；所有平台再校验身份端点返回的 `entry` 与当前 active release 入口规范化路径一致 |
+| P0：验证进程持有本次 Staging 实例身份 | 通过 | 身份端点 HMAC 用实例 token 验证且响应 `pid/entry/execPath/releaseId/root` 与 state/当前 root 一致；Linux 额外比对 `/proc/<pid>/environ` 中实例 token；PID 启动时间标记可检测复用 |
+| P0：身份无法验证时拒绝自动发送信号 | 通过 | 身份缺失/损坏、token 不匹配、端点不可达、OS 探测不可用、启动时间不匹配、PID 映射不一致一律抛错拒绝信号并保留目录；向 SIGKILL 升级前再次执行完整核验 |
+| P0：PID 不存在时安全清理状态、不误杀 | 通过 | `stopStaging` 对不存在的 PID 清空过期 `pid/processIdentity` 并保存 state，不调用任何 `process.kill` 信号；`cleanStaging` 随后可清理本次目录 |
+| P0：不得仅依赖 PID、进程名或端口判断身份 | 通过 | 同时依赖 OS 进程探测 + 当前 release 入口 + 唯一 token HMAC 挑战响应 + PID 启动时间标记；单独 PID/进程名/端口均不足以通过 |
+| P0 测试：正常 Staging 进程能够停止 | 通过 | `server/tests/staging-process-safety.test.mjs`：启动→健康检查→身份核验→`SIGTERM` 正常停止（`forced=false`）；进程消失且 state 清空 |
+| P0 测试：Staging 进程异常退出后可以清理 | 通过 | 测试 `SIGKILL` 自行启动的 staging 进程后，`stopStaging` 清理过期 PID 不报错且不发送信号，`cleanStaging` 删除本次目录 |
+| P0 测试：PID 对应其他 Node.js 进程时拒绝停止 | 通过 | 启动测试自建的无关 Node 子进程并伪造 state 指向它：`stopStaging` 与 `cleanStaging` 均拒绝，无关进程保持存活，目录未被删除 |
+| P0 测试：PID 被复用时拒绝停止 | 通过 | 保留旧实例 token/入口/启动时间标记，将 PID 指向新启动的无关 Node 进程：拒绝停止且新进程存活（Linux 明确识别 `pid-reused`） |
+| P0 测试：token 不匹配时拒绝停止 | 通过 | 篡改 state 中实例 token 后拒绝停止且原进程存活；恢复原 state 后可正常停止 |
+| P0 测试：身份信息缺失或损坏时 fail-closed | 通过 | `processIdentity=null` 时拒绝停止；state 文件写入无效 JSON 时加载阶段拒绝；无关进程均保持存活 |
+| P0 测试：clean 不会删除或影响无关进程 | 通过 | 无记录进程时 clean 只删除本次带标记 root、无关 Node 进程存活；记录无法验证 PID 时 clean 拒绝、目录保留且无关进程存活 |
+| P0：测试仅用临时目录和模拟进程 | 通过 | 所有 root 位于系统临时目录 `familyvault-staging-*`；模拟进程为测试通过 `node -e` 自行启动的隔离子进程，不操作任何真实用户进程 |
+| P1：明确当前数据库 Schema 版本和迁移机制 | 通过 | `server/src/models/schema.js`：`CURRENT_SCHEMA_VERSION=2`、`BASELINE_SCHEMA_VERSION=1`、`PRAGMA user_version`、`schema_migrations` 审计表、`BEGIN IMMEDIATE...COMMIT` 事务化迁移、旧库 `user_version=0` 按基线 v1 处理 |
+| P1：为测试建立旧版本数据库 fixture | 通过 | 新增 `server/tests/fixtures/legacy-schema-v1.sql`：真实 v1 表结构（`media_files` 无 `sha256`、无 `family_join_archives`、`user_version=0`）+ 旧用户/家庭/成员关系/家庭数据/历史媒体记录；测试专用 bcrypt 弱口令 |
+| P1：使用新版本代码升级旧数据库 | 通过 | 单元测试 5/5；`npm run upgrade:acceptance` 真实启动新版本服务端进程打开旧库 fixture 并完成登录/读取/写入/落盘校验 6/6 |
+| P1：验证旧用户、家庭、家庭数据和媒体记录完整 | 通过 | upgrade acceptance 步骤 2/3：旧用户 `legacy_admin` 登录（user=1/family=1）；旧家庭「旧版家庭」/2 条成员关系/旧 `heirlooms`/`family_members` 数据保留；旧媒体记录保留且启动回填真实 SHA-256 `431ced69…`，`integrityFailed=0` |
+| P1：验证重复启动不会重复执行破坏性迁移 | 通过 | 单元测试断言版本达标后自定义迁移计数器不再调用、`schema_migrations` 仅 1 条；upgrade acceptance 步骤 4 第二次启动后 `user_version=2`、`schema_migrations` 仍 1 条 v2、`family_data` 3 行、媒体哈希一致 |
+| P1：验证迁移失败时不产生半完成数据库 | 通过 | 单元测试注入「先 ALTER/CREATE 再抛错」的迁移：整体回滚，无半完成列/表，内存导出与迁移前字节一致，磁盘原文件字节不变；upgrade acceptance 步骤 5 以 `user_version=99` 旧库副本启动，进程退出非 0、日志含拒绝原因、磁盘数据库 sha256 未变化且无半完成列/表 |
+| P1：明确哪些迁移支持向前兼容、哪些不支持直接回滚 | 通过 | `RELEASE_OPERATIONS_RUNBOOK.md` 第 3.1/3.4 节：v1→v2 纯增量向前兼容；重复启动幂等；不支持直接 Schema 降级/手工删列改版本；`user_version` 高于支持版本拒绝启动；未来破坏性迁移必须停机三件套快照+新版本前滚，回滚仅能同时间点恢复 database/uploads/media-archive |
+| P1：更新运行手册与验收报告 | 通过 | 已更新 `docs/RELEASE_OPERATIONS_RUNBOOK.md`（Schema 版本/迁移机制、兼容与回滚边界、跨版本验收命令、Staging 进程身份安全、检查清单）与 `README.md`；本报告追加第十一阶段逐项结果 |
+| 不得伪造旧版本升级测试 | 通过 | fixture 初始断言无 `sha256` 列、无 `family_join_archives`、`user_version=0`；升级由真实新代码执行并核对 `user_version=2` 与旧数据 |
+| 仅修改 PR 分支；不改 main、不合并 PR | 通过 | 提交仅推送 `fix/family-switch-data-leak`；提交前核对 `main` 与 PR 状态；不合并 PR |
+| 不操作生产数据库、媒体文件或真实用户进程 | 通过 | 所有测试/验收在系统临时目录与测试自建隔离子进程内执行；未触碰仓库/生产 `data/` |
+
+## 2. 实际执行命令与真实输出摘要
+
+```bash
+# P0：Staging 进程身份安全测试（7/7 通过）
+node --test server/tests/staging-process-safety.test.mjs
+# tests 7 / pass 7 / fail 0
+
+# P1：Schema 迁移兼容性单元/集成测试（5/5 通过）
+node --test server/tests/schema-migration-compat.test.mjs
+# tests 5 / pass 5 / fail 0
+
+# P1：真实服务进程跨版本升级验收（6/6 PASS）
+npm run upgrade:acceptance
+# [PASS] 1. 准备旧版本数据库 fixture（v1）与历史媒体环境
+# [PASS] 2. 新版本代码启动打开旧库：旧账号可登录、旧家庭/数据/媒体完整、升级到 Schema v2
+# [PASS] 3. 停止后核对磁盘数据库：版本 2、旧数据完整、旧媒体哈希正确、新数据已落盘
+# [PASS] 4. 重复启动幂等：不重复执行迁移、不产生重复记录、数据保持一致
+# [PASS] 5. 迁移失败/降级拒绝：不产生半完成数据库，磁盘原文件字节不变
+# [PASS] 6. 清理本次创建的临时目录（精确路径）
+# UPGRADE_ACCEPTANCE_RESULT={"ok":true,...,"durationMs":~1953}
+
+# 全量回归（本地真实结果）
+node --test server/tests/*.test.mjs   # tests 124 / pass 124 / fail 0
+node --test client/tests/*.test.mjs   # tests 37 / pass 37 / fail 0
+node --test e2e/release-browser-e2e.test.mjs  # tests 6 / pass 6 / fail 0
+npm run staging:acceptance            # 10/10 PASS，含身份核验后的 stop/restart/clean
+```
+
+## 3. 仍未覆盖 / 环境限制
+
+- **macOS 进程探测未实跑**：本机为 Windows，CI 为 Linux；macOS 分支（`ps` 辅助探测）已实现但未在 macOS 主机执行。
+- **Windows 进程身份为辅助+密码学证明**：Windows 没有 `/proc`，OS 探测只通过 `tasklist` 确认镜像名与 Node 路径一致，进程入口与实例 token 由回环身份端点 HMAC 证明；未读取 Windows 进程启动时间，PID 复用依靠 token/入口/端点不匹配拒绝（仍 fail-closed）。
+- **进程核验与信号之间的微小窗口**：核验后到 `process.kill` 之间存在极小 TOCTOU 窗口（POSIX 无原子 pidfd 信号接口的 Node 标准 API 限制）；已在 `SIGTERM` 后与 `SIGKILL` 前重新核验以最大化降低风险。
+- **跨版本范围**：当前仅验证 `v1（基线）→ v2` 增量迁移；尚未执行未来 v3+ 破坏性/重写数据迁移与直接 Schema 降级（文档明确不支持直接降级，要求快照恢复）。
+- **Docker Compose 实跑**：环境仍无 Docker，未执行 `docker compose config/up`；与上一阶段相同。
+- **并发/性能/长期运行**：未做生产压测、长时间稳定性；SQLite 单文件同步快照与多实例一致性架构限制仍在。
+
+---
+
+# 第十二阶段：Docker 真实部署验收与代码差异降噪（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 未合并。所有 CI 容器验收均在 GitHub Actions 独立 runner 上使用唯一 Compose project（`fvci-*`）与随机独立密钥执行；本地测试仅使用系统临时目录与测试隔离环境；未部署生产、未操作真实用户数据或生产文件，未提交任何 PAT/密码/密钥。下表逐项标记：**通过 / 失败 / 未覆盖**。
+
+## 1. 逐项验收结果
+
+| 项目 | 状态 | 证据与说明 |
+|---|---|---|
+| P0：新增独立 GitHub Actions Docker Job | 通过 | `.github/workflows/ci.yml` 新增 `docker-deploy-acceptance` Job（ubuntu-latest，timeout 30 分钟），独立于 `build-and-smoke`；执行 `node scripts/docker-acceptance.mjs`，并带 `if: always()` 兜底清理步骤 |
+| P0：真实 Docker 镜像构建 | 通过 | CI run 50228689751 的 `docker-deploy-acceptance` Job：`docker compose build` 真实多阶段构建成功（`image=fvci-mxsiqwf2-5601df-familyvault id=c9c3bc37cdd4 size=124MB buildMs=37251`） |
+| P0：Docker Compose 配置检查 | 通过 | `docker compose -p fvci-* --env-file <empty> -f docker-compose.yml config --quiet` 通过；唯一项目 `fvci-mxsiqwf2-5601df`、容器 `...-app`、独立主机端口 37099、命名卷 `..._familyvault-data:/app/data`、健康检查配置齐全 |
+| P0：使用独立临时项目名启动容器 | 通过 | 每次运行生成 `fvci-<time36>-<rand6>` 唯一 project、`${project}-app` 容器名与随机空闲主机端口；不触碰其他 Compose 资源 |
+| P0：验证容器健康检查 | 通过 | 容器 `4c4b504bf5b2` Docker 状态 `running` / `healthy`，`GET /api/health` 返回 `status=ok`，首页 200 且 `text/html` 由服务端托管 |
+| P0：注册、登录和家庭数据写入 | 通过 | `POST /api/auth/register` → `POST /api/auth/login` → `GET /api/auth/me`、`GET /api/family`（familyId=2）→ `PUT /api/data/docker_smoke_data`（带 `expectedFamilyId`）→ `GET` 读回 `marker=docker-persist-aba760902e0d` |
+| P0：上传媒体文件 | 通过 | 真实 PNG 上传成功，响应 `sha256=431ced6916a2…` 与文件真实哈希一致；签名 URL 下载 200，`X-Media-SHA256` 与内容字节完全一致 |
+| P0：容器重启后数据库与媒体持久化 | 通过 | `docker compose down`（保留命名卷）→ `up -d` 重建新容器 `4c4b504bf5b2 → 51faeed065a6`；命名卷 `..._familyvault-data` 保留并重新挂载到 `/app/data`；重启后登录、家庭数据、`/api/upload/integrity`、重新签名下载与容器内 `uploads/`、`media-archive/` 文件哈希全部一致；容器内 `database.sqlite` 非空存在 |
+| P0：清理本次创建的容器、网络和命名卷 | 通过 | `docker compose down -v --remove-orphans` 后按唯一 project 标签/名称兜底检查并清理；`verifiedNoResidue=true`，CI 后续 `--cleanup-state` 步骤确认无状态文件残留 |
+| 安全：随机独立 JWT_SECRET 与 MEDIA_SECRET | 通过 | 每次验收用 `crypto.randomBytes(32)` 生成独立 64 位 hex 密钥；不读取仓库 `.env`/`server/.env`，调用 compose 时仅传 `--env-file <临时空文件>`，并清除外部同名环境变量 |
+| 安全：不使用生产密钥/数据库/媒体目录 | 通过 | 仅使用唯一命名卷 `/app/data` 与临时空 env 文件；脚本不读取生产路径；测试结束销毁本次 project 资源与临时目录 |
+| 安全：缺少必要密钥时启动按预期失败 | 通过 | 步骤 3/4：去掉 `JWT_SECRET` 或 `MEDIA_SECRET` 后 `docker compose up -d --no-build` 均退出码 ≠ 0，错误分别指明 `JWT_SECRET` / `MEDIA_SECRET`，且 `docker ps` 该 project 容器数为 0（未创建容器） |
+| 安全：日志与 Actions artifact 不泄漏密钥 | 通过 | 脚本不打印密钥（包括不输出 `::add-mask::` 原文）；子进程输出统一按已登记密钥脱敏；步骤 10 断言容器日志不含 `JWT_SECRET`/`MEDIA_SECRET`，状态文件不含任何密钥/密码，仅含 project/container/port 等非敏感字段 |
+| 安全：唯一 project 防止误删其他资源 | 通过 | 所有 compose 命令带 `-p <唯一 fvci-*>`；清理只按该 project label 及精确名称 `${project}_familyvault-data`/`${project}-app`，不使用全局 prune 或模糊匹配；兜底清理校验状态文件 project 以 `fvci-` 开头且 container 以 project 开头 |
+| 安全：CI 失败时也执行清理 | 通过 | 验收脚本 `finally` 中失败自动执行 `cleanupDocker`；CI Job 追加 `if: always()` 的 `--cleanup-state` 步骤，按状态文件中的唯一 project 清理；状态文件在成功后删除 |
+| Dockerfile：生产依赖安装正确 | 通过 | 运行阶段执行 `npm ci --omit=dev --no-audit --no-fund`，仅安装 `server` 生产依赖（express/sql.js/bcryptjs/jsonwebtoken 等），不携带 devDependencies/Playwright；构建阶段设置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` |
+| Dockerfile：前端构建产物路径正确 | 通过 | 构建阶段 `npm run build --workspace=client` 生成 `/app/client/dist`，运行阶段 `COPY --from=build /app/client/dist client/dist`；CI 实测首页 200 且返回构建后的 HTML（含 `<div id="app">` 与 FamilyVault 标题） |
+| Dockerfile：服务端启动命令正确 | 通过 | `CMD ["node", "server/src/app.js"]`，WORKDIR `/app`；CI 实测容器启动、健康检查与 API 正常 |
+| Dockerfile：SQLite/uploads/media-archive 均在持久化卷保护内 | 通过 | 镜像固定 `DATABASE_PATH=/app/data/database.sqlite`、`UPLOAD_DIR=/app/data/uploads`、`MEDIA_BACKUP_DIR=/app/data/media-archive`；compose 命名卷 `familyvault-data:/app/data`；CI 重建容器后三类数据均保留并校验哈希一致 |
+| P1：定位无意义差异真实原因 | 通过 | 根因：`main` 上 5 个文件为 LF，分支提交被 Windows 本地编辑器/检出写成整文件 CRLF（如 README 515 行、GraphPage 1794 行、MapPage 1541 行全为 CRLF），GitHub 按逐行差异计算导致近似等量增删；非业务逻辑改动 |
+| P1：规范文件行尾且不改变业务语义 | 通过 | 将分支中被 CRLF 污染的 15 个文本文件统一转换为 LF；对比远端原 blob 归一化后内容逐字节一致（业务内容无变化）；未删改任何业务逻辑与既有安全修复 |
+| P1：必要时添加 `.gitattributes` | 通过 | 新增 `.gitattributes`：`* text=auto eol=lf`，并为 png/jpg/gif/webp/ico/字体/pdf/压缩包/音视频等声明二进制，防止后续 Windows 检出再次引入 CRLF 噪声 |
+| P1：差异降噪前后统计 | 通过 | 5 个高噪声文件 GitHub PR diff 变更行数：README.md 1018 → 23、App.vue 253 → 11、ArchivePage.vue 728 → 6、GraphPage.vue 3607 → 21、MapPage.vue 3089 → 15；合计 8695 → 76（约 -99.1%）；真实业务 diff 保留（如 README 实际约 +18/-5） |
+| 全量回归：服务端测试 | 通过 | 本地 `node --test server/tests/*.test.mjs` 124/124 通过；CI `运行自动化测试` 步骤通过 |
+| 全量回归：客户端测试 | 通过 | 本地 `node --test client/tests/*.test.mjs` 37/37 通过；CI 通过 |
+| 全量回归：Playwright 浏览器 E2E | 通过 | 本地修复等待竞态后 6/6 通过；CI 首轮暴露 E2E 测试竞态（AboutPage hydrate 前读到默认名「我的家庭」），修复为等待真实家庭名后通过（仅测试等待逻辑，未改业务代码） |
+| 全量回归：Staging acceptance | 通过 | 本地 `npm run staging:acceptance` 10/10 PASS；CI 通过 |
+| 全量回归：Schema upgrade acceptance | 通过 | 本地 `npm run upgrade:acceptance` 6/6 PASS；CI 通过 |
+| 全量回归：Staging PID safety | 通过 | 服务端测试集含 `staging-process-safety.test.mjs` 7/7，CI 对应步骤通过 |
+| 全量回归：Docker Compose 真实部署验收 | 通过 | CI `docker-deploy-acceptance` Job 实际运行成功（非静态检查），12 个步骤全部 `[PASS]`，`DOCKER_ACCEPTANCE_RESULT.ok=true` |
+
+## 2. 实际执行命令与真实输出摘要
+
+```bash
+# 本地回归
+node --test server/tests/*.test.mjs             # 124/124 pass
+node --test client/tests/*.test.mjs             # 37/37 pass
+node --test e2e/release-browser-e2e.test.mjs    # 6/6 pass
+npm run staging:acceptance                      # 10/10 PASS
+npm run upgrade:acceptance                      # 6/6 PASS
+# 本机 docker: command not found，未在本机执行 Docker；真实 Docker 验收由 GitHub Actions 执行
+
+# GitHub Actions：docker-deploy-acceptance Job（run 50228689751，commit e0988c03d8d48ea1433a8e9d84bef25bcaaaa56a）
+# [PASS] 0. Docker 运行环境检查：docker=29.4.2 compose=5.1.3
+# [PASS] 1. Docker Compose 配置检查：project=fvci-mxsiqwf2-5601df container=...-app hostPort=37099 image=...
+# [PASS] 2. Docker 镜像构建：id=c9c3bc37cdd4 size=124MB buildMs=37251
+# [PASS] 3. 缺少 JWT_SECRET 时启动失败且不创建容器：exit≠0，容器数为 0
+# [PASS] 4. 缺少 MEDIA_SECRET 时启动失败且不创建容器：exit≠0，容器数为 0
+# [PASS] 5. 启动容器、健康检查与前端托管：container=4c4b504bf5b2 health=healthy /api/health=ok 首页=200 mount=..._familyvault-data:/app/data
+# [PASS] 6. 注册、登录与家庭数据写入/读回：familyId=2 marker=docker-persist-aba760902e0d
+# [PASS] 7. 上传媒体/签名下载/备份/完整性：sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致
+# [PASS] 8. 重建容器（down 保留命名卷 → up）：4c4b504bf5b2 → 51faeed065a6，命名卷保留并重新挂载，health=healthy
+# [PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留
+# [PASS] 10. 密钥泄漏检查：容器日志与状态文件均不含密钥
+# [PASS] 11. 清理本次唯一 project 资源：verifiedNoResidue=true
+# DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads":true,"mediaArchive":true},"missingSecretChecks":{"jwt":true,"media":true},"secretLeakCheck":{"containerLogs":false,"stateFile":false},...}
+```
+
+## 3. 未覆盖项与限制
+
+- **本地无 Docker**：本机未安装 Docker/Compose，`npm run docker:acceptance` 的实际执行由 GitHub Actions `docker-deploy-acceptance` Job 完成；本地只做语法/逻辑检查与其余全量回归。
+- **未覆盖真实生产环境/TLS 反向代理/多主机编排**：验收为单机 Docker Compose + 回环端口，不含 HTTPS 终止、域名、防火墙、跨主机存储或容器编排平台。
+- **未做生产数据迁移/真实用户流量压测/长期稳定性/容器日志轮转与卷备份调度**：运维需按运行手册另行配置并演练。
+- **Docker 验收范围**：覆盖镜像构建、Compose 配置、缺密钥门禁、健康检查、注册登录家庭数据、媒体上传/下载/备份/完整性、容器重建后的命名卷持久化与清理；未覆盖多副本并发写入、Docker Swarm/K8s、非 Linux 容器平台。
+- **行尾降噪范围**：只统一文本文件为 LF 与新增 `.gitattributes`；未改动业务逻辑，未重写代码；已核对归一化后内容与远端原内容一致。
+
+---
+
+# 第十三阶段：Node.js 24 LTS 升级与发布安全复核（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 未合并。代码提交：`8423b7e4698d4eabbaf811b90fc4d7d157ea5437`（本报告与运行手册依赖分析补充于后续文档提交）。所有测试、升级/Staging 验收均在隔离临时目录或测试自建子进程内执行；Docker 验收在 GitHub Actions 独立 runner 上以唯一 project（`fvci-*`）和随机独立密钥执行；未部署生产、未操作真实用户数据或生产文件，未提交任何 PAT/密码/密钥。下表逐项标记：**通过 / 失败 / 未覆盖**。
+
+## 1. 逐项验收结果
+
+| 项目 | 状态 | 证据与说明 |
+|---|---|---|
+| P1：Dockerfile 构建阶段升级 Node.js 24 | 通过 | `Dockerfile` 构建阶段 `FROM node:24-alpine AS build`；CI 真实构建成功 |
+| P1：Dockerfile 生产运行阶段升级 Node.js 24 | 通过 | `Dockerfile` 运行阶段 `FROM node:24-alpine`；CI 步骤 5 实测容器内 `node -p process.version` = `v24.24.0` |
+| P1：GitHub Actions 所有 `setup-node` 升级 | 通过 | `.github/workflows/ci.yml` 两处（`build-and-smoke`、`docker-deploy-acceptance`）均为 `node-version: 24`；CI 日志显示分别使用 `v24.22.3`（runner 缓存）与 `v24.24.0`，均为 Node 24 LTS |
+| P1：README 与运行手册 Node 版本要求 | 通过 | `README.md` 环境要求更新为 Node.js >= 24.x（LTS）；`docs/QUICKSTART.md` 更新为 Node.js 24.x；`docs/RELEASE_OPERATIONS_RUNBOOK.md` 更新运行时要求（Node.js 24 LTS、Node 20 已于 2026-04-30 停止维护）、`node:24-alpine` 构建说明、非 Docker 章节改名 Node 24 LTS，并补充运行镜像依赖构成说明 |
+| P1：检查 `.nvmrc` / `.node-version` / 其他版本约束 | 通过 | 仓库原无版本约束文件；新增 `.nvmrc` 内容为 `24`；未引入其他冲突约束 |
+| P1：package.json 增加一致的 `engines.node` 约束 | 通过 | 根 `package.json`、`server/package.json`、`client/package.json` 均声明 `"engines": { "node": ">=24.0.0" }` |
+| P1：新增版本一致性回归测试 | 通过 | `server/tests/node-runtime-version.test.mjs` 3/3 通过：校验 `.nvmrc`、engines、Dockerfile 全部 `FROM`、CI 全部 `node-version`、README/QUICKSTART/Runbook 文档要求及 Docker 验收脚本的 `v24` 断言 |
+| 兼容性：Node 24 下服务端完整测试 | 通过 | 本地 Node `v24.24.0`：`node --test server/tests/*.test.mjs` → tests 127 / pass 127 / fail 0；CI `运行自动化测试` 通过（127/127） |
+| 兼容性：Node 24 下客户端完整测试 | 通过 | 本地 Node `v24.24.0`：`node --test client/tests/*.test.mjs` → tests 37 / pass 37 / fail 0；CI 通过（37/37） |
+| 兼容性：Node 24 下 Playwright 浏览器 E2E | 通过 | 本地 Node `v24.24.0`：`node --test e2e/release-browser-e2e.test.mjs` → 6/6 通过；CI `真实浏览器端到端验收` 通过（6/6） |
+| 兼容性：Node 24 下 Staging acceptance | 通过 | 本地 Node `v24.24.0`：10/10 PASS（初始化/启动/注册登录/家庭切换/媒体上传备份恢复/重启恢复/升级 v2/回滚 v1/快照回滚/精确清理）；CI 10/10 PASS |
+| 兼容性：Node 24 下 Schema upgrade acceptance | 通过 | 本地 Node `v24.24.0`：6/6 PASS（旧库 v1 fixture → 新代码升级 v2、旧数据/媒体完整、重复启动幂等、版本 99 拒绝且磁盘字节不变、精确清理）；CI 6/6 PASS |
+| 兼容性：Node 24 下 Staging PID safety | 通过 | 本地 Node `v24.24.0`：`staging-process-safety.test.mjs` 7/7 通过；CI 专项步骤通过 |
+| 兼容性：Node 24 下 API 冒烟测试 | 通过 | 本地 Node `v24.24.0` 启动生产模式服务（独立临时 DATABASE_PATH/UPLOAD_DIR/MEDIA_BACKUP_DIR）：`/api/health` ok、管理员登录成功、`GET /api/family` 正常、`PUT /api/data` 携带 `expectedFamilyId` 成功且读回、缺少 `expectedFamilyId` 返回 409；CI `API 冒烟测试` 输出 `✅ 全部通过` |
+| 兼容性：sql.js / bcryptjs / Playwright / Capacitor 检查 | 通过 | Node `v24.24.0`：sql.js 初始化 WASM 并执行建表/查询成功；bcryptjs 哈希与校验（正确/错误口令）正确；Playwright E2E 6/6；`@capacitor/cli` `--version` 输出 `8.6.0`；`npm run build`（Vite 5 + client workspace）退出码 0，生成 `dist/sw.js` 等 PWA 产物 |
+| 兼容性：Node 24 `npm ci --omit=dev` 安装 | 通过 | Node 24 自带 npm 11.21.3 在隔离临时目录对当前 `package-lock.json` 执行 `npm ci --omit=dev --ignore-scripts` 成功（307 packages，含全部 workspace 生产依赖） |
+| Docker 验收：Node 24 多阶段镜像构建 | 通过 | CI run 50232394597（`docker-deploy-acceptance` Job）：`docker compose build` 成功，`image=fvci-mxsjrfjq-cc1908-familyvault`、`id=7179bd19cff1`、`size=138MB`、`buildMs=33423` |
+| Docker 验收：生产依赖安装 | 通过 | 构建阶段 `npm ci` + 前端构建；运行阶段 `npm ci --omit=dev`（Node 24 镜像）；CI 容器正常启动并托管前端/API |
+| Docker 验收：容器启动、健康检查与 Node 版本 | 通过 | CI 步骤 5：`container=99ee1a34e7fb`、`node=v24.24.0`、Docker `healthy`、`/api/health=ok`、首页 200 且由服务端托管、命名卷挂载 `/app/data` |
+| Docker 验收：注册登录与家庭数据 | 通过 | CI 步骤 6：`docker_member` 注册/登录成功、`familyId=2`、写入并读回 `marker=docker-persist-9c887bf25cf6` |
+| Docker 验收：媒体上传/签名下载/备份 | 通过 | CI 步骤 7：PNG 上传 `sha256=431ced6916a2…`、签名下载 200 且哈希一致、备份 `ok:true`、完整性 `ok>=1`/`integrityFailed=0`，容器内 `uploads/` 与 `media-archive/` 哈希一致 |
+| Docker 验收：重建容器后数据库与媒体持久化 | 通过 | CI 步骤 8/9：`down`（保留命名卷）→ `up` 后容器 `99ee1a34e7fb → e1d8173c2703`，命名卷 `fvci-mxsjrfjq-cc1908_familyvault-data` 保留并重新挂载，`health=healthy`；重启后登录、家庭数据、媒体下载、完整性、容器内 `uploads/`+`media-archive/` 哈希全部一致 |
+| Docker 验收：缺少密钥启动失败 | 通过 | CI 步骤 3/4：缺少 `JWT_SECRET` 或 `MEDIA_SECRET` 时 `compose up exit≠0`，错误分别指明缺失变量，该 project 容器数为 0 |
+| Docker 验收：密钥不出现在日志/状态文件 | 通过 | CI 步骤 10：`secretLeakCheck.containerLogs=false`、`secretLeakCheck.stateFile=false`；脚本不打印密钥并统一脱敏子进程输出 |
+| Docker 验收：仅清理本次唯一 Docker project | 通过 | CI 步骤 11 + `if: always()` 兜底：`verifiedNoResidue=true`，清理后 containers/networks/volumes 均为 0；兜底步骤显示无状态文件残留 |
+| P1：运行镜像客户端依赖与移动端工具链分析 | 通过 | 见第 2 节“运行镜像依赖构成分析”；已实测当前 `npm ci --omit=dev` 在仓库根安装 307 个包（node_modules 文件合计约 120.7MB），包含 `vue`/`vant`/`d3`/`leaflet`/`pinia`/`@capacitor/{core,android,cli}`/`@ionic/*`/`native-run`/`tar`/`xml2js`/`@tencent-ai/workbuddy-cloud-sdk` 等客户端生产依赖；`vite`/`playwright`/`concurrently` 不安装 |
+| P1：不为缩小镜像破坏 workspace 构建 | 通过 | 本阶段仅分析并在运行手册记录，未修改 Dockerfile 依赖安装命令与 package.json 依赖归属；`npm run build`、CI 镜像构建与全部验收保持通过 |
+| 仅修改 PR 分支；不改 main、不合并 PR | 通过 | 提交仅推送 `fix/family-switch-data-leak`；校验 `main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507`，PR open/`merged: false` |
+
+## 2. 实际执行命令与真实输出摘要
+
+```bash
+# 本地 Node.js 24（官方 v24.24.0 win-x64 便携版，SHASUMS256 校验通过）
+NODE24=/path/to/node-v24.24.0/node.exe
+"$NODE24" -v                                    # v24.24.0
+"$NODE24" --test server/tests/*.test.mjs        # tests 127 / pass 127 / fail 0
+"$NODE24" --test client/tests/*.test.mjs        # tests 37 / pass 37 / fail 0
+"$NODE24" --test e2e/release-browser-e2e.test.mjs  # tests 6 / pass 6 / fail 0
+"$NODE24" scripts/staging-acceptance.mjs        # 10/10 PASS
+"$NODE24" scripts/upgrade-acceptance.mjs        # 6/6 PASS
+"$NODE24" --test server/tests/staging-process-safety.test.mjs  # 7/7 PASS
+"$NODE24" --test server/tests/node-runtime-version.test.mjs    # 3/3 PASS
+"$NODE24" node_modules/@capacitor/cli/bin/capacitor --version  # 8.6.0
+# sql.js WASM 建表查询成功；bcryptjs hash/compare 正确；API 冒烟（隔离临时目录）通过
+# 本机仍无 Docker：真实 Docker 验收由 GitHub Actions 执行
+
+# GitHub Actions run 50232394597（head 8423b7e4698d4eabbaf811b90fc4d7d157ea5437）success
+# build-and-smoke：Node v24.22.3（runner 缓存），server 127/127、client 37/37、E2E 6/6、Staging 10/10、upgrade 6/6、PID safety、API 冒烟 ✅ 全部通过
+# docker-deploy-acceptance：Node v24.24.0，docker=29.4.2 compose=5.1.3
+# [PASS] 0. Docker 运行环境检查
+# [PASS] 1. Compose 配置检查：project=fvci-mxsjrfjq-cc1908 container=fvci-mxsjrfjq-cc1908-app hostPort=33155
+# [PASS] 2. 镜像构建：image=fvci-mxsjrfjq-cc1908-familyvault id=7179bd19cff1 size=138MB buildMs=33423
+# [PASS] 3. 缺少 JWT_SECRET：exit≠0，容器数 0
+# [PASS] 4. 缺少 MEDIA_SECRET：exit≠0，容器数 0
+# [PASS] 5. 启动容器/健康检查/前端：container=99ee1a34e7fb node=v24.24.0 health=healthy /api/health=ok 首页=200 mount=..._familyvault-data:/app/data
+# [PASS] 6. 注册登录与家庭数据：familyId=2 marker=docker-persist-9c887bf25cf6
+# [PASS] 7. 媒体上传/签名下载/备份/完整性：sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致
+# [PASS] 8. 重建容器：99ee1a34e7fb → e1d8173c2703，命名卷保留并重新挂载，health=healthy
+# [PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留
+# [PASS] 10. 密钥泄漏检查：containerLogs=false stateFile=false
+# [PASS] 11. 清理唯一 project：containers=0 networks=0 volumes=0 verifiedNoResidue=true
+# DOCKER_ACCEPTANCE_RESULT.ok=true；persistence={database:true,uploads:true,mediaArchive:true}
+```
+
+### 运行镜像依赖构成分析（P1 额外检查，仅分析未改构建）
+
+- **现状**：`Dockerfile` 运行阶段在仓库根执行 `npm ci --omit=dev`。由于根 `package.json` 配置了 `workspaces: ["client", "server"]`，npm 会安装两个 workspace 的**全部生产依赖**（devDependencies 不安装）。Node 24 自带 npm 隔离实测：共 307 个包，`node_modules` 文件体积约 **120.7MB**（244 个顶层目录）。
+- **服务端实际所需**：不包含 `sql.js` 之外的客户端包；按 `server/package.json` 生产依赖闭包约 123 个包、文件体积约 **36.7MB**（其中 `sql.js` 约 29.7MB，`axios` 约 2.1MB）。
+- **运行镜像中多余部分**：客户端生产依赖闭包约 215 个包、约 **64.2MB**（与 `server` 不重叠的 180 个包约 61.0MB；按 `npm ci` 实际安装差值约 84.1MB），包括：
+  - 前端运行时（仅构建阶段需要）：`vue`、`vant`、`d3`、`leaflet`、`pinia`、`vue-router`、`@vant/use`、`@vue/compiler-*`、`@vue/runtime-*`、`@babel/*` 等；
+  - 移动端工具链（仅 Capacitor 原生打包需要）：`@capacitor/core`、`@capacitor/android`、`@capacitor/cli`、`@ionic/cli-framework-output`、`@ionic/utils-*`、`native-run`、`tar`、`xml2js`、`plist`、`rimraf`、`prompts`、`open` 等，共 34 个 `@capacitor`/`@ionic`/`@tencent-ai` 相关包（约 4.66MB 统计口径）；
+  - 其他客户端依赖：`@tencent-ai/workbuddy-cloud-sdk`、`typescript`（lockfile 标记 `devOptional`，作为 `vue`/`pinia` 的可选 peer 被安装）等。
+  - 构建/测试工具 `vite`、`vite-plugin-pwa`、`@capacitor/assets`、`playwright`、`concurrently` 属于 devDependencies，`--omit=dev` 下**未安装**（隔离实测确认 absent）。
+- **影响评估**：不影响运行正确性与安全修复（镜像中没有任何客户端源码/密钥；`client/dist` 是构建产物），但增加约 84MB（解压后实测差值）镜像层、增大攻击面并延长拉取/扫描时间；`@capacitor/cli` 等工具链在运行容器中无用途。
+- **已验证但不本阶段落地的优化建议**：在隔离临时目录使用 Node 24 npm 实测 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts` 成功，仅安装 **127 个包、约 36.6MB**（119 个顶层目录），`express`/`sql.js`/`bcryptjs`/`jsonwebtoken` 均存在，`vue`/`vant`/`@capacitor/*`/`d3`/`leaflet`/`pinia`/`typescript` 均未安装。风险点：该命令依赖锁定文件与 workspace 布局，且需要确认服务端仅从 `/app/node_modules` 解析依赖；按任务要求本阶段不随意改动 workspace 构建，保持 Dockerfile 原安装方式，后续若采用该方案须重新执行 `docker:acceptance` 全流程并由技术负责人确认。
+
+## 3. 未覆盖项与限制
+
+- **本机无 Docker**：本机仍未安装 Docker/Compose，Docker 真实验收由 GitHub Actions `docker-deploy-acceptance` Job 执行；本地仅做脚本/配置检查与 Node 24 其余全量回归。
+- **Node 24 补丁版本差异**：本地与 Docker Job 使用 `v24.24.0`，build-and-smoke Job 命中 runner 缓存的 `v24.22.3`（同为 Node 24 LTS）；CI 未固定精确补丁版本，仅固定主版本 24。
+- **未覆盖跨平台运行时**：未在 macOS、Linux arm64、Alpine 发行版差异环境单独执行进程/Staging 验收；Windows 进程身份测试仍为目录 junction 模拟符号链接。
+- **Capacitor 原生构建未执行**：仅验证 `@capacitor/cli --version` 在 Node 24 可运行及前端 Vite 构建成功；未执行 Android Gradle 打包/真机安装（本阶段不涉及）。
+- **依赖瘦身未实施**：仅完成分析并验证隔离安装方案；Dockerfile 未改为 `--workspace=server`，镜像仍包含上述客户端生产依赖与移动端工具链。
+- **未做生产压测/长期稳定性/多副本并发/HTTPS 反向代理/多主机编排/卷备份调度**；未操作生产数据库、生产媒体或真实用户进程。
+
+---
+
+# 第十四阶段：CI Action 现代化与生产镜像依赖优化（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；代码提交：`41161951859d489cfd27b15a90735242d106eed2`（父提交 `3341be82e7baf62ac06f7566044c9610f3cbb2b0`）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR #2 `state=open`、`merged=false`。所有测试、升级/Staging 验收均在隔离临时目录或测试自建子进程内执行；Docker 验收在 GitHub Actions 独立 runner 上以唯一 project（`fvci-*`）和随机独立密钥执行；未部署生产、未操作真实用户数据库/媒体/真实用户进程，未提交任何 PAT/密码/密钥。`package-lock.json`、`client/package.json`、`server/package.json` 均未修改。
+
+## 1. P0：GitHub Actions 升级到 Node 24 Action 运行时
+
+| 检查项 | 结果 | 证据 |
+|---|---|---|
+| 两个 Job 全部 Action 引用 | 通过 | `.github/workflows/ci.yml` 唯一工作流；`build-and-smoke` 与 `docker-deploy-acceptance` 均为 `actions/checkout@v6` + `actions/setup-node@v7`（无 v4/Node 20 运行时 Action 残留） |
+| Action 实际解析版本 | 通过 | CI 日志：`actions/checkout@v6`（SHA `d23441a48e516b6c34aea4fa41551a30e30af803`）、`actions/setup-node@v7`（SHA `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`）；两个 `action.yml` 的 `runs.using` 均为 `node24` |
+| Node.js 24 测试版本不变 | 通过 | 两个 Job 均保持 `node-version: 24`；CI 实际命中 runner 缓存 `Node v24.24.0` |
+| npm 缓存与安装行为不变 | 通过 | `build-and-smoke` 保持 `cache: npm`，日志显示 `Cache hit for: node-cache-Linux-x64-npm-…`；`docker-deploy-acceptance` 仍未配置 `cache`（与原行为一致）；安装命令未变 |
+| Runner 最低版本要求 | 已核对 | `setup-node@v7` / `checkout@v6` 的 node24 运行时最低要求 Actions Runner `v2.327.1`；`checkout@v6` 的容器 Action 凭据特性需 `v2.329.0`；GitHub 托管 `ubuntu-latest` 已满足，自托管 runner 需先升级（已写入运行手册） |
+| Node 20 Action 运行时警告消失 | 通过 | 两个 Job 日志检索 `Node.js 20`、`node20`、`Deprecation` 均 0 命中；仅剩 npm 依赖自身的 `npm warn deprecated`（`multer@1.4.5-lts.2`/`uuid@7`/`uuid@8`/`glob@11`，与 Action 运行时无关，未改依赖锁定） |
+| 新增静态校验 | 通过 | `server/tests/ci-actions-docker-deps.test.mjs` 第 1 项：全部 Action 版本、无旧版本残留、node-version=24、npm 缓存位置均断言 |
+
+## 2. P0：Docker 运行阶段仅安装 server 生产依赖
+
+**实现**：`Dockerfile` 运行阶段由
+
+```
+RUN npm ci --omit=dev --no-audit --no-fund
+```
+
+改为
+
+```
+RUN npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+```
+
+构建阶段保持完整 `npm ci` 与 `npm run build --workspace=client`；运行阶段仍复制 `server/` 与 `COPY --from=build /app/client/dist client/dist`，启动命令 `node server/src/app.js` 不变。`--ignore-scripts` 安全性：锁文件 `hasInstallScript` 仅存在于 `esbuild`/`fsevents`/`vue-demi`（均为客户端/开发依赖），测试确认 server 生产依赖闭包内不含任何安装脚本。
+
+### 2.1 本地隔离实测（Node.js v24.20.0 / npm 11.19.0，同一锁文件）
+
+| 指标 | 优化前 `npm ci --omit=dev` | 优化后 `--workspace=server --include-workspace-root=false --ignore-scripts` | 变化 |
+|---|---|---|---|
+| npm 安装包数 | 307 | 127 | −180 包（−58.6%） |
+| `node_modules` 文件体积 | 120.7MB | 36.58MB | −84.12MB（−69.7%） |
+| `node_modules` 文件数 | 7856 | 1427 | −6429 |
+| 客户端依赖 `vue`/`vant`/`@capacitor/*`/`@ionic/*`/`d3`/`leaflet`/`pinia`/`typescript`/`@tencent-ai/*` | 存在 | 全部不存在 | 已移除 |
+| 服务端依赖 `express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`cors`/`dotenv`/`multer`/`node-cron` | 存在 | 全部存在（`sql-wasm.wasm` 就位） | 完整 |
+| `vite`/`vite-plugin-pwa`/`@capacitor/assets`/`playwright`/`concurrently`（devDependencies） | 不存在 | 不存在 | 原本即不安装 |
+
+> 说明：`vite` 属于客户端 devDependencies，优化前的 `--omit=dev` 已将其排除；优化后运行镜像中同样不含 `Vite`，且进一步移除 Vue/Vant/Capacitor CLI/Android 工具链/@ionic/native-run 等全部客户端生产依赖。
+
+### 2.2 隔离运行时冒烟（仅 server 依赖目录 + 构建后的 client/dist，Node v24.20.0）
+
+在只有 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts` 产物与 `client/dist` 的临时目录中启动 `server/src/app.js`（生产模式、独立随机 `JWT_SECRET`/`MEDIA_SECRET`/管理员密码/邀请码、临时 SQLite/uploads/media-archive）：`/api/health` ok、首页 200 且由服务端托管、管理员登录/家庭读取/数据写入读回、邀请码注册与成员登录、真实 PNG 上传（SHA-256 一致）、签名 URL 下载、`POST /api/upload/backup`、`GET /api/upload/integrity`（`integrityFailed=0`）、`database.sqlite`/`uploads/`/`media-archive/<familyId>/<sha256>/<filename>` 落盘全部通过；进程日志不含 `JWT_SECRET`/`MEDIA_SECRET`。本地 `npm run build`（Vite）在 Node 24 下构建成功（`built in 4.18s`），workspace 开发/构建流程未改变。
+
+### 2.3 真实 Docker 镜像优化前后对比
+
+| 阶段 | CI run / Job | 镜像 | 镜像体积 | 运行镜像依赖 |
+|---|---|---|---|---|
+| 优化前（第十三阶段） | run `50232896401` / job `154926909968` | `fvci-mxsjwgj6-1c15a1-familyvault` id `eef9205e644c` | **138MB**（buildMs 29736） | server + client 全部生产依赖（307 包） |
+| 优化后（第十四阶段） | run `50235464558` / job `154935296081` | `fvci-mxskmocj-b41453-familyvault` id `76f1da07dd72` | **91MB**（buildMs 26473） | 仅 server 生产依赖（`npm ci` 127 包；容器内 `node_modules` 目录包数 117） |
+| 差值 | — | — | **−47MB（−34.1%）** | 移除 Vue/Vant/Capacitor/@ionic 等客户端工具链 |
+
+## 3. 真实 Docker 回归（CI run 50235464558 / docker-deploy-acceptance Job 154935296081，Node v24.24.0，docker 29.4.2 / compose 5.1.3）
+
+全部步骤 PASS（新增 `5b` 依赖隔离校验，原编号保留）：
+
+```
+[PASS] 0. Docker 运行环境检查：docker=29.4.2 compose=5.1.3
+[PASS] 1. Docker Compose 配置检查：project=fvci-mxskmocj-b41453 container=fvci-mxskmocj-b41453-app hostPort=46069 image=fvci-mxskmocj-b41453-familyvault
+[PASS] 2. Docker 镜像构建：id=76f1da07dd72 size=91MB buildMs=26473
+[PASS] 3. 缺少 JWT_SECRET：compose up exit≠0，错误指明 JWT_SECRET，容器数为 0
+[PASS] 4. 缺少 MEDIA_SECRET：compose up exit≠0，错误指明 MEDIA_SECRET，容器数为 0
+[PASS] 5. 启动容器、Docker 健康检查与前端托管：container=5cb8dcfc891c node=v24.24.0 health=healthy /api/health=ok 首页=200 mount=fvci-mxskmocj-b41453_familyvault-data:/app/data
+[PASS] 5b. 生产镜像依赖隔离校验：express/sql.js/bcryptjs/jsonwebtoken/axios 等 9 项服务端依赖齐全；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=117；client/dist 存在且无 client/src
+[PASS] 6. 注册、登录与家庭数据写入/读回：user=docker_member familyId=2 marker=docker-persist-bafcd6710930
+[PASS] 7. 媒体上传/签名下载/备份/完整性：sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致
+[PASS] 8. 重建容器（down 保留命名卷 → up）：5cb8dcfc891c → ff7e612fccad，命名卷保留并重新挂载，health=healthy
+[PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留
+[PASS] 10. 密钥泄漏检查：容器日志不含 JWT_SECRET/MEDIA_SECRET；状态文件仅含非敏感字段
+[PASS] 11. 清理本次唯一 project：containers=0 networks=0 volumes=0，verifiedNoResidue=true
+[PASS] 无需兜底清理：未发现本次验收状态文件（主流程已清理）
+DOCKER_ACCEPTANCE_RESULT.ok=true；persistence={database:true,uploads:true,mediaArchive:true}；missingSecretChecks={jwt:true,media:true}；secretLeakCheck={containerLogs:false,stateFile:false}；cleanup.verifiedNoResidue=true
+```
+
+## 4. 全量回归结果
+
+| 测试项 | 本地（Node v24.20.0） | CI build-and-smoke（Node v24.24.0） |
+|---|---|---|
+| server tests（含新增 `ci-actions-docker-deps.test.mjs` 4 项） | 131/131 通过 | 131/131 通过 |
+| client tests | 37/37 通过 | 37/37 通过 |
+| 前端构建（Vite） | 成功（4.18s） | 成功（4.31s） |
+| 历史媒体哈希回填专项 + 切换兼容 | — | 8/8 + 3/3 通过 |
+| 浏览器 E2E（Playwright） | 6/6 通过 | 6/6 通过 |
+| Staging acceptance | 10/10 PASS | 10/10 PASS |
+| Schema upgrade acceptance | 6/6 PASS | 6/6 PASS |
+| Staging PID safety | 7/7（含于 server 131） | 7/7 通过 |
+| API 冒烟（登录/家庭/带 `expectedFamilyId` PUT/缺字段 409/读回/旧接口 410） | 通过 | 通过 |
+| Docker 真实部署验收 | 本机无 Docker，未执行；已用隔离 server-only 依赖目录完成等价运行时冒烟 | 全部 PASS（见第 3 节） |
+| 新增配置/依赖静态测试 | 4/4 通过 | 4/4 通过（含于 server 131） |
+
+本地测试命令：
+
+```bash
+node --test server/tests/*.test.mjs             # 131/131 pass
+node --test client/tests/*.test.mjs             # 37/37 pass
+node --test e2e/release-browser-e2e.test.mjs    # 6/6 pass
+npm run staging:acceptance                      # 10/10 PASS
+npm run upgrade:acceptance                      # 6/6 PASS
+npm run build                                   # ✓ built in 4.18s
+node work/smoke-local-r14.cjs                   # familyId=1 PUT 200 / missing 409 / readback ok / legacy 410 / LOCAL_SMOKE_OK
+node work/runtime-smoke-r14.cjs <server-only-dir> # ok:true node=v24.20.0 integrityOk=1 logsContainSecrets=false
+```
+
+## 5. CI 运行链接与提交
+
+- 代码提交：`41161951859d489cfd27b15a90735242d106eed2`（分支 `fix/family-switch-data-leak`）
+- CI Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50235464558 （success，`pull_request`，head `41161951859d489cfd27b15a90735242d106eed2`）
+- build-and-smoke：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50235464558/job/154935296528 （success；`Run actions/checkout@v6`、`Run actions/setup-node@v7` 均为 success）
+- docker-deploy-acceptance：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50235464558/job/154935296081 （success；`Run actions/checkout@v6`、`Run actions/setup-node@v7` 均为 success）
+
+## 6. 未覆盖项与限制
+
+- **本机无 Docker**：镜像构建/容器/持久化/清理由 CI 真实执行；本地以隔离 server-only 依赖目录启动服务完成等价运行时冒烟，未验证容器命名卷、Compose 网络与缺密钥门禁（均由 CI 覆盖）。
+- **Node 补丁版本差异**：本地 `v24.20.0`、CI `v24.24.0`（均为 Node 24 LTS；CI 未固定精确补丁版本）。
+- **自托管 Runner 未实测**：仅核对 Action 官方最低 Runner 版本要求（`v2.327.1`/`v2.329.0`），GitHub 托管 `ubuntu-latest` 实跑通过；未在旧版自托管 Runner 上验证失败/兼容行为。
+- **镜像平台与供应链**：仅在 `linux/amd64`（GitHub 托管 runner 默认平台）构建验证；未构建 arm64/多架构镜像、未做镜像漏洞扫描/SBOM、未做拉取耗时压测；镜像体积对比为 `docker image inspect` 报告的整数 MB。
+- **未改动业务与锁定依赖**：`package-lock.json`、`client/package.json`、`server/package.json` 未修改；`npm warn deprecated`（multer 1.x/uuid/glob）属于既有依赖版本问题，不在本阶段升级范围。
+- **未部署生产/未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未操作真实用户数据库、媒体文件或生产进程。
+
+---
+
+# 第十五阶段：Multer 安全升级与上传链路专项审计（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；代码/锁文件/测试/运行手册提交：`c69e25185484537c4bb7e2b167bafd7bcf978dc7`（父提交 `c9cdf95e6507e6ced09df55a70ebd4abf1a522d1`）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR #2 `state=open`、`merged=false`。全部测试/升级/Staging 验收在系统临时目录或测试自建子进程中执行；Docker 验收在 GitHub Actions 独立 runner 上以唯一 project（`fvci-*`）与独立随机密钥执行；未部署生产、未操作真实用户数据库/媒体/真实用户进程，未提交任何 PAT/密码/密钥。
+
+## 1. P0：Multer 安全升级（`^1.4.5-lts.1` → `^2.5.0`）
+
+| 项目 | 升级前 | 升级后 |
+|---|---|---|
+| `server/package.json` 声明 | `multer: ^1.4.5-lts.1` | `multer: ^2.5.0` |
+| `package-lock.json` 锁定 | `node_modules/multer@1.4.5-lts.2`（`deprecated`: Multer 1.x 受多个漏洞影响，已在 2.x 修补） | `node_modules/multer@2.5.0`（无 `deprecated` 字段） |
+| 实际安装版本（`npm ls multer`） | `1.4.5-lts.2` | `2.5.0`（`busboy@1.6.0`） |
+| 传递依赖 | 含 `concat-stream`/`readable-stream`/`mkdirp`/`minimist`/`xtend`/`typedarray`/`isarray`/`core-util-is`/`process-nextick-args` 等 | 上述 10 个旧包已从锁文件移除；仅保留 `append-field`/`busboy`/`type-is` |
+| 其他直接依赖 | — | 未改动（未执行 `npm audit fix --force`，无差别升级依赖树） |
+| 额外最小补丁（审计驱动） | `semver@7.8.5`；嵌套 `@babel` 下 `semver@6.3.1` | `semver@7.8.6`（server 运行时经 `jsonwebtoken` 使用）；嵌套 6 处 `6.3.1→6.3.2`（`npm update semver`，仅锁文件版本补丁，不改 `package.json` 声明/API） |
+
+**Multer 2.x 与 `upload.js` 兼容性结论**：
+- 2.5.0 仍为 CommonJS 默认导出，`multer.diskStorage({ destination, filename })`、`multer({ storage, limits, fileFilter })`、`upload.single('image'|'audio')` 与现有写法兼容；Node 要求 `>=10.16.0`（项目要求 Node 24）。
+- 2.5.0 内置更完整的异常清理：等待写入流关闭后删除已上传/部分写入文件，覆盖 `LIMIT_FILE_SIZE`、`LIMIT_UNEXPECTED_FILE`、重复文件、畸形 multipart、客户端 `aborted`/`close`/`error` 等路径；错误类型新增 `LIMIT_PART_COUNT`/`LIMIT_FILE_COUNT`/`LIMIT_FIELD_KEY`/`LIMIT_FIELD_VALUE`/`LIMIT_FIELD_COUNT`/`LIMIT_FIELD_NESTING`/`LIMIT_FIELD_ARRAY_INDEX`/`MISSING_FIELD_NAME`/`INVALID_FIELD_NAME`/`STREAM_DESTROYED`。
+- 本阶段对 `upload.js` 的适配：显式增加上传边界 `files:1`、`fields:20`、`fieldSize:64KB`、`parts:24`、`fieldNameSize:100`、`fieldNestingDepth:4`、`fieldArrayIndexLimit:256`（保留 `MAX_FILE_SIZE` 默认 100MB）；原有 `415 unsupported-media-type`、`413 file-too-large`、`400 upload-error` 语义不变；新增畸形 multipart 返回 `400 malformed-multipart`、客户端中断返回 `upload-aborted`（连接已断开时不写响应），不吞掉未知异常（继续 `next(err)`）。上传功能未被关闭、文件限制未被放宽。
+
+## 2. P0：上传链路专项审计
+
+| 审计项 | 现状与结论 | 验证 |
+|---|---|---|
+| 图片上传 | `POST /api/upload/image` 登录 + 家庭成员校验后 `upload.single('image')`，扩展名/MIME/魔数一致才登记并返回签名 URL | `upload-chain-audit` 合法链路：200、随机文件名、SHA-256 落库/响应一致 |
+| 音频上传 | `POST /api/upload/audio` `upload.single('audio')`，`duration` 文本字段；过短/过长跳过 ASR，不影响媒体登记 | `upload-chain-audit` 真实 WAV 上传 200、kind=audio、签名下载 SHA-256 一致 |
+| MIME 类型校验 | `resolveType()` 扩展名 + MIME 双匹配，`fileFilter` 阶段拒绝即 415 且不落盘 | 非法扩展名/MIME 组合 3 例均 415 `unsupported-media-type`、无文件无记录 |
+| 文件魔数校验 | 落盘后 `detectMediaSignatureFromFile()` 与期望签名比对，不一致 415 `media-type-mismatch` 并清理本次文件 | 文本伪装 PNG、PNG 伪装 JPEG、空文件 3 例均 415、无残留 |
+| 文件大小限制 | `MAX_FILE_SIZE`（默认 100MB）超限 413 `file-too-large`；Multer 删除超限部分文件 | `MAX_FILE_SIZE=2048` 上传 4096 字节 → 413、`uploads/` 为空、DB 0 行；2048 内正常 200 |
+| 临时文件清理 | `cleanupFailedUpload` 仅删除 `UPLOAD_DIR` 内、文件名匹配的本次上传文件；持久化失败 503 后同样清理 | 类型失败/魔数失败/超限/重复文件/中断/持久化失败注入后 `uploads/` 均无残留；既有文件不受影响 |
+| 异常请求处理 | 畸形 boundary/part header/截断表单 → 400 `malformed-multipart`；错误字段名/重复文件/超量字段/超长字段值/超长字段名/嵌套过深/超大数组下标 → 400 `upload-error`；非 multipart → 400；无未处理异常/进程崩溃 | 专项测试覆盖上述全部请求，服务最终 `/health` 200 且仍可处理合法上传 |
+| 上传中断资源释放 | Multer 2.5.0 在 `req.aborted/close/error` 时清理已写入/部分写入文件，路由不再产生孤儿文件 | raw HTTP 声明 8MB、写入部分数据后销毁 socket（确认中途文件已出现）→ 5s 内 `uploads/` 清空、DB 0 行；连续 2 次中断后合法上传成功（本机 Windows 与 CI Linux 均通过） |
+| SHA-256 完整性 | 上传计算真实内容 SHA-256 写库；下载校验存在性/大小/哈希，异常 409/404；`/integrity` 只读汇总 | 合法链路、篡改/缺失测试（原有 + 新增）全部通过 |
+| 签名下载 | HMAC 绑定 `filename+familyId+userId+expires`，校验当前 membership；文件缺失 404、链路有效 | 新增链路与既有 `release-media-e2e`/`media-integrity` 通过 |
+| 媒体备份与恢复 | `POST /backup` 写不可变副本；删除源文件后 `/integrity` 报 missing、下载 404；`POST /restore` 校验备份 SHA-256 后恢复 | 新增测试与 Docker 步骤 7 均验证：删除源文件 → missing/404 → restore → 下载字节与 SHA-256 一致 |
+| 原型污染/异常字段名 | Multer 2.5.0 `append-field` + 限制；`__proto__[polluted]`/`constructor[prototype][polluted]` 不污染 `Object.prototype`，响应非 5xx，文件数与 DB 记录数一致 | 专项测试断言 `({}).polluted === undefined`、`Object.prototype.polluted === undefined` |
+| 路径穿越式文件名 | 客户端文件名 `../../escape.png` 不参与落盘路径；服务端随机命名，文件只落在 `UPLOAD_DIR` | 专项测试断言无目录外文件、文件名为服务端随机格式 |
+| 持久化落盘失败 | `registerMediaFilePersisted` 写盘失败返回 503 `persistence-failed`、回滚内存记录，路由清理本次新文件 | 注入 `save()` 抛 ENOSPC → 503、`uploads/` 为空、DB 0 行 |
+
+新增测试文件 `server/tests/upload-chain-audit.test.mjs`（7 项全部通过）：Multer 版本/锁文件一致性、合法图片音频全链路、非法类型与伪造魔数、大小限制、恶意 multipart 与异常字段、上传中断、持久化失败清理。
+
+## 3. 依赖安全审计结果与处置
+
+命令：`npm audit --json`、`npm audit --omit=dev --json`、`npm audit --omit=dev --workspace=server --json`，并按 `package-lock.json` 解析 server 生产依赖闭包（109 个包，0 个 `hasInstallScript`）与审计节点交集核对运行镜像实际暴露面。
+
+| 时间点 | `npm audit`（全部） | `npm audit --omit=dev` | server 生产闭包实际命中 |
+|---|---|---|---|
+| 升级前（Multer 1.4.5-lts.2 + semver 7.8.5） | 20（critical 2 / high 1 / moderate 17） | 7（critical 1 / high 1 / moderate 5） | —（未单独统计） |
+| 仅升级 Multer 2.5.0 后 | 20（critical 2 / high 1 / moderate 17） | 7（critical 1 / high 1 / moderate 5） | — |
+| 再应用 semver 补丁后（最终） | 19（critical 2 / high 1 / moderate 16） | 6（critical 1 / high 1 / moderate 4） | **0 critical / 0 high / 2 moderate（`node-cron@3.0.3`、`uuid@8.3.2`）** |
+
+> 说明：本环境 `npm audit` 的 advisory 列表未单列 multer，但 npm 元数据对 `1.4.5-lts.2` 明确标注 `deprecated`（"Multer 1.x is impacted by a number of vulnerabilities, which have been patched in 2.x"）；按要求直接升级到 `2.5.0`。`npm audit --omit=dev --workspace=server` 原始输出仍列出 3 项 moderate（含 `minimatch`），经锁文件闭包核对 `minimatch` 仅存在于 dev/客户端链，不在 server 生产闭包内；`npm audit --omit=dev` 的 cross-spawn/tar/glob 来自 `client` workspace 生产依赖（`@capacitor/cli`/`@capacitor/assets`/`vite-plugin-pwa`），而第十四阶段起运行镜像只安装 server workspace 生产依赖，容器内已断言不含 `@capacitor`/`vue`/`vite`/`@ionic` 等，这些不会进入运行镜像。
+
+### 3.1 高危 / 严重漏洞清单
+
+| 漏洞 | 严重度 | 受影响范围 / 当前版本 | 修复版本 / 可用修复 | 依赖链路（直接/传递） | 处置方案 |
+|---|---|---|---|---|---|
+| `cross-spawn` 命令注入（GHSA-ghv9-86vm-4v8m 等） | critical | `>=7.0.0 <7.1.1`；当前 `7.0.6` | `>=7.1.1`（最新 `8.0.0`，需匹配上游依赖范围） | 传递依赖，仅 client workspace 生产依赖：`@capacitor/cli→@ionic/utils-subprocess`、`@capacitor/assets→@trapezedev/project` | **不进入运行镜像**（Docker 5b 已断言无 `@capacitor`/`@ionic`）；列入独立客户端工具链升级任务，随 Capacitor 生态升级验证，不在本阶段强升 |
+| `tar` 多个高危（GHSA-25mm-r35j-6hgm 等解压边界/DoS 系列） | high | `<=8.0.1`；当前 `7.5.22` | `>=8.0.2`（最新 `8.1.9`） | 传递依赖，仅 client workspace：`@capacitor/cli→tar` | **不进入运行镜像**；列入独立客户端/Capacitor 工具链升级验证任务 |
+| `vite` 开发服务器 RCE/路径问题（GHSA-p4f5-76q4-ffq7 等） | critical | `<=6.4.5`；当前 `5.1.4` | `8.4.4`（主版本升级） | 直接依赖，但仅 `client` **devDependencies**（构建工具） | 不进入运行镜像（`--omit=dev` 不安装）；CI 仅执行 `vite build` 不暴露开发服务器；列入后续 Vite 主版本升级专项，不盲目 `--force` |
+| `multer` 1.x 多个已知安全漏洞 | 高（npm 标注已弃用） | `<=1.4.5-lts.2`；原 `1.4.5-lts.2` | `2.5.0`（已升级） | 直接依赖（server 运行时） | **本阶段已修复**：升级到 2.5.0，锁文件/运行镜像/专项测试均校验 |
+
+### 3.2 中危漏洞与 deprecated 依赖（区分直接/传递与实际暴露）
+
+| 依赖 | 严重度 / 状态 | 受影响范围 / 当前版本 | 修复版本 | 链路与可达性 | 处置方案 |
+|---|---|---|---|---|---|
+| `node-cron`（经 `uuid`） | moderate | `3.0.2 - 3.0.3`；当前 `3.0.3`（直接依赖，server 运行时） | `4.6.0`（主版本；改用 `uuid@11`） | `server→node-cron@3.0.3→uuid@8.3.2`；`node-cron` 仅调用 `uuid.v4()` 生成字符串任务名，不经过公告所述 v3/v5/v6 外部 `buf` 路径 | 暂不主版本升级（避免无回归的调度行为变更）；记录为下一阶段独立升级项，升级时复跑调度/上传/全量测试 |
+| `uuid` | moderate + deprecated | `<11.1.1`；`8.3.2`（server 运行时，传递）、`7.0.3`（dev 传递，`@trapezedev/project→xcode`） | `11.1.1`+（经 `node-cron@4`） | 8.3.2：node-cron 仅用 v4 字符串；7.0.3：仅 Capacitor 资源生成 dev 工具 | 随 `node-cron@4`/Capacitor 工具链分别升级；不在运行镜像中的 7.0.3 不影响生产 |
+| `glob` | moderate + deprecated | `<=14.0.5`；`11.1.0`（dev 传递：`vite-plugin-pwa→workbox-build`）、`13.0.6`（client 生产依赖：`@capacitor/cli→rimraf`） | `>=14.0.6`（最新 `15.0.8`，视上游范围） | 均不在 server 生产闭包 | 不在运行镜像；随 `vite-plugin-pwa`/Capacitor 工具链升级处理；CI 中的 `npm warn deprecated glob@11.1.0` 属构建工具链，非 server 运行时 |
+| `semver` ReDoS | moderate | `6.0.0 - 6.3.1 \|\| 7.0.0 - 7.8.5`；原 `7.8.5`（server 经 `jsonwebtoken`、nodemon 及 client 共用）+ 嵌套 6 处 `6.3.1` | `7.8.6` / `6.3.2` | 已通过 `npm update semver` 仅更新锁文件完成补丁升级 | **已修复**（最终审计不再出现该条） |
+| `minimatch` | moderate | `7.0.0 - 11.0.7`；`10.2.6` 等 | `>=11.0.8` | dev 传递（`glob→minimatch`、`unplugin-vue-components` 等），不在 server 闭包 | 不进入运行镜像；随客户端构建工具链升级处理 |
+| `esbuild`、`terser`、`vite-plugin-pwa`、`workbox-build`、`unplugin-vue-components`、`@capacitor/assets`、`@trapezedev/project`、`xcode`、`nodemon`、`css-select`/`css-what`/`node-html-parser` | moderate | 见 `npm audit --json`；均为构建/开发或客户端依赖（`nodemon` 为 server devDependency） | 多数需主版本或上游修复（如 `vite@8.4.4`、`unplugin-vue-components@32.1.0`、`nodemon` 可非主版本修复） | 均不在 Docker 运行镜像（server-only `--omit=dev --ignore-scripts` 安装，0 个安装脚本） | 记录在案，纳入独立依赖维护窗口升级并回归；本阶段不盲目升级整个依赖树；`nodemon` 仅开发使用，不影响生产 |
+
+CI 安装日志中剩余的 `npm warn deprecated`：`uuid@8.3.2`、`uuid@7.0.3`、`glob@11.1.0`（`multer` 弃用警告已消失）；上述依赖均已区分直接/传递与实际安全影响。
+
+## 4. 全量回归结果
+
+| 测试项 | 本地（Node `v24.20.0`） | CI build-and-smoke（Node `v24.22.3`） |
+|---|---|---|
+| server tests（含新增 `upload-chain-audit.test.mjs` 7 项） | 138/138 通过 | 138/138 通过 |
+| client tests | 37/37 通过 | 37/37 通过 |
+| 前端构建（Vite） | 成功（4.10s） | 成功（3.84s） |
+| 历史媒体哈希回填专项 + 切换兼容 | — | 8/8 + 3/3 通过 |
+| 浏览器 E2E（Playwright） | 6/6 通过 | 6/6 通过 |
+| Staging acceptance | 10/10 PASS | 10/10 PASS |
+| Schema upgrade acceptance | 6/6 PASS | 6/6 PASS |
+| Staging PID safety | 7/7（含于 server 138，本地单跑通过） | 7/7 通过 |
+| API 冒烟（登录/家庭/带 `expectedFamilyId` PUT/缺字段 409/读回/旧接口 410） | 通过（familyId=1，PUT 200，缺字段 409，readback ok，legacy 410） | `✅ 全部通过`（familyId=1） |
+| 新增上传链路专项（含本机 + Linux CI 的中断清理） | 7/7 通过 | 7/7 通过 |
+| 隔离 server-only 安装 + 运行时冒烟 | 通过（见下） | 由 Docker 镜像验收覆盖 |
+| Docker 真实部署验收 | 本机无 Docker，未执行 | 全部 PASS（见第 5 节） |
+
+本地关键输出：
+```text
+node --test server/tests/*.test.mjs             # tests 138 / pass 138 / fail 0
+node --test client/tests/*.test.mjs             # tests 37 / pass 37 / fail 0
+node --test e2e/release-browser-e2e.test.mjs    # tests 6 / pass 6 / fail 0
+npm run staging:acceptance                      # 10/10 PASS
+npm run upgrade:acceptance                      # 6/6 PASS
+node work/smoke-local-r15.cjs                   # {"familyId":1,"put":200,"missing":409,"readback":true,"legacy":410,"LOCAL_SMOKE_OK":true}
+隔离安装：added 113 packages；顶层目录 105；node_modules 1312 文件 36.34MB；multer=2.5.0；semver=7.8.6；sql-wasm.wasm=true
+隔离运行时冒烟：{"ok":true,"node":"v24.20.0","multer":"2.5.0","adminFamilyId":1,"memberFamilyId":2,"marker":"r15-…","dbBytes":163840,"uploadBytes":68,"integrityOk":1,"logsContainSecrets":false}
+```
+说明：隔离 server-only 安装使用与 Docker 运行阶段相同的 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund`（新锁文件）；`vue`/`vant`/`@capacitor`/`vite`/`@ionic`/`@tencent-ai`/`typescript` 均不存在，`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`multer`/`node-cron`/`append-field`/`busboy`/`type-is`/`semver` 均存在；冒烟覆盖生产模式启动、首页托管、注册登录、家庭数据、PNG 上传、签名下载、非法类型 415、备份、删除源文件、缺失检测、恢复与哈希校验。依赖安装规模较第十四阶段（127 包 / 36.58MB）略降为 113 包 / 36.34MB（移除 Multer 1.x 旧传递依赖）。
+
+## 5. 真实 Docker 回归（CI run 50240036799 / docker-deploy-acceptance Job 154950183045，容器 Node `v24.24.0`，docker 29.4.2 / compose 5.1.3）
+
+```text
+[PASS] 0. Docker 运行环境检查：docker=29.4.2 compose=5.1.3
+[PASS] 1. Docker Compose 配置检查：project=fvci-mxslvv6k-3ebed0 container=fvci-mxslvv6k-3ebed0-app hostPort=38099 image=fvci-mxslvv6k-3ebed0-familyvault
+[PASS] 2. Docker 镜像构建：id=bc923049123c size=91MB buildMs=27374
+[PASS] 3. 缺少 JWT_SECRET：compose up exit≠0，错误指明 JWT_SECRET，容器数为 0
+[PASS] 4. 缺少 MEDIA_SECRET：compose up exit≠0，错误指明 MEDIA_SECRET，容器数为 0
+[PASS] 5. 启动容器、Docker 健康检查与前端托管：container=8a44963ae9a5 node=v24.24.0 health=healthy /api/health=ok 首页=200 mount=fvci-mxslvv6k-3ebed0_familyvault-data:/app/data
+[PASS] 5b. 生产镜像依赖隔离校验：express/sql.js/bcryptjs/jsonwebtoken/axios/multer 等 9 项服务端依赖齐全（multer=2.5.0）；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=105；client/dist 存在且无 client/src
+[PASS] 6. 注册、登录与家庭数据写入/读回：user=docker_member familyId=2 marker=docker-persist-d5b939875953
+[PASS] 7. 上传媒体/签名下载/备份/完整性：filename=1797575274130-c7b9addd-8d10-4eb2-84fa-20d057fc153c.png sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致；非法类型 415 无残留；删除源文件后 restore 恢复并校验哈希一致
+[PASS] 8. 重建容器（down 保留命名卷 → up）：8a44963ae9a5 → eab0a17abfda，命名卷 fvci-mxslvv6k-3ebed0_familyvault-data 保留并重新挂载，health=healthy
+[PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留：登录/家庭(2)/数据 marker/媒体下载/integrity/uploads+media-archive 哈希全部一致
+[PASS] 10. 密钥泄漏检查：容器日志不含 JWT_SECRET/MEDIA_SECRET；状态文件仅含非敏感字段
+[PASS] 11. 清理本次唯一 project：project=fvci-mxslvv6k-3ebed0 containers=0 networks=0 volumes=0，verifiedNoResidue=true
+[PASS] 无需兜底清理：未发现本次验收状态文件（主流程已清理）
+DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads":true,"mediaArchive":true},"missingSecretChecks":{"jwt":true,"media":true},"secretLeakCheck":{"containerLogs":false,"stateFile":false},"cleanup":{...,"verifiedNoResidue":true}}
+```
+
+镜像体积：第十四阶段 91MB（server-only 依赖 307→127 包后），本阶段维持 91MB（`docker image inspect` 整数 MB，移除 Multer 1.x 旧包后仍在同一取整区间）；容器内 `node_modules` 目录包数 105，确认未重新引入 Vue/Vant/Capacitor 等客户端依赖；server-only workspace 安装、`sql.js` WASM、`bcryptjs`、`jsonwebtoken` 正常。
+
+## 6. CI 运行链接与提交
+
+- 代码/锁文件/测试/运行手册提交：`c69e25185484537c4bb7e2b167bafd7bcf978dc7`（分支 `fix/family-switch-data-leak`）
+- CI Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50240036799 （success，`pull_request`，head `c69e25185484537c4bb7e2b167bafd7bcf978dc7`）
+- build-and-smoke：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50240036799/job/154950183517 （success；server 138、client 37、E2E 6、Staging 10、upgrade 6、PID 7、API 冒烟全部通过）
+- docker-deploy-acceptance：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50240036799/job/154950183045 （success；13 个业务步骤 PASS，multer=2.5.0，恢复/持久化/清理全部通过）
+
+## 7. 未覆盖项与限制
+
+- **本机无 Docker**：镜像构建/容器/卷持久化/清理由 CI 真实执行；本地以隔离 server-only 依赖目录启动服务完成等价运行时冒烟。
+- **Node 补丁版本差异**：本地 `v24.20.0`、CI build `v24.22.3`、Docker 容器 `v24.24.0`（均为 Node 24 LTS；CI 未固定精确补丁版本）。
+- **镜像体积为整数 MB**：`docker image inspect` 仅保留整数 MB，本阶段镜像仍为 91MB，未做分层体积精细对比；仅验证 `linux/amd64`，未做多架构/漏洞扫描/SBOM/压测。
+- **未修复的剩余依赖**：server 运行时仍有 `node-cron@3.0.3`/`uuid@8.3.2` 两项 moderate（需 `node-cron@4.6.0` 主版本升级，本阶段按“不无差别升级依赖树”要求记录处置，未实施）；客户端/构建工具链的 critical/high（`vite@5`、`cross-spawn@7.0.6`、`tar@7.5.22` 等）不在运行镜像内，未在本阶段升级，已列入后续独立维护任务；未使用 `npm audit fix --force`。
+- **上传审计边界**：异常请求覆盖手工构造的恶意 multipart、字段名/长度/嵌套/数组下标、原型污染、畸形 boundary/part header、文件超限、非法类型/魔数、客户端中断、持久化失败；未做系统化模糊测试/长时间并发压力测试；上传中断测试在本机 Windows 与 CI Linux 均通过，未在 macOS 实跑。
+- **未部署生产/未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未操作真实用户数据库、媒体文件或生产密钥。
+
+---
+
+# 第十六阶段：剩余依赖安全债务专项治理与依赖安全门禁（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2。依赖升级与门禁主体提交 `ae0ae49ebc1eee1ba1ca3d3f7b7c3e425c6200b2`（父提交 `84d07b79a76fe76642155d80d185c3717eb6daa8`），真实 CI 验收暴露问题后的修复提交 `3d8a0d3f8bc320eb80dec0bfa9b19f4b94b7a3d4`、`a7bc8b14f584bed451850e357b57feb76beda94c`、`a0f557e1b095fadf3bec69c8c256a223cb22291a`、`82cc687cf433940c079da2e802c207de8e4018e0`；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR #2 `state=open`、`merged=false`。全程未部署生产、未触碰真实用户数据库/媒体/生产密钥，未执行 `npm audit fix --force`。
+
+## 1. 依赖升级清单与 npm audit 前后对比
+
+### 1.1 升级清单（全部为定向升级/定向 `npm update`）
+
+| 范围 | 依赖 | 升级前 | 升级后 | 说明 / 依赖路径 |
+|---|---|---|---|---|
+| server 运行依赖 | `node-cron` | `3.0.3`（依赖 `uuid@8.3.2`） | `4.6.0`（零依赖） | 直接依赖；移除 `uuid@8.3.2` 与旧调度链 |
+| client 依赖（CLI/移动端） | `@capacitor/cli` / `core` / `android` | `8.6.0` | `9.2.0` | 淘汰 `tar@7.5.22`(high)、`cross-spawn@7.0.6`(critical)；要求 Node >= 24、Java 21、Android SDK 37 |
+| client 构建 | `vite` | `5.4.21` | `8.4.4` | 修复 critical 等 9 项；Vite 8 改用 `rolldown`，不再安装 `esbuild@0.21.5` |
+| client 构建 | `@vitejs/plugin-vue` | `5.2.4` | `6.1.2` | 配套 Vite 8 peer 范围 |
+| client 构建 | `unplugin-vue-components` | `0.26.0` | `32.1.0` | 消除 `minimatch@9.0.9` 链路，`VantResolver` 配置不变 |
+| 传递依赖 | `@trapezedev/project` / `xcode` / `cross-spawn` / `rimraf` / `tar` / `terser` | `7.1.11` / `3.0.1` / `7.0.6` / `6.1.3` / `7.5.22` / `5.51.2` | `7.1.13` / `4.0.0` / `7.1.2` / `6.1.5` / `8.1.9` / `5.51.4` | 定向 `npm update` 刷新锁文件；移除嵌套 `uuid@7.0.3`、`glob@13.0.6` |
+| 精确 override（构建工具） | `workbox-build > glob` | `11.1.0` | `15.0.8` | 无上游修复版本；验证 `globSync` 调用与真实 PWA 构建 78 条 precache |
+| 精确 override（开发工具） | `nodemon > minimatch` | `10.2.6` | `11.0.18` | 无上游修复版本；验证 `minimatch`/`match` 匹配行为 |
+| 精确 override（开发工具） | `@capacitor/assets > node-html-parser` | `5.4.2`（`css-select 4.3.0` / `css-what 6.2.2`） | `9.0.22`（`css-select 7.0.0` / `css-what 8.1.0`） | 仅本地图标生成 CLI；验证模块加载、选择器与 `innerText` |
+| Android 工具链 | Gradle Wrapper / AGP / google-services | `8.14.3` / `8.13.0` / `4.4.4` | `9.8.2` / `9.4.1` / `4.5.0` | 与 `@capacitor/android@9.2.0` 模块及 Capacitor 9 模板一致（wrapper `gradlew`/`gradlew.bat`/`gradle-wrapper.jar`/properties 同步更新） |
+| Android SDK 配置 | `variables.gradle` | minSdk 24 / compileSdk 36 / targetSdk 36 / appcompat 1.7.1 / core 1.17.0 / fragment 1.8.9 / webkit 1.14.0 / cordovaAndroid 14.0.1 | minSdk 26 / compileSdk 37 / targetSdk 37 / activity 1.13.0 / appcompat 1.8.0 / core 1.19.1 / fragment 1.9.1 / webkit 1.17.1 / window 1.5.1 / cordovaAndroid 15.1.0 | 对齐 Capacitor 9 模板；Java 21 编译 |
+
+### 1.2 npm audit 前后对比（同一工作区，Node v24.20.0 / npm 11.19.0）
+
+| 时间点 | `npm audit`（全部） | `npm audit --omit=dev` | server workspace `--omit=dev` | server 生产依赖闭包 |
+|---|---|---|---|---|
+| 升级前（`84d07b79`，阶段 16 基线） | 19（critical 2 / high 1 / moderate 16） | 6（critical 1 / high 1 / moderate 4） | 3 moderate（`minimatch`、`node-cron`、`uuid`；`minimatch` 经核对不在生产闭包） | 109 包，0 安装脚本；2 moderate（`node-cron@3.0.3 → uuid@8.3.2`） |
+| 升级后（`82cc687c`，clean `npm ci` 后） | **0**（critical 0 / high 0 / moderate 0 / low 0） | **0** | **0** | **108 包、0 个 `hasInstallScript`、无 `uuid`、0 critical / 0 high / 0 moderate** |
+
+补充：`npm ls --all` 退出码 0（无 `invalid`/`extraneous`）；`node-cron@4.6.0` 零依赖；server 生产闭包不含 `vue`/`vant`/`@capacitor`/`vite`/`@ionic`/`typescript`/`playwright`。19 项基线漏洞已在 `docs/security/dependency-dispositions.json` 全部登记为 `status: "fixed"`（含依赖路径、范围、修复版本、验证方式与剩余风险），策略与执行命令见 `docs/security/DEPENDENCY_SECURITY.md`。
+
+## 2. 服务端运行依赖：node-cron 4.x 与 uuid 传递告警
+
+- `node-cron@3.0.3` 的 `uuid@8.3.2` 告警随 `node-cron@4.6.0` 升级彻底移除（4.6.0 无任何依赖）；未使用 `overrides` 强行替换版本。
+- 4.x API / 调度语义变化及验证（`server/tests/dependency-upgrade-r16.test.mjs` 9 项全部通过）：
+  - 导出：默认导出与命名导出 `schedule`/`createTask`/`validate`/`validateDetailed`/`parse`/`getTasks`/`getTask`/`setLogger`/`shutdown`。
+  - 起始语义：`schedule()` 立即注册并调度（状态 `idle/running`）；v3 `scheduled:false` 对应 v4 `createTask()`（初始 `stopped`，`start()` 后才触发）。
+  - 取消/恢复：`stop()` 暂停且可 `start()` 恢复；`destroy()` 永久移除并退出 `getTasks()`；`getStatus()` 返回 `idle/running/stopped/destroyed`。
+  - 时区：IANA 时区与 wall-clock 计算（`0 0 1 1 *` + `Asia/Shanghai` 的 `getNextRun()` 为前一日 `16:00:00Z`）；非法时区抛 `Invalid time zone specified`。
+  - 防重入/异常：`noOverlap:true` 跳过重叠触发并发出 `execution:overlap`；回调异常触发 `execution:failed`，不使进程崩溃且后续调度继续。
+  - 现状核查：`server/src` 当前未导入 `node-cron`、未注册任何定时任务，升级不影响现有运行时行为；后续启用需按 v4 语义接入并补充业务验收。
+
+## 3. 客户端与构建工具链治理
+
+- **Vite 主版本升级（5.4.21 → 8.4.4）**：`@vitejs/plugin-vue@6.1.2`、`vite-plugin-pwa@2.0.0`、`unplugin-vue-components@32.1.0` 与 Vite 8 兼容；锁文件仅保留 1 个 `vite@8.4.4`（`npm dedupe` 清理旧 `5.4.21`/`esbuild@0.21.5`）。构建产物校验：`npm run build` 成功（`✓ built in ~0.5s`），`verify-client-build` PASS（`assets` 66 个文件：38 JS / 28 CSS；`index-BbaYL-Nn.js` + `index-7CFe6PKS.css`；`sw.js` + workbox 运行时 + `manifest.webmanifest`；PWA precache 78 条）。
+- **Capacitor 8.6.0 → 9.2.0**：覆盖 CLI/core/android 三包与 Android Gradle 工程，详见第 4 节真实 Gradle 验收；未仅以 `npm install` 成功作为验收。
+- **`overrides` 精确覆盖（仅 3 处）**：`workbox-build.glob=15.0.8`、`nodemon.minimatch=11.0.18`、`@capacitor/assets.node-html-parser=9.0.22`，均对真实调用点做过本地兼容冒烟（`globSync` + `getFileDetails` md5、nodemon `minimatch`/`match`、`node-html-parser` 默认导出/`querySelector`/`innerText`），并验证锁文件实际解析生效（`npm ls --all` 0 invalid）。
+- `uuid@8.3.2` 与其在旧 `node-cron` 链路、`@trapezedev/project → xcode` 的 `uuid@7.0.3` 均已从锁文件移除；无任何 `audit fix --force` 操作。
+
+## 4. Capacitor 9 Android 真实构建链路验收（CI 迭代修复记录）
+
+真实 CI 首轮（run `50248558624`，head `ae0ae49`）中 `build-and-smoke` 通过，但 Android Job 与 Docker Job 暴露了升级后必须修复的链路问题，逐项修复并复验：
+
+| 轮次 / Run | 现象 | 根因 | 修复 |
+|---|---|---|---|
+| `50248558624` Android | Gradle 配置 `:capacitor-cordova-android-plugins` 失败：`Could not get unknown property 'cdvPluginPostBuildExtras'`（模板 `build.gradle:56`） | Capacitor 9 仅在存在 Cordova 插件或 `forceCordova` 时才由生成的 `capacitor.settings.gradle` 动态引入 Cordova 工程并生成 `cordova.variables.gradle`；仓库 `settings.gradle` 仍保留 Cap 8 的静态 `include ':capacitor-cordova-android-plugins'`，且 `app/build.gradle` 静态依赖该项目 | `settings.gradle` 移除静态 Cordova include（保留 `apply from: 'capacitor.settings.gradle'`）；`app/build.gradle` 移除静态 `implementation project(':capacitor-cordova-android-plugins')`（由 `capacitor.build.gradle` 按需注入）；布局校验增加防回退断言 |
+| 同上 Android 工具链 | Capacitor 9 模块要求 AGP 9.4.1、Gradle 9、Java 21、compileSdk 37、minSdk 26 | 仓库仍为 AGP 8.13.0 / Gradle 8.14.3 / compileSdk 36 / minSdk 24 | 按 Capacitor 9 模板升级 Gradle Wrapper 至 9.8.2、AGP 9.4.1、google-services 4.5.0，`variables.gradle` 对齐模板版本 |
+| `50248558624` Docker | 5b 依赖隔离校验抛 `ERR_PACKAGE_PATH_NOT_EXPORTED`（`scripts/docker-acceptance.mjs` 内 `req('node-cron/package.json')`） | `node-cron@4.6.0` 的 `exports` 仅导出主入口，不导出 `./package.json` | 5b 改为从 `require.resolve('node-cron')` 入口向上定位包目录读取 `package.json`（`multer` 同步使用同一逻辑） |
+| `50249861803` / `50250305074` Android | SDK 准备步骤 `sdkmanager --install platforms;android-37` 失败：`Failed to find package 'platforms;android-37'` | 新版 Android SDK 平台包按次版本命名（`platforms;android-37.0/37.1/37.2`），runner 已预装 `android-37.x` 与 `build-tools/37.0.0`，不存在 `platforms;android-37` | CI 步骤改为校验 runner 预装的 Platform 37.x / Build-Tools 37.x 存在，不再联网安装 |
+| `50250691153` Android | Gradle 9.8.2 启动成功、执行到 `app/build.gradle:36` 失败：AGP 9 不再支持 `getDefaultProguardFile('proguard-android.txt')` | AGP 9 移除含 `-dontoptimize` 的旧默认 ProGuard 文件 | 改用 `getDefaultProguardFile('proguard-android-optimize.txt')`（模板一致），布局校验新增禁止旧文件断言与单测 |
+
+**最终真实验收结果（run `50251146730` / Job `154986544634`，head `82cc687`）**：
+
+```text
+[android-build-acceptance] Capacitor 9 Android 构建链路验收
+  cap sync 布局校验：PASS appId=com.familyvault.app @capacitor/android=9.2.0 java=21 minSdk=26 compileSdk=37 agp=9.4.1 gradle=9.8.2
+Welcome to Gradle 9.8.2!
+BUILD SUCCESSFUL in 1m 10s
+62 actionable tasks: 62 executed
+  APK 校验：PASS bytes=18835574 entries=555 publicFiles=79
+ANDROID_ACCEPTANCE_RESULT={"ok":true,"mode":"full","apkPath":"client/android/app/build/outputs/apk/debug/app-debug.apk","appId":"com.familyvault.app","minSdk":26,"compileSdk":37,"agp":"9.4.1","gradle":"9.8.2","capacitorAndroidVersion":"9.2.0","javaVersion":"21","apkBytes":18835574,"entryCount":555,"publicFileCount":79,"hasDex":true,"hasCapacitorConfig":true}
+```
+
+APK 由脚本解析 ZIP 中央目录校验：`AndroidManifest.xml`、`classes*.dex`、`resources.arsc`、`assets/capacitor.config.json`、`assets/public/{index.html, assets/index-*.js, assets/*.css, manifest.webmanifest, sw.js, icons/*.png}`、按页面拆分的 JS chunk 均存在，体积 18.8MB、条目 555。Gradle 输出含 `Deprecated Gradle features ... incompatible with Gradle 10` 警告（不影响本次构建，列为后续维护项）；未发现编译/资源/打包错误。
+
+## 5. 依赖安全门禁与 CI 接入
+
+- 新增 `scripts/dependency-security-gate.mjs`（`npm run security:gate`），`build-and-smoke` 在 `npm ci` 后、自动化测试前执行；当前输出：`npm audit` 0/0/0/0、server 闭包 `packages=108 installScripts=0 critical=0 high=0`、处置记录 `total=19 fixed=19`、`GATE_RESULT={"ok":true,"errors":0,"warnings":0}`。
+- 规则：server 生产闭包 Critical/High 永远阻断（即使存在 accepted 记录）；全量 Critical/High 必须在 `docs/security/dependency-dispositions.json` 登记（字段完整、`accepted` 仅限非 server-runtime 且必须写剩余风险、`fixed` 记录若仍在审计中出现即失败）；root/server/client `package.json` 与锁文件声明/安装版本一致；overrides 在锁文件解析结果中生效；Dockerfile 运行阶段仅 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts`、仅复制 `client/dist`、不得复制 `client/` 源码。
+- CI 工作流：3 个 Job（`build-and-smoke`、`android-build-acceptance`、`docker-deploy-acceptance`），Actions 保持 `checkout@v6` / `setup-node@v7` / `setup-java@v6`（Temurin 21）；Android Job 增加预装 SDK 校验步骤（超时 45 分钟）。
+- 新增/更新单测：`dependency-upgrade-r16.test.mjs`（9 项）、`dependency-security-gate.test.mjs`（8 项）、`android-build-acceptance.test.mjs`（3 项，含 Capacitor 9 布局校验正反例）、`ci-actions-docker-deps.test.mjs`（5 项）。
+
+## 6. 全量回归结果
+
+| 测试/验收项 | 本地（Node `v24.20.0`） | CI run `50251146730`（Node `v24.24.0`，head `82cc687`） |
+|---|---|---|
+| 依赖安全门禁 | PASS（0 errors / 0 warnings） | PASS（`GATE_RESULT={"ok":true,"errors":0,"warnings":0}`） |
+| server tests | **159/159** 通过（含新增依赖升级/门禁/布局测试） | **159/159** 通过 |
+| client tests | **37/37** 通过 | **37/37** 通过 |
+| 前端构建 + `verify-client-build` | PASS（assets 66，precache 78） | PASS（`CLIENT_BUILD_RESULT={"ok":true,"errors":0,"precacheCount":78}`） |
+| 历史媒体哈希回填 + 切换兼容专项 | — | 8/8 + 3/3 通过 |
+| 浏览器 E2E（Playwright） | 阶段 15 基线通过（本轮未改前端运行逻辑） | 6/6 通过 |
+| Staging acceptance | 阶段 15 基线通过 | 10/10 PASS（含步骤 5 媒体上传/签名下载/备份/恢复） |
+| Schema upgrade acceptance | 阶段 15 基线通过 | 6/6 PASS |
+| PID safety | — | 7/7 通过 |
+| API 冒烟（登录/家庭/带 `expectedFamilyId` PUT/缺字段 409/读回/旧接口 410） | 通过（阶段 16 升级后本地实测 `LOCAL_SMOKE_OK=true`，familyId=1，PUT 200，missing 409，legacy 410） | `✅ 全部通过` |
+| 隔离 server-only 安装 + 运行时冒烟 | 通过（added 113 / topLevel 105 / 36.98MB / cron=4.6.0 / multer=2.5.0 / uuidPresent=false；运行时冒烟 ok=true） | 由 Docker 真实镜像验收覆盖 |
+| Capacitor Android 布局校验（`--sync-only`） | PASS（minSdk 26 / compileSdk 37 / AGP 9.4.1 / Gradle 9.8.2 / Java 21） | PASS（cap sync 布局校验） |
+| Android 真实 Gradle Debug 构建 + APK 校验 | 本机无 Android SDK/JDK 21，未执行 | **PASS**（BUILD SUCCESSFUL 1m10s，62 tasks，APK 18,835,574 bytes / 555 entries） |
+| Docker 真实部署验收 | 本机无 Docker，未执行 | **PASS**（13 步全部通过） |
+
+## 7. 真实 Docker 验收（run `50251146730` / Job `154986545066`，容器 Node `v24.24.0`，docker 29.4.2 / compose 5.1.3）
+
+```text
+[PASS] 0. Docker 运行环境检查：docker=29.4.2 compose=5.1.3
+[PASS] 1. Compose 配置检查：project=fvci-mxsosbjq-de69c8 container=fvci-mxsosbjq-de69c8-app hostPort=40145
+[PASS] 2. Docker 镜像构建（多阶段）：image=fvci-mxsosbjq-de69c8-familyvault id=b000653428e2 size=91MB buildMs=19606
+[PASS] 3. 缺少 JWT_SECRET：compose up exit≠0，指明 JWT_SECRET，容器数 0（48ms）
+[PASS] 4. 缺少 MEDIA_SECRET：compose up exit≠0，指明 MEDIA_SECRET，容器数 0（46ms）
+[PASS] 5. 启动容器/健康检查/前端托管：container=e432869df137 node=v24.24.0 health=healthy /api/health=ok 首页=200
+[PASS] 5b. 生产镜像依赖隔离校验：9 项服务端依赖齐全（multer=2.5.0，node-cron=4.6.0，uuid 已移除）；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 正常；node_modules 包数=105；client/dist 托管且无 client/src（173ms）
+[PASS] 6. 注册、登录与家庭数据写入/读回：user=docker_member familyId=2 marker=docker-persist-dd3032ade869
+[PASS] 7. 上传媒体、签名下载、备份与完整性：filename=1797580138913-7e3f6b93-…png sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致；非法类型 415 无残留；删除源文件后 restore 恢复并校验哈希一致
+[PASS] 8. 重建容器（down 保留命名卷 → up）：e432869df137 → 786a3dffb5a2，命名卷 fvci-mxsosbjq-de69c8_familyvault-data 保留并重新挂载，health=healthy
+[PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留
+[PASS] 10. 密钥泄漏检查：容器日志不含 JWT_SECRET/MEDIA_SECRET；状态文件仅含非敏感字段
+[PASS] 11. 清理本次唯一 project：containers=0 networks=0 volumes=0，verifiedNoResidue=true
+[PASS] 无需兜底清理：未发现本次验收状态文件（主流程已清理）
+DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads":true,"mediaArchive":true},"missingSecretChecks":{"jwt":true,"media":true},"secretLeakCheck":{"containerLogs":false,"stateFile":false},"cleanup":{...,"verifiedNoResidue":true}}
+```
+
+## 8. CI 运行链接与提交
+
+- 主体提交（依赖升级 + 门禁 + 测试 + 文档）：`ae0ae49ebc1eee1ba1ca3d3f7b7c3e425c6200b2`
+- CI 修复提交：`3d8a0d3f8bc320eb80dec0bfa9b19f4b94b7a3d4`（Docker 5b + Capacitor 9 Android 工程/工具链）、`a7bc8b14f584bed451850e357b57feb76beda94c`（Android SDK 诊断）、`a0f557e1b095fadf3bec69c8c256a223cb22291a`（校验预装 SDK 37.x）、`82cc687cf433940c079da2e802c207de8e4018e0`（AGP 9 ProGuard 文件）
+- 最终全绿 CI Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50251146730 （`conclusion=success`，head `82cc687cf433940c079da2e802c207de8e4018e0`）
+  - build-and-smoke：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50251146730/job/154986545002 （success）
+  - android-build-acceptance：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50251146730/job/154986544634 （success）
+  - docker-deploy-acceptance：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50251146730/job/154986545066 （success）
+- 中间失败/迭代 Run（均已定位并修复）：`50248558624`（build success；Android `cdvPluginPostBuildExtras`、Docker `ERR_PACKAGE_PATH_NOT_EXPORTED`）、`50249861803`（build + Docker success；Android `platforms;android-37` 不存在）、`50250305074`（SDK 诊断）、`50250691153`（build + Docker success；Android `proguard-android.txt`）。
+
+## 9. 未覆盖项与限制
+
+- **本机无 Docker / Android SDK / JDK 21**（本机为 JDK 17）：真实 Gradle Debug 构建、APK 打包与 Docker 镜像/容器/卷验收均由 GitHub Actions 独立 runner 执行；本地仅完成 `--sync-only` 布局校验、隔离 server-only 安装与运行时冒烟，未以本地结果替代 CI 真实构建。
+- **Node 版本差异**：本地 `v24.20.0`、CI runner `v24.24.0`（均为 Node 24 LTS；未锁定精确补丁版本）。
+- **Android minSdk 提升**：Capacitor 9 将 `minSdkVersion` 由 24 提升到 26，Android 7.x（API 24/25）设备将不再受支持；需产品/发布侧确认设备覆盖范围。
+- **Android 运行时未验证**：CI 仅完成 `assembleDebug` 与 APK 结构校验（manifest/dex/resources/assets/PWA 产物），未在模拟器或真机安装启动、未验证 WebView 加载线上站点/录音权限/离线 PWA 缓存；未验证 release 签名构建与 AAB 上架产物（签名配置与 `keystore.properties` 未改动，CI 使用 debug 构建）。
+- **Gradle 弃用警告**：Gradle 9.8.2 报告部分弃用特性将在 Gradle 10 失效，本次构建通过，列为后续工具链维护项。
+- **剩余依赖处置**：`docs/security/dependency-dispositions.json` 19 项均标记 `fixed`；3 处 `overrides` 待上游发布修复版本后移除；未进行无差别依赖升级、未执行 `npm audit fix --force`、未做第三方依赖源码级人工审计或 SBOM 生成。
+- **未部署生产 / 未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未触碰真实用户数据库、媒体或生产密钥；等待技术负责人独立复核。

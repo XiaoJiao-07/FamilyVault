@@ -3,7 +3,7 @@
 ## 环境准备
 
 ### 1. 安装 Node.js
-确保你的电脑已安装 Node.js 18.x 或更高版本。
+确保你的电脑已安装 Node.js 24.x（Maintenance LTS）或 26.x（当前 Active LTS），最低要求 24.x。
 
 检查版本：
 ```bash

@@ -324,7 +324,7 @@
 
 <script setup>
 import { useRouter, useRoute } from 'vue-router'
-import { ref, computed, onMounted, onUnmounted, onActivated, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import * as d3 from 'd3'
 import storage, { STORAGE_KEYS } from '@/utils/storage'
@@ -1313,27 +1313,8 @@ const confirmRemovePhoto = (ph) => {
     .catch(() => {})
 }
 
-// 首页点「家族成员」带 ?view=tree 进来；页面被 keep-alive 缓存时
-// onMounted 不会再跑，所以每次激活都按 URL 再对一次视图
-const applyRouteView = async () => {
-  const want = route.query.view === 'tree' ? 'tree' : 'graph'
-  if (viewMode.value !== want) viewMode.value = want
-  await nextTick()
-  loadGraphData()
-}
-
-let firstActivation = true
-
 onMounted(() => {
   loadGraphData()
-})
-
-onActivated(() => {
-  if (firstActivation) {
-    firstActivation = false
-    return
-  }
-  applyRouteView()
 })
 
 onUnmounted(() => {

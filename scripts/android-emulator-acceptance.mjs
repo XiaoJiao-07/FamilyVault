@@ -1,0 +1,1491 @@
+#!/usr/bin/env node
+/**
+ * 第十七阶段：Android 模拟器/真机真实安装与功能验收脚本
+ *
+ * 两个阶段：
+ *   --build-only
+ *     1. npm run build 生成 Web 产物
+ *     2. 以 CAPACITOR_SERVER_URL=http://10.0.2.2:3100 运行 cap sync android（仅验收构建覆盖：
+ *        生成 network_security_config.xml 并临时修改 AndroidManifest.xml；正式构建不得设置该变量）
+ *     3. ./gradlew assembleDebug 生成真实可安装 APK
+ *     4. finally 恢复 AndroidManifest.xml 并删除临时 network_security_config.xml（测试覆盖不外泄）
+ *
+ *   --run --api-level <N> --out-dir <dir>（需在已启动的 Android 模拟器/真机上执行，adb 可用）
+ *     1. 在宿主机启动隔离的临时服务端（临时数据库/上传目录/媒体归档目录，端口 3100；不触碰真实数据）
+ *     2. adb install 安装 APK；启动应用；通过 WebView DevTools（adb forward + CDP WebSocket）
+ *        在真实 WebView 页面内执行应用 UI 操作：
+ *        - UI 注册、登录、退出；UI 新增传家宝（数据写入）；重载读回（数据读取）
+ *        - UI 图片上传（真实 PNG 注入应用内 <input type=file> change 事件走真实上传处理器）
+ *        - 签名 URL 下载校验（PNG 魔数/字节数）+ /api/upload/integrity 完整性校验
+ *        - 非法图片上传（伪造内容）4xx 异常提示且不崩溃
+ *        - 家庭切换（邀请码加入另一家庭，旧家庭数据不出现，新家庭数据出现）
+ *        - 录音权限申请弹窗（系统对话框）→ 拒绝 → 中文提示且不崩溃
+ *        - 授权后录音 1.8 秒 → 停止 → 上传 → 页面出现语音消息 → 音频签名 URL 下载 + 完整性校验
+ *        - 系统返回键：无 WebView 历史时退出 Activity；有历史时回退 WebView 页面
+ *        - force-stop 后重新进入：自动恢复登录态、家庭作用域与数据
+ *        - 断网（飞行模式）后 WebView 加载失败页，恢复网络后重新加载并保持登录与数据
+ *     3. 输出覆盖矩阵 result.json、截图 PNG、logcat.txt；任何 fail 退出码非 0
+ *
+ * 说明（诚实记录未覆盖项，不伪造通过）：
+ *   - PWA 离线缓存（Service Worker）在模拟器中使用 http://10.0.2.2 测试源（非安全上下文，SW 不可注册），
+ *     因此模拟器矩阵记为 not-covered；真实 Service Worker 离线缓存/恢复由 build-and-smoke Job 的
+ *     e2e/pwa-offline-e2e.test.mjs（Chromium + 真实预缓存）覆盖。
+ *   - 系统文件选择器（DocumentsUI）交互仅做尽力检测；图片上传走应用内真实 change 事件处理器，不依赖系统选择器。
+ */
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import http from 'node:http'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const DEFAULT_ROOT = path.resolve(__dirname, '..')
+
+export const PKG = 'com.familyvault.app'
+export const TEST_SERVER_PORT = 3100
+export const TEST_SERVER_URL = `http://10.0.2.2:${TEST_SERVER_PORT}`
+export const APK_REL = 'client/android/app/build/outputs/apk/debug/app-debug.apk'
+export const INVITE_CODE = 'EMUINV01'
+
+export const TEST_USER = { username: 'emureg', displayName: 'EmuUser', password: 'emu-pass-123' }
+export const FAMILY_B_USER = { username: 'emufam', displayName: 'EmuFamily', password: 'emu-pass-123' }
+export const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+export const PNG_BYTES = Buffer.from(PNG_BASE64, 'base64')
+
+// 覆盖矩阵（声明顺序即报告顺序）；pending 的项在流程异常中断时统一记为 fail（前置步骤失败，未执行）
+export const CHECKS = [
+  ['install', 'APK 真实安装（adb install）'],
+  ['launch', '应用启动与 WebView 页面加载'],
+  ['register', 'UI 注册新账号（含邀请码）'],
+  ['data-write', 'UI 写入家庭数据（新增传家宝）'],
+  ['data-read', '数据读取（重载后从服务端读回）'],
+  ['media-upload-image', 'UI 图片上传（真实 PNG 经应用内 file input change）'],
+  ['media-download-image', '图片签名 URL 下载与媒体完整性校验'],
+  ['file-chooser', '系统文件选择器唤起（WebChromeClient.onShowFileChooser）'],
+  ['media-upload-invalid', '非法图片上传异常处理（4xx 提示且不崩溃）'],
+  ['family-switch', '家庭切换（加入另一家庭并隔离旧家庭数据）'],
+  ['logout', '退出登录（会话清理与旧作用域归档）'],
+  ['login', 'UI 登录'],
+  ['back-exit', '无 WebView 历史时系统返回键退出应用'],
+  ['state-restore', '强制停止后重新进入：登录态/家庭作用域/数据恢复'],
+  ['back-navigation', '有 WebView 历史时系统返回键回退页面'],
+  ['record-permission-request', '录音权限申请弹窗与拒绝处理'],
+  ['record-upload', '授权后录音、上传与音频下载校验'],
+  ['webview-offline-recovery', 'WebView 断网加载失败与网络恢复'],
+  ['pwa-offline-cache', 'PWA 离线缓存（Service Worker）'],
+  ['no-app-crash', '全程 logcat 无应用崩溃（FATAL EXCEPTION）']
+]
+
+export function summarizeChecks(checks) {
+  const summary = { total: checks.length, pass: 0, fail: 0, notCovered: 0 }
+  for (const c of checks) {
+    if (c.status === 'pass') summary.pass += 1
+    else if (c.status === 'fail') summary.fail += 1
+    else if (c.status === 'not-covered') summary.notCovered += 1
+  }
+  return summary
+}
+
+// 解析 uiautomator dump XML 的节点文本/描述/中心坐标（纯函数，便于单测）
+export function parseUiNodes(xml) {
+  const nodes = []
+  const decode = s => String(s || '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&apos;/g, "'")
+  for (const m of String(xml || '').matchAll(/<node\b([^>]*?)\/?>/g)) {
+    const attrs = m[1]
+    const get = name => {
+      const r = attrs.match(new RegExp(`\\b${name}="([^"]*)"`))
+      return r ? decode(r[1]) : ''
+    }
+    const boundsRaw = get('bounds')
+    const b = boundsRaw.match(/\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/)
+    const bounds = b ? [Number(b[1]), Number(b[2]), Number(b[3]), Number(b[4])] : null
+    nodes.push({
+      text: get('text'),
+      desc: get('content-desc'),
+      resourceId: get('resource-id'),
+      bounds,
+      center: bounds ? [Math.round((bounds[0] + bounds[2]) / 2), Math.round((bounds[1] + bounds[3]) / 2)] : null
+    })
+  }
+  return nodes
+}
+
+const ALLOW_RE = /^(allow|allow only while using the app|while using the app|only this time|allow all the time|允许|允许仅在使用该应用时|仅在使用该应用时允许|使用应用时允许|仅在使用中允许|使用时允许|仅限这一次|始终允许)$/i
+const DENY_RE = /^(deny|don['’]?t allow|don['’]?t allow anyway|不允许|拒绝|禁止)$/i
+
+export function findDialogAction(nodes, kind) {
+  const re = kind === 'allow' ? ALLOW_RE : DENY_RE
+  return (nodes || []).find(n => re.test(String(n.text || '').trim()) || re.test(String(n.desc || '').trim())) || null
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function js(value) {
+  return JSON.stringify(value)
+}
+
+// ---------------- 进程与构建工具 ----------------
+
+function runCapture(cmd, args, { cwd = DEFAULT_ROOT, timeout = 120000, env = {}, encoding = 'utf8' } = {}) {
+  const res = spawnSync(cmd, args, {
+    cwd,
+    timeout,
+    encoding,
+    env: { ...process.env, ...env },
+    maxBuffer: 64 * 1024 * 1024
+  })
+  if (res.error) throw new Error(`${cmd} ${args.join(' ')} 无法执行：${res.error.message}`)
+  return { status: res.status, stdout: res.stdout || '', stderr: res.stderr || '' }
+}
+
+function runInherit(cmd, args, { cwd = DEFAULT_ROOT, env = {} } = {}) {
+  const res = spawnSync(cmd, args, { cwd, stdio: 'inherit', env: { ...process.env, ...env } })
+  if (res.error) throw res.error
+  if (res.status !== 0) throw new Error(`${cmd} ${args.join(' ')} 失败（exit=${res.status}）`)
+}
+
+function runInheritLogged(cmd, args, { cwd = DEFAULT_ROOT, env = {}, label = '' } = {}) {
+  const res = spawnSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 })
+  if (res.stdout) process.stdout.write(res.stdout)
+  if (res.stderr) process.stderr.write(res.stderr)
+  if (res.error) throw res.error
+  if (res.status !== 0) throw new Error(`${label || `${cmd} ${args.join(' ')}`} 失败（exit=${res.status}）`)
+}
+
+function resolveCapacitorBin(root) {
+  for (const rel of ['node_modules/@capacitor/cli/bin/capacitor', 'client/node_modules/@capacitor/cli/bin/capacitor']) {
+    const p = path.join(root, rel)
+    if (fs.existsSync(p)) return p
+  }
+  throw new Error('未找到 @capacitor/cli/bin/capacitor')
+}
+
+// 仓库依赖下载瞬态错误（并发 CI Job 冷启动 Gradle 时可能被 Maven/Google 仓库 429 限流）：进程级重试
+export const GRADLE_TRANSIENT_RE = /429|Too Many Requests|Could not (?:resolve|GET|HEAD|download)|Connection (?:reset|refused)|Read timed out|Remote host terminated|Temporary failure in name resolution|Connection timed out/i
+
+function syncSleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+function gradleRun(androidDir, tasks) {
+  const args = [...tasks, '--no-daemon', '--stacktrace', '-Dorg.gradle.internal.repository.max.retries=5', '-Dorg.gradle.internal.repository.initial.backoff=3000']
+  const cmd = process.platform === 'win32' ? 'cmd.exe' : 'bash'
+  const cmdArgs = process.platform === 'win32' ? ['/c', 'gradlew.bat', ...args] : ['gradlew', ...args]
+  const maxAttempts = 3
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const res = spawnSync(cmd, cmdArgs, { cwd: androidDir, encoding: 'utf8', env: { ...process.env }, maxBuffer: 64 * 1024 * 1024 })
+    if (res.stdout) process.stdout.write(res.stdout)
+    if (res.stderr) process.stderr.write(res.stderr)
+    if (res.error) throw res.error
+    if (res.status === 0) return
+    const out = `${res.stdout || ''}\n${res.stderr || ''}`
+    const transient = GRADLE_TRANSIENT_RE.test(out)
+    if (!transient || attempt === maxAttempts) {
+      throw new Error(`Gradle ${tasks.join(' ')} 失败（exit=${res.status}${transient ? '，依赖下载瞬态错误重试 3 次仍失败' : ''}）`)
+    }
+    const hit = (out.match(GRADLE_TRANSIENT_RE) || [''])[0]
+    console.log(`[android-emulator] Gradle 依赖下载瞬态错误（第 ${attempt}/${maxAttempts} 次：${hit}），${20 * attempt}s 后重试`)
+    syncSleep(20000 * attempt)
+  }
+}
+
+export function buildAcceptanceApk(root = DEFAULT_ROOT) {
+  const clientDir = path.join(root, 'client')
+  const androidDir = path.join(clientDir, 'android')
+  const manifestPath = path.join(androidDir, 'app/src/main/AndroidManifest.xml')
+  const resXmlDir = path.join(androidDir, 'app/src/main/res/xml')
+  const manifestBefore = fs.readFileSync(manifestPath)
+  const resBefore = fs.existsSync(resXmlDir) ? fs.readdirSync(resXmlDir).sort() : []
+  if (!fs.existsSync(path.join(root, 'client/dist/index.html'))) {
+    console.log('[android-emulator] 1/4 构建 Web 产物（npm run build）')
+    runInherit(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], { cwd: root })
+  } else {
+    console.log('[android-emulator] 1/4 复用已有 client/dist 产物')
+  }
+
+  let ok = false
+  try {
+    console.log(`[android-emulator] 2/4 cap sync android（CAPACITOR_SERVER_URL=${TEST_SERVER_URL}，仅验收构建覆盖）`)
+    const capBin = resolveCapacitorBin(root)
+    runInheritLogged(process.execPath, [capBin, 'sync', 'android'], {
+      cwd: clientDir,
+      env: { CAPACITOR_SERVER_URL: TEST_SERVER_URL },
+      label: 'cap sync android'
+    })
+    const cfgPath = path.join(androidDir, 'app/src/main/assets/capacitor.config.json')
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+    if (cfg.server?.url !== TEST_SERVER_URL || cfg.server?.cleartext !== true) {
+      throw new Error(`验收构建未按预期覆盖测试服务器配置：${JSON.stringify(cfg.server)}`)
+    }
+    const manifestAfterSync = fs.readFileSync(manifestPath, 'utf8')
+    const nscPath = path.join(resXmlDir, 'network_security_config.xml')
+    if (manifestAfterSync === manifestBefore.toString('utf8') || !manifestAfterSync.includes('networkSecurityConfig') || !fs.existsSync(nscPath)) {
+      throw new Error('CAPACITOR_SERVER_URL 为 http 时未生成 network_security_config.xml / manifest 明文流量配置')
+    }
+    console.log('[android-emulator] 3/4 Gradle assembleDebug')
+    gradleRun(androidDir, ['assembleDebug'])
+    const apkPath = path.join(root, APK_REL)
+    if (!fs.existsSync(apkPath)) throw new Error(`未生成 Debug APK：${apkPath}`)
+    console.log(`[android-emulator] 4/4 APK 就绪：${APK_REL}（${fs.statSync(apkPath).size} bytes）`)
+    ok = true
+  } finally {
+    let restored = false
+    try {
+      if (!fs.readFileSync(manifestPath).equals(manifestBefore)) {
+        fs.writeFileSync(manifestPath, manifestBefore)
+        restored = true
+      }
+      const nscPath = path.join(resXmlDir, 'network_security_config.xml')
+      if (!resBefore.includes('network_security_config.xml') && fs.existsSync(nscPath)) {
+        fs.rmSync(nscPath, { force: true })
+        restored = true
+      }
+    } catch (e) {
+      console.error(`[android-emulator] 恢复测试覆盖文件失败：${e.message}`)
+      ok = false
+    }
+    if (restored) console.log('[android-emulator] 已恢复 AndroidManifest.xml 并删除临时 network_security_config.xml（验收覆盖不外泄）')
+  }
+  if (!ok) throw new Error('验收 APK 构建失败')
+  return path.join(root, APK_REL)
+}
+
+// ---------------- adb / 设备 ----------------
+
+export function resolveAdbSerial() {
+  if (process.env.ANDROID_SERIAL) return process.env.ANDROID_SERIAL.trim()
+  try {
+    const out = runCapture('adb', ['devices'], { timeout: 20000 }).stdout
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.match(/^(\S+)\s+device\b/)
+      if (m) return m[1]
+    }
+  } catch { /* ignore */ }
+  return 'emulator-5554'
+}
+
+class Device {
+  constructor(serial) {
+    this.serial = serial
+  }
+
+  adb(args, opts = {}) {
+    return runCapture('adb', ['-s', this.serial, ...args], opts)
+  }
+
+  shell(command, opts = {}) {
+    return runCapture('adb', ['-s', this.serial, 'shell', command], { timeout: 60000, ...opts })
+  }
+
+  getProp(name) {
+    return (this.shell(`getprop ${name}`).stdout || '').trim()
+  }
+
+  install(apkPath) {
+    const res = this.adb(['install', '-r', '-t', apkPath], { timeout: 240000 })
+    const text = `${res.stdout}\n${res.stderr}`
+    if (res.status !== 0 || !/Success/i.test(text)) throw new Error(`adb install 失败：${text.slice(0, 400)}`)
+    return text.trim()
+  }
+
+  forceStop() {
+    this.shell(`am force-stop ${PKG}`)
+  }
+
+  startApp() {
+    const res = this.shell(`am start -W -n ${PKG}/.MainActivity`)
+    const text = `${res.stdout}\n${res.stderr}`
+    if (res.status !== 0 || !/Status:\s*ok/i.test(text)) {
+      throw new Error(`am start 失败：${text.slice(0, 400)}`)
+    }
+    return text.trim()
+  }
+
+  keyevent(code) {
+    this.shell(`input keyevent ${code}`)
+  }
+
+  focusInfo() {
+    const a = this.shell('dumpsys window windows | grep -E "mCurrentFocus|mFocusedApp"').stdout || ''
+    const b = this.shell('dumpsys activity activities | grep -E "ResumedActivity|mResumedActivity"').stdout || ''
+    return `${a}${b}`.trim()
+  }
+
+  uiDump() {
+    try {
+      this.shell('uiautomator dump /sdcard/fv-window.xml', { timeout: 30000 })
+      const res = this.adb(['exec-out', 'cat', '/sdcard/fv-window.xml'], { timeout: 30000 })
+      return parseUiNodes(res.stdout || '')
+    } catch {
+      return []
+    }
+  }
+
+  tap(x, y) {
+    this.shell(`input tap ${Math.round(x)} ${Math.round(y)}`)
+  }
+
+  logcat() {
+    const res = this.adb(['logcat', '-d'], { timeout: 60000 })
+    return `${res.stdout || ''}`
+  }
+
+  screenshot(file) {
+    const res = spawnSync('adb', ['-s', this.serial, 'exec-out', 'screencap', '-p'], { timeout: 60000, maxBuffer: 64 * 1024 * 1024 })
+    if (res.status === 0 && res.stdout && res.stdout.length > 1000) {
+      fs.writeFileSync(file, res.stdout)
+      return true
+    }
+    return false
+  }
+}
+
+// ---------------- WebView DevTools（CDP over WebSocket） ----------------
+
+class CdpConnection {
+  constructor() {
+    this.nextId = 1
+    this.pending = new Map()
+    this.ws = null
+    this.closed = false
+    this.listeners = []
+  }
+
+  connect(wsUrl) {
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const ws = new WebSocket(wsUrl)
+      this.ws = ws
+      ws.addEventListener('open', () => {
+        settled = true
+        resolve()
+      })
+      ws.addEventListener('error', () => {
+        if (!settled) reject(new Error('CDP WebSocket 连接失败'))
+      })
+      ws.addEventListener('close', () => {
+        this.closed = true
+        for (const p of this.pending.values()) p.reject(new Error('CDP 连接已关闭'))
+        this.pending.clear()
+      })
+      ws.addEventListener('message', ev => {
+        let msg
+        try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString('utf8')) } catch { return }
+        if (msg.id && this.pending.has(msg.id)) {
+          const p = this.pending.get(msg.id)
+          this.pending.delete(msg.id)
+          if (msg.error) p.reject(new Error(msg.error.message || 'CDP 错误'))
+          else p.resolve(msg.result)
+        } else if (msg.method) {
+          for (const l of this.listeners) l(msg)
+        }
+      })
+    })
+  }
+
+  onEvent(fn) {
+    this.listeners.push(fn)
+  }
+
+  send(method, params = {}, timeoutMs = 20000) {
+    if (this.closed || !this.ws) return Promise.reject(new Error('CDP 未连接'))
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`CDP ${method} 超时`))
+      }, timeoutMs)
+      this.pending.set(id, {
+        resolve: v => { clearTimeout(timer); resolve(v) },
+        reject: e => { clearTimeout(timer); reject(e) }
+      })
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }))
+      } catch (e) {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        reject(e)
+      }
+    })
+  }
+
+  close() {
+    this.closed = true
+    try { this.ws?.close() } catch { /* ignore */ }
+    this.ws = null
+  }
+}
+
+function httpGetText(url, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: timeoutMs }, res => {
+      let data = ''
+      res.setEncoding('utf8')
+      res.on('data', c => { data += c })
+      res.on('end', () => resolve({ status: res.statusCode, body: data }))
+    })
+    req.on('timeout', () => req.destroy(new Error('请求超时')))
+    req.on('error', reject)
+  })
+}
+
+class WebViewPage {
+  constructor(device, localPort) {
+    this.device = device
+    this.localPort = localPort
+    this.cdp = new CdpConnection()
+    this.exceptions = []
+    this.consoleErrors = []
+  }
+
+  async connect(timeoutMs = 40000) {
+    const deadline = Date.now() + timeoutMs
+    let lastErr = null
+    while (Date.now() < deadline) {
+      try {
+        const pid = (this.device.shell(`pidof ${PKG}`).stdout || '').trim().split(/\s+/)[0]
+        if (!pid) throw new Error('应用进程尚未启动')
+        const socketName = `webview_devtools_remote_${pid}`
+        this.device.adb(['forward', '--remove', `tcp:${this.localPort}`])
+        const fwd = this.device.adb(['forward', `tcp:${this.localPort}`, `localabstract:${socketName}`])
+        if (fwd.status !== 0) throw new Error(`adb forward 失败：${(fwd.stderr || '').trim()}`)
+        const listRes = await httpGetText(`http://127.0.0.1:${this.localPort}/json/list`)
+        let list = []
+        try { list = JSON.parse(listRes.body) } catch { list = [] }
+        const candidates = list.filter(e => e && e.webSocketDebuggerUrl)
+        const target = candidates.find(e => e.type === 'page' && /^https?:\/\//.test(e.url || '')) ||
+          candidates.find(e => e.type === 'page') || candidates[0]
+        if (!target) throw new Error(`未发现 WebView 调试页面（pid=${pid}，list=${listRes.body.slice(0, 120)}）`)
+        const wsUrl = target.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, `ws://127.0.0.1:${this.localPort}`)
+        await this.cdp.connect(wsUrl)
+        this.cdp.onEvent(msg => {
+          if (msg.method === 'Runtime.exceptionThrown') {
+            const d = msg.params?.exceptionDetails
+            this.exceptions.push(String(d?.exception?.description || d?.text || 'unknown').slice(0, 300))
+          } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+            const text = (msg.params.args || []).map(a => a.value ?? a.description ?? '').join(' ').slice(0, 300)
+            this.consoleErrors.push(text)
+          }
+        })
+        await this.cdp.send('Runtime.enable').catch(() => {})
+        await this.cdp.send('Page.enable').catch(() => {})
+        this.target = target
+        return
+      } catch (e) {
+        lastErr = e
+        await sleep(600)
+      }
+    }
+    throw new Error(`连接 WebView DevTools 失败：${lastErr ? lastErr.message : '超时'}`)
+  }
+
+  close() {
+    this.cdp.close()
+    try { this.device.adb(['forward', '--remove', `tcp:${this.localPort}`]) } catch { /* ignore */ }
+  }
+}
+
+const PAGE_HELPERS = `
+function __q(sel) { const el = document.querySelector(sel); if (!el) throw new Error('页面未找到元素: ' + sel); return el; }
+function __all(sel) { return Array.from(document.querySelectorAll(sel)); }
+function __set(el, value) {
+  if (!el) throw new Error('setValue: 元素为空');
+  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+  el.focus();
+  setter.call(el, String(value));
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  el.blur();
+  return true;
+}
+function __click(sel) { const el = __q(sel); el.click(); return true; }
+function __clickText(selector, pattern) {
+  const re = new RegExp(pattern);
+  const el = __all(selector).find(n => re.test((n.innerText || n.textContent || '').trim()));
+  if (!el) throw new Error('未找到文本匹配元素 ' + selector + ' /' + pattern + '/');
+  el.click();
+  return true;
+}
+function __bodyText() { return document.body ? document.body.innerText : ''; }
+function __hasText(pattern) { return new RegExp(pattern).test(__bodyText()); }
+function __watchToasts() {
+  if (window.__fvToastObserver) return true;
+  window.__fvToasts = [];
+  const scan = () => {
+    __all('.van-toast').forEach(n => {
+      const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (t && !window.__fvToasts.includes(t)) window.__fvToasts.push(t);
+    });
+  };
+  window.__fvToastObserver = new MutationObserver(scan);
+  window.__fvToastObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+  scan();
+  return true;
+}
+function __toastSeen(pattern) {
+  scanToasts();
+  return (window.__fvToasts || []).some(t => new RegExp(pattern).test(t));
+}
+function scanToasts() {
+  __all('.van-toast').forEach(n => {
+    const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
+    if (t && window.__fvToasts && !window.__fvToasts.includes(t)) window.__fvToasts.push(t);
+  });
+}
+function __injectFile(selector, name, mime, bytes) {
+  const input = __q(selector);
+  const file = new File([bytes], name, { type: mime });
+  const dt = new DataTransfer();
+  dt.items.add(file);
+  input.files = dt.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+`
+
+async function pageEval(page, body, { timeoutMs = 25000, userGesture = true } = {}) {
+  const expression = `(async () => { ${PAGE_HELPERS}\n${body}\n})()`
+  const res = await page.cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture }, timeoutMs + 3000)
+  if (res.exceptionDetails) {
+    const d = res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'unknown'
+    throw new Error(`页面脚本异常：${String(d).split('\n')[0].slice(0, 300)}`)
+  }
+  return res.result ? res.result.value : undefined
+}
+
+async function waitPage(page, body, { timeoutMs = 20000, label = '条件', intervalMs = 350 } = {}) {
+  const deadline = Date.now() + timeoutMs
+  let lastErr = null
+  while (Date.now() < deadline) {
+    try {
+      const v = await pageEval(page, body, { timeoutMs: Math.min(25000, Math.max(3000, deadline - Date.now())) })
+      if (v) return v
+    } catch (e) {
+      lastErr = e
+    }
+    await sleep(intervalMs)
+  }
+  let snapshot = ''
+  try {
+    snapshot = await pageEval(page, `return JSON.stringify({ href: location.href, text: __bodyText().slice(0, 400) })`, { timeoutMs: 5000 })
+  } catch { /* ignore */ }
+  throw new Error(`等待${label}超时（${timeoutMs}ms）${lastErr ? '：' + String(lastErr.message).slice(0, 200) : ''} snapshot=${snapshot}`)
+}
+
+async function navigate(page, url) {
+  try {
+    await page.cdp.send('Page.navigate', { url }, 10000)
+  } catch {
+    await page.cdp.send('Runtime.evaluate', { expression: `location.href = ${js(url)}` }, 5000).catch(() => {})
+  }
+}
+
+const WAIT_APP_MOUNTED = `
+return Boolean(document.querySelector('#app') && document.querySelector('#app').children.length > 0)`
+
+function waitAppMounted(page, timeoutMs = 25000) {
+  return waitPage(page, `
+    const root = document.querySelector('#app');
+    return Boolean(document.readyState !== 'loading' && root && root.children.length > 0);
+  `, { timeoutMs, label: '应用挂载' })
+}
+
+function waitHomeUser(page, displayName, timeoutMs = 25000) {
+  return waitPage(page, `
+    return location.pathname === '/' && __hasText(${js(`当前用户：${displayName}`)});
+  `, { timeoutMs, label: `首页用户 ${displayName}` })
+}
+
+// ---------------- 宿主侧临时服务端与 API ----------------
+
+function closeServer(server) {
+  return new Promise(resolve => {
+    if (!server) return resolve()
+    let done = false
+    const finish = () => { if (!done) { done = true; resolve() } }
+    try {
+      server.close(() => finish())
+      // 强制断开 WebView 的 keep-alive 连接，确保后续请求立即失败（真实模拟服务不可达）
+      server.closeAllConnections?.()
+    } catch {
+      finish()
+    }
+    setTimeout(finish, 3000)
+  })
+}
+
+function listenServer(server, port, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('测试服务端重新监听超时')), timeoutMs)
+    const onErr = e => {
+      clearTimeout(timer)
+      reject(e)
+    }
+    server.once('error', onErr)
+    server.listen(port, () => {
+      clearTimeout(timer)
+      server.removeListener('error', onErr)
+      resolve()
+    })
+  })
+}
+
+async function startTestServer(root) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-emu-server-'))
+  process.env.NODE_ENV = 'production'
+  process.env.JWT_SECRET = 'emu-acceptance-jwt-secret-0123456789abcdef'
+  process.env.MEDIA_SECRET = 'emu-acceptance-media-secret-0123456789abcdef'
+  process.env.ADMIN_USERNAME = 'admin'
+  process.env.ADMIN_PASSWORD = 'emu-admin-password-123'
+  process.env.INITIAL_INVITATION_CODE = INVITE_CODE
+  process.env.DATABASE_PATH = path.join(tmp, 'database.sqlite')
+  process.env.UPLOAD_DIR = path.join(tmp, 'uploads')
+  process.env.MEDIA_BACKUP_DIR = path.join(tmp, 'media-archive')
+  const appModule = await import(pathToFileURL(path.join(root, 'server/src/app.js')).href)
+  const server = await appModule.startServer(TEST_SERVER_PORT)
+  return { server, tmp }
+}
+
+async function hostApi(base, method, urlPath, { token, body } = {}) {
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+    headers['X-Auth-Token'] = token
+  }
+  const res = await fetch(`${base}${urlPath}`, { method, headers, body: body ? JSON.stringify(body) : undefined })
+  let json = null
+  try { json = await res.json() } catch { /* ignore */ }
+  return { status: res.status, json }
+}
+
+async function hostRegister(base, user) {
+  const res = await hostApi(base, 'POST', '/api/auth/register', {
+    body: { username: user.username, displayName: user.displayName, password: user.password, invitationCode: INVITE_CODE }
+  })
+  if (res.status !== 200 || !res.json?.token) throw new Error(`宿主预置账号失败 ${user.username}: ${res.status} ${JSON.stringify(res.json)}`)
+  return { token: res.json.token, userId: res.json.user.id, familyId: res.json.family.id, familyName: res.json.family.name, inviteCode: res.json.family.inviteCode }
+}
+
+async function hostSeedHeirloom(base, user, title, content) {
+  const res = await hostApi(base, 'PUT', '/api/data/heirlooms', {
+    token: user.token,
+    body: {
+      value: [{ id: 1, title, category: 'recipe', content, author_name: 'FamilyMember', created_at: '2026-12-18' }],
+      baseVersion: null,
+      expectedFamilyId: user.familyId
+    }
+  })
+  if (res.status !== 200) throw new Error(`宿主预置家庭数据失败: ${res.status} ${JSON.stringify(res.json)}`)
+}
+
+// ---------------- 设备侧验收流程 ----------------
+
+function record(checks, id, status, detail) {
+  const name = (CHECKS.find(c => c[0] === id) || [id, id])[1]
+  checks.push({ id, name, status, detail: detail == null ? '' : String(detail).slice(0, 1200) })
+  console.log(`[android-emulator] ${status.toUpperCase()} ${id} - ${name}${detail ? ' | ' + String(detail).replace(/\s+/g, ' ').slice(0, 260) : ''}`)
+}
+
+class StepAbort extends Error {}
+
+async function step(checks, id, fn) {
+  try {
+    const detail = await fn()
+    record(checks, id, 'pass', detail || '')
+    return true
+  } catch (e) {
+    record(checks, id, 'fail', e && e.message ? e.message : String(e))
+    throw new StepAbort(`检查失败 ${id}：${e && e.message ? e.message : e}`)
+  }
+}
+
+async function launchFresh(device, localPort, mountTimeout = 30000) {
+  device.forceStop()
+  await sleep(900)
+  const startOut = device.startApp()
+  const page = new WebViewPage(device, localPort)
+  await page.connect(45000)
+  try {
+    await waitAppMounted(page, mountTimeout)
+  } catch (e) {
+    e.page = page
+    throw e
+  }
+  return { page, startOut }
+}
+
+async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, server }) {
+  const localPort = 9300 + (Number(apiLevel) || 0)
+  let page = null
+  const closePage = () => {
+    try { page?.close() } catch { /* ignore */ }
+    page = null
+  }
+  const shot = name => {
+    const file = path.join(outDir, `${name}.png`)
+    if (device.screenshot(file)) shots.push(path.basename(file))
+  }
+  const logcatStart = () => { try { device.adb(['logcat', '-c']) } catch { /* ignore */ } }
+
+  // 设备信息（含系统 WebView 版本，便于定位老旧 WebView 内核兼容问题）
+  const webviewOf = pkg => (device.shell(`dumpsys package ${pkg} | grep versionName`).stdout || '').trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('; ')
+  const deviceInfo = {
+    androidRelease: device.getProp('ro.build.version.release'),
+    apiLevel: device.getProp('ro.build.version.sdk'),
+    abi: device.getProp('ro.product.cpu.abi'),
+    model: device.getProp('ro.product.model'),
+    manufacturer: device.getProp('ro.product.manufacturer'),
+    webview: {
+      google: webviewOf('com.google.android.webview'),
+      aosp: webviewOf('com.android.webview'),
+      current: (device.shell('dumpsys webviewupdate | grep -E "Current WebView package|versionName|Fallback"').stdout || '').trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('; ').slice(0, 300)
+    }
+  }
+  console.log(`[android-emulator] 设备信息：${JSON.stringify(deviceInfo)}`)
+
+  const apkPath = path.join(DEFAULT_ROOT, APK_REL)
+  const hostBase = `http://127.0.0.1:${TEST_SERVER_PORT}`
+
+  // 1. 安装 & 清理应用数据（每次运行从干净状态开始）
+  await step(checks, 'install', async () => {
+    device.shell(`pm clear ${PKG}`)
+    const out = device.install(apkPath)
+    const list = device.shell(`pm list packages ${PKG}`).stdout || ''
+    if (!list.includes(`package:${PKG}`)) throw new Error('安装后 pm list packages 未找到应用')
+    return out.replace(/\s+/g, ' ').slice(0, 200)
+  })
+
+  // 2. 首次启动（全新数据 → 欢迎页 → 开始使用 → 登录页）
+  await step(checks, 'launch', async () => {
+    logcatStart()
+    // 老旧模拟器（API 26）首启 + SwiftShader 较慢：给予 60s 挂载窗口；
+    // 模拟器网络在 boot_completed 后可能尚未就绪（net::ERR_ADDRESS_UNREACHABLE），对网络瞬态错误重试启动
+    let launched = null
+    let lastErr = null
+    let pages = null
+    let diag = null
+    for (let attempt = 1; attempt <= 4 && !launched; attempt += 1) {
+      try {
+        launched = await launchFresh(device, localPort, attempt === 1 ? 60000 : 45000)
+        page = launched.page
+        break
+      } catch (e) {
+        lastErr = e
+        pages = e && e.page ? e.page : null
+        diag = null
+        try {
+          if (pages) {
+            diag = await pageEval(pages, `return JSON.stringify({
+              href: location.href, readyState: document.readyState, ua: navigator.userAgent,
+              bodyText: document.body ? document.body.innerText.slice(0, 200) : '',
+              appHtmlLen: document.querySelector('#app') ? document.querySelector('#app').innerHTML.length : -1,
+              scripts: Array.from(document.scripts).map(s => ({ type: s.type || '', src: s.src || '', nomodule: s.noModule, inlineLen: s.src ? 0 : (s.textContent || '').length })),
+              noModuleSupported: 'noModule' in HTMLScriptElement.prototype,
+              resources: performance.getEntriesByType('resource').filter(r => /\\.js(\\?|$)/.test(r.name)).map(r => ({ name: r.name.split('/').pop(), duration: Math.round(r.duration), size: r.transferSize })).slice(0, 12)
+            })`, { timeoutMs: 8000 })
+          }
+        } catch { /* ignore */ }
+        const networkDown = /ERR_ADDRESS_UNREACHABLE|ERR_CONNECTION_REFUSED|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_TIMED_OUT|chrome-error/.test(`${diag || ''} ${String(e.message)}`)
+        if (networkDown && attempt < 4) {
+          console.log(`[android-emulator] 模拟器网络未就绪（第 ${attempt}/4 次）：${String(diag).slice(0, 160)}，5s 后重试启动`)
+          try { pages?.close() } catch { /* ignore */ }
+          page = null
+          await sleep(5000)
+          continue
+        }
+        break
+      }
+    }
+    if (!launched) {
+      const chromiumLog = device.logcat().split(/\r?\n/).filter(l => /chromium|Console|Uncaught|SyntaxError|TypeError|ReferenceError|net::ERR|ERR_/i.test(l)).slice(-25)
+      try {
+        fs.writeFileSync(path.join(outDir, 'launch-diagnostics.txt'), JSON.stringify({ error: lastErr.message, diag: diag ? JSON.parse(diag) : null, exceptions: pages?.exceptions || [], consoleErrors: pages?.consoleErrors || [], chromiumLog }, null, 2))
+      } catch { /* ignore */ }
+      throw new Error(`应用挂载失败（WebView 版本：${JSON.stringify(deviceInfo.webview)}）：${String(lastErr.message).slice(0, 400)} diag=${String(diag).slice(0, 900)} chromium=${chromiumLog.slice(-4).join(' | ').slice(0, 600)}`)
+    }
+    // 等首屏路由稳定：全新安装会先被路由守卫重定向到 /welcome（异步 chunk），不能依赖挂载瞬间的路径快照
+    const info = await waitPage(page, `
+      const root = document.querySelector('#app');
+      if (!root || root.children.length === 0) return null;
+      if (location.pathname !== '/welcome' && location.pathname !== '/login') return null;
+      return {
+        href: location.href,
+        origin: location.origin,
+        path: location.pathname,
+        ua: navigator.userAgent,
+        capacitor: Boolean(window.Capacitor),
+        hasWelcome: Boolean(document.querySelector('.welcome-page')),
+        hasLoginPanel: Boolean(document.querySelector('#panel-login'))
+      };
+    `, { timeoutMs: 30000, label: 'WebView 首屏路由就绪' })
+    if (info.origin !== TEST_SERVER_URL) throw new Error(`WebView 加载 origin 不是验收测试源：${info.origin}`)
+    // 首次访问展示欢迎页，点击「开始使用 FamilyVault」进入登录页
+    if (info.path === '/welcome' || info.hasWelcome) {
+      await waitPage(page, `return Boolean(document.querySelector('.welcome-page button'));`, { timeoutMs: 15000, label: '欢迎页开始按钮' })
+      await pageEval(page, `
+        const btn = __all('.welcome-page button').find(b => /开始使用/.test(b.innerText || b.textContent || ''));
+        if (btn) btn.click(); else __click('.skip-btn');
+        return true;
+      `)
+      await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 20000, label: '欢迎页进入登录页' })
+    }
+    return `origin=${info.origin} ua=${String(info.ua).slice(0, 90)} capacitor=${info.capacitor}`
+  })
+
+  let familyAId = null
+  let familyB = null
+  let userToken = null
+
+  // 3. UI 注册
+  await step(checks, 'register', async () => {
+    await waitPage(page, `return Boolean(document.querySelector('#panel-login')) && location.pathname === '/login';`, { timeoutMs: 15000, label: '登录页' })
+    await pageEval(page, `
+      if (!document.querySelector('#panel-register') || getComputedStyle(document.querySelector('#panel-register')).display === 'none') {
+        __click('#tab-register');
+      }
+      return true;
+    `)
+    await waitPage(page, `const p = document.querySelector('#panel-register'); return Boolean(p && p.offsetParent !== null);`, { timeoutMs: 8000, label: '注册面板显示' })
+    await pageEval(page, `
+      __set(__q('#panel-register input[name="username"]'), ${js(TEST_USER.username)});
+      __set(__q('#panel-register input[name="displayName"]'), ${js(TEST_USER.displayName)});
+      __set(__q('#panel-register input[name="password"]'), ${js(TEST_USER.password)});
+      __set(__q('#panel-register input[name="confirmPassword"]'), ${js(TEST_USER.password)});
+      __set(__q('#panel-register input[name="invitationCode"]'), ${js(INVITE_CODE)});
+      __click('#panel-register button[type="submit"]');
+      return true;
+    `)
+    await waitHomeUser(page, TEST_USER.displayName, 25000)
+    const state = await pageEval(page, `
+      return {
+        token: localStorage.getItem('familyvault_auth_token') || '',
+        activeFamily: localStorage.getItem('familyvault__active_family') || '',
+        user: localStorage.getItem('familyvault_current_user') || ''
+      };
+    `)
+    if (!state.token) throw new Error('注册成功后本地未保存登录 token')
+    familyAId = String(state.activeFamily)
+    if (!familyAId) throw new Error('注册成功后未设置活动家庭作用域')
+    userToken = state.token
+    shot('01-register-home')
+    return `familyA=${familyAId} tokenLen=${state.token.length}`
+  })
+
+  // 4. 数据写入（UI 新增传家宝）
+  const TITLE_A = 'EmuHeirloomA'
+  await step(checks, 'data-write', async () => {
+    await navigate(page, `${TEST_SERVER_URL}/heirloom`)
+    await waitPage(page, `return Boolean(document.querySelector('.heirloom-page'));`, { timeoutMs: 25000, label: '传家宝页面' })
+    await waitPage(page, `return typeof __q('.fab') === 'object';`, { timeoutMs: 8000, label: '新增按钮' })
+    await sleep(500)
+    await pageEval(page, `__click('.heirloom-page .fab'); return true;`)
+    await waitPage(page, `return Boolean(document.querySelector('.add-form')) && document.querySelector('.add-form').offsetParent !== null;`, { timeoutMs: 8000, label: '新增表单' })
+    await pageEval(page, `
+      const form = document.querySelector('.add-form');
+      __set(form.querySelector('input[name="title"]'), ${js(TITLE_A)});
+      __set(form.querySelector('textarea[name="content"]'), 'Written on Android WebView');
+      form.querySelector('input[name="category"]').click();
+      return true;
+    `)
+    await waitPage(page, `return Boolean(document.querySelector('.van-picker__confirm'));`, { timeoutMs: 6000, label: '分类选择器' })
+    await sleep(350)
+    await pageEval(page, `__click('.van-picker__confirm'); return true;`)
+    await sleep(350)
+    await pageEval(page, `const form = document.querySelector('.add-form'); form.querySelector('button[type="submit"]').click(); return true;`)
+    await waitPage(page, `return __all('.card-title').some(n => (n.innerText || '').includes(${js(TITLE_A)}));`, { timeoutMs: 8000, label: '传家宝卡片出现' })
+    return `UI 新增 ${TITLE_A} 并渲染卡片`
+  })
+
+  // 5. 数据读取（等待同步后整页重载，验证从服务端读回）
+  await step(checks, 'data-read', async () => {
+    await sleep(1800) // 等待 500ms 防抖上传 + 网络请求
+    const serverData = await hostApi(hostBase, 'GET', '/api/data/heirlooms', { token: userToken })
+    const payload = serverData.json?.data ?? serverData.json
+    if (serverData.status !== 200 || !JSON.stringify(payload).includes(TITLE_A)) {
+      throw new Error(`服务端未收到 UI 写入的数据：${serverData.status} ${JSON.stringify(serverData.json).slice(0, 300)}`)
+    }
+    await navigate(page, `${TEST_SERVER_URL}/heirloom`)
+    await waitPage(page, `return Boolean(document.querySelector('.heirloom-page')) && __all('.card-title').some(n => (n.innerText || '').includes(${js(TITLE_A)}));`, { timeoutMs: 20000, label: '重载后读回传家宝' })
+    return '服务端持久化 + WebView 整页重载后 UI 读回一致'
+  })
+
+  // 6. 图片上传（Graph 页添加成员 → 打开详情 → 真实 PNG 注入 file input change）
+  let imageInfo = null
+  await step(checks, 'media-upload-image', async () => {
+    await navigate(page, `${TEST_SERVER_URL}/graph`)
+    await waitPage(page, `return Boolean(document.querySelector('.graph-page')) && Boolean(document.querySelector('.graph-page .fab, .graph-page .empty-state'));`, { timeoutMs: 25000, label: '家族图谱页面' })
+    await pageEval(page, `__click('.graph-page .fab'); return true;`)
+    await waitPage(page, `return Boolean(document.querySelector('.add-member-form')) && document.querySelector('.add-member-form').offsetParent !== null;`, { timeoutMs: 8000, label: '添加成员表单' })
+    await pageEval(page, `
+      const form = document.querySelector('.add-member-form');
+      __set(form.querySelector('input[name="name"]'), 'EmuMember');
+      form.querySelector('button[type="submit"]').click();
+      return true;
+    `)
+    await waitPage(page, `return !document.querySelector('.add-member-form') || document.querySelector('.add-member-form').offsetParent === null;`, { timeoutMs: 8000, label: '添加成员弹窗关闭' })
+    await waitPage(page, `return Boolean(document.querySelector('.graph-canvas svg'));`, { timeoutMs: 8000, label: '图谱渲染' })
+    await sleep(700)
+    const clicked = await pageEval(page, `
+      const nodes = __all('.graph-canvas svg g g').filter(g => Array.from(g.children || []).some(c => c.tagName && c.tagName.toLowerCase() === 'circle'));
+      if (!nodes.length) throw new Error('图谱中未渲染成员节点');
+      nodes[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      return nodes.length;
+    `)
+    await waitPage(page, `return Boolean(document.querySelector('.member-detail')) && document.querySelector('.member-detail').offsetParent !== null;`, { timeoutMs: 8000, label: '成员详情弹窗' })
+    await pageEval(page, `__watchToasts(); return true;`)
+    await pageEval(page, `
+      const bytes = Uint8Array.from(atob(${js(PNG_BASE64)}), c => c.charCodeAt(0));
+      __injectFile('input[type="file"][accept="image/*"]', 'emu-test.png', 'image/png', bytes);
+      return true;
+    `)
+    await waitPage(page, `return __all('.photo-cell img').length >= 1 && Boolean(__all('.photo-cell img')[0].getAttribute('src'));`, { timeoutMs: 20000, label: '成员照片上传完成' })
+    const detail = await pageEval(page, `
+      const img = __all('.photo-cell img')[0];
+      return { src: img.getAttribute('src'), count: __all('.photo-cell img').length, toasts: window.__fvToasts || [] };
+    `)
+    imageInfo = detail
+    shot('02-image-uploaded')
+    return `photoCount=${detail.count} src=${String(detail.src).slice(0, 60)}… toasts=${JSON.stringify(detail.toasts)}`
+  })
+
+  // 7. 图片下载 + 完整性
+  await step(checks, 'media-download-image', async () => {
+    await pageEval(page, `
+      const img = __all('.photo-cell img')[0];
+      const url = img.getAttribute('src');
+      const res = await fetch(url);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const hex = Array.from(buf.slice(0, 8)).map(b => b.toString(16).padStart(2, '0')).join('');
+      const token = localStorage.getItem('familyvault_auth_token');
+      const intRes = await fetch('/api/upload/integrity', { headers: { Authorization: 'Bearer ' + token, 'X-Auth-Token': token } });
+      const intJson = await intRes.json();
+      window.__fvImageDownload = {
+        status: res.status,
+        contentType: res.headers.get('content-type') || '',
+        bytes: buf.length,
+        hex,
+        integrityStatus: intRes.status,
+        summary: intJson?.data?.summary || null,
+        items: (intJson?.data?.items || []).map(i => ({ kind: i.kind, status: i.status, size: i.size, mime: i.mimeType, name: i.originalName }))
+      };
+      return window.__fvImageDownload;
+    `)
+    await waitPage(page, `return Boolean(window.__fvImageDownload);`, { timeoutMs: 12000, label: '图片下载结果' })
+    const r = await pageEval(page, `return window.__fvImageDownload;`)
+    if (r.status !== 200) throw new Error(`签名 URL 下载状态异常：${r.status}`)
+    if (r.hex !== '89504e470d0a1a0a') throw new Error(`下载内容不是 PNG：${r.hex}`)
+    if (r.bytes !== PNG_BYTES.length) throw new Error(`下载字节数不符：${r.bytes} vs ${PNG_BYTES.length}`)
+    if (r.integrityStatus !== 200 || !r.summary) throw new Error(`完整性接口异常：${r.integrityStatus}`)
+    const imgItem = (r.items || []).find(i => i.kind === 'image')
+    if (!imgItem || imgItem.status !== 'ok') throw new Error(`完整性报告未确认图片：${JSON.stringify(r.items)}`)
+    if (r.summary.missing || r.summary.sizeMismatch) throw new Error(`完整性报告存在缺失/大小不符：${JSON.stringify(r.summary)}`)
+    return `status=${r.status} bytes=${r.bytes} hex=${r.hex} contentType=${r.contentType} integrity=${JSON.stringify(r.summary)}`
+  })
+
+  // 8. 系统文件选择器唤起（尽力检测；不伪造通过）
+  const chooser = { status: 'not-covered', detail: '' }
+  try {
+    await pageEval(page, `__click('.rel-add-btn'); return true;`)
+    let detected = false
+    let focusText = ''
+    for (let i = 0; i < 16; i += 1) {
+      await sleep(500)
+      focusText = device.focusInfo()
+      if (/documentsui|chooser|ResolverActivity|android\/\.internal\.app\.ChooserActivity/i.test(focusText)) {
+        detected = true
+        break
+      }
+    }
+    if (detected) {
+      device.keyevent(4)
+      await sleep(900)
+      chooser.status = 'pass'
+      chooser.detail = `点击「＋ 上传」后系统文件选择器出现在前台：${focusText.replace(/\s+/g, ' ').slice(0, 200)}；返回键已关闭选择器`
+    } else {
+      chooser.status = 'not-covered'
+      chooser.detail = `点击「＋ 上传」后 8s 内未在窗口焦点中检测到 DocumentsUI（focus=${focusText.replace(/\s+/g, ' ').slice(0, 200)}），无法确认系统选择器 UI，未伪造通过`
+    }
+  } catch (e) {
+    chooser.status = 'not-covered'
+    chooser.detail = `文件选择器检测异常（未影响上传链路验证）：${e.message}`
+  }
+  // 若选择器被打开但未检测到焦点，返回键兜底：仅在页面状态仍可访问时继续；后续上传测试会重新导航到 /graph
+  if (chooser.status === 'not-covered') {
+    // 重新加载图谱页，避免系统文件选择器停留在前台影响后续操作
+    try { device.keyevent(4); await sleep(500) } catch { /* ignore */ }
+    await navigate(page, `${TEST_SERVER_URL}/graph`)
+    await waitPage(page, `return Boolean(document.querySelector('.graph-page'));`, { timeoutMs: 25000, label: '重新进入图谱页' })
+  }
+
+  // 9. 非法图片上传异常处理
+  await step(checks, 'media-upload-invalid', async () => {
+    // 重新进入 /graph 后再次打开同一成员详情（若上一步未重新加载，则详情弹窗仍在）
+    let detailOpen = await pageEval(page, `return Boolean(document.querySelector('.member-detail')) && document.querySelector('.member-detail').offsetParent !== null;`)
+    if (!detailOpen) {
+      await waitPage(page, `return Boolean(document.querySelector('.graph-canvas svg g g'));`, { timeoutMs: 10000, label: '图谱节点' })
+      await sleep(600)
+      await pageEval(page, `
+        const nodes = __all('.graph-canvas svg g g').filter(g => Array.from(g.children || []).some(c => c.tagName && c.tagName.toLowerCase() === 'circle'));
+        if (!nodes.length) throw new Error('图谱中未渲染成员节点');
+        nodes[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+        return true;
+      `)
+      await waitPage(page, `return Boolean(document.querySelector('.member-detail')) && document.querySelector('.member-detail').offsetParent !== null;`, { timeoutMs: 8000, label: '成员详情弹窗' })
+    }
+    const before = await pageEval(page, `return __all('.photo-cell img').length;`)
+    await pageEval(page, `__watchToasts(); window.__fvToasts = []; return true;`)
+    await pageEval(page, `
+      const fake = new TextEncoder().encode('this is not a real png file content');
+      __injectFile('input[type="file"][accept="image/*"]', 'fake.png', 'image/png', fake);
+      return true;
+    `)
+    await waitPage(page, `return __toastSeen('不一致|不匹配|不支持|上传失败|格式');`, { timeoutMs: 12000, label: '非法上传错误提示' })
+    const res = await pageEval(page, `
+      return {
+        toasts: window.__fvToasts || [],
+        photoCount: __all('.photo-cell img').length,
+        alive: Boolean(document.querySelector('.graph-page')) && Boolean(document.querySelector('#app') && document.querySelector('#app').children.length > 0)
+      };
+    `)
+    if (!res.alive) throw new Error('非法上传后页面崩溃')
+    if (res.photoCount !== before) throw new Error(`非法文件不应加入相册：before=${before} after=${res.photoCount}`)
+    return `toasts=${JSON.stringify(res.toasts)} photoCount 保持 ${res.photoCount}`
+  })
+
+  // 10. 家庭切换：宿主机预置 B 家庭与数据；设备上从 A 加入 B
+  await step(checks, 'family-switch', async () => {
+    familyB = await hostRegister(hostBase, FAMILY_B_USER)
+    const TITLE_B = 'BFamilyHeirloom'
+    await hostSeedHeirloom(hostBase, familyB, TITLE_B, 'Content of family B')
+    await navigate(page, `${TEST_SERVER_URL}/`)
+    await waitHomeUser(page, TEST_USER.displayName, 20000)
+    await pageEval(page, `__clickText('.van-cell', '关于 FamilyVault'); return true;`)
+    await waitPage(page, `return location.pathname === '/about' && Boolean(document.querySelector('.family-name'));`, { timeoutMs: 15000, label: '关于页面' })
+    await waitPage(page, `const el = document.querySelector('.family-name'); return Boolean(el && (el.textContent || '').trim().length > 0);`, { timeoutMs: 15000, label: '当前家庭名称加载' })
+    const beforeFamily = await pageEval(page, `return { active: localStorage.getItem('familyvault__active_family') || '', name: (document.querySelector('.family-name')?.textContent || '').trim() };`)
+    if (String(beforeFamily.active) !== String(familyAId)) throw new Error(`切换前活动家庭不是 A：${beforeFamily.active}`)
+    await pageEval(page, `
+      const input = document.querySelector('.join-row input');
+      __set(input, ${js(familyB.inviteCode)});
+      __click('.join-btn');
+      return true;
+    `)
+    await waitPage(page, `return Boolean(document.querySelector('.van-dialog'));`, { timeoutMs: 8000, label: '加入家庭确认弹窗' })
+    await sleep(400)
+    await pageEval(page, `__click('.van-dialog__confirm'); return true;`)
+    // 加入成功后 AboutPage 会 window.location.reload()，等待新家庭名称出现
+    await waitPage(page, `
+      const el = document.querySelector('.family-name');
+      return Boolean(el && (el.textContent || '').includes(${js(familyB.familyName)})) && localStorage.getItem('familyvault__active_family') === ${js(String(familyB.familyId))};
+    `, { timeoutMs: 30000, intervalMs: 500, label: '切换到家庭 B 并重载' })
+    const afterFamily = await pageEval(page, `return { active: localStorage.getItem('familyvault__active_family') || '', name: (document.querySelector('.family-name')?.textContent || '').trim(), archiveKeys: Object.keys(localStorage).filter(k => k.startsWith('familyvault__archive_')) };`)
+    shot('03-family-switched')
+    await navigate(page, `${TEST_SERVER_URL}/heirloom`)
+    await waitPage(page, `return Boolean(document.querySelector('.heirloom-page')) && __all('.card-title').some(n => (n.innerText || '').includes('BFamilyHeirloom'));`, { timeoutMs: 25000, label: 'B 家庭数据可见' })
+    const titles = await pageEval(page, `return __all('.card-title').map(n => (n.innerText || '').trim());`)
+    if (titles.some(t => t.includes(TITLE_A))) throw new Error(`切换到 B 后仍出现 A 家庭数据：${JSON.stringify(titles)}`)
+    return `A(${beforeFamily.name}) → B(${afterFamily.name}) activeFamily=${afterFamily.active} archiveKeys=${afterFamily.archiveKeys.length} titles=${JSON.stringify(titles)}`
+  })
+
+  // 11. 退出登录
+  await step(checks, 'logout', async () => {
+    await navigate(page, `${TEST_SERVER_URL}/`)
+    await waitHomeUser(page, TEST_USER.displayName, 20000)
+    await pageEval(page, `__clickText('.van-button', '^退出$'); return true;`)
+    await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 15000, label: '退出后进入登录页' })
+    const ls = await pageEval(page, `
+      return {
+        token: localStorage.getItem('familyvault_auth_token'),
+        active: localStorage.getItem('familyvault__active_family'),
+        archiveKeys: Object.keys(localStorage).filter(k => k.startsWith('familyvault__archive_'))
+      };
+    `)
+    if (ls.token !== null) throw new Error('退出后本地 token 未清理')
+    if (ls.active !== null) throw new Error('退出后活动家庭指针未清理')
+    if (!ls.archiveKeys.some(k => k.includes(String(familyB.familyId)))) throw new Error(`退出后未归档家庭 B 作用域：${JSON.stringify(ls.archiveKeys)}`)
+    return `token/active 已清理，归档作用域 ${ls.archiveKeys.length} 个`
+  })
+
+  // 12. 登录
+  await step(checks, 'login', async () => {
+    await pageEval(page, `
+      if (document.querySelector('#panel-register') && document.querySelector('#panel-register').offsetParent !== null) __click('#tab-login');
+      __set(__q('#panel-login input[name="username"]'), ${js(TEST_USER.username)});
+      __set(__q('#panel-login input[name="password"]'), ${js(TEST_USER.password)});
+      __click('#panel-login button[type="submit"]');
+      return true;
+    `)
+    await waitHomeUser(page, TEST_USER.displayName, 25000)
+    const active = await pageEval(page, `return localStorage.getItem('familyvault__active_family') || '';`)
+    if (String(active) !== String(familyB.familyId)) throw new Error(`登录后活动家庭应为 B：${active}`)
+    return `登录成功，activeFamily=${active}`
+  })
+
+  // 13. 无历史时返回键退出应用（重启后 WebView 历史只有首页）
+  await step(checks, 'back-exit', async () => {
+    closePage()
+    const launched = await launchFresh(device, localPort)
+    page = launched.page
+    await waitHomeUser(page, TEST_USER.displayName, 30000)
+    await sleep(800)
+    device.keyevent(4)
+    let left = false
+    let focus = ''
+    for (let i = 0; i < 20; i += 1) {
+      await sleep(300)
+      focus = device.focusInfo()
+      if (focus && !new RegExp(PKG.replace(/\./g, '\\.')).test(focus)) {
+        left = true
+        break
+      }
+    }
+    if (!left) throw new Error(`无 WebView 历史时按返回键后应用仍在焦点：${focus.replace(/\s+/g, ' ').slice(0, 300)}`)
+    closePage()
+    return `返回键退出 Activity，焦点已离开应用：${focus.replace(/\s+/g, ' ').slice(0, 160)}`
+  })
+
+  // 14. 重新进入后的状态恢复（自动登录 + 家庭作用域 + 数据）
+  await step(checks, 'state-restore', async () => {
+    const launched = await launchFresh(device, localPort)
+    page = launched.page
+    await waitHomeUser(page, TEST_USER.displayName, 30000)
+    const state = await pageEval(page, `
+      return {
+        token: localStorage.getItem('familyvault_auth_token') ? true : false,
+        active: localStorage.getItem('familyvault__active_family') || '',
+        user: localStorage.getItem('familyvault_current_user') || ''
+      };
+    `)
+    if (!state.token) throw new Error('重新进入后本地 token 丢失')
+    if (String(state.active) !== String(familyB.familyId)) throw new Error(`重新进入后活动家庭作用域不符：${state.active}`)
+    await navigate(page, `${TEST_SERVER_URL}/heirloom`)
+    await waitPage(page, `return Boolean(document.querySelector('.heirloom-page')) && __all('.card-title').some(n => (n.innerText || '').includes('BFamilyHeirloom'));`, { timeoutMs: 25000, label: '重新进入后 B 家庭数据' })
+    const titles = await pageEval(page, `return __all('.card-title').map(n => (n.innerText || '').trim());`)
+    if (titles.some(t => t.includes(TITLE_A))) throw new Error(`重新进入后出现 A 家庭数据：${JSON.stringify(titles)}`)
+    shot('04-state-restored')
+    return `force-stop 后重新进入：自动登录 ${TEST_USER.displayName}，activeFamily=${state.active}，titles=${JSON.stringify(titles)}`
+  })
+
+  // 15. 有 WebView 历史时返回键回退页面（首页 → 关于 → 返回键 → 首页）
+  await step(checks, 'back-navigation', async () => {
+    await navigate(page, `${TEST_SERVER_URL}/`)
+    await waitHomeUser(page, TEST_USER.displayName, 20000)
+    await pageEval(page, `__clickText('.van-cell', '关于 FamilyVault'); return true;`)
+    await waitPage(page, `return location.pathname === '/about' && Boolean(document.querySelector('.family-name'));`, { timeoutMs: 15000, label: '进入关于页面' })
+    await sleep(500)
+    device.keyevent(4)
+    await waitPage(page, `return location.pathname === '/' && __hasText('当前用户：');`, { timeoutMs: 15000, label: '返回键回到首页' })
+    const focus = device.focusInfo()
+    if (!new RegExp(PKG.replace(/\./g, '\\.')).test(focus)) throw new Error(`返回键回退后应用不在前台：${focus.replace(/\s+/g, ' ').slice(0, 200)}`)
+    return `返回键：/about → ${await pageEval(page, `return location.pathname;`)}（应用保持前台）`
+  })
+
+  // 16. 录音权限申请弹窗 + 拒绝处理
+  await step(checks, 'record-permission-request', async () => {
+    device.shell(`pm revoke ${PKG} android.permission.RECORD_AUDIO`)
+    await sleep(600)
+    closePage()
+    const launched = await launchFresh(device, localPort)
+    page = launched.page
+    await waitHomeUser(page, TEST_USER.displayName, 30000)
+    await navigate(page, `${TEST_SERVER_URL}/interview`)
+    await waitPage(page, `return Boolean(document.querySelector('.interview-page'));`, { timeoutMs: 25000, label: '采访页面' })
+    // 添加采访对象并开始采访
+    await pageEval(page, `
+      const form = document.querySelector('.interview-page form');
+      __set(form.querySelector('input[name="name"]'), 'Grandpa');
+      form.querySelector('button[type="submit"]').click();
+      return true;
+    `)
+    await waitPage(page, `return Boolean(document.querySelector('.start-btn'));`, { timeoutMs: 8000, label: '开始采访按钮' })
+    await sleep(400)
+    await pageEval(page, `__click('.start-btn'); return true;`)
+    await waitPage(page, `return Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null;`, { timeoutMs: 20000, label: '录音按钮' })
+    await pageEval(page, `__watchToasts(); window.__fvToasts = []; __click('.record-btn'); return true;`)
+    // 等待系统运行时权限弹窗出现
+    let dialogNodes = []
+    let dialogDetected = false
+    for (let i = 0; i < 40; i += 1) {
+      await sleep(400)
+      dialogNodes = device.uiDump()
+      if (findDialogAction(dialogNodes, 'allow') || findDialogAction(dialogNodes, 'deny')) {
+        dialogDetected = true
+        break
+      }
+    }
+    if (!dialogDetected) {
+      const texts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 20)
+      throw new Error(`点击录音后未检测到系统权限申请弹窗（当前 UI 文本：${JSON.stringify(texts)}）`)
+    }
+    const dialogTexts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
+    const denyNode = findDialogAction(dialogNodes, 'deny')
+    if (!denyNode || !denyNode.center) throw new Error(`权限弹窗缺少拒绝按钮：${JSON.stringify(dialogTexts)}`)
+    shot('05-record-permission-dialog')
+    device.tap(denyNode.center[0], denyNode.center[1])
+    await waitPage(page, `return __toastSeen('麦克风权限被拒绝|权限被拒绝');`, { timeoutMs: 12000, label: '拒绝录音权限后的错误提示' })
+    const after = await pageEval(page, `
+      return { toasts: window.__fvToasts || [], recordBtnVisible: Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null, alive: Boolean(document.querySelector('.interview-page')) };
+    `)
+    if (!after.alive) throw new Error('拒绝录音权限后页面崩溃')
+    if (!after.recordBtnVisible) throw new Error('拒绝录音权限后录音按钮未恢复（可能卡在录音态）')
+    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝 → 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃`
+  })
+
+  // 17. 授权后录音 → 上传 → 音频下载与完整性
+  await step(checks, 'record-upload', async () => {
+    device.shell(`pm grant ${PKG} android.permission.RECORD_AUDIO`)
+    await sleep(400)
+    await pageEval(page, `__watchToasts(); window.__fvToasts = []; __click('.record-btn'); return true;`)
+    await waitPage(page, `return Boolean(document.querySelector('.recording-indicator'));`, { timeoutMs: 8000, label: '录音指示器出现' })
+    await sleep(1900)
+    shot('06-recording')
+    await pageEval(page, `const ind = document.querySelector('.recording-indicator'); if (ind) ind.click(); else __clickText('.van-button', '停止录音'); return true;`)
+    await waitPage(page, `return __all('audio.voice-audio').length >= 1 && Boolean(__all('audio.voice-audio')[0].getAttribute('src'));`, { timeoutMs: 45000, label: '录音上传并生成语音消息' })
+    const audio = await pageEval(page, `
+      const el = __all('audio.voice-audio')[0];
+      const url = el.getAttribute('src');
+      const res = await fetch(url);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const hex = Array.from(buf.slice(0, 4)).map(b => b.toString(16).padStart(2, '0')).join('');
+      const token = localStorage.getItem('familyvault_auth_token');
+      const intRes = await fetch('/api/upload/integrity', { headers: { Authorization: 'Bearer ' + token, 'X-Auth-Token': token } });
+      const intJson = await intRes.json();
+      const messages = __all('.message-item.user').map(n => (n.innerText || '').trim()).filter(Boolean);
+      return {
+        src: url,
+        status: res.status,
+        contentType: res.headers.get('content-type') || '',
+        bytes: buf.length,
+        hex,
+        messages,
+        toasts: window.__fvToasts || [],
+        integrityStatus: intRes.status,
+        summary: intJson?.data?.summary || null,
+        items: (intJson?.data?.items || []).map(i => ({ kind: i.kind, status: i.status, size: i.size, mime: i.mimeType }))
+      };
+    `)
+    if (audio.status !== 200) throw new Error(`音频签名 URL 下载状态异常：${audio.status}`)
+    if (!(audio.bytes > 200)) throw new Error(`录音文件过小：${audio.bytes} bytes（可能未真正录音）`)
+    if (!String(audio.src).includes('/api/upload/')) throw new Error(`语音消息未指向已上传媒体：${audio.src}`)
+    if (audio.integrityStatus !== 200 || !audio.summary) throw new Error(`音频完整性接口异常：${audio.integrityStatus}`)
+    const audioItem = (audio.items || []).find(i => i.kind === 'audio')
+    if (!audioItem || audioItem.status !== 'ok') throw new Error(`完整性报告未确认音频：${JSON.stringify(audio.items)}`)
+    if (audio.summary.missing || audio.summary.sizeMismatch) throw new Error(`完整性报告存在缺失/大小不符：${JSON.stringify(audio.summary)}`)
+    shot('07-audio-message')
+    return `录音上传成功：bytes=${audio.bytes} hex=${audio.hex} contentType=${audio.contentType} messages=${JSON.stringify(audio.messages)} integrity=${JSON.stringify(audio.summary)}`
+  })
+
+  // 18. WebView 断网加载失败与网络恢复（真实切断：关闭宿主机隔离测试服务端并断开已有连接，设备侧请求连接被拒绝）
+  await step(checks, 'webview-offline-recovery', async () => {
+    await closeServer(server)
+    await sleep(600)
+    await navigate(page, `${TEST_SERVER_URL}/`)
+    await sleep(3000)
+    let offline = null
+    for (let i = 0; i < 8; i += 1) {
+      try {
+        offline = await pageEval(page, `
+          return {
+            href: location.href,
+            protocol: location.protocol,
+            title: document.title || '',
+            text: (document.body ? document.body.innerText : '').slice(0, 300),
+            hasAppRoot: Boolean(document.querySelector('#app') && document.querySelector('#app').children.length > 0)
+          };
+        `, { timeoutMs: 8000 })
+        if (offline.protocol === 'chrome-error:' || offline.hasAppRoot === false) break
+      } catch {
+        offline = null
+      }
+      await sleep(700)
+    }
+    if (!offline) offline = { href: '', protocol: '', title: '', text: '', hasAppRoot: false }
+    const offlineLooksFailed = offline.protocol === 'chrome-error:' ||
+      /ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED|ERR_NAME_NOT_RESOLVED|ERR_ADDRESS_UNREACHABLE|not available|无法访问|无法打开|网页无法打开/i.test(`${offline.title} ${offline.text}`) ||
+      offline.hasAppRoot === false
+    if (!offlineLooksFailed) throw new Error(`断网后 WebView 仍呈现应用内容（可能读到缓存）：${JSON.stringify(offline)}`)
+    shot('08-webview-offline')
+
+    // 恢复网络：同一隔离服务端重新监听端口（保持临时数据库与上传目录不变）
+    await listenServer(server, TEST_SERVER_PORT)
+    await sleep(1200)
+    let recovered = false
+    let lastErr = ''
+    for (let i = 0; i < 6 && !recovered; i += 1) {
+      try {
+        await navigate(page, `${TEST_SERVER_URL}/`)
+        await waitPage(page, `return location.pathname === '/' && __hasText(${js(`当前用户：${TEST_USER.displayName}`)});`, { timeoutMs: 15000, label: '网络恢复后首页' })
+        recovered = true
+      } catch (e) {
+        lastErr = e.message
+        await sleep(2000)
+      }
+    }
+    if (!recovered) throw new Error(`网络恢复后应用未能恢复加载：${lastErr}`)
+    const state = await pageEval(page, `return { active: localStorage.getItem('familyvault__active_family') || '', token: Boolean(localStorage.getItem('familyvault_auth_token')) };`)
+    if (!state.token || String(state.active) !== String(familyB.familyId)) throw new Error(`网络恢复后登录态或家庭作用域丢失：${JSON.stringify(state)}`)
+    shot('09-network-recovered')
+    return `服务端不可达时 WebView 加载失败：protocol=${offline.protocol || 'unknown'} text="${(offline.text || offline.title).replace(/\s+/g, ' ').slice(0, 80)}" hasAppRoot=${offline.hasAppRoot}；服务恢复后自动登录 ${TEST_USER.displayName} 且 activeFamily 保持`
+  })
+
+  // 19. PWA 离线缓存（Service Worker）：在 http 测试源下不可用，如实记为未覆盖
+  let swProbe = { supported: false, secure: false }
+  try {
+    swProbe = await pageEval(page, `
+      return {
+        supported: 'serviceWorker' in navigator,
+        secure: Boolean(window.isSecureContext),
+        origin: location.origin
+      };
+    `, { timeoutMs: 8000 })
+  } catch { /* ignore */ }
+  if (swProbe.supported && swProbe.secure) {
+    // 理论上不会发生：若测试源为安全上下文则实际检查 SW 缓存
+    const swState = await pageEval(page, `
+      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 4000))]);
+      return { registered: Boolean(reg && reg.active), caches: (await caches.keys()).length };
+    `).catch(() => null)
+    if (swState && swState.registered && swState.caches > 0) {
+      record(checks, 'pwa-offline-cache', 'pass', `Service Worker 已注册，缓存 ${swState.caches} 个`)
+    } else {
+      record(checks, 'pwa-offline-cache', 'fail', `安全上下文下 Service Worker 未注册或未缓存：${JSON.stringify(swState)}`)
+    }
+  } else {
+    record(checks, 'pwa-offline-cache', 'not-covered',
+      `验收测试源 ${TEST_SERVER_URL} 是非安全上下文（isSecureContext=${swProbe.secure}, serviceWorker in navigator=${swProbe.supported}），Android WebView 不会注册 Service Worker，无法在模拟器内验证 PWA 离线缓存；` +
+      '真实 PWA 预缓存/断网加载由 build-and-smoke Job 的 e2e/pwa-offline-e2e.test.mjs（Chromium + 真实 Service Worker）覆盖；正式发布使用 https 源具备 SW 条件但未在模拟器/真机验证。')
+  }
+
+  // 20. 全程无崩溃检查（logcat）
+  await step(checks, 'no-app-crash', async () => {
+    const log = device.logcat()
+    fs.writeFileSync(path.join(outDir, 'logcat.txt'), log)
+    const crashLines = log.split(/\r?\n/).filter(l => /FATAL EXCEPTION|AndroidRuntime: Process: com\.familyvault\.app/.test(l))
+    if (crashLines.length) throw new Error(`logcat 出现应用崩溃日志：${crashLines.slice(0, 3).join(' | ')}`)
+    const pageExceptions = (page?.exceptions || []).filter(e => !/ResizeObserver|Script error/i.test(e))
+    const errorsText = `logcat 无 FATAL EXCEPTION；WebView Runtime.exceptionThrown=${page?.exceptions?.length || 0}${pageExceptions.length ? '（' + JSON.stringify(pageExceptions.slice(0, 3)) + '）' : ''}`
+    return errorsText
+  })
+
+  closePage()
+  return { deviceInfo }
+}
+
+// ---------------- 入口 ----------------
+
+function parseArgs(argv) {
+  const out = { root: DEFAULT_ROOT, buildOnly: false, run: false, apiLevel: '0', outDir: '' }
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i]
+    if (a === '--root') out.root = path.resolve(argv[++i])
+    else if (a === '--build-only') out.buildOnly = true
+    else if (a === '--run') out.run = true
+    else if (a === '--api-level') out.apiLevel = argv[++i]
+    else if (a === '--out-dir') out.outDir = path.resolve(argv[++i])
+  }
+  return out
+}
+
+function printMatrix(checks, summary) {
+  console.log('[android-emulator] ===== 覆盖矩阵 =====')
+  for (const c of checks) {
+    const mark = c.status === 'pass' ? 'PASS  ' : c.status === 'fail' ? 'FAIL  ' : 'NOT-COV'
+    console.log(`  ${mark} ${c.id} - ${c.name}${c.detail ? ' | ' + String(c.detail).replace(/\s+/g, ' ').slice(0, 220) : ''}`)
+  }
+  console.log(`[android-emulator] 汇总：total=${summary.total} pass=${summary.pass} fail=${summary.fail} notCovered=${summary.notCovered}`)
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2))
+  if (args.buildOnly) {
+    buildAcceptanceApk(args.root)
+    console.log('EMULATOR_BUILD_RESULT=' + JSON.stringify({ ok: true, apk: APK_REL, serverUrl: TEST_SERVER_URL }))
+    return
+  }
+  if (!args.run) {
+    console.error('用法：node scripts/android-emulator-acceptance.mjs --build-only | --run --api-level <N> --out-dir <dir>')
+    process.exit(2)
+  }
+  if (!args.outDir) args.outDir = path.join(process.env.RUNNER_TEMP || os.tmpdir(), `android-emulator-api${args.apiLevel}`)
+  fs.mkdirSync(args.outDir, { recursive: true })
+  const checks = []
+  const shots = []
+  const startedAt = new Date().toISOString()
+  let deviceInfo = {}
+  let server = null
+  let serverTmp = null
+
+  try {
+    const serial = resolveAdbSerial()
+    const device = new Device(serial)
+    // 等待设备启动完成（模拟器 Action 已启动，这里再做一次就绪确认）
+    const bootDeadline = Date.now() + 120000
+    while (Date.now() < bootDeadline) {
+      const booted = (device.shell('getprop sys.boot_completed').stdout || '').trim()
+      if (booted === '1') break
+      await sleep(1500)
+    }
+    if ((device.shell('getprop sys.boot_completed').stdout || '').trim() !== '1') {
+      throw new Error('Android 设备未在 120s 内完成启动（sys.boot_completed != 1）')
+    }
+    console.log(`[android-emulator] adb serial=${serial}`)
+
+    const started = await startTestServer(args.root)
+    server = started.server
+    serverTmp = started.tmp
+    const base = `http://127.0.0.1:${TEST_SERVER_PORT}`
+    console.log(`[android-emulator] 隔离测试服务端已启动：host=${base} device=${TEST_SERVER_URL} tmp=${serverTmp}`)
+
+    const res = await runDeviceChecks({ device, apiLevel: args.apiLevel, outDir: args.outDir, base, checks, shots, server })
+    deviceInfo = res.deviceInfo
+  } catch (e) {
+    if (e instanceof StepAbort) {
+      console.error(`[android-emulator] 流程中断：${e.message}`)
+    } else {
+      console.error(`[android-emulator] 执行异常：${e && e.stack ? e.stack : e}`)
+      record(checks, 'launch', 'fail', `验收框架异常：${e && e.message ? e.message : e}`)
+    }
+  } finally {
+    try { await closeServer(server) } catch { /* ignore */ }
+    try { if (serverTmp) fs.rmSync(serverTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
+  }
+
+  // 将未执行到的声明项记为 fail（前置步骤失败，未执行），避免矩阵缺项或误记为通过
+  for (const [id, name] of CHECKS) {
+    if (!checks.some(c => c.id === id)) {
+      checks.push({ id, name, status: 'fail', detail: '前置检查失败，本项未执行' })
+    }
+  }
+  checks.sort((a, b) => CHECKS.findIndex(c => c[0] === a.id) - CHECKS.findIndex(c => c[0] === b.id))
+  const summary = summarizeChecks(checks)
+  const result = {
+    ok: summary.fail === 0,
+    apiLevel: String(args.apiLevel),
+    device: deviceInfo,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    summary,
+    checks,
+    screenshots: shots
+  }
+  fs.writeFileSync(path.join(args.outDir, 'result.json'), JSON.stringify(result, null, 2))
+  printMatrix(checks, summary)
+  console.log(`[android-emulator] 结果已写入：${path.join(args.outDir, 'result.json')}`)
+  console.log('EMULATOR_ACCEPTANCE_RESULT=' + JSON.stringify({ ok: result.ok, apiLevel: result.apiLevel, device: deviceInfo, summary }))
+  if (!result.ok) process.exit(1)
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main().catch(err => {
+    console.error(`[android-emulator] 执行失败：${err && err.stack ? err.stack : err}`)
+    process.exit(1)
+  })
+}

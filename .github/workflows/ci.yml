@@ -9,22 +9,61 @@ jobs:
   build-and-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: 安装依赖
         run: npm ci --no-audit --no-fund
 
+      - name: 依赖安全门禁（server 生产依赖 Critical/High 阻断 + 全量漏洞处置记录 + 锁文件一致性 + Docker 隔离）
+        run: node scripts/dependency-security-gate.mjs
+
+      - name: 运行自动化测试
+        run: |
+          node --test server/tests/*.test.mjs
+          node --test client/tests/*.test.mjs
+
+      - name: 历史媒体哈希回填专项测试与维护脚本冒烟
+        run: |
+          node --test server/tests/media-hash-migration.test.mjs
+          node --test server/tests/media-switch-compat.test.mjs
+          MIG_DIR=$(mktemp -d)
+          DATABASE_PATH="$MIG_DIR/test.sqlite" UPLOAD_DIR="$MIG_DIR/uploads" node server/src/scripts/backfill-media-hashes.js
+          rm -rf "$MIG_DIR"
+
       - name: 构建前端
-        run: npm run build
+        run: |
+          npm run build
+          node scripts/verify-client-build.mjs
+
+      - name: 安装浏览器 E2E 依赖（Playwright Chromium）
+        run: |
+          npx playwright install --with-deps chromium
+
+      - name: 真实浏览器端到端验收（发布前验收）
+        run: node --test e2e/release-browser-e2e.test.mjs
+
+      - name: PWA 离线缓存与网络恢复端到端验收（第十七阶段）
+        run: node --test e2e/pwa-offline-e2e.test.mjs
+
+      - name: Staging 部署验收（隔离环境）
+        run: npm run staging:acceptance
+
+      - name: 跨版本 Schema 升级验收（旧版本数据库 fixture）
+        run: npm run upgrade:acceptance
+
+      - name: Staging 进程身份安全测试
+        run: node --test server/tests/staging-process-safety.test.mjs
 
       - name: 启动服务端
         run: |
-          export JWT_SECRET=ci-secret
+          export NODE_ENV=production
+          export JWT_SECRET=ci-only-jwt-secret-0123456789abcdef
+          export MEDIA_SECRET=ci-only-media-secret-0123456789abcdef
           export ADMIN_PASSWORD=ci-test-password
           node server/src/app.js &
           for i in $(seq 1 30); do
@@ -45,16 +84,226 @@ jobs:
             | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).token))")
           test -n "$TOKEN"
 
-          echo "== 家庭信息 =="
-          curl -sf http://127.0.0.1:3000/api/family -H "Authorization: Bearer $TOKEN" | grep -q '"inviteCode"'
+          echo "== 家庭信息（读取真实 familyId） =="
+          FAMILY_JSON=$(curl -sf http://127.0.0.1:3000/api/family -H "Authorization: Bearer $TOKEN")
+          echo "$FAMILY_JSON" | grep -q '"inviteCode"'
+          FAMILY_ID=$(printf '%s' "$FAMILY_JSON" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const j=JSON.parse(d);const id=j?.data?.id;if(!id)process.exit(1);console.log(id)})")
+          test -n "$FAMILY_ID"
+          echo "familyId=$FAMILY_ID"
 
-          echo "== 写入家庭数据 =="
+          echo "== 写入家庭数据（携带 expectedFamilyId） =="
           curl -sf -X PUT http://127.0.0.1:3000/api/data/smoke_test \
             -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-            -d '{"value":{"ok":true}}'
+            -d "{\"value\":{\"ok\":true},\"expectedFamilyId\":$FAMILY_ID}"
+
+          echo "== 服务端作用域校验未被放宽（缺少 expectedFamilyId 应 409） =="
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X PUT http://127.0.0.1:3000/api/data/smoke_test \
+            -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d '{"value":{"ok":false}}')
+          test "$STATUS" = "409"
 
           echo "== 读回 =="
           curl -sf http://127.0.0.1:3000/api/data/smoke_test \
             -H "Authorization: Bearer $TOKEN" | grep -q '"ok":true'
 
           echo "✅ 全部通过"
+
+  node-runtime-compat:
+    name: node-runtime-compat (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [24, 26]
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: 配置 Node ${{ matrix.node-version }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: 打印运行时版本
+        run: |
+          node -v
+          npm -v
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 依赖安全门禁
+        run: node scripts/dependency-security-gate.mjs
+
+      - name: 服务端自动化测试（Express / sql.js / 认证与媒体完整性）
+        run: node --test server/tests/*.test.mjs
+
+      - name: 客户端自动化测试
+        run: node --test client/tests/*.test.mjs
+
+      - name: 前端构建与 PWA 产物校验（Vite 8 / vite-plugin-pwa）
+        run: |
+          npm run build
+          node scripts/verify-client-build.mjs
+
+      - name: Capacitor 9 工具链同步校验（配置加载 / Gradle 工程接线 / Web 产物拷贝）
+        run: node scripts/android-build-acceptance.mjs --sync-only
+
+  android-build-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: 验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then SDK=/usr/local/lib/android/sdk; fi
+          echo "SDK=$SDK"
+          ls -d "$SDK"/platforms/android-37* || true
+          ls -d "$SDK"/build-tools/37.* || true
+          if ! ls -d "$SDK"/platforms/android-37* >/dev/null 2>&1; then
+            echo "缺少 Android Platform 37.x（Capacitor 9 要求 compileSdk 37）"
+            exit 1
+          fi
+          if ! ls -d "$SDK"/build-tools/37.* >/dev/null 2>&1; then
+            echo "缺少 Android Build-Tools 37.x"
+            exit 1
+          fi
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建前端并校验 PWA 构建产物
+        run: |
+          npm run build
+          node scripts/verify-client-build.mjs
+
+      - name: Capacitor Android 同步、Debug APK 与 Release APK/AAB（仅 CI 临时测试签名）构建验收
+        run: node scripts/android-build-acceptance.mjs --release
+
+      - name: 检查未提交签名密钥或生产签名引用
+        run: |
+          if git ls-files | grep -Ei '(\.jks|\.keystore|(^|/)keystore\.properties)$'; then
+            echo "禁止提交签名密钥或 keystore.properties"
+            exit 1
+          fi
+          if [ -e client/android/keystore.properties ]; then
+            echo "验收脚本结束后不应残留 keystore.properties"
+            exit 1
+          fi
+          if git status --porcelain | grep -Ei '(\.jks|\.keystore|keystore\.properties)'; then
+            echo "构建过程生成了未被忽略的签名文件"
+            exit 1
+          fi
+          echo "签名文件卫生检查通过：仅存在 CI 临时测试签名，未提交任何密钥"
+
+  android-emulator-acceptance:
+    name: android-emulator-acceptance (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [26, 34, 36]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: 验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then SDK=/usr/local/lib/android/sdk; fi
+          echo "SDK=$SDK"
+          ls -d "$SDK"/platforms/android-37* || true
+          ls -d "$SDK"/build-tools/37.* || true
+          if ! ls -d "$SDK"/platforms/android-37* >/dev/null 2>&1; then
+            echo "缺少 Android Platform 37.x（Capacitor 9 要求 compileSdk 37）"
+            exit 1
+          fi
+          if ! ls -d "$SDK"/build-tools/37.* >/dev/null 2>&1; then
+            echo "缺少 Android Build-Tools 37.x"
+            exit 1
+          fi
+
+      - name: 启用 KVM 硬件加速（Android 模拟器）
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建前端、Android 验收 APK（仅验收使用 http://10.0.2.2 隔离测试服务器，不改变默认生产配置）
+        run: node scripts/android-emulator-acceptance.mjs --build-only
+
+      - name: Android 模拟器真实安装与功能验收（API ${{ matrix.api-level }}）
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 600
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -no-metrics
+          script: node scripts/android-emulator-acceptance.mjs --run --api-level ${{ matrix.api-level }} --out-dir "${{ runner.temp }}/android-emulator-api${{ matrix.api-level }}"
+
+      - name: 上传模拟器验收证据（覆盖矩阵 / 截图 / logcat）
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-emulator-api${{ matrix.api-level }}
+          path: ${{ runner.temp }}/android-emulator-api${{ matrix.api-level }}
+          if-no-files-found: ignore
+          retention-days: 14
+
+  docker-deploy-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: 检查 Docker 与 Docker Compose
+        run: |
+          docker version
+          docker compose version
+
+      - name: Docker 真实部署验收（镜像构建/启动/持久化/密钥门禁/清理）
+        env:
+          DOCKER_ACCEPTANCE_STATE_FILE: ${{ runner.temp }}/familyvault-docker-state.json
+        run: node scripts/docker-acceptance.mjs
+
+      - name: Docker 资源兜底清理（仅本次唯一 project）
+        if: always()
+        env:
+          DOCKER_ACCEPTANCE_STATE_FILE: ${{ runner.temp }}/familyvault-docker-state.json
+        run: node scripts/docker-acceptance.mjs --cleanup-state "$DOCKER_ACCEPTANCE_STATE_FILE"
