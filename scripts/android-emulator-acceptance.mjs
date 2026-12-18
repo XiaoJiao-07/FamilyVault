@@ -934,7 +934,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await waitPage(page, `return Boolean(document.querySelector('.graph-canvas svg'));`, { timeoutMs: 8000, label: '图谱渲染' })
     await sleep(700)
     const clicked = await pageEval(page, `
-      const nodes = __all('.graph-canvas svg g g').filter(g => g.querySelector('circle'));
+      const nodes = __all('.graph-canvas svg g g').filter(g => Array.from(g.children || []).some(c => c.tagName && c.tagName.toLowerCase() === 'circle'));
       if (!nodes.length) throw new Error('图谱中未渲染成员节点');
       nodes[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
       return nodes.length;
@@ -1033,7 +1033,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       await waitPage(page, `return Boolean(document.querySelector('.graph-canvas svg g g'));`, { timeoutMs: 10000, label: '图谱节点' })
       await sleep(600)
       await pageEval(page, `
-        const nodes = __all('.graph-canvas svg g g').filter(g => g.querySelector('circle'));
+        const nodes = __all('.graph-canvas svg g g').filter(g => Array.from(g.children || []).some(c => c.tagName && c.tagName.toLowerCase() === 'circle'));
         if (!nodes.length) throw new Error('图谱中未渲染成员节点');
         nodes[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
         return true;

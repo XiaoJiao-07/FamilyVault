@@ -378,6 +378,22 @@ test('APK/AAB 签名策略：Release 必须为 CI 临时证书，Debug 必须为
   assert.ok(debugAsRelease.errors.some(e => /CI 临时测试证书/.test(e)))
   assert.ok(debugAsRelease.errors.some(e => /不得使用 Android Debug 证书/.test(e)))
 
+  // 仅 v2 签名（minSdk 26 的 AGP 构建默认 v1=false）：apksigner 输出 V2 Signer: 前缀
+  const v2Only = parseApksignerOutput([
+    'Verifies',
+    'Verified using v1 scheme (JAR signing): false',
+    'Verified using v2 scheme (APK Signature Scheme v2): true',
+    'Number of signers: 1',
+    'V2 Signer: certificate DN: C=US, O=Android, CN=Android Debug',
+    'V2 Signer: certificate SHA-256 digest: 5dfd739057f8b94488aea9226bc05695c99e81789c204b0d9baacbb58276fec0',
+    'V2 Signer: certificate SHA-1 digest: deadbeef'
+  ].join('\n'))
+  assert.equal(v2Only.verified, true)
+  assert.equal(v2Only.signers.length, 1)
+  assert.equal(v2Only.signers[0].dn, 'C=US, O=Android, CN=Android Debug')
+  assert.equal(v2Only.signers[0].sha256, '5dfd739057f8b94488aea9226bc05695c99e81789c204b0d9baacbb58276fec0')
+  assert.equal(evaluateSignerPolicy(v2Only, 'debug').ok, true)
+
   // 空签名 / 未验证
   const unverified = evaluateSignerPolicy(parseApksignerOutput('DOES NOT VERIFY'), 'ci')
   assert.equal(unverified.ok, false)

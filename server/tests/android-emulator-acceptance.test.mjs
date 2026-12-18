@@ -114,6 +114,11 @@ test('WebView 语法兼容：Vite 构建目标显式降级到 chrome69（Android
   assert.ok(buildBlock, 'client/vite.config.js 必须显式声明 build 配置')
   assert.match(buildBlock[0], /target:\s*(\[[^\]]*\]|['"][^'"]+['"])/, '必须显式声明 build.target，避免 Vite 8 默认 baseline（Chrome 107+）产出类字段/可选链导致 Chrome 69 WebView SyntaxError 白屏')
   assert.match(buildBlock[0], /chrome69/, 'build.target 必须兼容 Chrome 69（API 26 模拟器实测 WebView 69.0.3497.100）')
+  const html = fs.readFileSync(path.join(ROOT, 'client/index.html'), 'utf8')
+  const head = html.slice(0, html.indexOf('</head>'))
+  assert.match(head, /typeof globalThis === 'undefined'[\s\S]*window\.globalThis = window/, 'Chromium 69 无 globalThis（Chrome 71+），必须在模块脚本前补齐')
+  assert.match(head, /typeof Object\.fromEntries !== 'function'/, 'Chromium 69 无 Object.fromEntries（Chrome 73+），必须在模块脚本前补齐')
+  assert.ok(head.indexOf('globalThis') >= 0 && html.indexOf('globalThis') < html.indexOf('<script type="module"'), 'polyfill 位于 head 且必须先于入口模块执行')
 })
 
 test('adb 设备序列号解析：优先使用 ANDROID_SERIAL 环境变量', () => {

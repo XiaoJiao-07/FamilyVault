@@ -393,12 +393,32 @@ export function parseApksignerOutput(text) {
   const raw = String(text)
   const verified = /^Verifies$/m.test(raw)
   const signers = []
-  for (const m of raw.matchAll(/Signer #(\d+) certificate DN:\s*(.+)/g)) {
-    signers.push({ index: Number(m[1]), dn: m[2].trim(), sha256: null })
+  const byKey = new Map()
+  const addSigner = (key, dn) => {
+    const s = { index: signers.length + 1, dn: dn.trim(), sha256: null }
+    signers.push(s)
+    byKey.set(key, s)
   }
-  for (const m of raw.matchAll(/Signer #(\d+) certificate SHA-256 digest:\s*([0-9a-fA-F:]+)/g)) {
-    const s = signers.find(x => x.index === Number(m[1]))
-    if (s) s.sha256 = m[2].toLowerCase()
+  // apksigner 输出两种签名者格式：
+  //   v1(JAR) 存在时：Signer #1 certificate DN / Signer #1 certificate SHA-256 digest
+  //   仅 v2/v3 时：V2 Signer: certificate DN / V2 Signer: certificate SHA-256 digest
+  for (const line of raw.split(/\r?\n/)) {
+    let m = line.match(/^\s*Signer #(\d+) certificate DN:\s*(.+)$/)
+    if (m) {
+      addSigner(`#${m[1]}`, m[2])
+      continue
+    }
+    m = line.match(/^\s*V(\d+(?:\.\d+)?) Signer: certificate DN:\s*(.+)$/)
+    if (m) {
+      addSigner(`V${m[1]}`, m[2])
+      continue
+    }
+    m = line.match(/^\s*(?:Signer #(\d+) certificate|V(\d+(?:\.\d+)?) Signer: certificate)\s+SHA-256 digest:\s*([0-9a-fA-F:]+)/)
+    if (m) {
+      const key = m[1] ? `#${m[1]}` : `V${m[2]}`
+      const s = byKey.get(key) || signers[signers.length - 1]
+      if (s) s.sha256 = m[3].toLowerCase()
+    }
   }
   return { verified, signers }
 }
