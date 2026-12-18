@@ -1,11 +1,13 @@
 import express from 'express'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
+import crypto from 'crypto'
+// 先导入配置模块：确保 .env 在读取密钥前已加载（修复 ESM 下 dotenv 时序缺陷）
+import { getJwtSecret } from '../config/env.js'
 import { getDatabase, autoSave, createFamilyForUser } from '../models/database.js'
 
 const router = express.Router()
 
-const JWT_SECRET = process.env.JWT_SECRET || 'familyvault-dev-secret-change-me'
 const TOKEN_TTL = '7d'
 const BCRYPT_ROUNDS = 10
 
@@ -60,7 +62,7 @@ function queryOne(db, sql, params = []) {
 function signToken(user) {
   return jwt.sign(
     { sub: String(user.id), username: user.username, role: user.role || 'member' },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: TOKEN_TTL }
   )
 }
@@ -101,7 +103,7 @@ export function authRequired(req, res, next) {
     return res.status(401).json({ success: false, message: '请先登录' })
   }
   try {
-    req.user = jwt.verify(token, JWT_SECRET)
+    req.user = jwt.verify(token, getJwtSecret())
     next()
   } catch {
     return res.status(401).json({ success: false, message: '登录已过期，请重新登录' })
@@ -246,7 +248,7 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 function randomCode(length = 8) {
   let code = ''
   for (let i = 0; i < length; i += 1) {
-    code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]
+    code += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]
   }
   return code
 }

@@ -90,3 +90,19 @@
 - 归档快照包含 `mediaFiles` 元数据行，但不包含 sha256/二进制副本字段（特征化当前缺口）；
 - 加入新家庭并恢复归档后，旧家庭 `media_files` 行、旧物理文件内容保持不变，验证加入/恢复流程不复制、不移动、不删除媒体二进制；
 - 上传/删除路径仍存在「先 unlink 文件再更新 DB / 归档无哈希」的已知风险，待后续任务按上述方案修复。
+
+---
+
+## 6. 第六轮整改实施状态（已落地代码与测试）
+
+第六轮按上述方案完成第一阶段的代码与测试落地，**仍不复制、不移动、不删除任何生产媒体文件**，不自动执行历史文件备份：
+
+1. **SHA-256 与存在性检查**：`media_files` 新增 `sha256 TEXT` 列（`schema.js` 启动时幂等 `ALTER TABLE` 迁移旧库，只加列不改数据）；上传完成即计算文件 SHA-256 并随记录持久化；`services/mediaIntegrity.js` 提供 `sha256File`、`inspectMediaFile`（`ok/unverified/size-mismatch/hash-mismatch/missing/unreadable`）、只读 `verifyFamilyMedia` 与 `buildFamilyMediaManifest`。
+2. **备份/归档清单**：`buildFamilyMediaManifest` 输出 `storageKey: uploads/<filename>` 与 `backupRelativePath: media-archive/<familyId>/<sha256>/<filename>`、`backupRequired`；`familyJoin` 归档快照新增 `mediaManifest`（记录哈希、归档时存在性与大小，缺失文件明确标记但不阻断归档），归档列表返回 `mediaMissingCount`；归档流程仍不执行任何文件删除/移动/复制。
+3. **上传持久化边界**：`services/mediaFiles.js::registerMediaFilePersisted` 通过 `runPersistedMutation` 写盘成功才返回成功；失败回滚记录并返回 503 `persistence-failed`，路由仅清理本次新上传文件（校验位于上传目录内且为本请求随机文件名），绝不触碰既有媒体。
+4. **删除顺序修正**：`deleteMediaFilePersisted` 先持久化删除记录，成功返回后路由才执行物理清理；写盘失败返回 503 且记录与文件均保留；物理清理失败返回 `cleanupPending: true`，不丢数据。删除路由不再调用 `autoSave()`。
+5. **签名与家庭归属**：`services/mediaAccess.js` 将签名绑定 `filename + familyId + userId + expires`；下载时除验签外，还校验 `media_files` 记录属于该家庭且该用户当前 membership 仍属于该家庭（切换家庭后旧链接立即 403）；文件内容校验失败返回 409 且不删除文件。链接仍是 URL 能力凭证，保留 1 小时短 TTL，不放入登录 token。
+6. **只读接口**：新增 `GET /api/upload/integrity`（完整性报告）与 `GET /api/upload/manifest`（备份清单），均要求登录。`GET /api/upload/:filename` 返回 `X-Media-SHA256`、`X-Media-Integrity` 响应头。
+7. **验收测试**：`server/tests/media-archive.test.mjs`（5 项）与 `server/tests/media-integrity.test.mjs`（10 项），全部使用内存 SQLite 与系统临时目录夹具，未触碰生产 `data/uploads`。
+
+**仍未解决/后续**：实际二进制副本的离线备份任务、删除两阶段中的延迟清理/引用计数与保留期策略、历史未哈希文件的回溯哈希任务，以及多实例共享上传目录的一致性问题，仍需后续运维/架构任务处理。

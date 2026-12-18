@@ -12,6 +12,7 @@
  */
 
 import { runPersistedMutation } from '../models/database.js'
+import { buildMediaArchiveManifest } from './mediaIntegrity.js'
 
 function queryOne(db, sql, params = []) {
   const stmt = db.prepare(sql)
@@ -48,8 +49,9 @@ function transaction(db, fn) {
   }
 }
 
-function buildSnapshot(db, membership, { reason, toFamilyId = null, now }) {
+function buildSnapshot(db, membership, { reason, toFamilyId = null, now, mediaDir } = {}) {
   const familyId = membership.family_id
+  const mediaFiles = queryAll(db, 'SELECT * FROM media_files WHERE family_id = ?', [familyId])
   return {
     schemaVersion: 1,
     family: queryOne(db, 'SELECT * FROM families WHERE id = ?', [familyId]),
@@ -64,15 +66,18 @@ function buildSnapshot(db, membership, { reason, toFamilyId = null, now }) {
     familyData: queryAll(db, 'SELECT * FROM family_data WHERE family_id = ?', [familyId]),
     // media_files 通过 family_id 外键引用 families：本方案保留 family 行，
     // 因此这些引用不会变成孤儿，也不会触发外键失败。
-    mediaFiles: queryAll(db, 'SELECT * FROM media_files WHERE family_id = ?', [familyId]),
+    mediaFiles,
+    // 第六轮：归档清单记录已持久化的 sha256、归档时存在性与大小、storageKey/备份目标路径；
+    // 不在 SQLite 事务内做文件哈希 I/O，也不删除/移动任何媒体二进制。
+    mediaManifest: buildMediaArchiveManifest(mediaFiles, { uploadDir: mediaDir, now }),
     toFamilyId,
     reason,
     archivedAt: now
   }
 }
 
-function writeArchive(db, { userId, membership, reason, toFamilyId = null, now }) {
-  const snapshot = buildSnapshot(db, membership, { reason, toFamilyId, now })
+function writeArchive(db, { userId, membership, reason, toFamilyId = null, now, mediaDir }) {
+  const snapshot = buildSnapshot(db, membership, { reason, toFamilyId, now, mediaDir })
   db.run(
     `INSERT INTO family_join_archives
        (user_id, from_family_id, to_family_id, role, joined_at, archived_at, reason, snapshot)
@@ -116,7 +121,7 @@ function ensureFamilyOwner(db, familyId, preferredUserId = null) {
  * 用邀请码加入家庭。
  * 返回：{ ok, status?, familyId?, role?, archivedFrom?, confirmationRequired? }
  */
-export function joinFamily(db, { userId, code, confirmArchive = false, now = new Date().toISOString() }) {
+export function joinFamily(db, { userId, code, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined }) {
   const target = queryOne(db, 'SELECT * FROM families WHERE invite_code = ?', [code])
   if (!target) return { ok: false, status: 404, message: '邀请码无效' }
 
@@ -146,7 +151,8 @@ export function joinFamily(db, { userId, code, confirmArchive = false, now = new
           membership,
           reason: 'join-family',
           toFamilyId: Number(target.id),
-          now
+          now,
+          mediaDir
         })
         // 只删除 membership 关联，不删除 families / family_data / media_files
         const leaving = membership
@@ -204,6 +210,7 @@ export function listMembershipArchives(db, userId) {
       reason: row.reason,
       dataCount: (snapshot.familyData || []).length,
       mediaCount: (snapshot.mediaFiles || []).length,
+      mediaMissingCount: snapshot.mediaManifest?.summary?.missing ?? null,
       memberCount: (snapshot.members || []).length
     }
   })
@@ -213,7 +220,7 @@ export function listMembershipArchives(db, userId) {
  * 恢复某个归档的 membership。
  * 归档快照本身不会被删除；family_data / media_files 一直留在数据库里。
  */
-export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive = false, now = new Date().toISOString() }) {
+export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined }) {
   const archive = queryOne(db, 'SELECT * FROM family_join_archives WHERE id = ? AND user_id = ?', [archiveId, userId])
   if (!archive) return { ok: false, status: 404, message: '归档不存在' }
 
@@ -251,7 +258,8 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
           membership,
           reason: 'restore-archive',
           toFamilyId: Number(archive.from_family_id),
-          now
+          now,
+          mediaDir
         })
         const leaving = membership
         // 只删除当前用户自己的 membership，绝不触碰当前家庭其他成员

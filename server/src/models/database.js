@@ -5,11 +5,10 @@ import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import bcrypt from 'bcryptjs'
 import { applySchema } from './schema.js'
+import { getDatabasePath } from '../config/paths.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
-
-const dbPath = path.join(__dirname, '../../../data/database.sqlite')
 
 let db = null
 let SQL = null
@@ -88,6 +87,7 @@ export async function getDatabase() {
     if (!SQL) {
       SQL = await initSqlJs()
     }
+    const dbPath = getDatabasePath()
 
     let raw
     // 如果数据库文件存在，加载它
@@ -141,7 +141,7 @@ function writeBufferFully(fsImpl, fd, buffer) {
  * 返回成功即表示正式文件已替换完成；rename 之后的目录 fsync 仅 best-effort，
  * 不抛错，避免出现「磁盘已新、调用方却被当成失败并回滚」的分裂状态。
  */
-export function saveSnapshotToFile(snapshot, targetPath = dbPath, options = {}) {
+export function saveSnapshotToFile(snapshot, targetPath = getDatabasePath(), options = {}) {
   const fsImpl = options.fsImpl || fs
   const buffer = Buffer.isBuffer(snapshot) ? snapshot : Buffer.from(snapshot)
   if (!buffer.length) throw new Error('refusing to persist an empty database snapshot')
@@ -199,6 +199,7 @@ export function saveSnapshotToFile(snapshot, targetPath = dbPath, options = {}) 
 // 保存数据库到文件（调用方负责在成功/失败时维护 persistenceState）
 function saveDatabase() {
   if (!db) return
+  const dbPath = getDatabasePath()
   const snapshot = db.captureSnapshot()
   saveSnapshotToFile(snapshot, dbPath)
 }
@@ -353,20 +354,47 @@ function countRows(database, sql) {
   return result.length ? result[0].values[0][0] : 0
 }
 
-function createSeedCode(database, createdBy) {
-  const code = (process.env.INITIAL_INVITATION_CODE || 'FAMILY2026').toUpperCase()
-  const exists = countRows(
-    database,
-    `SELECT COUNT(*) FROM invitation_codes WHERE code = '${code.replace(/'/g, "''")}'`
-  )
-  if (exists) return code
-
-  database.run(
-    `INSERT INTO invitation_codes (code, created_by, max_uses, current_uses, expires_at, is_active)
-     VALUES (?, ?, ?, 0, NULL, 1)`,
-    [code, createdBy, 50]
-  )
+function randomInviteCode(length = 8) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  let code = ''
+  for (let i = 0; i < length; i += 1) {
+    code += chars[crypto.randomInt(chars.length)]
+  }
   return code
+}
+
+function createSeedCode(database, createdBy) {
+  const configured = String(process.env.INITIAL_INVITATION_CODE || '').trim().toUpperCase()
+  if (configured) {
+    const exists = countRows(
+      database,
+      `SELECT COUNT(*) FROM invitation_codes WHERE code = '${configured.replace(/'/g, "''")}'`
+    )
+    if (exists) return configured
+    database.run(
+      `INSERT INTO invitation_codes (code, created_by, max_uses, current_uses, expires_at, is_active)
+       VALUES (?, ?, ?, 0, NULL, 1)`,
+      [configured, createdBy, 50]
+    )
+    return configured
+  }
+
+  // 未显式配置时随机生成一次性初始邀请码，不再使用公开固定的 FAMILY2026 默认值
+  for (let i = 0; i < 10; i += 1) {
+    const code = randomInviteCode(10)
+    const exists = countRows(
+      database,
+      `SELECT COUNT(*) FROM invitation_codes WHERE code = '${code}'`
+    )
+    if (exists) continue
+    database.run(
+      `INSERT INTO invitation_codes (code, created_by, max_uses, current_uses, expires_at, is_active)
+       VALUES (?, ?, ?, 0, NULL, 1)`,
+      [code, createdBy, 50]
+    )
+    return code
+  }
+  throw new Error('无法生成唯一的初始邀请码')
 }
 
 /**
@@ -377,7 +405,7 @@ async function seedInitialData(database) {
   const userCount = countRows(database, 'SELECT COUNT(*) FROM users')
   const adminUsername = process.env.ADMIN_USERNAME || 'admin'
   // 安全：不提供默认密码。未配置时随机生成，避免真实密码泄露在代码里
-  const adminPassword = process.env.ADMIN_PASSWORD || `Fv-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 10)}`
+  const adminPassword = process.env.ADMIN_PASSWORD || `Fv-${crypto.randomBytes(12).toString('base64url')}`
 
   if (userCount > 0) {
     // 已有用户但没有可用邀请码时，补一个，否则新成员无法加入
@@ -411,14 +439,8 @@ async function seedInitialData(database) {
   console.log('')
 }
 
-const FAMILY_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-
 export function generateFamilyCode(length = 8) {
-  let code = ''
-  for (let i = 0; i < length; i += 1) {
-    code += FAMILY_CODE_CHARS[Math.floor(Math.random() * FAMILY_CODE_CHARS.length)]
-  }
-  return code
+  return randomInviteCode(length)
 }
 
 /** 生成一个库内唯一的家庭邀请码 */

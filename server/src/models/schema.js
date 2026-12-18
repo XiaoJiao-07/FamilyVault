@@ -187,6 +187,8 @@ export const SCHEMA_SQL = `
       kind TEXT NOT NULL DEFAULT 'image',
       family_id INTEGER NOT NULL,
       uploaded_by INTEGER,
+      -- 上传时计算的文件内容 SHA-256；历史记录允许为 NULL（完整性检查会报告 unverified）
+      sha256 TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (family_id) REFERENCES families(id)
     );
@@ -219,6 +221,24 @@ export const SCHEMA_SQL = `
     CREATE INDEX IF NOT EXISTS idx_media_family ON media_files(family_id);
   `
 
+function columnExists(database, table, column) {
+  const result = database.exec(`PRAGMA table_info(${table})`)
+  if (!result.length) return false
+  const nameIndex = result[0].columns.indexOf('name')
+  return result[0].values.some(row => row[nameIndex] === column)
+}
+
+/**
+ * 兼容已存在的生产数据库：CREATE TABLE IF NOT EXISTS 不会为旧表补列，
+ * 因此启动时对新增的媒体完整性列执行幂等 ALTER TABLE（只加列，不删改数据/文件）。
+ */
+export function applySchemaMigrations(database) {
+  if (!columnExists(database, 'media_files', 'sha256')) {
+    database.run('ALTER TABLE media_files ADD COLUMN sha256 TEXT')
+  }
+}
+
 export function applySchema(database) {
   database.run(SCHEMA_SQL)
+  applySchemaMigrations(database)
 }

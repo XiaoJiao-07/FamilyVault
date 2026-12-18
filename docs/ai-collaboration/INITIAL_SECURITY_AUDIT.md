@@ -428,3 +428,16 @@
 ---
 
 *报告完 — WorkBuddy · 2026-12-17（v2 第二阶段修订）*
+
+---
+
+## 11. 后续轮次修复状态（第六轮更新）
+
+第一阶段审计中的 P0/P1 项已在后续独立分支/PR 中陆续整改，均有对应自动化测试；**本节仅同步状态，不替代代码与测试证据**：
+
+- **P0-1 / P0-2**（graph/capsule 旧接口无认证、无家庭隔离、SQL 注入）：第六轮已将 `server/src/routes/graph.js`、`capsule.js` 改为 410 Gone 下线 stub（不导入数据库、不执行 SQL、不注册定时任务），客户端移除旧 API 封装；测试见 `server/tests/security-config.test.mjs`。
+- **P0-3**（JWT 默认密钥）与 **P0-5**（dotenv 加载时序）：新增 `server/src/config/env.js` 作为前置 side-effect 加载 dotenv；生产环境 `JWT_SECRET` 缺失/弱密钥/占位值直接拒绝启动；开发环境使用进程内随机临时密钥，不再回退公开默认值。
+- **P0-4 / P0-6**（媒体签名密钥复用、docker-compose 弱密钥）：`MEDIA_SECRET` 生产必填强密钥且不得与 `JWT_SECRET` 相同；`docker-compose.yml` 改为 `${JWT_SECRET:?...}` / `${MEDIA_SECRET:?...}` 必填无默认值；`/sign` 等媒体路径改为绑定家庭+用户的签名并校验当前 membership。
+- **P0-7**（家庭切换数据泄漏）、**P1-1~P1-3**（归档删除旧数据、家庭作用域缓存等）：见 PR #2 第二至五轮整改章节与 `family-join.test.mjs`、`family-scope.test.mjs`、`session-isolation.test.mjs`、`persistence-failure.test.mjs`。
+- **P1-4~P1-9**（固定邀请码、弱随机、限流、媒体归档完整性、非原子写盘、baseVersion 等）：固定邀请码/管理员默认密码/弱随机已改用 `crypto.randomInt`/`randomBytes`；数据落盘改为临时文件+fsync+`.bak`+原子 rename 的持久化边界；媒体完整性与归档清单见 `MEDIA_ARCHIVE_INTEGRITY_ASSESSMENT.md` 第 6 节。
+- **仍未解决**：多实例共享上传目录/数据库一致性、邀请码注册与入伙的分布式限流、历史媒体文件的回溯哈希与离线二进制备份等，需后续任务处理。

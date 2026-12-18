@@ -177,9 +177,11 @@ AI: 奶奶的红烧肉有什么秘诀吗？您还记得她怎么做的吗？
 ```bash
 git clone https://github.com/XiaoJiao-07/FamilyVault.git
 cd FamilyVault
-JWT_SECRET=$(openssl rand -hex 32) docker compose up -d
+export JWT_SECRET=$(openssl rand -hex 32)
+export MEDIA_SECRET=$(openssl rand -hex 32)
+docker compose up -d
 
-# 首次启动会创建管理员并打印账号信息
+# 首次启动会创建管理员并打印账号信息（初始邀请码也会随机生成并打印在日志）
 docker logs familyvault
 ```
 
@@ -335,8 +337,9 @@ WHISPER_API_URL=http://localhost:8080/inference
 # 数据库
 DATABASE_PATH=../data/database.sqlite
 
-# JWT 密钥
-JWT_SECRET=your_jwt_secret_change_this_in_production
+# JWT 与媒体签名密钥（生产必填强随机值，例如 openssl rand -hex 32；两者不得相同）
+JWT_SECRET=replace_with_openssl_rand_hex_32
+MEDIA_SECRET=replace_with_openssl_rand_hex_32
 ```
 
 ### 如何获取 API Key
