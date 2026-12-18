@@ -469,13 +469,28 @@ if (!fs.existsSync(wasm) || fs.statSync(wasm).size <= 0) { console.error('WASM_M
 const initSqlJs = req('sql.js')
 const bcrypt = req('bcryptjs')
 const jwt = req('jsonwebtoken')
-const multerPkg = req('multer/package.json')
+const readPkg = (name) => {
+  let dir = path.dirname(req.resolve(name))
+  for (let i = 0; i < 8; i += 1) {
+    const p = path.join(dir, 'package.json')
+    if (fs.existsSync(p)) {
+      const pkg = JSON.parse(fs.readFileSync(p, 'utf8'))
+      if (pkg.name === name) return pkg
+    }
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  console.error('PACKAGE_JSON_NOT_FOUND=' + name)
+  process.exit(9)
+}
+const multerPkg = readPkg('multer')
 const [multerMajor, multerMinor] = String(multerPkg.version).split('.').map(Number)
 if (multerMajor < 2 || (multerMajor === 2 && multerMinor < 5)) {
   console.error('MULTER_TOO_OLD=' + multerPkg.version)
   process.exit(5)
 }
-const cronPkg = req('node-cron/package.json')
+const cronPkg = readPkg('node-cron')
 const [cronMajor, cronMinor] = String(cronPkg.version).split('.').map(Number)
 if (cronMajor < 4 || (cronMajor === 4 && cronMinor < 6)) {
   console.error('NODE_CRON_TOO_OLD=' + cronPkg.version)

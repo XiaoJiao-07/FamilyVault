@@ -107,7 +107,7 @@ jobs:
 
   android-build-acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
 
@@ -120,6 +120,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: 准备 Android SDK（Capacitor 9 要求 Platform 37 / Build-Tools 37）
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then SDK=/usr/local/lib/android/sdk; fi
+          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then
+            SDKMGR="$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
+          test -x "$SDKMGR"
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          "$SDKMGR" --install "platforms;android-37" "build-tools;37.0.0"
+          echo "ANDROID_HOME=$SDK"
 
       - name: 安装依赖
         run: npm ci --no-audit --no-fund

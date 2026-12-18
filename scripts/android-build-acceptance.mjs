@@ -61,6 +61,10 @@ export function listZipEntries(zipPath) {
   return entries
 }
 
+function stripGradleComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
+}
+
 export function verifyAndroidLayout(root = DEFAULT_ROOT) {
   const errors = []
   const info = {}
@@ -92,6 +96,65 @@ export function verifyAndroidLayout(root = DEFAULT_ROOT) {
   }
   if (!fs.existsSync(path.join(androidDir, 'app/src/main/assets/public/sw.js'))) errors.push('Android Web 产物缺少 sw.js')
   if (!fs.existsSync(path.join(androidDir, 'app/src/main/assets/public/manifest.webmanifest'))) errors.push('Android Web 产物缺少 manifest.webmanifest')
+
+  const rootSettingsGradle = path.join(androidDir, 'settings.gradle')
+  if (!fs.existsSync(rootSettingsGradle)) {
+    errors.push('缺少 settings.gradle')
+  } else {
+    const text = stripGradleComments(fs.readFileSync(rootSettingsGradle, 'utf8'))
+    if (!/apply from:\s*['"]capacitor\.settings\.gradle['"]/.test(text)) {
+      errors.push("settings.gradle 缺少 apply from: 'capacitor.settings.gradle'")
+    }
+    if (/include\s+['"]:capacitor-cordova-android-plugins['"]/.test(text) || /project\(\s*['"]:capacitor-cordova-android-plugins['"]\s*\)/.test(text)) {
+      errors.push('settings.gradle 不得静态引入 :capacitor-cordova-android-plugins（Capacitor 9 仅在启用 Cordova 时由 capacitor.settings.gradle 注入）')
+    }
+  }
+
+  const appBuildGradle = path.join(androidDir, 'app/build.gradle')
+  if (!fs.existsSync(appBuildGradle)) {
+    errors.push('缺少 app/build.gradle')
+  } else {
+    const text = stripGradleComments(fs.readFileSync(appBuildGradle, 'utf8'))
+    if (!/apply from:\s*['"]capacitor\.build\.gradle['"]/.test(text)) {
+      errors.push("app/build.gradle 缺少 apply from: 'capacitor.build.gradle'")
+    }
+    if (/project\(\s*['"]:capacitor-cordova-android-plugins['"]\s*\)/.test(text)) {
+      errors.push('app/build.gradle 不得静态依赖 :capacitor-cordova-android-plugins（Capacitor 9 由 capacitor.build.gradle 按 Cordova 插件开关注入）')
+    }
+  }
+
+  const variablesGradle = path.join(androidDir, 'variables.gradle')
+  if (!fs.existsSync(variablesGradle)) {
+    errors.push('缺少 variables.gradle')
+  } else {
+    const text = fs.readFileSync(variablesGradle, 'utf8')
+    const minSdkRaw = (text.match(/minSdkVersion\s*=\s*(\d+)/) || [])[1]
+    const compileSdkRaw = (text.match(/compileSdkVersion\s*=\s*(\d+)/) || [])[1]
+    info.minSdk = minSdkRaw ? Number(minSdkRaw) : null
+    info.compileSdk = compileSdkRaw ? Number(compileSdkRaw) : null
+    if (!(info.minSdk >= 26)) errors.push(`Capacitor 9 要求 minSdkVersion >= 26，实际 ${info.minSdk ?? '缺失'}`)
+    if (!(info.compileSdk >= 37)) errors.push(`Capacitor 9 要求 compileSdkVersion >= 37，实际 ${info.compileSdk ?? '缺失'}`)
+  }
+
+  const rootBuildGradle = path.join(androidDir, 'build.gradle')
+  if (!fs.existsSync(rootBuildGradle)) {
+    errors.push('缺少 android/build.gradle')
+  } else {
+    const text = fs.readFileSync(rootBuildGradle, 'utf8')
+    const agp = (text.match(/com\.android\.tools\.build:gradle:([0-9]+(?:\.[0-9]+)*)/) || [])[1]
+    info.agp = agp || null
+    if (!agp || Number(agp.split('.')[0]) < 9) errors.push(`Capacitor 9 Android 模块要求 AGP 9.x，实际 ${agp || '缺失'}`)
+  }
+
+  const wrapperProps = path.join(androidDir, 'gradle/wrapper/gradle-wrapper.properties')
+  if (!fs.existsSync(wrapperProps)) {
+    errors.push('缺少 gradle-wrapper.properties')
+  } else {
+    const text = fs.readFileSync(wrapperProps, 'utf8')
+    const gradle = (text.match(/gradle-([0-9]+(?:\.[0-9]+)*)-all\.zip/) || [])[1]
+    info.gradle = gradle || null
+    if (!gradle || Number(gradle.split('.')[0]) < 9) errors.push(`Capacitor 9 要求 Gradle Wrapper 9.x，实际 ${gradle || '缺失'}`)
+  }
 
   const settingsGradle = path.join(androidDir, 'capacitor.settings.gradle')
   if (!fs.existsSync(settingsGradle)) {
@@ -210,7 +273,7 @@ function main() {
   run(process.execPath, [capBin, 'sync', 'android'], clientDir)
   const layout = verifyAndroidLayout(root)
   for (const e of layout.errors) console.log(`  [FAIL] ${e}`)
-  console.log(`  cap sync 布局校验：${layout.ok ? 'PASS' : 'FAIL'} appId=${layout.info.appId} @capacitor/android=${layout.info.capacitorAndroidVersion} java=${layout.info.javaVersion}`)
+  console.log(`  cap sync 布局校验：${layout.ok ? 'PASS' : 'FAIL'} appId=${layout.info.appId} @capacitor/android=${layout.info.capacitorAndroidVersion} java=${layout.info.javaVersion} minSdk=${layout.info.minSdk} compileSdk=${layout.info.compileSdk} agp=${layout.info.agp} gradle=${layout.info.gradle}`)
   if (!layout.ok) process.exit(1)
 
   if (syncOnly) {

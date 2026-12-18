@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { listZipEntries, verifyApk } from '../../scripts/android-build-acceptance.mjs'
+import { listZipEntries, verifyApk, verifyAndroidLayout } from '../../scripts/android-build-acceptance.mjs'
 
 function makeStoredZip(entries) {
   const localParts = []
@@ -137,6 +137,76 @@ test('APK 校验阻断：缺少 Web 产物 / Capacitor 配置 / dex / 体积不�
     const missing = verifyApk(path.join(tmp, 'not-exist.apk'))
     assert.equal(missing.ok, false)
     assert.ok(missing.errors[0].includes('APK 不存在'))
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+function makeAndroidLayoutFixture(root) {
+  const dir = path.join(root, 'client/android')
+  const write = (rel, content) => {
+    const p = path.join(dir, rel)
+    fs.mkdirSync(path.dirname(p), { recursive: true })
+    fs.writeFileSync(p, content)
+  }
+  write('app/src/main/assets/capacitor.config.json', JSON.stringify({ appId: 'com.familyvault.app', webDir: 'dist' }))
+  write('app/src/main/assets/public/index.html', '<div id="app"></div><script type="module" src="/assets/index-abc123.js"></script>')
+  write('app/src/main/assets/public/assets/index-abc123.js', 'console.log(1)')
+  write('app/src/main/assets/public/sw.js', 'workbox')
+  write('app/src/main/assets/public/manifest.webmanifest', '{}')
+  write('capacitor.settings.gradle', "include ':capacitor-android'\nproject(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')\n")
+  write('app/capacitor.build.gradle', 'android {\n  compileOptions {\n    sourceCompatibility JavaVersion.VERSION_21\n    targetCompatibility JavaVersion.VERSION_21\n  }\n}\n')
+  write('settings.gradle', "// Capacitor 9 不静态引入 Cordova 工程\ninclude ':app'\napply from: 'capacitor.settings.gradle'\n")
+  write('app/build.gradle', "apply plugin: 'com.android.application'\napply from: 'capacitor.build.gradle'\n")
+  write('variables.gradle', 'ext {\n    minSdkVersion = 26\n    compileSdkVersion = 37\n    targetSdkVersion = 37\n}\n')
+  write('build.gradle', "buildscript {\n    dependencies {\n        classpath 'com.android.tools.build:gradle:9.4.1'\n    }\n}\n")
+  write('gradle/wrapper/gradle-wrapper.properties', 'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.8.2-all.zip\n')
+  write('../node_modules/@capacitor/android/package.json', JSON.stringify({ name: '@capacitor/android', version: '9.2.0' }))
+  write('../node_modules/@capacitor/android/capacitor/build.gradle', '// capacitor android gradle module\n')
+  return dir
+}
+
+test('Capacitor 9 Android 布局校验：拒绝静态 Cordova 工程引入与旧工具链（AGP/Gradle/minSdk/compileSdk）', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fv16-android-layout-'))
+  try {
+    const androidDir = makeAndroidLayoutFixture(tmp)
+    const ok = verifyAndroidLayout(tmp)
+    assert.equal(ok.ok, true, ok.errors.join('；'))
+    assert.equal(ok.info.appId, 'com.familyvault.app')
+    assert.equal(ok.info.capacitorAndroidVersion, '9.2.0')
+    assert.equal(ok.info.minSdk, 26)
+    assert.equal(ok.info.compileSdk, 37)
+    assert.equal(ok.info.agp, '9.4.1')
+    assert.equal(ok.info.gradle, '9.8.2')
+    assert.equal(ok.info.javaVersion, '21')
+
+    const restore = (rel, content) => fs.writeFileSync(path.join(androidDir, rel), content)
+    const validSettings = fs.readFileSync(path.join(androidDir, 'settings.gradle'), 'utf8')
+    restore('settings.gradle', `${validSettings}\ninclude ':capacitor-cordova-android-plugins'\n`)
+    const staleCordova = verifyAndroidLayout(tmp)
+    assert.equal(staleCordova.ok, false)
+    assert.ok(staleCordova.errors.some(e => /settings\.gradle 不得静态引入/.test(e)), staleCordova.errors.join('；'))
+    restore('settings.gradle', validSettings)
+
+    const validAppBuild = fs.readFileSync(path.join(androidDir, 'app/build.gradle'), 'utf8')
+    restore('app/build.gradle', `${validAppBuild}\ndependencies { implementation project(':capacitor-cordova-android-plugins') }\n`)
+    const staleAppDep = verifyAndroidLayout(tmp)
+    assert.equal(staleAppDep.ok, false)
+    assert.ok(staleAppDep.errors.some(e => /app\/build\.gradle 不得静态依赖/.test(e)), staleAppDep.errors.join('；'))
+    restore('app/build.gradle', validAppBuild)
+
+    restore('variables.gradle', 'ext {\n    minSdkVersion = 24\n    compileSdkVersion = 36\n    targetSdkVersion = 36\n}\n')
+    const oldSdk = verifyAndroidLayout(tmp)
+    assert.equal(oldSdk.ok, false)
+    assert.ok(oldSdk.errors.some(e => /minSdkVersion >= 26/.test(e)), oldSdk.errors.join('；'))
+    assert.ok(oldSdk.errors.some(e => /compileSdkVersion >= 37/.test(e)), oldSdk.errors.join('；'))
+
+    restore('build.gradle', "buildscript { dependencies { classpath 'com.android.tools.build:gradle:8.13.0' } }\n")
+    restore('gradle/wrapper/gradle-wrapper.properties', 'distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-all.zip\n')
+    const oldToolchain = verifyAndroidLayout(tmp)
+    assert.equal(oldToolchain.ok, false)
+    assert.ok(oldToolchain.errors.some(e => /AGP 9\.x/.test(e)), oldToolchain.errors.join('；'))
+    assert.ok(oldToolchain.errors.some(e => /Gradle Wrapper 9\.x/.test(e)), oldToolchain.errors.join('；'))
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
