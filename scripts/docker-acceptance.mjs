@@ -441,7 +441,9 @@ async function main() {
       assert.equal(health.containerStatus, 'running')
       assert.equal(health.health, 'healthy')
       assert.equal(health.healthJson.status, 'ok')
-      return `container=${containerId.slice(0, 12)} health=healthy /api/health=ok 首页=200 mount=${dataMount.Name}:/app/data`
+      const nodeVer = run('docker', ['exec', container, 'node', '-p', 'process.version'], { env: process.env, timeout: 15000 }).out.trim()
+      assert.match(nodeVer, /^v24\./, `容器运行时必须为 Node.js 24，实际：${nodeVer}`)
+      return `container=${containerId.slice(0, 12)} node=${nodeVer} health=healthy /api/health=ok 首页=200 mount=${dataMount.Name}:/app/data`
     })
 
     const base = `http://127.0.0.1:${port}`

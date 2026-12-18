@@ -1,6 +1,9 @@
 {
   "name": "familyvault",
   "version": "1.0.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "description": "FamilyVault · 家史馆 - 开源家庭记忆操作系统",
   "private": true,
   "workspaces": [

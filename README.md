@@ -168,8 +168,8 @@ AI: 奶奶的红烧肉有什么秘诀吗？您还记得她怎么做的吗？
 
 ### 环境要求
 
-- Node.js >= 18.x
-- npm >= 9.x
+- Node.js >= 24.x（当前 LTS；Docker 镜像与 CI 均使用 Node.js 24，Node.js 20 已停止支持）
+- npm >= 10.x
 - Git
 
 ### Docker 一键部署（推荐）

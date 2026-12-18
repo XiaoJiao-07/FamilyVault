@@ -1,5 +1,5 @@
 # ---------- 构建阶段：安装全部依赖并构建前端 ----------
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 
 COPY package*.json ./
@@ -13,7 +13,7 @@ COPY client/ client/
 RUN npm run build --workspace=client
 
 # ---------- 运行阶段：只保留生产依赖 + 构建产物 ----------
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 # 显式固定数据路径：SQLite、上传文件、媒体归档都在 /app/data 命名卷内
 ENV NODE_ENV=production \

@@ -56,6 +56,8 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
 
 ## 2. 首次部署步骤
 
+> 运行时要求：Node.js 24 LTS（`engines.node >= 24.0.0`，仓库根 `.nvmrc` 为 `24`；Docker 镜像与 GitHub Actions 均使用 Node.js 24）。Node.js 20 已于 2026-04-30 停止维护，不得继续用于正式发布。
+
 ### 2.1 推荐：Docker Compose
 
 1. 准备主机：安装 Docker / Docker Compose，建议由反向代理（Nginx/Caddy）提供 HTTPS 并仅暴露 443。
@@ -111,7 +113,7 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
 7. 数据持久化：Compose 使用命名卷 `familyvault-data` 挂载 `/app/data`（含 `database.sqlite`、`.bak`、`uploads/`、`media-archive/`）。必须为该卷建立宿主机/异地只读备份；不要只备份源代码。
 8. 首次部署后立即做一次媒体备份基线（若已有媒体）：对每个家庭登录后调用 `POST /api/upload/backup` 并检查返回 `ok:true`；后续按第 4 节周期执行。
 9. 镜像构建与容器运行约束（当前 `Dockerfile`/`docker-compose.yml`）：
-   - 多阶段构建：`node:20-alpine` 构建阶段安装全部依赖并执行 `npm run build --workspace=client` 生成前端产物；运行阶段仅 `npm ci --omit=dev` 安装生产依赖，复制 `server/` 与构建出的 `client/dist`，启动命令 `node server/src/app.js`；服务端从 `/app/client/dist` 托管前端静态文件。
+   - 多阶段构建：`node:24-alpine` 构建阶段安装全部依赖并执行 `npm run build --workspace=client` 生成前端产物；运行阶段仅 `npm ci --omit=dev` 安装生产依赖，复制 `server/` 与构建出的 `client/dist`，启动命令 `node server/src/app.js`；服务端从 `/app/client/dist` 托管前端静态文件。
    - 持久化：`/app/data` 挂载命名卷 `familyvault-data`，同时覆盖 `database.sqlite`（及 `.bak`）、`uploads/`、`media-archive/`；不要只挂载其中某个子目录而漏掉其他数据。
    - 密钥门禁：`docker-compose.yml` 对 `JWT_SECRET`、`MEDIA_SECRET` 使用 `${VAR:?...}` 必填校验；缺少任一密钥时 `docker compose up` 直接失败且不会创建容器；不要把密钥写入镜像、`docker-compose.yml` 或提交到仓库。
    - 健康检查：镜像 `HEALTHCHECK` 与 compose `healthcheck` 均请求 `GET /api/health`；`docker compose ps` 应显示 `healthy`。
@@ -138,7 +140,7 @@ node scripts/docker-acceptance.mjs
 
 CI 工作流中的 `docker-deploy-acceptance` Job 执行 `node scripts/docker-acceptance.mjs`；本地无 Docker 环境时不得用静态配置检查替代，应在具备 Docker 的 CI/主机上实际运行并记录运行链接。
 
-### 2.2 非 Docker（Node 20 推荐）
+### 2.2 非 Docker（Node 24 LTS 推荐）
 
 ```bash
 npm ci --no-audit --no-fund
