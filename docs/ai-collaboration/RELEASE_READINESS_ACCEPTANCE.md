@@ -129,3 +129,79 @@ node --test e2e/release-browser-e2e.test.mjs  # tests 6 / pass 6 / fail 0
 - **Staging 验收仅 API/进程级**：真实浏览器 UI 的 E2E 由独立 CI 步骤覆盖，Staging 脚本自身不启动浏览器。
 - **并发/性能/长期运行**：未做生产负载、长时间稳定性或真实磁盘故障注入；SQLite 单文件同步快照与多实例一致性的架构限制仍在。
 - **备份保留/异地**：媒体备份与离线快照仍由运维按手册调度，无内置自动保留期/异地复制；管理员改密暂无在线接口。
+
+---
+
+# 第十一阶段：Staging 进程安全与升级兼容性补强（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 未合并。所有测试、升级验收与进程身份测试均只使用系统临时目录、隔离 fixture 与测试自行启动的子进程；未操作生产数据库、生产媒体或真实用户进程；未提交任何 PAT/密码/密钥。下表逐项标记：**通过 / 失败 / 未覆盖**。
+
+## 1. 逐项验收结果
+
+| 项目 | 状态 | 证据与说明 |
+|---|---|---|
+| P0：修复 Staging PID 误杀风险 | 通过 | `scripts/staging.mjs` 新增可验证进程身份与 fail-closed 停止/清理逻辑；旧版 `stopStaging` 仅凭 PID 存活即发送信号的问题已移除 |
+| P0：启动时为进程建立可验证身份并关联唯一 staging token | 通过 | `startStaging` 每次生成唯一 `processIdentity.token`（48 hex），记录 `pid/releaseId/entry/nodeExecutable/startedAt/osStartMarker` 到 0600 state；通过环境变量 `FAMILYVAULT_STAGING_INSTANCE_TOKEN/RELEASE_ID/ROOT` 注入子进程（启动前清除外层同名变量） |
+| P0：服务端身份证明端点 | 通过 | `server/src/app.js` 新增仅回环可访问的 `GET /api/staging/identity`；仅当注入 staging 环境时启用（否则 404）；校验随机 `nonce`，返回对 `[nonce, pid, entry, execPath, releaseId, root]` 的 HMAC-SHA256（不回传 token） |
+| P0：发送信号前验证 PID 是 Node.js | 通过 | `verifyStagingProcess` 执行操作系统探测：Linux `/proc/<pid>/exe|cmdline|stat|environ`；Windows `tasklist` 确认镜像名与记录的 Node 路径一致；macOS `ps` 辅助；并用身份端点返回的 `execPath` 校验 |
+| P0：验证进程入口指向当前 Staging release | 通过 | Linux 校验 `/proc/<pid>/cmdline` 的 argv[1]；macOS 校验 `ps args`；所有平台再校验身份端点返回的 `entry` 与当前 active release 入口规范化路径一致 |
+| P0：验证进程持有本次 Staging 实例身份 | 通过 | 身份端点 HMAC 用实例 token 验证且响应 `pid/entry/execPath/releaseId/root` 与 state/当前 root 一致；Linux 额外比对 `/proc/<pid>/environ` 中实例 token；PID 启动时间标记可检测复用 |
+| P0：身份无法验证时拒绝自动发送信号 | 通过 | 身份缺失/损坏、token 不匹配、端点不可达、OS 探测不可用、启动时间不匹配、PID 映射不一致一律抛错拒绝信号并保留目录；向 SIGKILL 升级前再次执行完整核验 |
+| P0：PID 不存在时安全清理状态、不误杀 | 通过 | `stopStaging` 对不存在的 PID 清空过期 `pid/processIdentity` 并保存 state，不调用任何 `process.kill` 信号；`cleanStaging` 随后可清理本次目录 |
+| P0：不得仅依赖 PID、进程名或端口判断身份 | 通过 | 同时依赖 OS 进程探测 + 当前 release 入口 + 唯一 token HMAC 挑战响应 + PID 启动时间标记；单独 PID/进程名/端口均不足以通过 |
+| P0 测试：正常 Staging 进程能够停止 | 通过 | `server/tests/staging-process-safety.test.mjs`：启动→健康检查→身份核验→`SIGTERM` 正常停止（`forced=false`）；进程消失且 state 清空 |
+| P0 测试：Staging 进程异常退出后可以清理 | 通过 | 测试 `SIGKILL` 自行启动的 staging 进程后，`stopStaging` 清理过期 PID 不报错且不发送信号，`cleanStaging` 删除本次目录 |
+| P0 测试：PID 对应其他 Node.js 进程时拒绝停止 | 通过 | 启动测试自建的无关 Node 子进程并伪造 state 指向它：`stopStaging` 与 `cleanStaging` 均拒绝，无关进程保持存活，目录未被删除 |
+| P0 测试：PID 被复用时拒绝停止 | 通过 | 保留旧实例 token/入口/启动时间标记，将 PID 指向新启动的无关 Node 进程：拒绝停止且新进程存活（Linux 明确识别 `pid-reused`） |
+| P0 测试：token 不匹配时拒绝停止 | 通过 | 篡改 state 中实例 token 后拒绝停止且原进程存活；恢复原 state 后可正常停止 |
+| P0 测试：身份信息缺失或损坏时 fail-closed | 通过 | `processIdentity=null` 时拒绝停止；state 文件写入无效 JSON 时加载阶段拒绝；无关进程均保持存活 |
+| P0 测试：clean 不会删除或影响无关进程 | 通过 | 无记录进程时 clean 只删除本次带标记 root、无关 Node 进程存活；记录无法验证 PID 时 clean 拒绝、目录保留且无关进程存活 |
+| P0：测试仅用临时目录和模拟进程 | 通过 | 所有 root 位于系统临时目录 `familyvault-staging-*`；模拟进程为测试通过 `node -e` 自行启动的隔离子进程，不操作任何真实用户进程 |
+| P1：明确当前数据库 Schema 版本和迁移机制 | 通过 | `server/src/models/schema.js`：`CURRENT_SCHEMA_VERSION=2`、`BASELINE_SCHEMA_VERSION=1`、`PRAGMA user_version`、`schema_migrations` 审计表、`BEGIN IMMEDIATE...COMMIT` 事务化迁移、旧库 `user_version=0` 按基线 v1 处理 |
+| P1：为测试建立旧版本数据库 fixture | 通过 | 新增 `server/tests/fixtures/legacy-schema-v1.sql`：真实 v1 表结构（`media_files` 无 `sha256`、无 `family_join_archives`、`user_version=0`）+ 旧用户/家庭/成员关系/家庭数据/历史媒体记录；测试专用 bcrypt 弱口令 |
+| P1：使用新版本代码升级旧数据库 | 通过 | 单元测试 5/5；`npm run upgrade:acceptance` 真实启动新版本服务端进程打开旧库 fixture 并完成登录/读取/写入/落盘校验 6/6 |
+| P1：验证旧用户、家庭、家庭数据和媒体记录完整 | 通过 | upgrade acceptance 步骤 2/3：旧用户 `legacy_admin` 登录（user=1/family=1）；旧家庭「旧版家庭」/2 条成员关系/旧 `heirlooms`/`family_members` 数据保留；旧媒体记录保留且启动回填真实 SHA-256 `431ced69…`，`integrityFailed=0` |
+| P1：验证重复启动不会重复执行破坏性迁移 | 通过 | 单元测试断言版本达标后自定义迁移计数器不再调用、`schema_migrations` 仅 1 条；upgrade acceptance 步骤 4 第二次启动后 `user_version=2`、`schema_migrations` 仍 1 条 v2、`family_data` 3 行、媒体哈希一致 |
+| P1：验证迁移失败时不产生半完成数据库 | 通过 | 单元测试注入「先 ALTER/CREATE 再抛错」的迁移：整体回滚，无半完成列/表，内存导出与迁移前字节一致，磁盘原文件字节不变；upgrade acceptance 步骤 5 以 `user_version=99` 旧库副本启动，进程退出非 0、日志含拒绝原因、磁盘数据库 sha256 未变化且无半完成列/表 |
+| P1：明确哪些迁移支持向前兼容、哪些不支持直接回滚 | 通过 | `RELEASE_OPERATIONS_RUNBOOK.md` 第 3.1/3.4 节：v1→v2 纯增量向前兼容；重复启动幂等；不支持直接 Schema 降级/手工删列改版本；`user_version` 高于支持版本拒绝启动；未来破坏性迁移必须停机三件套快照+新版本前滚，回滚仅能同时间点恢复 database/uploads/media-archive |
+| P1：更新运行手册与验收报告 | 通过 | 已更新 `docs/RELEASE_OPERATIONS_RUNBOOK.md`（Schema 版本/迁移机制、兼容与回滚边界、跨版本验收命令、Staging 进程身份安全、检查清单）与 `README.md`；本报告追加第十一阶段逐项结果 |
+| 不得伪造旧版本升级测试 | 通过 | fixture 初始断言无 `sha256` 列、无 `family_join_archives`、`user_version=0`；升级由真实新代码执行并核对 `user_version=2` 与旧数据 |
+| 仅修改 PR 分支；不改 main、不合并 PR | 通过 | 提交仅推送 `fix/family-switch-data-leak`；提交前核对 `main` 与 PR 状态；不合并 PR |
+| 不操作生产数据库、媒体文件或真实用户进程 | 通过 | 所有测试/验收在系统临时目录与测试自建隔离子进程内执行；未触碰仓库/生产 `data/` |
+
+## 2. 实际执行命令与真实输出摘要
+
+```bash
+# P0：Staging 进程身份安全测试（7/7 通过）
+node --test server/tests/staging-process-safety.test.mjs
+# tests 7 / pass 7 / fail 0
+
+# P1：Schema 迁移兼容性单元/集成测试（5/5 通过）
+node --test server/tests/schema-migration-compat.test.mjs
+# tests 5 / pass 5 / fail 0
+
+# P1：真实服务进程跨版本升级验收（6/6 PASS）
+npm run upgrade:acceptance
+# [PASS] 1. 准备旧版本数据库 fixture（v1）与历史媒体环境
+# [PASS] 2. 新版本代码启动打开旧库：旧账号可登录、旧家庭/数据/媒体完整、升级到 Schema v2
+# [PASS] 3. 停止后核对磁盘数据库：版本 2、旧数据完整、旧媒体哈希正确、新数据已落盘
+# [PASS] 4. 重复启动幂等：不重复执行迁移、不产生重复记录、数据保持一致
+# [PASS] 5. 迁移失败/降级拒绝：不产生半完成数据库，磁盘原文件字节不变
+# [PASS] 6. 清理本次创建的临时目录（精确路径）
+# UPGRADE_ACCEPTANCE_RESULT={"ok":true,...,"durationMs":~1953}
+
+# 全量回归（本地真实结果）
+node --test server/tests/*.test.mjs   # tests 124 / pass 124 / fail 0
+node --test client/tests/*.test.mjs   # tests 37 / pass 37 / fail 0
+node --test e2e/release-browser-e2e.test.mjs  # tests 6 / pass 6 / fail 0
+npm run staging:acceptance            # 10/10 PASS，含身份核验后的 stop/restart/clean
+```
+
+## 3. 仍未覆盖 / 环境限制
+
+- **macOS 进程探测未实跑**：本机为 Windows，CI 为 Linux；macOS 分支（`ps` 辅助探测）已实现但未在 macOS 主机执行。
+- **Windows 进程身份为辅助+密码学证明**：Windows 没有 `/proc`，OS 探测只通过 `tasklist` 确认镜像名与 Node 路径一致，进程入口与实例 token 由回环身份端点 HMAC 证明；未读取 Windows 进程启动时间，PID 复用依靠 token/入口/端点不匹配拒绝（仍 fail-closed）。
+- **进程核验与信号之间的微小窗口**：核验后到 `process.kill` 之间存在极小 TOCTOU 窗口（POSIX 无原子 pidfd 信号接口的 Node 标准 API 限制）；已在 `SIGTERM` 后与 `SIGKILL` 前重新核验以最大化降低风险。
+- **跨版本范围**：当前仅验证 `v1（基线）→ v2` 增量迁移；尚未执行未来 v3+ 破坏性/重写数据迁移与直接 Schema 降级（文档明确不支持直接降级，要求快照恢复）。
+- **Docker Compose 实跑**：环境仍无 Docker，未执行 `docker compose config/up`；与上一阶段相同。
+- **并发/性能/长期运行**：未做生产压测、长时间稳定性；SQLite 单文件同步快照与多实例一致性架构限制仍在。

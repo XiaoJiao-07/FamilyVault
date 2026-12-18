@@ -221,6 +221,28 @@ export const SCHEMA_SQL = `
     CREATE INDEX IF NOT EXISTS idx_media_family ON media_files(family_id);
   `
 
+/**
+ * 数据库 Schema 版本与迁移机制（第十一阶段）：
+ * - 版本号存放在 SQLite 文件头 `PRAGMA user_version`，当前版本见 CURRENT_SCHEMA_VERSION；
+ * - 版本 1 是引入版本控制前的基线（旧生产库 user_version = 0，按旧基线处理）；
+ * - 版本 2：补全 media_files.sha256 列与 family_join_archives 表（纯增量、可重复执行）；
+ * - 所有建表 + 迁移 + 版本号更新在同一 SQLite 事务内完成，任一步失败整体 ROLLBACK，
+ *   内存数据库回到迁移前状态；启动流程在 applySchema 成功前不会保存数据库文件，
+ *   因此不会产生「半完成数据库」覆盖原文件；
+ * - 已处于目标版本时不重复执行迁移；若数据库版本高于当前代码支持版本（降级场景）
+ *   直接拒绝启动，要求使用快照/升级后的版本恢复，避免旧代码误写新结构。
+ */
+export const CURRENT_SCHEMA_VERSION = 2
+export const BASELINE_SCHEMA_VERSION = 1
+
+const SCHEMA_MIGRATIONS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    description TEXT NOT NULL,
+    applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+`
+
 function columnExists(database, table, column) {
   const result = database.exec(`PRAGMA table_info(${table})`)
   if (!result.length) return false
@@ -228,17 +250,114 @@ function columnExists(database, table, column) {
   return result[0].values.some(row => row[nameIndex] === column)
 }
 
-/**
- * 兼容已存在的生产数据库：CREATE TABLE IF NOT EXISTS 不会为旧表补列，
- * 因此启动时对新增的媒体完整性列执行幂等 ALTER TABLE（只加列，不删改数据/文件）。
- */
-export function applySchemaMigrations(database) {
-  if (!columnExists(database, 'media_files', 'sha256')) {
-    database.run('ALTER TABLE media_files ADD COLUMN sha256 TEXT')
+function tableExists(database, table) {
+  const stmt = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+  try {
+    stmt.bind([table])
+    return stmt.step()
+  } finally {
+    stmt.free()
   }
 }
 
-export function applySchema(database) {
-  database.run(SCHEMA_SQL)
-  applySchemaMigrations(database)
+export function getUserVersion(database) {
+  const result = database.exec('PRAGMA user_version')
+  if (!result.length || !result[0].values.length) return 0
+  const value = Number(result[0].values[0][0])
+  return Number.isInteger(value) && value >= 0 ? value : 0
+}
+
+/**
+ * 版本 2 增量迁移（幂等）：
+ * - 为旧库 media_files 补充 nullable 的 sha256 列（既有记录保持 NULL，由历史媒体回填任务校验真实文件后填写）；
+ * - 为旧库补充 family_join_archives 表与索引（仅新增，不删除/改写任何既有表或数据）。
+ * 注意：该函数本身不做事务控制；正式启动迁移由 applySchema() 在事务中调用。
+ */
+export function applySchemaMigrations(database) {
+  if (tableExists(database, 'media_files') && !columnExists(database, 'media_files', 'sha256')) {
+    database.run('ALTER TABLE media_files ADD COLUMN sha256 TEXT')
+  }
+  database.run(`
+    CREATE TABLE IF NOT EXISTS family_join_archives (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      from_family_id INTEGER NOT NULL,
+      to_family_id INTEGER,
+      role TEXT NOT NULL,
+      joined_at DATETIME,
+      archived_at DATETIME NOT NULL,
+      reason TEXT NOT NULL,
+      snapshot TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_join_archives_user ON family_join_archives(user_id, archived_at);
+  `)
+}
+
+export const SCHEMA_MIGRATIONS = [
+  {
+    version: 2,
+    description: '补充 media_files.sha256 列与 family_join_archives 表（纯增量、幂等）',
+    up(database) {
+      applySchemaMigrations(database)
+    }
+  }
+]
+
+function normalizeMigrations(migrations, targetVersion) {
+  if (!Array.isArray(migrations)) throw new Error('schema 迁移定义无效')
+  const seen = new Set()
+  const list = migrations.map(migration => {
+    if (!migration || !Number.isInteger(migration.version) || migration.version < 2 || typeof migration.up !== 'function') {
+      throw new Error('schema 迁移定义无效：需要整数 version（>=2）与 up(database)')
+    }
+    if (migration.version > targetVersion) {
+      throw new Error(`schema 迁移版本 ${migration.version} 高于目标版本 ${targetVersion}`)
+    }
+    if (seen.has(migration.version)) throw new Error(`schema 迁移版本重复: ${migration.version}`)
+    seen.add(migration.version)
+    return migration
+  })
+  return list.sort((a, b) => a.version - b.version)
+}
+
+/**
+ * 幂等建表 + 事务化版本迁移。
+ * options.migrations / options.targetVersion 仅用于测试注入失败场景，生产使用默认值。
+ */
+export function applySchema(database, options = {}) {
+  const targetVersion = Number.isInteger(options.targetVersion) ? options.targetVersion : CURRENT_SCHEMA_VERSION
+  const migrations = normalizeMigrations(
+    Array.isArray(options.migrations) ? options.migrations : SCHEMA_MIGRATIONS,
+    targetVersion
+  )
+  const fromVersion = getUserVersion(database)
+  if (fromVersion > targetVersion) {
+    throw new Error(
+      `数据库 Schema 版本 ${fromVersion} 高于当前代码支持的 ${targetVersion}：拒绝降级启动，请使用匹配版本或恢复升级前快照`
+    )
+  }
+
+  database.run('BEGIN IMMEDIATE')
+  try {
+    // CREATE TABLE IF NOT EXISTS 只补齐缺失的表/索引，不删除或改写既有数据（DDL 在 SQLite 中可回滚）
+    database.run(SCHEMA_SQL)
+    database.run(SCHEMA_MIGRATIONS_TABLE_SQL)
+    let applied = 0
+    for (const migration of migrations) {
+      if (migration.version <= fromVersion) continue
+      migration.up(database)
+      database.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)',
+        [migration.version, String(migration.description || '')]
+      )
+      applied += 1
+    }
+    database.run(`PRAGMA user_version = ${targetVersion}`)
+    database.run('COMMIT')
+    return { fromVersion, toVersion: targetVersion, applied }
+  } catch (error) {
+    try { database.run('ROLLBACK') } catch { /* 回滚失败时保留原始错误并向上抛出 */ }
+    throw new Error(`数据库 Schema 迁移失败（已回滚，不产生半完成数据库）: ${error?.message || error}`)
+  }
 }

@@ -4,6 +4,7 @@ import express from 'express'
 import cors from 'cors'
 import path from 'path'
 import fs from 'fs'
+import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 
 // Import routes
@@ -50,6 +51,38 @@ export function createApp() {
       status: 'ok',
       timestamp: new Date().toISOString(),
       version: '1.0.0'
+    })
+  })
+
+  // Staging 实例身份端点（仅当由 scripts/staging.mjs 启动并注入实例 token 时启用）：
+  // 用实例 token 对 [nonce, pid, entry, execPath, releaseId, root] 做 HMAC-SHA256，
+  // 供停止/清理脚本验证 PID 对应的进程确实持有本次 staging 实例身份；仅允许本机回环访问。
+  app.get('/api/staging/identity', (req, res) => {
+    const token = String(process.env.FAMILYVAULT_STAGING_INSTANCE_TOKEN || '')
+    const releaseId = String(process.env.FAMILYVAULT_STAGING_RELEASE_ID || '')
+    const root = String(process.env.FAMILYVAULT_STAGING_ROOT || '')
+    if (!token || !releaseId || !root) return res.status(404).json({ error: 'Not Found' })
+    const remote = String(req.socket?.remoteAddress || '')
+    const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
+    if (!isLoopback) return res.status(403).json({ error: 'Forbidden' })
+    const nonce = String(req.query?.nonce || '')
+    if (!/^[a-f0-9]{16,128}$/.test(nonce)) return res.status(400).json({ error: 'Invalid nonce' })
+    const entry = process.argv[1] || ''
+    const execPath = process.execPath || ''
+    const proof = crypto
+      .createHmac('sha256', token)
+      .update(JSON.stringify([nonce, process.pid, entry, execPath, releaseId, root]))
+      .digest('hex')
+    res.set('Cache-Control', 'no-store')
+    res.json({
+      service: 'familyvault-staging',
+      nonce,
+      pid: process.pid,
+      entry,
+      execPath,
+      releaseId,
+      root,
+      proof
     })
   })
 

@@ -129,15 +129,32 @@ node server/src/app.js
 
 ## 3. 数据库迁移步骤
 
-数据库为单文件 SQLite（sql.js 载入内存后原子落盘），迁移只做幂等建表/加列，不删除、不改写既有业务数据：
+数据库为单文件 SQLite（sql.js 载入内存后原子落盘），Schema 迁移只做幂等建表/增量加列，不删除、不改写既有业务数据。
 
-1. **自动迁移**（随启动执行）：
-   - `applySchema()` 执行 `CREATE TABLE IF NOT EXISTS` 与索引创建；
-   - `applySchemaMigrations()` 检测 `media_files.sha256`，缺失时执行 `ALTER TABLE media_files ADD COLUMN sha256 TEXT`（仅加列，幂等）；
+### 3.1 Schema 版本与迁移机制
+
+- **当前 Schema 版本：`CURRENT_SCHEMA_VERSION = 2`**（定义于 `server/src/models/schema.js`）。
+- **版本记录**：SQLite 文件头 `PRAGMA user_version` 保存当前版本；`schema_migrations(version, description, applied_at)` 审计表记录已应用迁移。
+- **版本定义**：
+  - 版本 1（基线）：引入版本控制前的旧库（`user_version = 0`）按基线 v1 处理；
+  - 版本 2：纯增量迁移——为旧库 `media_files` 增加 nullable 的 `sha256 TEXT` 列、补建 `family_join_archives` 表与索引；缺失的基线表由 `CREATE TABLE IF NOT EXISTS` 补齐。
+- **事务与失败语义**：启动时 `applySchema()` 在 `BEGIN IMMEDIATE ... COMMIT` 单个 SQLite 事务内执行建表、按版本顺序执行未应用迁移、写入 `schema_migrations` 并更新 `user_version`。任一步失败立即 `ROLLBACK` 并中止启动；由于启动流程在 `applySchema()` 成功前不会调用数据库保存，磁盘上的原数据库文件保持不变，**不会产生半完成数据库**。失败后修复原因即可重试。
+- **幂等**：数据库已处于目标版本时跳过迁移函数（版本 2 迁移本身也逐列/逐表检查），重复启动不会重复执行迁移、不会重复写入审计记录，既有数据不变。
+- **拒绝降级**：若数据库 `user_version` 高于当前代码支持的 `CURRENT_SCHEMA_VERSION`（例如用旧代码启动新库），`applySchema()` 直接抛错拒绝启动，不修改数据库；需改用匹配版本或按 3.4 节恢复升级前快照。
+- **历史媒体 SHA-256 回填**（数据级迁移）：Schema 迁移本身只补列，历史媒体记录的 `sha256` 仍为 NULL；启动时 `backfillHistoricalMediaHashes()` 读取真实文件校验后回填，失败不阻断启动、不伪造哈希、已有非空 SHA-256 绝不覆盖（详见本节下方与第 4 节）。
+
+### 3.2 自动迁移（随启动执行）
+
+1. `applySchema()` 在单事务内完成建表、版本迁移与 `user_version` 更新（见 3.1）；
+   - `SCHEMA_SQL` 只执行 `CREATE TABLE IF NOT EXISTS` 与索引创建，不删除/覆盖既有表；
+   - `applySchemaMigrations()`（版本 2）检测 `media_files.sha256` 缺失时执行 `ALTER TABLE media_files ADD COLUMN sha256 TEXT`，并 `CREATE TABLE IF NOT EXISTS family_join_archives`（均由事务保护、幂等）；
    - `seedInitialData()` 仅在无用户时创建管理员/邀请码；已有用户但无可用邀请码时补一个有效邀请码；
    - `ensureFamilies()` 为早期无家庭账号补建家庭；
-   - 启动时调用 `backfillHistoricalMediaHashes()` 为 `sha256 IS NULL/空` 的历史媒体记录回填真实内容哈希（失败不阻断启动、不伪造哈希）。
+   - 启动时调用 `backfillHistoricalMediaHashes()` 为 `sha256 IS NULL/空` 的历史媒体记录回填真实内容哈希（失败不阻断启动、不伪造哈希）；
    - 历史媒体回填使用单个只读文件句柄完成 `lstat` 拒绝符号链接/非普通文件、`fstat` 身份与元数据核对、读取真实内容 SHA-256 以及读取后再次 `fstat` 复核；文件在检查或读取期间被替换/修改（`source-changed`）时拒绝回填，已有非空 SHA-256 绝不覆盖。
+
+### 3.3 发布前预检、正式迁移与验证
+
 2. **发布前预检（必须复制数据库、uploads、media-archive 三份副本，脚本只操作副本）**：
    ```bash
    # 在仓库根目录执行；PREFLIGHT 为系统临时目录中新建的副本目录，不触碰生产原文件
@@ -172,6 +189,38 @@ node server/src/app.js
      ```
      该任务只读源文件，成功项在单事务内经持久化边界落盘；写盘失败返回非 0 且内存回滚，可安全重试；重复执行幂等，已有非空 SHA-256 绝不覆盖。
 4. **迁移验证**：启动后 `GET /api/health`、管理员登录、`GET /api/family`、`GET /api/upload/integrity` 检查 `summary.integrityFailed`；如存在 `missing/hash-mismatch` 记录，家庭切换时会被有意阻断，需按第 4 节修复或从离线副本补齐后再切换。
+
+### 3.4 跨版本兼容性与回滚边界
+
+**支持向前兼容（已由自动化测试与真实进程验收覆盖）**：
+
+- 旧版本数据库 fixture（Schema v1：`user_version=0`、`media_files` 无 `sha256` 列、无 `family_join_archives` 表、旧用户/家庭/家庭数据/历史媒体记录）→ 新版本代码启动后自动在事务内升级到 v2；旧用户可登录、旧家庭与家庭数据完整、媒体记录保留并由真实文件回填 SHA-256；
+- 重复启动幂等：不重复执行迁移函数、`schema_migrations` 不增加记录、旧数据与新写入数据保持一致；
+- 迁移失败/不兼容版本（`user_version` 高于当前支持版本）拒绝启动且磁盘原文件字节不变，不产生半完成数据库；
+- 新代码在 v2 结构上继续读写旧数据与升级后数据。
+
+**不支持直接回滚 / 需要停机快照**：
+
+- **不支持降级 Schema**：不得手工删除列/表或把 `user_version` 改小来“退回”旧结构；新代码遇到 `user_version > CURRENT_SCHEMA_VERSION` 会拒绝启动。
+- **应用回滚与 Schema 回滚区分**：当前 v1→v2 为纯增量（新增 nullable 列与独立表），v1 二进制读取 v2 数据库时忽略新增列/表，通常可作为应用回滚的临时措施；但这**不是** Schema 可逆承诺，回滚期间应避免依赖新列/新表的写入并尽快验证，下一版迁移不得假定可逆。
+- **未来任何破坏性/重写数据的迁移**：必须按以下流程执行，不满足则不得发布——
+  1. 停机并完整快照 `database.sqlite`（含 `.bak`）+ `uploads/` + `media-archive/`（同时间点、离线校验可读）；
+  2. 仅以新版本前滚执行迁移并验证；
+  3. 回滚只能从升级前同时间点快照同时恢复数据库、`uploads/` 与 `media-archive/`（不能只回滚代码或只恢复数据库）；
+  4. 在迁移发布说明中明确列出不兼容旧版本的行为与恢复步骤，禁止假设迁移可逆。
+- 当前阶段明确：`v1 → v2` 为向前兼容的增量迁移，支持自动升级与重复启动幂等；**不支持直接 Schema 降级/手工回退**，跨大版本破坏性迁移（如未来 v3+）尚未覆盖，发布前必须补齐对应快照/回滚演练。
+
+### 3.5 跨版本升级验收命令
+
+```bash
+# 单元/集成：Schema 版本控制、旧版本 fixture 升级、重复启动幂等、失败回滚、降级拒绝
+node --test server/tests/schema-migration-compat.test.mjs
+
+# 真实服务进程端到端：旧版 fixture 数据库 + 历史媒体 → 新版本代码启动升级 → 读写验证 → 重启幂等 → 失败场景无半完成库
+npm run upgrade:acceptance
+```
+
+`npm run upgrade:acceptance` 在系统临时目录执行并输出逐项 `[PASS]` 与 `UPGRADE_ACCEPTANCE_RESULT={"ok":true,...}`（失败退出码非 0）；fixture 位于 `server/tests/fixtures/legacy-schema-v1.sql`，只使用测试专用账号与弱口令，不访问生产数据库。
 
 ## 4. 媒体备份与恢复步骤
 
@@ -264,6 +313,14 @@ curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
 
 提供两个可执行脚本：`scripts/staging.mjs`（Staging 生命周期）与 `scripts/staging-acceptance.mjs`（完整验收流程）。Staging 每次在系统临时目录创建唯一目录 `familyvault-staging-*`，包含独立的 `data/database.sqlite`、`data/uploads`、`data/media-archive`、独立 `JWT_SECRET`/`MEDIA_SECRET`/管理员/初始邀请码与随机端口；启动前校验所有路径均位于本次 root 内且未指向仓库/生产数据目录，不读取仓库 `.env`（避免误用生产密钥）。`clean` 只会清理带本次创建标记、位于系统临时目录且目录名前缀匹配的精确 root，不使用通配符删除。
 
+### 7.0 进程身份验证与停止安全
+
+- `start` 为每次运行生成唯一 staging 实例 token，写入权限 0600 的 state 并通过环境变量注入子进程；同时记录 `pid`、`releaseId`、release 入口绝对路径、Node 可执行文件路径、启动时间标记与 `osStartMarker`。
+- 服务端仅在注入 staging 实例环境时启用本机回环专用的 `GET /api/staging/identity`：对 `[nonce, pid, entry, execPath, releaseId, root]` 计算 `HMAC-SHA256(token)`，不返回 token 本身。
+- `stop` / `clean` 在发送任何信号前执行身份核验：PID 必须存在；OS 级探测确认该 PID 是 Node.js、命令行入口指向当前 staging release、启动时间与记录一致（Linux `/proc/<pid>`、Windows `tasklist` 辅助确认镜像名、macOS `ps`）；身份端点响应必须通过 HMAC 且 `pid/entry/execPath/releaseId/root` 与 state 及当前 root 完全一致；Linux 还校验 `/proc/<pid>/environ` 中的实例 token。
+- **fail-closed**：身份缺失/损坏、token 不匹配、PID 被复用、端点不可达或平台无法探测时，一律拒绝发送 `SIGTERM`/`SIGKILL` 并保留目录与状态；若 PID 已不存在，仅安全清理 state 中的过期 PID 记录，不向任何进程发送信号；向 `SIGKILL` 升级前会再次复核身份。
+- `clean` 仅在记录进程不存在或通过身份核验并成功停止后才删除本次带标记 root；不会删除或影响无关进程、无关目录。
+
 ### 7.1 Staging 生命周期命令
 
 ```bash
@@ -331,7 +388,8 @@ CI 的 `Staging 部署验收（隔离环境）` 步骤会执行 `npm run staging
 
 - [ ] `main` 未被修改；发布变更在发布分支并通过审查；
 - [ ] `NODE_ENV=production`，`JWT_SECRET`/`MEDIA_SECRET` 为独立强随机值，管理员密码已设置或已记录随机值；
-- [ ] `npm ci && npm run build` 成功；服务端测试、客户端测试、浏览器 E2E、`npm run staging:acceptance` 全部通过；
+- [ ] `npm ci && npm run build` 成功；服务端测试（含 Staging 进程身份安全测试）、客户端测试、浏览器 E2E、`npm run staging:acceptance`、`npm run upgrade:acceptance` 全部通过；
+- [ ] 跨版本升级验收覆盖旧版本 fixture → 当前 Schema 版本（v2）升级、重复启动幂等与迁移失败无半完成库；已确认数据库 `PRAGMA user_version`、`schema_migrations` 与升级前完整快照（database + uploads + media-archive）；不支持直接 Schema 降级，回滚按 3.4 节快照流程执行；
 - [ ] 迁移预检/正式迁移命令只作用于副本或已备份数据；Docker Compose 使用根目录 `.env` 或 `--env-file server/.env` 已确认一致；
 - [ ] 已建立数据库 + `uploads/` + `media-archive/` 的离线备份并验证可读；
 - [ ] `GET /api/upload/integrity` 无未解决失败项；`POST /api/upload/backup` 对活跃家庭返回 `ok:true`；

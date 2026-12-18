@@ -14,7 +14,8 @@
     "build": "npm run build --workspace=client",
     "start": "npm run start --workspace=server",
     "staging": "node scripts/staging.mjs",
-    "staging:acceptance": "node scripts/staging-acceptance.mjs"
+    "staging:acceptance": "node scripts/staging-acceptance.mjs",
+    "upgrade:acceptance": "node scripts/upgrade-acceptance.mjs"
   },
   "keywords": [
     "family",

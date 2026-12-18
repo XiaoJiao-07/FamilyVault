@@ -189,6 +189,7 @@ docker logs familyvault
 
 > 正式发布前请按 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 执行环境变量配置、数据库迁移、媒体备份/恢复、密钥轮换、回滚与灾难恢复演练。
 > 可重复的隔离 Staging 部署与验收：`node scripts/staging-acceptance.mjs`（生命周期：`node scripts/staging.mjs init|start|health|stop|status|clean`）。
+> 跨版本 Schema 升级验收（旧版本数据库 fixture → 当前 Schema v2）：`node scripts/upgrade-acceptance.mjs`（或 `npm run upgrade:acceptance`）；Schema 版本与兼容/回滚边界见运行手册第 3 节。
 
 ### 本地开发
 

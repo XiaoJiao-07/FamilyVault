@@ -45,6 +45,12 @@ jobs:
       - name: Staging 部署验收（隔离环境）
         run: npm run staging:acceptance
 
+      - name: 跨版本 Schema 升级验收（旧版本数据库 fixture）
+        run: npm run upgrade:acceptance
+
+      - name: Staging 进程身份安全测试
+        run: node --test server/tests/staging-process-safety.test.mjs
+
       - name: 启动服务端
         run: |
           export NODE_ENV=production
