@@ -167,13 +167,32 @@ function resolveCapacitorBin(root) {
   throw new Error('未找到 @capacitor/cli/bin/capacitor')
 }
 
+// 仓库依赖下载瞬态错误（并发 CI Job 冷启动 Gradle 时可能被 Maven/Google 仓库 429 限流）：进程级重试
+export const GRADLE_TRANSIENT_RE = /429|Too Many Requests|Could not (?:resolve|GET|HEAD|download)|Connection (?:reset|refused)|Read timed out|Remote host terminated|Temporary failure in name resolution|Connection timed out/i
+
+function syncSleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
 function gradleRun(androidDir, tasks) {
-  const args = [...tasks, '--no-daemon', '--stacktrace']
-  if (process.platform === 'win32') {
-    runInheritLogged('cmd.exe', ['/c', 'gradlew.bat', ...args], { cwd: androidDir })
-  } else {
-    // 通过 bash 调用，避免依赖仓库中 gradlew 的可执行位
-    runInheritLogged('bash', ['gradlew', ...args], { cwd: androidDir })
+  const args = [...tasks, '--no-daemon', '--stacktrace', '-Dorg.gradle.internal.repository.max.retries=5', '-Dorg.gradle.internal.repository.initial.backoff=3000']
+  const cmd = process.platform === 'win32' ? 'cmd.exe' : 'bash'
+  const cmdArgs = process.platform === 'win32' ? ['/c', 'gradlew.bat', ...args] : ['gradlew', ...args]
+  const maxAttempts = 3
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const res = spawnSync(cmd, cmdArgs, { cwd: androidDir, encoding: 'utf8', env: { ...process.env }, maxBuffer: 64 * 1024 * 1024 })
+    if (res.stdout) process.stdout.write(res.stdout)
+    if (res.stderr) process.stderr.write(res.stderr)
+    if (res.error) throw res.error
+    if (res.status === 0) return
+    const out = `${res.stdout || ''}\n${res.stderr || ''}`
+    const transient = GRADLE_TRANSIENT_RE.test(out)
+    if (!transient || attempt === maxAttempts) {
+      throw new Error(`Gradle ${tasks.join(' ')} 失败（exit=${res.status}${transient ? '，依赖下载瞬态错误重试 3 次仍失败' : ''}）`)
+    }
+    const hit = (out.match(GRADLE_TRANSIENT_RE) || [''])[0]
+    console.log(`[android-emulator] Gradle 依赖下载瞬态错误（第 ${attempt}/${maxAttempts} 次：${hit}），${20 * attempt}s 后重试`)
+    syncSleep(20000 * attempt)
   }
 }
 
@@ -532,9 +551,9 @@ function __injectFile(selector, name, mime, bytes) {
 }
 `
 
-async function pageEval(page, body, { timeoutMs = 25000 } = {}) {
+async function pageEval(page, body, { timeoutMs = 25000, userGesture = true } = {}) {
   const expression = `(async () => { ${PAGE_HELPERS}\n${body}\n})()`
-  const res = await page.cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, timeoutMs + 3000)
+  const res = await page.cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture }, timeoutMs + 3000)
   if (res.exceptionDetails) {
     const d = res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'unknown'
     throw new Error(`页面脚本异常：${String(d).split('\n')[0].slice(0, 300)}`)
@@ -747,35 +766,56 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   // 2. 首次启动（全新数据 → 欢迎页 → 开始使用 → 登录页）
   await step(checks, 'launch', async () => {
     logcatStart()
-    // 老旧模拟器（API 26）首启 + SwiftShader 较慢：给予 60s 挂载窗口，失败时抓取根因诊断
-    let launched
-    try {
-      launched = await launchFresh(device, localPort, 60000)
-      page = launched.page
-    } catch (e) {
-      let diag = null
-      const pages = e && e.page ? e.page : null
+    // 老旧模拟器（API 26）首启 + SwiftShader 较慢：给予 60s 挂载窗口；
+    // 模拟器网络在 boot_completed 后可能尚未就绪（net::ERR_ADDRESS_UNREACHABLE），对网络瞬态错误重试启动
+    let launched = null
+    let lastErr = null
+    let pages = null
+    let diag = null
+    for (let attempt = 1; attempt <= 4 && !launched; attempt += 1) {
       try {
-        if (pages) {
-          diag = await pageEval(pages, `return JSON.stringify({
-            href: location.href, readyState: document.readyState, ua: navigator.userAgent,
-            bodyText: document.body ? document.body.innerText.slice(0, 200) : '',
-            appHtmlLen: document.querySelector('#app') ? document.querySelector('#app').innerHTML.length : -1,
-            scripts: Array.from(document.scripts).map(s => ({ type: s.type || '', src: s.src || '', nomodule: s.noModule, inlineLen: s.src ? 0 : (s.textContent || '').length })),
-            noModuleSupported: 'noModule' in HTMLScriptElement.prototype,
-            resources: performance.getEntriesByType('resource').filter(r => /\\.js(\\?|$)/.test(r.name)).map(r => ({ name: r.name.split('/').pop(), duration: Math.round(r.duration), size: r.transferSize })).slice(0, 12)
-          })`, { timeoutMs: 8000 })
+        launched = await launchFresh(device, localPort, attempt === 1 ? 60000 : 45000)
+        page = launched.page
+        break
+      } catch (e) {
+        lastErr = e
+        pages = e && e.page ? e.page : null
+        diag = null
+        try {
+          if (pages) {
+            diag = await pageEval(pages, `return JSON.stringify({
+              href: location.href, readyState: document.readyState, ua: navigator.userAgent,
+              bodyText: document.body ? document.body.innerText.slice(0, 200) : '',
+              appHtmlLen: document.querySelector('#app') ? document.querySelector('#app').innerHTML.length : -1,
+              scripts: Array.from(document.scripts).map(s => ({ type: s.type || '', src: s.src || '', nomodule: s.noModule, inlineLen: s.src ? 0 : (s.textContent || '').length })),
+              noModuleSupported: 'noModule' in HTMLScriptElement.prototype,
+              resources: performance.getEntriesByType('resource').filter(r => /\\.js(\\?|$)/.test(r.name)).map(r => ({ name: r.name.split('/').pop(), duration: Math.round(r.duration), size: r.transferSize })).slice(0, 12)
+            })`, { timeoutMs: 8000 })
+          }
+        } catch { /* ignore */ }
+        const networkDown = /ERR_ADDRESS_UNREACHABLE|ERR_CONNECTION_REFUSED|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_TIMED_OUT|chrome-error/.test(`${diag || ''} ${String(e.message)}`)
+        if (networkDown && attempt < 4) {
+          console.log(`[android-emulator] 模拟器网络未就绪（第 ${attempt}/4 次）：${String(diag).slice(0, 160)}，5s 后重试启动`)
+          try { pages?.close() } catch { /* ignore */ }
+          page = null
+          await sleep(5000)
+          continue
         }
-      } catch { /* ignore */ }
+        break
+      }
+    }
+    if (!launched) {
       const chromiumLog = device.logcat().split(/\r?\n/).filter(l => /chromium|Console|Uncaught|SyntaxError|TypeError|ReferenceError|net::ERR|ERR_/i.test(l)).slice(-25)
       try {
-        fs.writeFileSync(path.join(outDir, 'launch-diagnostics.txt'), JSON.stringify({ error: e.message, diag: diag ? JSON.parse(diag) : null, exceptions: pages?.exceptions || [], consoleErrors: pages?.consoleErrors || [], chromiumLog }, null, 2))
+        fs.writeFileSync(path.join(outDir, 'launch-diagnostics.txt'), JSON.stringify({ error: lastErr.message, diag: diag ? JSON.parse(diag) : null, exceptions: pages?.exceptions || [], consoleErrors: pages?.consoleErrors || [], chromiumLog }, null, 2))
       } catch { /* ignore */ }
-      throw new Error(`应用挂载失败（WebView 版本：${JSON.stringify(deviceInfo.webview)}）：${String(e.message).slice(0, 400)} diag=${String(diag).slice(0, 900)} chromium=${chromiumLog.slice(-4).join(' | ').slice(0, 600)}`)
+      throw new Error(`应用挂载失败（WebView 版本：${JSON.stringify(deviceInfo.webview)}）：${String(lastErr.message).slice(0, 400)} diag=${String(diag).slice(0, 900)} chromium=${chromiumLog.slice(-4).join(' | ').slice(0, 600)}`)
     }
+    // 等首屏路由稳定：全新安装会先被路由守卫重定向到 /welcome（异步 chunk），不能依赖挂载瞬间的路径快照
     const info = await waitPage(page, `
       const root = document.querySelector('#app');
       if (!root || root.children.length === 0) return null;
+      if (location.pathname !== '/welcome' && location.pathname !== '/login') return null;
       return {
         href: location.href,
         origin: location.origin,
@@ -785,12 +825,17 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
         hasWelcome: Boolean(document.querySelector('.welcome-page')),
         hasLoginPanel: Boolean(document.querySelector('#panel-login'))
       };
-    `, { timeoutMs: 30000, label: 'WebView 页面加载' })
+    `, { timeoutMs: 30000, label: 'WebView 首屏路由就绪' })
     if (info.origin !== TEST_SERVER_URL) throw new Error(`WebView 加载 origin 不是验收测试源：${info.origin}`)
     // 首次访问展示欢迎页，点击「开始使用 FamilyVault」进入登录页
-    if (info.hasWelcome || info.path === '/welcome') {
-      await pageEval(page, `__clickText('.welcome-page button', '开始使用'); return true;`)
-      await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 15000, label: '欢迎页进入登录页' })
+    if (info.path === '/welcome' || info.hasWelcome) {
+      await waitPage(page, `return Boolean(document.querySelector('.welcome-page button'));`, { timeoutMs: 15000, label: '欢迎页开始按钮' })
+      await pageEval(page, `
+        const btn = __all('.welcome-page button').find(b => /开始使用/.test(b.innerText || b.textContent || ''));
+        if (btn) btn.click(); else __click('.skip-btn');
+        return true;
+      `)
+      await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 20000, label: '欢迎页进入登录页' })
     }
     return `origin=${info.origin} ua=${String(info.ua).slice(0, 90)} capacitor=${info.capacitor}`
   })
@@ -951,8 +996,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await pageEval(page, `__click('.rel-add-btn'); return true;`)
     let detected = false
     let focusText = ''
-    for (let i = 0; i < 12; i += 1) {
-      await sleep(350)
+    for (let i = 0; i < 16; i += 1) {
+      await sleep(500)
       focusText = device.focusInfo()
       if (/documentsui|chooser|ResolverActivity|android\/\.internal\.app\.ChooserActivity/i.test(focusText)) {
         detected = true
@@ -966,7 +1011,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       chooser.detail = `点击「＋ 上传」后系统文件选择器出现在前台：${focusText.replace(/\s+/g, ' ').slice(0, 200)}；返回键已关闭选择器`
     } else {
       chooser.status = 'not-covered'
-      chooser.detail = `点击「＋ 上传」后 4.2s 内未在窗口焦点中检测到 DocumentsUI（focus=${focusText.replace(/\s+/g, ' ').slice(0, 200)}），无法确认系统选择器 UI，未伪造通过`
+      chooser.detail = `点击「＋ 上传」后 8s 内未在窗口焦点中检测到 DocumentsUI（focus=${focusText.replace(/\s+/g, ' ').slice(0, 200)}），无法确认系统选择器 UI，未伪造通过`
     }
   } catch (e) {
     chooser.status = 'not-covered'
@@ -1168,7 +1213,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     // 等待系统运行时权限弹窗出现
     let dialogNodes = []
     let dialogDetected = false
-    for (let i = 0; i < 24; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       await sleep(400)
       dialogNodes = device.uiDump()
       if (findDialogAction(dialogNodes, 'allow') || findDialogAction(dialogNodes, 'deny')) {

@@ -714,13 +714,32 @@ function resolveCapacitorBin(root) {
   throw new Error('未找到 @capacitor/cli/bin/capacitor')
 }
 
+// 并发 CI Job 冷启动 Gradle 时可能被 Maven/Google 仓库 429 限流：对依赖下载瞬态错误进行进程级重试
+export const GRADLE_TRANSIENT_RE = /429|Too Many Requests|Could not (?:resolve|GET|HEAD|download)|Connection (?:reset|refused)|Read timed out|Remote host terminated|Temporary failure in name resolution|Connection timed out/i
+
+function syncSleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
 function gradleRun(androidDir, tasks) {
-  const args = [...tasks, '--no-daemon', '--stacktrace']
-  if (process.platform === 'win32') {
-    run('cmd.exe', ['/c', 'gradlew.bat', ...args], androidDir)
-  } else {
-    // 通过 bash 调用，避免依赖仓库中 gradlew 的可执行位
-    run('bash', ['gradlew', ...args], androidDir)
+  const args = [...tasks, '--no-daemon', '--stacktrace', '-Dorg.gradle.internal.repository.max.retries=5', '-Dorg.gradle.internal.repository.initial.backoff=3000']
+  const cmd = process.platform === 'win32' ? 'cmd.exe' : 'bash'
+  const cmdArgs = process.platform === 'win32' ? ['/c', 'gradlew.bat', ...args] : ['gradlew', ...args]
+  const maxAttempts = 3
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const res = spawnSync(cmd, cmdArgs, { cwd: androidDir, encoding: 'utf8', env: { ...process.env }, maxBuffer: 64 * 1024 * 1024 })
+    if (res.stdout) process.stdout.write(res.stdout)
+    if (res.stderr) process.stderr.write(res.stderr)
+    if (res.error) throw res.error
+    if (res.status === 0) return
+    const out = `${res.stdout || ''}\n${res.stderr || ''}`
+    const transient = GRADLE_TRANSIENT_RE.test(out)
+    if (!transient || attempt === maxAttempts) {
+      throw new Error(`Gradle ${tasks.join(' ')} 失败（exit=${res.status}${transient ? '，依赖下载瞬态错误重试 3 次仍失败' : ''}）`)
+    }
+    const hit = (out.match(GRADLE_TRANSIENT_RE) || [''])[0]
+    console.log(`[android-build-acceptance] Gradle 依赖下载瞬态错误（第 ${attempt}/${maxAttempts} 次：${hit}），${20 * attempt}s 后重试`)
+    syncSleep(20000 * attempt)
   }
 }
 

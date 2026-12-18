@@ -7,6 +7,12 @@ import { fileURLToPath, URL } from 'node:url'
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // 兼容性下限：Android 8.0（API 26）模拟器/设备系统 WebView 为 Chromium 69（Capacitor 9 minSdk 26）。
+  // Vite 8 默认 target（baseline-widely-available / Chrome 107+）会保留类字段、可选链、空值合并等语法，
+  // 在 Chrome 69 WebView 中直接 SyntaxError（Unexpected token =）导致白屏，故显式降到 chrome69 转译。
+  build: {
+    target: ['chrome69']
+  },
   plugins: [
     vue(),
     Components({

@@ -108,6 +108,14 @@ test('系统权限弹窗按钮识别：兼容 Android 8（ALLOW/DENY）、Androi
   assert.equal(findDialogAction([{ text: '', desc: 'Deny', center: [1, 1] }], 'deny').desc, 'Deny')
 })
 
+test('WebView 语法兼容：Vite 构建目标显式降级到 chrome69（Android 8.0 模拟器 WebView 为 Chromium 69）', () => {
+  const cfg = fs.readFileSync(path.join(ROOT, 'client/vite.config.js'), 'utf8')
+  const buildBlock = cfg.match(/build:\s*\{[\s\S]*?\}/)
+  assert.ok(buildBlock, 'client/vite.config.js 必须显式声明 build 配置')
+  assert.match(buildBlock[0], /target:\s*(\[[^\]]*\]|['"][^'"]+['"])/, '必须显式声明 build.target，避免 Vite 8 默认 baseline（Chrome 107+）产出类字段/可选链导致 Chrome 69 WebView SyntaxError 白屏')
+  assert.match(buildBlock[0], /chrome69/, 'build.target 必须兼容 Chrome 69（API 26 模拟器实测 WebView 69.0.3497.100）')
+})
+
 test('adb 设备序列号解析：优先使用 ANDROID_SERIAL 环境变量', () => {
   const prev = process.env.ANDROID_SERIAL
   try {
