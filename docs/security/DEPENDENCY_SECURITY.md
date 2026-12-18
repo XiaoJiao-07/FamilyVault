@@ -29,7 +29,7 @@ CI（`.github/workflows/ci.yml`）：
 | Job | 依赖安全/构建验收步骤 |
 |---|---|
 | `build-and-smoke` | `npm ci` 后、测试前执行 `node scripts/dependency-security-gate.mjs`；`npm run build` 后执行 `node scripts/verify-client-build.mjs` |
-| `android-build-acceptance` | `actions/setup-java@v6`（Temurin 21）+ `npm run build` + `verify-client-build` + `node scripts/android-build-acceptance.mjs`（`cap sync android`、`gradlew assembleDebug`、APK ZIP 内容校验） |
+| `android-build-acceptance` | `actions/setup-java@v6`（Temurin 21）+ 校验预装 Android SDK（Platform 37.x / Build-Tools 37.x）+ `npm run build` + `verify-client-build` + `node scripts/android-build-acceptance.mjs`（`cap sync android`、Gradle 9.8.2 模板 wrapper + AGP 9.4.1、`gradlew assembleDebug`、APK ZIP 内容校验） |
 | `docker-deploy-acceptance` | 真实镜像构建与启动；校验运行镜像仅含 server 生产依赖、`multer>=2.5.0`、`node-cron>=4.6.0` 且无 `uuid`、无客户端工具链、无安装脚本依赖、WASM/bcryptjs/jsonwebtoken 可运行 |
 
 门禁实现位于 `scripts/dependency-security-gate.mjs`，单测位于 `server/tests/dependency-security-gate.test.mjs`（覆盖：服务端生产闭包 Critical/High 阻断、未登记 Critical/High 阻断、`accepted` 记录限制与剩余风险必填、`fixed` 记录矛盾、锁文件不一致、override 未生效、Dockerfile 退回客户端依赖/缺失 server-only 参数）。

@@ -647,3 +647,146 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 - **未修复的剩余依赖**：server 运行时仍有 `node-cron@3.0.3`/`uuid@8.3.2` 两项 moderate（需 `node-cron@4.6.0` 主版本升级，本阶段按“不无差别升级依赖树”要求记录处置，未实施）；客户端/构建工具链的 critical/high（`vite@5`、`cross-spawn@7.0.6`、`tar@7.5.22` 等）不在运行镜像内，未在本阶段升级，已列入后续独立维护任务；未使用 `npm audit fix --force`。
 - **上传审计边界**：异常请求覆盖手工构造的恶意 multipart、字段名/长度/嵌套/数组下标、原型污染、畸形 boundary/part header、文件超限、非法类型/魔数、客户端中断、持久化失败；未做系统化模糊测试/长时间并发压力测试；上传中断测试在本机 Windows 与 CI Linux 均通过，未在 macOS 实跑。
 - **未部署生产/未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未操作真实用户数据库、媒体文件或生产密钥。
+
+---
+
+# 第十六阶段：剩余依赖安全债务专项治理与依赖安全门禁（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2。依赖升级与门禁主体提交 `ae0ae49ebc1eee1ba1ca3d3f7b7c3e425c6200b2`（父提交 `84d07b79a76fe76642155d80d185c3717eb6daa8`），真实 CI 验收暴露问题后的修复提交 `3d8a0d3f8bc320eb80dec0bfa9b19f4b94b7a3d4`、`a7bc8b14f584bed451850e357b57feb76beda94c`、`a0f557e1b095fadf3bec69c8c256a223cb22291a`、`82cc687cf433940c079da2e802c207de8e4018e0`；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR #2 `state=open`、`merged=false`。全程未部署生产、未触碰真实用户数据库/媒体/生产密钥，未执行 `npm audit fix --force`。
+
+## 1. 依赖升级清单与 npm audit 前后对比
+
+### 1.1 升级清单（全部为定向升级/定向 `npm update`）
+
+| 范围 | 依赖 | 升级前 | 升级后 | 说明 / 依赖路径 |
+|---|---|---|---|---|
+| server 运行依赖 | `node-cron` | `3.0.3`（依赖 `uuid@8.3.2`） | `4.6.0`（零依赖） | 直接依赖；移除 `uuid@8.3.2` 与旧调度链 |
+| client 依赖（CLI/移动端） | `@capacitor/cli` / `core` / `android` | `8.6.0` | `9.2.0` | 淘汰 `tar@7.5.22`(high)、`cross-spawn@7.0.6`(critical)；要求 Node >= 24、Java 21、Android SDK 37 |
+| client 构建 | `vite` | `5.4.21` | `8.4.4` | 修复 critical 等 9 项；Vite 8 改用 `rolldown`，不再安装 `esbuild@0.21.5` |
+| client 构建 | `@vitejs/plugin-vue` | `5.2.4` | `6.1.2` | 配套 Vite 8 peer 范围 |
+| client 构建 | `unplugin-vue-components` | `0.26.0` | `32.1.0` | 消除 `minimatch@9.0.9` 链路，`VantResolver` 配置不变 |
+| 传递依赖 | `@trapezedev/project` / `xcode` / `cross-spawn` / `rimraf` / `tar` / `terser` | `7.1.11` / `3.0.1` / `7.0.6` / `6.1.3` / `7.5.22` / `5.51.2` | `7.1.13` / `4.0.0` / `7.1.2` / `6.1.5` / `8.1.9` / `5.51.4` | 定向 `npm update` 刷新锁文件；移除嵌套 `uuid@7.0.3`、`glob@13.0.6` |
+| 精确 override（构建工具） | `workbox-build > glob` | `11.1.0` | `15.0.8` | 无上游修复版本；验证 `globSync` 调用与真实 PWA 构建 78 条 precache |
+| 精确 override（开发工具） | `nodemon > minimatch` | `10.2.6` | `11.0.18` | 无上游修复版本；验证 `minimatch`/`match` 匹配行为 |
+| 精确 override（开发工具） | `@capacitor/assets > node-html-parser` | `5.4.2`（`css-select 4.3.0` / `css-what 6.2.2`） | `9.0.22`（`css-select 7.0.0` / `css-what 8.1.0`） | 仅本地图标生成 CLI；验证模块加载、选择器与 `innerText` |
+| Android 工具链 | Gradle Wrapper / AGP / google-services | `8.14.3` / `8.13.0` / `4.4.4` | `9.8.2` / `9.4.1` / `4.5.0` | 与 `@capacitor/android@9.2.0` 模块及 Capacitor 9 模板一致（wrapper `gradlew`/`gradlew.bat`/`gradle-wrapper.jar`/properties 同步更新） |
+| Android SDK 配置 | `variables.gradle` | minSdk 24 / compileSdk 36 / targetSdk 36 / appcompat 1.7.1 / core 1.17.0 / fragment 1.8.9 / webkit 1.14.0 / cordovaAndroid 14.0.1 | minSdk 26 / compileSdk 37 / targetSdk 37 / activity 1.13.0 / appcompat 1.8.0 / core 1.19.1 / fragment 1.9.1 / webkit 1.17.1 / window 1.5.1 / cordovaAndroid 15.1.0 | 对齐 Capacitor 9 模板；Java 21 编译 |
+
+### 1.2 npm audit 前后对比（同一工作区，Node v24.20.0 / npm 11.19.0）
+
+| 时间点 | `npm audit`（全部） | `npm audit --omit=dev` | server workspace `--omit=dev` | server 生产依赖闭包 |
+|---|---|---|---|---|
+| 升级前（`84d07b79`，阶段 16 基线） | 19（critical 2 / high 1 / moderate 16） | 6（critical 1 / high 1 / moderate 4） | 3 moderate（`minimatch`、`node-cron`、`uuid`；`minimatch` 经核对不在生产闭包） | 109 包，0 安装脚本；2 moderate（`node-cron@3.0.3 → uuid@8.3.2`） |
+| 升级后（`82cc687c`，clean `npm ci` 后） | **0**（critical 0 / high 0 / moderate 0 / low 0） | **0** | **0** | **108 包、0 个 `hasInstallScript`、无 `uuid`、0 critical / 0 high / 0 moderate** |
+
+补充：`npm ls --all` 退出码 0（无 `invalid`/`extraneous`）；`node-cron@4.6.0` 零依赖；server 生产闭包不含 `vue`/`vant`/`@capacitor`/`vite`/`@ionic`/`typescript`/`playwright`。19 项基线漏洞已在 `docs/security/dependency-dispositions.json` 全部登记为 `status: "fixed"`（含依赖路径、范围、修复版本、验证方式与剩余风险），策略与执行命令见 `docs/security/DEPENDENCY_SECURITY.md`。
+
+## 2. 服务端运行依赖：node-cron 4.x 与 uuid 传递告警
+
+- `node-cron@3.0.3` 的 `uuid@8.3.2` 告警随 `node-cron@4.6.0` 升级彻底移除（4.6.0 无任何依赖）；未使用 `overrides` 强行替换版本。
+- 4.x API / 调度语义变化及验证（`server/tests/dependency-upgrade-r16.test.mjs` 9 项全部通过）：
+  - 导出：默认导出与命名导出 `schedule`/`createTask`/`validate`/`validateDetailed`/`parse`/`getTasks`/`getTask`/`setLogger`/`shutdown`。
+  - 起始语义：`schedule()` 立即注册并调度（状态 `idle/running`）；v3 `scheduled:false` 对应 v4 `createTask()`（初始 `stopped`，`start()` 后才触发）。
+  - 取消/恢复：`stop()` 暂停且可 `start()` 恢复；`destroy()` 永久移除并退出 `getTasks()`；`getStatus()` 返回 `idle/running/stopped/destroyed`。
+  - 时区：IANA 时区与 wall-clock 计算（`0 0 1 1 *` + `Asia/Shanghai` 的 `getNextRun()` 为前一日 `16:00:00Z`）；非法时区抛 `Invalid time zone specified`。
+  - 防重入/异常：`noOverlap:true` 跳过重叠触发并发出 `execution:overlap`；回调异常触发 `execution:failed`，不使进程崩溃且后续调度继续。
+  - 现状核查：`server/src` 当前未导入 `node-cron`、未注册任何定时任务，升级不影响现有运行时行为；后续启用需按 v4 语义接入并补充业务验收。
+
+## 3. 客户端与构建工具链治理
+
+- **Vite 主版本升级（5.4.21 → 8.4.4）**：`@vitejs/plugin-vue@6.1.2`、`vite-plugin-pwa@2.0.0`、`unplugin-vue-components@32.1.0` 与 Vite 8 兼容；锁文件仅保留 1 个 `vite@8.4.4`（`npm dedupe` 清理旧 `5.4.21`/`esbuild@0.21.5`）。构建产物校验：`npm run build` 成功（`✓ built in ~0.5s`），`verify-client-build` PASS（`assets` 66 个文件：38 JS / 28 CSS；`index-BbaYL-Nn.js` + `index-7CFe6PKS.css`；`sw.js` + workbox 运行时 + `manifest.webmanifest`；PWA precache 78 条）。
+- **Capacitor 8.6.0 → 9.2.0**：覆盖 CLI/core/android 三包与 Android Gradle 工程，详见第 4 节真实 Gradle 验收；未仅以 `npm install` 成功作为验收。
+- **`overrides` 精确覆盖（仅 3 处）**：`workbox-build.glob=15.0.8`、`nodemon.minimatch=11.0.18`、`@capacitor/assets.node-html-parser=9.0.22`，均对真实调用点做过本地兼容冒烟（`globSync` + `getFileDetails` md5、nodemon `minimatch`/`match`、`node-html-parser` 默认导出/`querySelector`/`innerText`），并验证锁文件实际解析生效（`npm ls --all` 0 invalid）。
+- `uuid@8.3.2` 与其在旧 `node-cron` 链路、`@trapezedev/project → xcode` 的 `uuid@7.0.3` 均已从锁文件移除；无任何 `audit fix --force` 操作。
+
+## 4. Capacitor 9 Android 真实构建链路验收（CI 迭代修复记录）
+
+真实 CI 首轮（run `50248558624`，head `ae0ae49`）中 `build-and-smoke` 通过，但 Android Job 与 Docker Job 暴露了升级后必须修复的链路问题，逐项修复并复验：
+
+| 轮次 / Run | 现象 | 根因 | 修复 |
+|---|---|---|---|
+| `50248558624` Android | Gradle 配置 `:capacitor-cordova-android-plugins` 失败：`Could not get unknown property 'cdvPluginPostBuildExtras'`（模板 `build.gradle:56`） | Capacitor 9 仅在存在 Cordova 插件或 `forceCordova` 时才由生成的 `capacitor.settings.gradle` 动态引入 Cordova 工程并生成 `cordova.variables.gradle`；仓库 `settings.gradle` 仍保留 Cap 8 的静态 `include ':capacitor-cordova-android-plugins'`，且 `app/build.gradle` 静态依赖该项目 | `settings.gradle` 移除静态 Cordova include（保留 `apply from: 'capacitor.settings.gradle'`）；`app/build.gradle` 移除静态 `implementation project(':capacitor-cordova-android-plugins')`（由 `capacitor.build.gradle` 按需注入）；布局校验增加防回退断言 |
+| 同上 Android 工具链 | Capacitor 9 模块要求 AGP 9.4.1、Gradle 9、Java 21、compileSdk 37、minSdk 26 | 仓库仍为 AGP 8.13.0 / Gradle 8.14.3 / compileSdk 36 / minSdk 24 | 按 Capacitor 9 模板升级 Gradle Wrapper 至 9.8.2、AGP 9.4.1、google-services 4.5.0，`variables.gradle` 对齐模板版本 |
+| `50248558624` Docker | 5b 依赖隔离校验抛 `ERR_PACKAGE_PATH_NOT_EXPORTED`（`scripts/docker-acceptance.mjs` 内 `req('node-cron/package.json')`） | `node-cron@4.6.0` 的 `exports` 仅导出主入口，不导出 `./package.json` | 5b 改为从 `require.resolve('node-cron')` 入口向上定位包目录读取 `package.json`（`multer` 同步使用同一逻辑） |
+| `50249861803` / `50250305074` Android | SDK 准备步骤 `sdkmanager --install platforms;android-37` 失败：`Failed to find package 'platforms;android-37'` | 新版 Android SDK 平台包按次版本命名（`platforms;android-37.0/37.1/37.2`），runner 已预装 `android-37.x` 与 `build-tools/37.0.0`，不存在 `platforms;android-37` | CI 步骤改为校验 runner 预装的 Platform 37.x / Build-Tools 37.x 存在，不再联网安装 |
+| `50250691153` Android | Gradle 9.8.2 启动成功、执行到 `app/build.gradle:36` 失败：AGP 9 不再支持 `getDefaultProguardFile('proguard-android.txt')` | AGP 9 移除含 `-dontoptimize` 的旧默认 ProGuard 文件 | 改用 `getDefaultProguardFile('proguard-android-optimize.txt')`（模板一致），布局校验新增禁止旧文件断言与单测 |
+
+**最终真实验收结果（run `50251146730` / Job `154986544634`，head `82cc687`）**：
+
+```text
+[android-build-acceptance] Capacitor 9 Android 构建链路验收
+  cap sync 布局校验：PASS appId=com.familyvault.app @capacitor/android=9.2.0 java=21 minSdk=26 compileSdk=37 agp=9.4.1 gradle=9.8.2
+Welcome to Gradle 9.8.2!
+BUILD SUCCESSFUL in 1m 10s
+62 actionable tasks: 62 executed
+  APK 校验：PASS bytes=18835574 entries=555 publicFiles=79
+ANDROID_ACCEPTANCE_RESULT={"ok":true,"mode":"full","apkPath":"client/android/app/build/outputs/apk/debug/app-debug.apk","appId":"com.familyvault.app","minSdk":26,"compileSdk":37,"agp":"9.4.1","gradle":"9.8.2","capacitorAndroidVersion":"9.2.0","javaVersion":"21","apkBytes":18835574,"entryCount":555,"publicFileCount":79,"hasDex":true,"hasCapacitorConfig":true}
+```
+
+APK 由脚本解析 ZIP 中央目录校验：`AndroidManifest.xml`、`classes*.dex`、`resources.arsc`、`assets/capacitor.config.json`、`assets/public/{index.html, assets/index-*.js, assets/*.css, manifest.webmanifest, sw.js, icons/*.png}`、按页面拆分的 JS chunk 均存在，体积 18.8MB、条目 555。Gradle 输出含 `Deprecated Gradle features ... incompatible with Gradle 10` 警告（不影响本次构建，列为后续维护项）；未发现编译/资源/打包错误。
+
+## 5. 依赖安全门禁与 CI 接入
+
+- 新增 `scripts/dependency-security-gate.mjs`（`npm run security:gate`），`build-and-smoke` 在 `npm ci` 后、自动化测试前执行；当前输出：`npm audit` 0/0/0/0、server 闭包 `packages=108 installScripts=0 critical=0 high=0`、处置记录 `total=19 fixed=19`、`GATE_RESULT={"ok":true,"errors":0,"warnings":0}`。
+- 规则：server 生产闭包 Critical/High 永远阻断（即使存在 accepted 记录）；全量 Critical/High 必须在 `docs/security/dependency-dispositions.json` 登记（字段完整、`accepted` 仅限非 server-runtime 且必须写剩余风险、`fixed` 记录若仍在审计中出现即失败）；root/server/client `package.json` 与锁文件声明/安装版本一致；overrides 在锁文件解析结果中生效；Dockerfile 运行阶段仅 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts`、仅复制 `client/dist`、不得复制 `client/` 源码。
+- CI 工作流：3 个 Job（`build-and-smoke`、`android-build-acceptance`、`docker-deploy-acceptance`），Actions 保持 `checkout@v6` / `setup-node@v7` / `setup-java@v6`（Temurin 21）；Android Job 增加预装 SDK 校验步骤（超时 45 分钟）。
+- 新增/更新单测：`dependency-upgrade-r16.test.mjs`（9 项）、`dependency-security-gate.test.mjs`（8 项）、`android-build-acceptance.test.mjs`（3 项，含 Capacitor 9 布局校验正反例）、`ci-actions-docker-deps.test.mjs`（5 项）。
+
+## 6. 全量回归结果
+
+| 测试/验收项 | 本地（Node `v24.20.0`） | CI run `50251146730`（Node `v24.24.0`，head `82cc687`） |
+|---|---|---|
+| 依赖安全门禁 | PASS（0 errors / 0 warnings） | PASS（`GATE_RESULT={"ok":true,"errors":0,"warnings":0}`） |
+| server tests | **159/159** 通过（含新增依赖升级/门禁/布局测试） | **159/159** 通过 |
+| client tests | **37/37** 通过 | **37/37** 通过 |
+| 前端构建 + `verify-client-build` | PASS（assets 66，precache 78） | PASS（`CLIENT_BUILD_RESULT={"ok":true,"errors":0,"precacheCount":78}`） |
+| 历史媒体哈希回填 + 切换兼容专项 | — | 8/8 + 3/3 通过 |
+| 浏览器 E2E（Playwright） | 阶段 15 基线通过（本轮未改前端运行逻辑） | 6/6 通过 |
+| Staging acceptance | 阶段 15 基线通过 | 10/10 PASS（含步骤 5 媒体上传/签名下载/备份/恢复） |
+| Schema upgrade acceptance | 阶段 15 基线通过 | 6/6 PASS |
+| PID safety | — | 7/7 通过 |
+| API 冒烟（登录/家庭/带 `expectedFamilyId` PUT/缺字段 409/读回/旧接口 410） | 通过（阶段 16 升级后本地实测 `LOCAL_SMOKE_OK=true`，familyId=1，PUT 200，missing 409，legacy 410） | `✅ 全部通过` |
+| 隔离 server-only 安装 + 运行时冒烟 | 通过（added 113 / topLevel 105 / 36.98MB / cron=4.6.0 / multer=2.5.0 / uuidPresent=false；运行时冒烟 ok=true） | 由 Docker 真实镜像验收覆盖 |
+| Capacitor Android 布局校验（`--sync-only`） | PASS（minSdk 26 / compileSdk 37 / AGP 9.4.1 / Gradle 9.8.2 / Java 21） | PASS（cap sync 布局校验） |
+| Android 真实 Gradle Debug 构建 + APK 校验 | 本机无 Android SDK/JDK 21，未执行 | **PASS**（BUILD SUCCESSFUL 1m10s，62 tasks，APK 18,835,574 bytes / 555 entries） |
+| Docker 真实部署验收 | 本机无 Docker，未执行 | **PASS**（13 步全部通过） |
+
+## 7. 真实 Docker 验收（run `50251146730` / Job `154986545066`，容器 Node `v24.24.0`，docker 29.4.2 / compose 5.1.3）
+
+```text
+[PASS] 0. Docker 运行环境检查：docker=29.4.2 compose=5.1.3
+[PASS] 1. Compose 配置检查：project=fvci-mxsosbjq-de69c8 container=fvci-mxsosbjq-de69c8-app hostPort=40145
+[PASS] 2. Docker 镜像构建（多阶段）：image=fvci-mxsosbjq-de69c8-familyvault id=b000653428e2 size=91MB buildMs=19606
+[PASS] 3. 缺少 JWT_SECRET：compose up exit≠0，指明 JWT_SECRET，容器数 0（48ms）
+[PASS] 4. 缺少 MEDIA_SECRET：compose up exit≠0，指明 MEDIA_SECRET，容器数 0（46ms）
+[PASS] 5. 启动容器/健康检查/前端托管：container=e432869df137 node=v24.24.0 health=healthy /api/health=ok 首页=200
+[PASS] 5b. 生产镜像依赖隔离校验：9 项服务端依赖齐全（multer=2.5.0，node-cron=4.6.0，uuid 已移除）；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 正常；node_modules 包数=105；client/dist 托管且无 client/src（173ms）
+[PASS] 6. 注册、登录与家庭数据写入/读回：user=docker_member familyId=2 marker=docker-persist-dd3032ade869
+[PASS] 7. 上传媒体、签名下载、备份与完整性：filename=1797580138913-7e3f6b93-…png sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致；非法类型 415 无残留；删除源文件后 restore 恢复并校验哈希一致
+[PASS] 8. 重建容器（down 保留命名卷 → up）：e432869df137 → 786a3dffb5a2，命名卷 fvci-mxsosbjq-de69c8_familyvault-data 保留并重新挂载，health=healthy
+[PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留
+[PASS] 10. 密钥泄漏检查：容器日志不含 JWT_SECRET/MEDIA_SECRET；状态文件仅含非敏感字段
+[PASS] 11. 清理本次唯一 project：containers=0 networks=0 volumes=0，verifiedNoResidue=true
+[PASS] 无需兜底清理：未发现本次验收状态文件（主流程已清理）
+DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads":true,"mediaArchive":true},"missingSecretChecks":{"jwt":true,"media":true},"secretLeakCheck":{"containerLogs":false,"stateFile":false},"cleanup":{...,"verifiedNoResidue":true}}
+```
+
+## 8. CI 运行链接与提交
+
+- 主体提交（依赖升级 + 门禁 + 测试 + 文档）：`ae0ae49ebc1eee1ba1ca3d3f7b7c3e425c6200b2`
+- CI 修复提交：`3d8a0d3f8bc320eb80dec0bfa9b19f4b94b7a3d4`（Docker 5b + Capacitor 9 Android 工程/工具链）、`a7bc8b14f584bed451850e357b57feb76beda94c`（Android SDK 诊断）、`a0f557e1b095fadf3bec69c8c256a223cb22291a`（校验预装 SDK 37.x）、`82cc687cf433940c079da2e802c207de8e4018e0`（AGP 9 ProGuard 文件）
+- 最终全绿 CI Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50251146730 （`conclusion=success`，head `82cc687cf433940c079da2e802c207de8e4018e0`）
+  - build-and-smoke：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50251146730/job/154986545002 （success）
+  - android-build-acceptance：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50251146730/job/154986544634 （success）
+  - docker-deploy-acceptance：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50251146730/job/154986545066 （success）
+- 中间失败/迭代 Run（均已定位并修复）：`50248558624`（build success；Android `cdvPluginPostBuildExtras`、Docker `ERR_PACKAGE_PATH_NOT_EXPORTED`）、`50249861803`（build + Docker success；Android `platforms;android-37` 不存在）、`50250305074`（SDK 诊断）、`50250691153`（build + Docker success；Android `proguard-android.txt`）。
+
+## 9. 未覆盖项与限制
+
+- **本机无 Docker / Android SDK / JDK 21**（本机为 JDK 17）：真实 Gradle Debug 构建、APK 打包与 Docker 镜像/容器/卷验收均由 GitHub Actions 独立 runner 执行；本地仅完成 `--sync-only` 布局校验、隔离 server-only 安装与运行时冒烟，未以本地结果替代 CI 真实构建。
+- **Node 版本差异**：本地 `v24.20.0`、CI runner `v24.24.0`（均为 Node 24 LTS；未锁定精确补丁版本）。
+- **Android minSdk 提升**：Capacitor 9 将 `minSdkVersion` 由 24 提升到 26，Android 7.x（API 24/25）设备将不再受支持；需产品/发布侧确认设备覆盖范围。
+- **Android 运行时未验证**：CI 仅完成 `assembleDebug` 与 APK 结构校验（manifest/dex/resources/assets/PWA 产物），未在模拟器或真机安装启动、未验证 WebView 加载线上站点/录音权限/离线 PWA 缓存；未验证 release 签名构建与 AAB 上架产物（签名配置与 `keystore.properties` 未改动，CI 使用 debug 构建）。
+- **Gradle 弃用警告**：Gradle 9.8.2 报告部分弃用特性将在 Gradle 10 失效，本次构建通过，列为后续工具链维护项。
+- **剩余依赖处置**：`docs/security/dependency-dispositions.json` 19 项均标记 `fixed`；3 处 `overrides` 待上游发布修复版本后移除；未进行无差别依赖升级、未执行 `npm audit fix --force`、未做第三方依赖源码级人工审计或 SBOM 生成。
+- **未部署生产 / 未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未触碰真实用户数据库、媒体或生产密钥；等待技术负责人独立复核。
