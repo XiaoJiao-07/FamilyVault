@@ -281,3 +281,98 @@ npm run upgrade:acceptance                      # 6/6 PASS
 - **未做生产数据迁移/真实用户流量压测/长期稳定性/容器日志轮转与卷备份调度**：运维需按运行手册另行配置并演练。
 - **Docker 验收范围**：覆盖镜像构建、Compose 配置、缺密钥门禁、健康检查、注册登录家庭数据、媒体上传/下载/备份/完整性、容器重建后的命名卷持久化与清理；未覆盖多副本并发写入、Docker Swarm/K8s、非 Linux 容器平台。
 - **行尾降噪范围**：只统一文本文件为 LF 与新增 `.gitattributes`；未改动业务逻辑，未重写代码；已核对归一化后内容与远端原内容一致。
+
+---
+
+# 第十三阶段：Node.js 24 LTS 升级与发布安全复核（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 未合并。代码提交：`8423b7e4698d4eabbaf811b90fc4d7d157ea5437`（本报告与运行手册依赖分析补充于后续文档提交）。所有测试、升级/Staging 验收均在隔离临时目录或测试自建子进程内执行；Docker 验收在 GitHub Actions 独立 runner 上以唯一 project（`fvci-*`）和随机独立密钥执行；未部署生产、未操作真实用户数据或生产文件，未提交任何 PAT/密码/密钥。下表逐项标记：**通过 / 失败 / 未覆盖**。
+
+## 1. 逐项验收结果
+
+| 项目 | 状态 | 证据与说明 |
+|---|---|---|
+| P1：Dockerfile 构建阶段升级 Node.js 24 | 通过 | `Dockerfile` 构建阶段 `FROM node:24-alpine AS build`；CI 真实构建成功 |
+| P1：Dockerfile 生产运行阶段升级 Node.js 24 | 通过 | `Dockerfile` 运行阶段 `FROM node:24-alpine`；CI 步骤 5 实测容器内 `node -p process.version` = `v24.24.0` |
+| P1：GitHub Actions 所有 `setup-node` 升级 | 通过 | `.github/workflows/ci.yml` 两处（`build-and-smoke`、`docker-deploy-acceptance`）均为 `node-version: 24`；CI 日志显示分别使用 `v24.22.3`（runner 缓存）与 `v24.24.0`，均为 Node 24 LTS |
+| P1：README 与运行手册 Node 版本要求 | 通过 | `README.md` 环境要求更新为 Node.js >= 24.x（LTS）；`docs/QUICKSTART.md` 更新为 Node.js 24.x；`docs/RELEASE_OPERATIONS_RUNBOOK.md` 更新运行时要求（Node.js 24 LTS、Node 20 已于 2026-04-30 停止维护）、`node:24-alpine` 构建说明、非 Docker 章节改名 Node 24 LTS，并补充运行镜像依赖构成说明 |
+| P1：检查 `.nvmrc` / `.node-version` / 其他版本约束 | 通过 | 仓库原无版本约束文件；新增 `.nvmrc` 内容为 `24`；未引入其他冲突约束 |
+| P1：package.json 增加一致的 `engines.node` 约束 | 通过 | 根 `package.json`、`server/package.json`、`client/package.json` 均声明 `"engines": { "node": ">=24.0.0" }` |
+| P1：新增版本一致性回归测试 | 通过 | `server/tests/node-runtime-version.test.mjs` 3/3 通过：校验 `.nvmrc`、engines、Dockerfile 全部 `FROM`、CI 全部 `node-version`、README/QUICKSTART/Runbook 文档要求及 Docker 验收脚本的 `v24` 断言 |
+| 兼容性：Node 24 下服务端完整测试 | 通过 | 本地 Node `v24.24.0`：`node --test server/tests/*.test.mjs` → tests 127 / pass 127 / fail 0；CI `运行自动化测试` 通过（127/127） |
+| 兼容性：Node 24 下客户端完整测试 | 通过 | 本地 Node `v24.24.0`：`node --test client/tests/*.test.mjs` → tests 37 / pass 37 / fail 0；CI 通过（37/37） |
+| 兼容性：Node 24 下 Playwright 浏览器 E2E | 通过 | 本地 Node `v24.24.0`：`node --test e2e/release-browser-e2e.test.mjs` → 6/6 通过；CI `真实浏览器端到端验收` 通过（6/6） |
+| 兼容性：Node 24 下 Staging acceptance | 通过 | 本地 Node `v24.24.0`：10/10 PASS（初始化/启动/注册登录/家庭切换/媒体上传备份恢复/重启恢复/升级 v2/回滚 v1/快照回滚/精确清理）；CI 10/10 PASS |
+| 兼容性：Node 24 下 Schema upgrade acceptance | 通过 | 本地 Node `v24.24.0`：6/6 PASS（旧库 v1 fixture → 新代码升级 v2、旧数据/媒体完整、重复启动幂等、版本 99 拒绝且磁盘字节不变、精确清理）；CI 6/6 PASS |
+| 兼容性：Node 24 下 Staging PID safety | 通过 | 本地 Node `v24.24.0`：`staging-process-safety.test.mjs` 7/7 通过；CI 专项步骤通过 |
+| 兼容性：Node 24 下 API 冒烟测试 | 通过 | 本地 Node `v24.24.0` 启动生产模式服务（独立临时 DATABASE_PATH/UPLOAD_DIR/MEDIA_BACKUP_DIR）：`/api/health` ok、管理员登录成功、`GET /api/family` 正常、`PUT /api/data` 携带 `expectedFamilyId` 成功且读回、缺少 `expectedFamilyId` 返回 409；CI `API 冒烟测试` 输出 `✅ 全部通过` |
+| 兼容性：sql.js / bcryptjs / Playwright / Capacitor 检查 | 通过 | Node `v24.24.0`：sql.js 初始化 WASM 并执行建表/查询成功；bcryptjs 哈希与校验（正确/错误口令）正确；Playwright E2E 6/6；`@capacitor/cli` `--version` 输出 `8.6.0`；`npm run build`（Vite 5 + client workspace）退出码 0，生成 `dist/sw.js` 等 PWA 产物 |
+| 兼容性：Node 24 `npm ci --omit=dev` 安装 | 通过 | Node 24 自带 npm 11.21.3 在隔离临时目录对当前 `package-lock.json` 执行 `npm ci --omit=dev --ignore-scripts` 成功（307 packages，含全部 workspace 生产依赖） |
+| Docker 验收：Node 24 多阶段镜像构建 | 通过 | CI run 50232394597（`docker-deploy-acceptance` Job）：`docker compose build` 成功，`image=fvci-mxsjrfjq-cc1908-familyvault`、`id=7179bd19cff1`、`size=138MB`、`buildMs=33423` |
+| Docker 验收：生产依赖安装 | 通过 | 构建阶段 `npm ci` + 前端构建；运行阶段 `npm ci --omit=dev`（Node 24 镜像）；CI 容器正常启动并托管前端/API |
+| Docker 验收：容器启动、健康检查与 Node 版本 | 通过 | CI 步骤 5：`container=99ee1a34e7fb`、`node=v24.24.0`、Docker `healthy`、`/api/health=ok`、首页 200 且由服务端托管、命名卷挂载 `/app/data` |
+| Docker 验收：注册登录与家庭数据 | 通过 | CI 步骤 6：`docker_member` 注册/登录成功、`familyId=2`、写入并读回 `marker=docker-persist-9c887bf25cf6` |
+| Docker 验收：媒体上传/签名下载/备份 | 通过 | CI 步骤 7：PNG 上传 `sha256=431ced6916a2…`、签名下载 200 且哈希一致、备份 `ok:true`、完整性 `ok>=1`/`integrityFailed=0`，容器内 `uploads/` 与 `media-archive/` 哈希一致 |
+| Docker 验收：重建容器后数据库与媒体持久化 | 通过 | CI 步骤 8/9：`down`（保留命名卷）→ `up` 后容器 `99ee1a34e7fb → e1d8173c2703`，命名卷 `fvci-mxsjrfjq-cc1908_familyvault-data` 保留并重新挂载，`health=healthy`；重启后登录、家庭数据、媒体下载、完整性、容器内 `uploads/`+`media-archive/` 哈希全部一致 |
+| Docker 验收：缺少密钥启动失败 | 通过 | CI 步骤 3/4：缺少 `JWT_SECRET` 或 `MEDIA_SECRET` 时 `compose up exit≠0`，错误分别指明缺失变量，该 project 容器数为 0 |
+| Docker 验收：密钥不出现在日志/状态文件 | 通过 | CI 步骤 10：`secretLeakCheck.containerLogs=false`、`secretLeakCheck.stateFile=false`；脚本不打印密钥并统一脱敏子进程输出 |
+| Docker 验收：仅清理本次唯一 Docker project | 通过 | CI 步骤 11 + `if: always()` 兜底：`verifiedNoResidue=true`，清理后 containers/networks/volumes 均为 0；兜底步骤显示无状态文件残留 |
+| P1：运行镜像客户端依赖与移动端工具链分析 | 通过 | 见第 2 节“运行镜像依赖构成分析”；已实测当前 `npm ci --omit=dev` 在仓库根安装 307 个包（node_modules 文件合计约 120.7MB），包含 `vue`/`vant`/`d3`/`leaflet`/`pinia`/`@capacitor/{core,android,cli}`/`@ionic/*`/`native-run`/`tar`/`xml2js`/`@tencent-ai/workbuddy-cloud-sdk` 等客户端生产依赖；`vite`/`playwright`/`concurrently` 不安装 |
+| P1：不为缩小镜像破坏 workspace 构建 | 通过 | 本阶段仅分析并在运行手册记录，未修改 Dockerfile 依赖安装命令与 package.json 依赖归属；`npm run build`、CI 镜像构建与全部验收保持通过 |
+| 仅修改 PR 分支；不改 main、不合并 PR | 通过 | 提交仅推送 `fix/family-switch-data-leak`；校验 `main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507`，PR open/`merged: false` |
+
+## 2. 实际执行命令与真实输出摘要
+
+```bash
+# 本地 Node.js 24（官方 v24.24.0 win-x64 便携版，SHASUMS256 校验通过）
+NODE24=/path/to/node-v24.24.0/node.exe
+"$NODE24" -v                                    # v24.24.0
+"$NODE24" --test server/tests/*.test.mjs        # tests 127 / pass 127 / fail 0
+"$NODE24" --test client/tests/*.test.mjs        # tests 37 / pass 37 / fail 0
+"$NODE24" --test e2e/release-browser-e2e.test.mjs  # tests 6 / pass 6 / fail 0
+"$NODE24" scripts/staging-acceptance.mjs        # 10/10 PASS
+"$NODE24" scripts/upgrade-acceptance.mjs        # 6/6 PASS
+"$NODE24" --test server/tests/staging-process-safety.test.mjs  # 7/7 PASS
+"$NODE24" --test server/tests/node-runtime-version.test.mjs    # 3/3 PASS
+"$NODE24" node_modules/@capacitor/cli/bin/capacitor --version  # 8.6.0
+# sql.js WASM 建表查询成功；bcryptjs hash/compare 正确；API 冒烟（隔离临时目录）通过
+# 本机仍无 Docker：真实 Docker 验收由 GitHub Actions 执行
+
+# GitHub Actions run 50232394597（head 8423b7e4698d4eabbaf811b90fc4d7d157ea5437）success
+# build-and-smoke：Node v24.22.3（runner 缓存），server 127/127、client 37/37、E2E 6/6、Staging 10/10、upgrade 6/6、PID safety、API 冒烟 ✅ 全部通过
+# docker-deploy-acceptance：Node v24.24.0，docker=29.4.2 compose=5.1.3
+# [PASS] 0. Docker 运行环境检查
+# [PASS] 1. Compose 配置检查：project=fvci-mxsjrfjq-cc1908 container=fvci-mxsjrfjq-cc1908-app hostPort=33155
+# [PASS] 2. 镜像构建：image=fvci-mxsjrfjq-cc1908-familyvault id=7179bd19cff1 size=138MB buildMs=33423
+# [PASS] 3. 缺少 JWT_SECRET：exit≠0，容器数 0
+# [PASS] 4. 缺少 MEDIA_SECRET：exit≠0，容器数 0
+# [PASS] 5. 启动容器/健康检查/前端：container=99ee1a34e7fb node=v24.24.0 health=healthy /api/health=ok 首页=200 mount=..._familyvault-data:/app/data
+# [PASS] 6. 注册登录与家庭数据：familyId=2 marker=docker-persist-9c887bf25cf6
+# [PASS] 7. 媒体上传/签名下载/备份/完整性：sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致
+# [PASS] 8. 重建容器：99ee1a34e7fb → e1d8173c2703，命名卷保留并重新挂载，health=healthy
+# [PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留
+# [PASS] 10. 密钥泄漏检查：containerLogs=false stateFile=false
+# [PASS] 11. 清理唯一 project：containers=0 networks=0 volumes=0 verifiedNoResidue=true
+# DOCKER_ACCEPTANCE_RESULT.ok=true；persistence={database:true,uploads:true,mediaArchive:true}
+```
+
+### 运行镜像依赖构成分析（P1 额外检查，仅分析未改构建）
+
+- **现状**：`Dockerfile` 运行阶段在仓库根执行 `npm ci --omit=dev`。由于根 `package.json` 配置了 `workspaces: ["client", "server"]`，npm 会安装两个 workspace 的**全部生产依赖**（devDependencies 不安装）。Node 24 自带 npm 隔离实测：共 307 个包，`node_modules` 文件体积约 **120.7MB**（244 个顶层目录）。
+- **服务端实际所需**：不包含 `sql.js` 之外的客户端包；按 `server/package.json` 生产依赖闭包约 123 个包、文件体积约 **36.7MB**（其中 `sql.js` 约 29.7MB，`axios` 约 2.1MB）。
+- **运行镜像中多余部分**：客户端生产依赖闭包约 215 个包、约 **64.2MB**（与 `server` 不重叠的 180 个包约 61.0MB；按 `npm ci` 实际安装差值约 84.1MB），包括：
+  - 前端运行时（仅构建阶段需要）：`vue`、`vant`、`d3`、`leaflet`、`pinia`、`vue-router`、`@vant/use`、`@vue/compiler-*`、`@vue/runtime-*`、`@babel/*` 等；
+  - 移动端工具链（仅 Capacitor 原生打包需要）：`@capacitor/core`、`@capacitor/android`、`@capacitor/cli`、`@ionic/cli-framework-output`、`@ionic/utils-*`、`native-run`、`tar`、`xml2js`、`plist`、`rimraf`、`prompts`、`open` 等，共 34 个 `@capacitor`/`@ionic`/`@tencent-ai` 相关包（约 4.66MB 统计口径）；
+  - 其他客户端依赖：`@tencent-ai/workbuddy-cloud-sdk`、`typescript`（lockfile 标记 `devOptional`，作为 `vue`/`pinia` 的可选 peer 被安装）等。
+  - 构建/测试工具 `vite`、`vite-plugin-pwa`、`@capacitor/assets`、`playwright`、`concurrently` 属于 devDependencies，`--omit=dev` 下**未安装**（隔离实测确认 absent）。
+- **影响评估**：不影响运行正确性与安全修复（镜像中没有任何客户端源码/密钥；`client/dist` 是构建产物），但增加约 84MB（解压后实测差值）镜像层、增大攻击面并延长拉取/扫描时间；`@capacitor/cli` 等工具链在运行容器中无用途。
+- **已验证但不本阶段落地的优化建议**：在隔离临时目录使用 Node 24 npm 实测 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts` 成功，仅安装 **127 个包、约 36.6MB**（119 个顶层目录），`express`/`sql.js`/`bcryptjs`/`jsonwebtoken` 均存在，`vue`/`vant`/`@capacitor/*`/`d3`/`leaflet`/`pinia`/`typescript` 均未安装。风险点：该命令依赖锁定文件与 workspace 布局，且需要确认服务端仅从 `/app/node_modules` 解析依赖；按任务要求本阶段不随意改动 workspace 构建，保持 Dockerfile 原安装方式，后续若采用该方案须重新执行 `docker:acceptance` 全流程并由技术负责人确认。
+
+## 3. 未覆盖项与限制
+
+- **本机无 Docker**：本机仍未安装 Docker/Compose，Docker 真实验收由 GitHub Actions `docker-deploy-acceptance` Job 执行；本地仅做脚本/配置检查与 Node 24 其余全量回归。
+- **Node 24 补丁版本差异**：本地与 Docker Job 使用 `v24.24.0`，build-and-smoke Job 命中 runner 缓存的 `v24.22.3`（同为 Node 24 LTS）；CI 未固定精确补丁版本，仅固定主版本 24。
+- **未覆盖跨平台运行时**：未在 macOS、Linux arm64、Alpine 发行版差异环境单独执行进程/Staging 验收；Windows 进程身份测试仍为目录 junction 模拟符号链接。
+- **Capacitor 原生构建未执行**：仅验证 `@capacitor/cli --version` 在 Node 24 可运行及前端 Vite 构建成功；未执行 Android Gradle 打包/真机安装（本阶段不涉及）。
+- **依赖瘦身未实施**：仅完成分析并验证隔离安装方案；Dockerfile 未改为 `--workspace=server`，镜像仍包含上述客户端生产依赖与移动端工具链。
+- **未做生产压测/长期稳定性/多副本并发/HTTPS 反向代理/多主机编排/卷备份调度**；未操作生产数据库、生产媒体或真实用户进程。

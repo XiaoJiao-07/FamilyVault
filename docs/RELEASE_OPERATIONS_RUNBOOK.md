@@ -117,6 +117,7 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
    - 持久化：`/app/data` 挂载命名卷 `familyvault-data`，同时覆盖 `database.sqlite`（及 `.bak`）、`uploads/`、`media-archive/`；不要只挂载其中某个子目录而漏掉其他数据。
    - 密钥门禁：`docker-compose.yml` 对 `JWT_SECRET`、`MEDIA_SECRET` 使用 `${VAR:?...}` 必填校验；缺少任一密钥时 `docker compose up` 直接失败且不会创建容器；不要把密钥写入镜像、`docker-compose.yml` 或提交到仓库。
    - 健康检查：镜像 `HEALTHCHECK` 与 compose `healthcheck` 均请求 `GET /api/health`；`docker compose ps` 应显示 `healthy`。
+   - 运行镜像依赖构成（第十三阶段分析，暂未改动构建方式）：运行阶段在仓库根执行 `npm ci --omit=dev`，npm workspaces 会安装 `server` 与 `client` 两个 workspace 的全部生产依赖；因此除服务端依赖外，还会携带 `vue`/`vant`/`d3`/`leaflet`/`pinia`/`vue-router`、`@capacitor/core`/`@capacitor/android`/`@capacitor/cli` 及其 `@ionic/*`/`native-run`/`tar`/`xml2js` 等移动端工具链，以及 `@tencent-ai/workbuddy-cloud-sdk` 等客户端生产依赖（`vite`/`playwright`/`concurrently` 等 devDependencies 不会被安装）。运行阶段只需 `server/` 与已构建的 `client/dist`。经隔离实测，`npm ci --omit=dev --workspace=server --include-workspace-root=false` 仅安装 127 个包（约 36.6MB，对比当前 307 个包约 120.7MB），但为不破坏 workspace 构建，本阶段未修改 Dockerfile 安装命令；后续如需瘦身应按第 2.1.1 节重新执行完整 Docker 验收。
 
 #### 2.1.1 Docker 真实部署验收（镜像构建 + 容器重启持久化）
 
