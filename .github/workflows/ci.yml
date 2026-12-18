@@ -121,7 +121,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: 准备 Android SDK（Capacitor 9 要求 Platform 37 / Build-Tools 37）
+      - name: 准备 Android SDK（Capacitor 9 要求 Platform 37）
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then SDK=/usr/local/lib/android/sdk; fi
@@ -130,9 +130,19 @@ jobs:
             SDKMGR="$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           fi
           test -x "$SDKMGR"
+          echo "SDK=$SDK"
+          echo "== installed platforms =="; ls "$SDK/platforms" 2>/dev/null || true
+          echo "== installed build-tools =="; ls "$SDK/build-tools" 2>/dev/null || true
           yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-          "$SDKMGR" --install "platforms;android-37" "build-tools;37.0.0"
-          echo "ANDROID_HOME=$SDK"
+          if [ ! -d "$SDK/platforms/android-37" ]; then
+            "$SDKMGR" --install "platforms;android-37" || true
+          fi
+          if [ ! -d "$SDK/platforms/android-37" ]; then
+            echo "== remote platforms/build-tools =="
+            "$SDKMGR" --list --channel=3 2>/dev/null | grep -E "platforms;android-3|build-tools;3" | head -40 || true
+            echo "PLATFORM_37_UNAVAILABLE"
+            exit 1
+          fi
 
       - name: 安装依赖
         run: npm ci --no-audit --no-fund
