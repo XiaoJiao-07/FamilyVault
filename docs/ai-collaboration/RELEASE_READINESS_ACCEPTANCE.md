@@ -502,3 +502,148 @@ node work/runtime-smoke-r14.cjs <server-only-dir> # ok:true node=v24.20.0 integr
 - **镜像平台与供应链**：仅在 `linux/amd64`（GitHub 托管 runner 默认平台）构建验证；未构建 arm64/多架构镜像、未做镜像漏洞扫描/SBOM、未做拉取耗时压测；镜像体积对比为 `docker image inspect` 报告的整数 MB。
 - **未改动业务与锁定依赖**：`package-lock.json`、`client/package.json`、`server/package.json` 未修改；`npm warn deprecated`（multer 1.x/uuid/glob）属于既有依赖版本问题，不在本阶段升级范围。
 - **未部署生产/未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未操作真实用户数据库、媒体文件或生产进程。
+
+---
+
+# 第十五阶段：Multer 安全升级与上传链路专项审计（2026-12-18）
+
+分支：`fix/family-switch-data-leak` → PR #2；代码/锁文件/测试/运行手册提交：`c69e25185484537c4bb7e2b167bafd7bcf978dc7`（父提交 `c9cdf95e6507e6ced09df55a70ebd4abf1a522d1`）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR #2 `state=open`、`merged=false`。全部测试/升级/Staging 验收在系统临时目录或测试自建子进程中执行；Docker 验收在 GitHub Actions 独立 runner 上以唯一 project（`fvci-*`）与独立随机密钥执行；未部署生产、未操作真实用户数据库/媒体/真实用户进程，未提交任何 PAT/密码/密钥。
+
+## 1. P0：Multer 安全升级（`^1.4.5-lts.1` → `^2.5.0`）
+
+| 项目 | 升级前 | 升级后 |
+|---|---|---|
+| `server/package.json` 声明 | `multer: ^1.4.5-lts.1` | `multer: ^2.5.0` |
+| `package-lock.json` 锁定 | `node_modules/multer@1.4.5-lts.2`（`deprecated`: Multer 1.x 受多个漏洞影响，已在 2.x 修补） | `node_modules/multer@2.5.0`（无 `deprecated` 字段） |
+| 实际安装版本（`npm ls multer`） | `1.4.5-lts.2` | `2.5.0`（`busboy@1.6.0`） |
+| 传递依赖 | 含 `concat-stream`/`readable-stream`/`mkdirp`/`minimist`/`xtend`/`typedarray`/`isarray`/`core-util-is`/`process-nextick-args` 等 | 上述 10 个旧包已从锁文件移除；仅保留 `append-field`/`busboy`/`type-is` |
+| 其他直接依赖 | — | 未改动（未执行 `npm audit fix --force`，无差别升级依赖树） |
+| 额外最小补丁（审计驱动） | `semver@7.8.5`；嵌套 `@babel` 下 `semver@6.3.1` | `semver@7.8.6`（server 运行时经 `jsonwebtoken` 使用）；嵌套 6 处 `6.3.1→6.3.2`（`npm update semver`，仅锁文件版本补丁，不改 `package.json` 声明/API） |
+
+**Multer 2.x 与 `upload.js` 兼容性结论**：
+- 2.5.0 仍为 CommonJS 默认导出，`multer.diskStorage({ destination, filename })`、`multer({ storage, limits, fileFilter })`、`upload.single('image'|'audio')` 与现有写法兼容；Node 要求 `>=10.16.0`（项目要求 Node 24）。
+- 2.5.0 内置更完整的异常清理：等待写入流关闭后删除已上传/部分写入文件，覆盖 `LIMIT_FILE_SIZE`、`LIMIT_UNEXPECTED_FILE`、重复文件、畸形 multipart、客户端 `aborted`/`close`/`error` 等路径；错误类型新增 `LIMIT_PART_COUNT`/`LIMIT_FILE_COUNT`/`LIMIT_FIELD_KEY`/`LIMIT_FIELD_VALUE`/`LIMIT_FIELD_COUNT`/`LIMIT_FIELD_NESTING`/`LIMIT_FIELD_ARRAY_INDEX`/`MISSING_FIELD_NAME`/`INVALID_FIELD_NAME`/`STREAM_DESTROYED`。
+- 本阶段对 `upload.js` 的适配：显式增加上传边界 `files:1`、`fields:20`、`fieldSize:64KB`、`parts:24`、`fieldNameSize:100`、`fieldNestingDepth:4`、`fieldArrayIndexLimit:256`（保留 `MAX_FILE_SIZE` 默认 100MB）；原有 `415 unsupported-media-type`、`413 file-too-large`、`400 upload-error` 语义不变；新增畸形 multipart 返回 `400 malformed-multipart`、客户端中断返回 `upload-aborted`（连接已断开时不写响应），不吞掉未知异常（继续 `next(err)`）。上传功能未被关闭、文件限制未被放宽。
+
+## 2. P0：上传链路专项审计
+
+| 审计项 | 现状与结论 | 验证 |
+|---|---|---|
+| 图片上传 | `POST /api/upload/image` 登录 + 家庭成员校验后 `upload.single('image')`，扩展名/MIME/魔数一致才登记并返回签名 URL | `upload-chain-audit` 合法链路：200、随机文件名、SHA-256 落库/响应一致 |
+| 音频上传 | `POST /api/upload/audio` `upload.single('audio')`，`duration` 文本字段；过短/过长跳过 ASR，不影响媒体登记 | `upload-chain-audit` 真实 WAV 上传 200、kind=audio、签名下载 SHA-256 一致 |
+| MIME 类型校验 | `resolveType()` 扩展名 + MIME 双匹配，`fileFilter` 阶段拒绝即 415 且不落盘 | 非法扩展名/MIME 组合 3 例均 415 `unsupported-media-type`、无文件无记录 |
+| 文件魔数校验 | 落盘后 `detectMediaSignatureFromFile()` 与期望签名比对，不一致 415 `media-type-mismatch` 并清理本次文件 | 文本伪装 PNG、PNG 伪装 JPEG、空文件 3 例均 415、无残留 |
+| 文件大小限制 | `MAX_FILE_SIZE`（默认 100MB）超限 413 `file-too-large`；Multer 删除超限部分文件 | `MAX_FILE_SIZE=2048` 上传 4096 字节 → 413、`uploads/` 为空、DB 0 行；2048 内正常 200 |
+| 临时文件清理 | `cleanupFailedUpload` 仅删除 `UPLOAD_DIR` 内、文件名匹配的本次上传文件；持久化失败 503 后同样清理 | 类型失败/魔数失败/超限/重复文件/中断/持久化失败注入后 `uploads/` 均无残留；既有文件不受影响 |
+| 异常请求处理 | 畸形 boundary/part header/截断表单 → 400 `malformed-multipart`；错误字段名/重复文件/超量字段/超长字段值/超长字段名/嵌套过深/超大数组下标 → 400 `upload-error`；非 multipart → 400；无未处理异常/进程崩溃 | 专项测试覆盖上述全部请求，服务最终 `/health` 200 且仍可处理合法上传 |
+| 上传中断资源释放 | Multer 2.5.0 在 `req.aborted/close/error` 时清理已写入/部分写入文件，路由不再产生孤儿文件 | raw HTTP 声明 8MB、写入部分数据后销毁 socket（确认中途文件已出现）→ 5s 内 `uploads/` 清空、DB 0 行；连续 2 次中断后合法上传成功（本机 Windows 与 CI Linux 均通过） |
+| SHA-256 完整性 | 上传计算真实内容 SHA-256 写库；下载校验存在性/大小/哈希，异常 409/404；`/integrity` 只读汇总 | 合法链路、篡改/缺失测试（原有 + 新增）全部通过 |
+| 签名下载 | HMAC 绑定 `filename+familyId+userId+expires`，校验当前 membership；文件缺失 404、链路有效 | 新增链路与既有 `release-media-e2e`/`media-integrity` 通过 |
+| 媒体备份与恢复 | `POST /backup` 写不可变副本；删除源文件后 `/integrity` 报 missing、下载 404；`POST /restore` 校验备份 SHA-256 后恢复 | 新增测试与 Docker 步骤 7 均验证：删除源文件 → missing/404 → restore → 下载字节与 SHA-256 一致 |
+| 原型污染/异常字段名 | Multer 2.5.0 `append-field` + 限制；`__proto__[polluted]`/`constructor[prototype][polluted]` 不污染 `Object.prototype`，响应非 5xx，文件数与 DB 记录数一致 | 专项测试断言 `({}).polluted === undefined`、`Object.prototype.polluted === undefined` |
+| 路径穿越式文件名 | 客户端文件名 `../../escape.png` 不参与落盘路径；服务端随机命名，文件只落在 `UPLOAD_DIR` | 专项测试断言无目录外文件、文件名为服务端随机格式 |
+| 持久化落盘失败 | `registerMediaFilePersisted` 写盘失败返回 503 `persistence-failed`、回滚内存记录，路由清理本次新文件 | 注入 `save()` 抛 ENOSPC → 503、`uploads/` 为空、DB 0 行 |
+
+新增测试文件 `server/tests/upload-chain-audit.test.mjs`（7 项全部通过）：Multer 版本/锁文件一致性、合法图片音频全链路、非法类型与伪造魔数、大小限制、恶意 multipart 与异常字段、上传中断、持久化失败清理。
+
+## 3. 依赖安全审计结果与处置
+
+命令：`npm audit --json`、`npm audit --omit=dev --json`、`npm audit --omit=dev --workspace=server --json`，并按 `package-lock.json` 解析 server 生产依赖闭包（109 个包，0 个 `hasInstallScript`）与审计节点交集核对运行镜像实际暴露面。
+
+| 时间点 | `npm audit`（全部） | `npm audit --omit=dev` | server 生产闭包实际命中 |
+|---|---|---|---|
+| 升级前（Multer 1.4.5-lts.2 + semver 7.8.5） | 20（critical 2 / high 1 / moderate 17） | 7（critical 1 / high 1 / moderate 5） | —（未单独统计） |
+| 仅升级 Multer 2.5.0 后 | 20（critical 2 / high 1 / moderate 17） | 7（critical 1 / high 1 / moderate 5） | — |
+| 再应用 semver 补丁后（最终） | 19（critical 2 / high 1 / moderate 16） | 6（critical 1 / high 1 / moderate 4） | **0 critical / 0 high / 2 moderate（`node-cron@3.0.3`、`uuid@8.3.2`）** |
+
+> 说明：本环境 `npm audit` 的 advisory 列表未单列 multer，但 npm 元数据对 `1.4.5-lts.2` 明确标注 `deprecated`（"Multer 1.x is impacted by a number of vulnerabilities, which have been patched in 2.x"）；按要求直接升级到 `2.5.0`。`npm audit --omit=dev --workspace=server` 原始输出仍列出 3 项 moderate（含 `minimatch`），经锁文件闭包核对 `minimatch` 仅存在于 dev/客户端链，不在 server 生产闭包内；`npm audit --omit=dev` 的 cross-spawn/tar/glob 来自 `client` workspace 生产依赖（`@capacitor/cli`/`@capacitor/assets`/`vite-plugin-pwa`），而第十四阶段起运行镜像只安装 server workspace 生产依赖，容器内已断言不含 `@capacitor`/`vue`/`vite`/`@ionic` 等，这些不会进入运行镜像。
+
+### 3.1 高危 / 严重漏洞清单
+
+| 漏洞 | 严重度 | 受影响范围 / 当前版本 | 修复版本 / 可用修复 | 依赖链路（直接/传递） | 处置方案 |
+|---|---|---|---|---|---|
+| `cross-spawn` 命令注入（GHSA-ghv9-86vm-4v8m 等） | critical | `>=7.0.0 <7.1.1`；当前 `7.0.6` | `>=7.1.1`（最新 `8.0.0`，需匹配上游依赖范围） | 传递依赖，仅 client workspace 生产依赖：`@capacitor/cli→@ionic/utils-subprocess`、`@capacitor/assets→@trapezedev/project` | **不进入运行镜像**（Docker 5b 已断言无 `@capacitor`/`@ionic`）；列入独立客户端工具链升级任务，随 Capacitor 生态升级验证，不在本阶段强升 |
+| `tar` 多个高危（GHSA-25mm-r35j-6hgm 等解压边界/DoS 系列） | high | `<=8.0.1`；当前 `7.5.22` | `>=8.0.2`（最新 `8.1.9`） | 传递依赖，仅 client workspace：`@capacitor/cli→tar` | **不进入运行镜像**；列入独立客户端/Capacitor 工具链升级验证任务 |
+| `vite` 开发服务器 RCE/路径问题（GHSA-p4f5-76q4-ffq7 等） | critical | `<=6.4.5`；当前 `5.1.4` | `8.4.4`（主版本升级） | 直接依赖，但仅 `client` **devDependencies**（构建工具） | 不进入运行镜像（`--omit=dev` 不安装）；CI 仅执行 `vite build` 不暴露开发服务器；列入后续 Vite 主版本升级专项，不盲目 `--force` |
+| `multer` 1.x 多个已知安全漏洞 | 高（npm 标注已弃用） | `<=1.4.5-lts.2`；原 `1.4.5-lts.2` | `2.5.0`（已升级） | 直接依赖（server 运行时） | **本阶段已修复**：升级到 2.5.0，锁文件/运行镜像/专项测试均校验 |
+
+### 3.2 中危漏洞与 deprecated 依赖（区分直接/传递与实际暴露）
+
+| 依赖 | 严重度 / 状态 | 受影响范围 / 当前版本 | 修复版本 | 链路与可达性 | 处置方案 |
+|---|---|---|---|---|---|
+| `node-cron`（经 `uuid`） | moderate | `3.0.2 - 3.0.3`；当前 `3.0.3`（直接依赖，server 运行时） | `4.6.0`（主版本；改用 `uuid@11`） | `server→node-cron@3.0.3→uuid@8.3.2`；`node-cron` 仅调用 `uuid.v4()` 生成字符串任务名，不经过公告所述 v3/v5/v6 外部 `buf` 路径 | 暂不主版本升级（避免无回归的调度行为变更）；记录为下一阶段独立升级项，升级时复跑调度/上传/全量测试 |
+| `uuid` | moderate + deprecated | `<11.1.1`；`8.3.2`（server 运行时，传递）、`7.0.3`（dev 传递，`@trapezedev/project→xcode`） | `11.1.1`+（经 `node-cron@4`） | 8.3.2：node-cron 仅用 v4 字符串；7.0.3：仅 Capacitor 资源生成 dev 工具 | 随 `node-cron@4`/Capacitor 工具链分别升级；不在运行镜像中的 7.0.3 不影响生产 |
+| `glob` | moderate + deprecated | `<=14.0.5`；`11.1.0`（dev 传递：`vite-plugin-pwa→workbox-build`）、`13.0.6`（client 生产依赖：`@capacitor/cli→rimraf`） | `>=14.0.6`（最新 `15.0.8`，视上游范围） | 均不在 server 生产闭包 | 不在运行镜像；随 `vite-plugin-pwa`/Capacitor 工具链升级处理；CI 中的 `npm warn deprecated glob@11.1.0` 属构建工具链，非 server 运行时 |
+| `semver` ReDoS | moderate | `6.0.0 - 6.3.1 \|\| 7.0.0 - 7.8.5`；原 `7.8.5`（server 经 `jsonwebtoken`、nodemon 及 client 共用）+ 嵌套 6 处 `6.3.1` | `7.8.6` / `6.3.2` | 已通过 `npm update semver` 仅更新锁文件完成补丁升级 | **已修复**（最终审计不再出现该条） |
+| `minimatch` | moderate | `7.0.0 - 11.0.7`；`10.2.6` 等 | `>=11.0.8` | dev 传递（`glob→minimatch`、`unplugin-vue-components` 等），不在 server 闭包 | 不进入运行镜像；随客户端构建工具链升级处理 |
+| `esbuild`、`terser`、`vite-plugin-pwa`、`workbox-build`、`unplugin-vue-components`、`@capacitor/assets`、`@trapezedev/project`、`xcode`、`nodemon`、`css-select`/`css-what`/`node-html-parser` | moderate | 见 `npm audit --json`；均为构建/开发或客户端依赖（`nodemon` 为 server devDependency） | 多数需主版本或上游修复（如 `vite@8.4.4`、`unplugin-vue-components@32.1.0`、`nodemon` 可非主版本修复） | 均不在 Docker 运行镜像（server-only `--omit=dev --ignore-scripts` 安装，0 个安装脚本） | 记录在案，纳入独立依赖维护窗口升级并回归；本阶段不盲目升级整个依赖树；`nodemon` 仅开发使用，不影响生产 |
+
+CI 安装日志中剩余的 `npm warn deprecated`：`uuid@8.3.2`、`uuid@7.0.3`、`glob@11.1.0`（`multer` 弃用警告已消失）；上述依赖均已区分直接/传递与实际安全影响。
+
+## 4. 全量回归结果
+
+| 测试项 | 本地（Node `v24.20.0`） | CI build-and-smoke（Node `v24.22.3`） |
+|---|---|---|
+| server tests（含新增 `upload-chain-audit.test.mjs` 7 项） | 138/138 通过 | 138/138 通过 |
+| client tests | 37/37 通过 | 37/37 通过 |
+| 前端构建（Vite） | 成功（4.10s） | 成功（3.84s） |
+| 历史媒体哈希回填专项 + 切换兼容 | — | 8/8 + 3/3 通过 |
+| 浏览器 E2E（Playwright） | 6/6 通过 | 6/6 通过 |
+| Staging acceptance | 10/10 PASS | 10/10 PASS |
+| Schema upgrade acceptance | 6/6 PASS | 6/6 PASS |
+| Staging PID safety | 7/7（含于 server 138，本地单跑通过） | 7/7 通过 |
+| API 冒烟（登录/家庭/带 `expectedFamilyId` PUT/缺字段 409/读回/旧接口 410） | 通过（familyId=1，PUT 200，缺字段 409，readback ok，legacy 410） | `✅ 全部通过`（familyId=1） |
+| 新增上传链路专项（含本机 + Linux CI 的中断清理） | 7/7 通过 | 7/7 通过 |
+| 隔离 server-only 安装 + 运行时冒烟 | 通过（见下） | 由 Docker 镜像验收覆盖 |
+| Docker 真实部署验收 | 本机无 Docker，未执行 | 全部 PASS（见第 5 节） |
+
+本地关键输出：
+```text
+node --test server/tests/*.test.mjs             # tests 138 / pass 138 / fail 0
+node --test client/tests/*.test.mjs             # tests 37 / pass 37 / fail 0
+node --test e2e/release-browser-e2e.test.mjs    # tests 6 / pass 6 / fail 0
+npm run staging:acceptance                      # 10/10 PASS
+npm run upgrade:acceptance                      # 6/6 PASS
+node work/smoke-local-r15.cjs                   # {"familyId":1,"put":200,"missing":409,"readback":true,"legacy":410,"LOCAL_SMOKE_OK":true}
+隔离安装：added 113 packages；顶层目录 105；node_modules 1312 文件 36.34MB；multer=2.5.0；semver=7.8.6；sql-wasm.wasm=true
+隔离运行时冒烟：{"ok":true,"node":"v24.20.0","multer":"2.5.0","adminFamilyId":1,"memberFamilyId":2,"marker":"r15-…","dbBytes":163840,"uploadBytes":68,"integrityOk":1,"logsContainSecrets":false}
+```
+说明：隔离 server-only 安装使用与 Docker 运行阶段相同的 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund`（新锁文件）；`vue`/`vant`/`@capacitor`/`vite`/`@ionic`/`@tencent-ai`/`typescript` 均不存在，`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`multer`/`node-cron`/`append-field`/`busboy`/`type-is`/`semver` 均存在；冒烟覆盖生产模式启动、首页托管、注册登录、家庭数据、PNG 上传、签名下载、非法类型 415、备份、删除源文件、缺失检测、恢复与哈希校验。依赖安装规模较第十四阶段（127 包 / 36.58MB）略降为 113 包 / 36.34MB（移除 Multer 1.x 旧传递依赖）。
+
+## 5. 真实 Docker 回归（CI run 50240036799 / docker-deploy-acceptance Job 154950183045，容器 Node `v24.24.0`，docker 29.4.2 / compose 5.1.3）
+
+```text
+[PASS] 0. Docker 运行环境检查：docker=29.4.2 compose=5.1.3
+[PASS] 1. Docker Compose 配置检查：project=fvci-mxslvv6k-3ebed0 container=fvci-mxslvv6k-3ebed0-app hostPort=38099 image=fvci-mxslvv6k-3ebed0-familyvault
+[PASS] 2. Docker 镜像构建：id=bc923049123c size=91MB buildMs=27374
+[PASS] 3. 缺少 JWT_SECRET：compose up exit≠0，错误指明 JWT_SECRET，容器数为 0
+[PASS] 4. 缺少 MEDIA_SECRET：compose up exit≠0，错误指明 MEDIA_SECRET，容器数为 0
+[PASS] 5. 启动容器、Docker 健康检查与前端托管：container=8a44963ae9a5 node=v24.24.0 health=healthy /api/health=ok 首页=200 mount=fvci-mxslvv6k-3ebed0_familyvault-data:/app/data
+[PASS] 5b. 生产镜像依赖隔离校验：express/sql.js/bcryptjs/jsonwebtoken/axios/multer 等 9 项服务端依赖齐全（multer=2.5.0）；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=105；client/dist 存在且无 client/src
+[PASS] 6. 注册、登录与家庭数据写入/读回：user=docker_member familyId=2 marker=docker-persist-d5b939875953
+[PASS] 7. 上传媒体/签名下载/备份/完整性：filename=1797575274130-c7b9addd-8d10-4eb2-84fa-20d057fc153c.png sha256=431ced6916a2… 容器内 uploads+media-archive 哈希一致；非法类型 415 无残留；删除源文件后 restore 恢复并校验哈希一致
+[PASS] 8. 重建容器（down 保留命名卷 → up）：8a44963ae9a5 → eab0a17abfda，命名卷 fvci-mxslvv6k-3ebed0_familyvault-data 保留并重新挂载，health=healthy
+[PASS] 9. 重启后登录/家庭数据/媒体/完整性全部保留：登录/家庭(2)/数据 marker/媒体下载/integrity/uploads+media-archive 哈希全部一致
+[PASS] 10. 密钥泄漏检查：容器日志不含 JWT_SECRET/MEDIA_SECRET；状态文件仅含非敏感字段
+[PASS] 11. 清理本次唯一 project：project=fvci-mxslvv6k-3ebed0 containers=0 networks=0 volumes=0，verifiedNoResidue=true
+[PASS] 无需兜底清理：未发现本次验收状态文件（主流程已清理）
+DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads":true,"mediaArchive":true},"missingSecretChecks":{"jwt":true,"media":true},"secretLeakCheck":{"containerLogs":false,"stateFile":false},"cleanup":{...,"verifiedNoResidue":true}}
+```
+
+镜像体积：第十四阶段 91MB（server-only 依赖 307→127 包后），本阶段维持 91MB（`docker image inspect` 整数 MB，移除 Multer 1.x 旧包后仍在同一取整区间）；容器内 `node_modules` 目录包数 105，确认未重新引入 Vue/Vant/Capacitor 等客户端依赖；server-only workspace 安装、`sql.js` WASM、`bcryptjs`、`jsonwebtoken` 正常。
+
+## 6. CI 运行链接与提交
+
+- 代码/锁文件/测试/运行手册提交：`c69e25185484537c4bb7e2b167bafd7bcf978dc7`（分支 `fix/family-switch-data-leak`）
+- CI Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50240036799 （success，`pull_request`，head `c69e25185484537c4bb7e2b167bafd7bcf978dc7`）
+- build-and-smoke：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50240036799/job/154950183517 （success；server 138、client 37、E2E 6、Staging 10、upgrade 6、PID 7、API 冒烟全部通过）
+- docker-deploy-acceptance：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50240036799/job/154950183045 （success；13 个业务步骤 PASS，multer=2.5.0，恢复/持久化/清理全部通过）
+
+## 7. 未覆盖项与限制
+
+- **本机无 Docker**：镜像构建/容器/卷持久化/清理由 CI 真实执行；本地以隔离 server-only 依赖目录启动服务完成等价运行时冒烟。
+- **Node 补丁版本差异**：本地 `v24.20.0`、CI build `v24.22.3`、Docker 容器 `v24.24.0`（均为 Node 24 LTS；CI 未固定精确补丁版本）。
+- **镜像体积为整数 MB**：`docker image inspect` 仅保留整数 MB，本阶段镜像仍为 91MB，未做分层体积精细对比；仅验证 `linux/amd64`，未做多架构/漏洞扫描/SBOM/压测。
+- **未修复的剩余依赖**：server 运行时仍有 `node-cron@3.0.3`/`uuid@8.3.2` 两项 moderate（需 `node-cron@4.6.0` 主版本升级，本阶段按“不无差别升级依赖树”要求记录处置，未实施）；客户端/构建工具链的 critical/high（`vite@5`、`cross-spawn@7.0.6`、`tar@7.5.22` 等）不在运行镜像内，未在本阶段升级，已列入后续独立维护任务；未使用 `npm audit fix --force`。
+- **上传审计边界**：异常请求覆盖手工构造的恶意 multipart、字段名/长度/嵌套/数组下标、原型污染、畸形 boundary/part header、文件超限、非法类型/魔数、客户端中断、持久化失败；未做系统化模糊测试/长时间并发压力测试；上传中断测试在本机 Windows 与 CI Linux 均通过，未在 macOS 实跑。
+- **未部署生产/未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未操作真实用户数据库、媒体文件或生产密钥。
