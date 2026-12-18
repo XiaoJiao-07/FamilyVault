@@ -448,6 +448,56 @@ async function main() {
 
     const base = `http://127.0.0.1:${port}`
 
+    await step('5b. 生产镜像依赖隔离校验（仅 server 生产依赖 / 无客户端工具链 / sql.js WASM / bcryptjs / jsonwebtoken）', async () => {
+      const code = `
+const fs = require('fs')
+const path = require('path')
+const req = require('module').createRequire('/app/server/src/app.js')
+const required = ['express', 'sql.js', 'bcryptjs', 'jsonwebtoken', 'axios', 'cors', 'dotenv', 'multer', 'node-cron']
+for (const name of required) req.resolve(name)
+const forbidden = ['vue', 'vant', '@capacitor', '@ionic', 'vite', 'd3', 'leaflet', 'pinia', 'vue-router', '@tencent-ai', 'typescript', 'playwright', 'vite-plugin-pwa', '@capacitor/assets']
+const roots = ['/app/node_modules', '/app/server/node_modules'].filter(p => fs.existsSync(p))
+const present = []
+for (const root of roots) {
+  for (const name of forbidden) {
+    if (fs.existsSync(path.join(root, name))) present.push(root + '/' + name)
+  }
+}
+if (present.length) { console.error('FORBIDDEN_PRESENT=' + present.join(',')); process.exit(2) }
+const wasm = path.join(path.dirname(req.resolve('sql.js')), 'sql-wasm.wasm')
+if (!fs.existsSync(wasm) || fs.statSync(wasm).size <= 0) { console.error('WASM_MISSING'); process.exit(3) }
+const initSqlJs = req('sql.js')
+const bcrypt = req('bcryptjs')
+const jwt = req('jsonwebtoken')
+;(async () => {
+  const SQL = await initSqlJs()
+  const db = new SQL.Database()
+  db.run('CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (42);')
+  const value = db.exec('SELECT x FROM t')[0].values[0][0]
+  if (value !== 42) throw new Error('sql.js query failed')
+  const hash = bcrypt.hashSync('runtime-check', 4)
+  if (!bcrypt.compareSync('runtime-check', hash)) throw new Error('bcryptjs failed')
+  const token = jwt.sign({ sub: 'runtime-check' }, 'runtime-check-secret-0123456789abcdef')
+  if (jwt.verify(token, 'runtime-check-secret-0123456789abcdef').sub !== 'runtime-check') throw new Error('jsonwebtoken failed')
+  const entries = fs.readdirSync('/app/node_modules').filter(n => !n.startsWith('.'))
+  const scoped = entries.filter(n => n.startsWith('@'))
+  const pkgCount = entries.length - scoped.length + scoped.reduce((sum, n) => sum + fs.readdirSync(path.join('/app/node_modules', n)).length, 0)
+  if (!fs.existsSync('/app/client/dist/index.html')) throw new Error('client/dist missing')
+  if (fs.existsSync('/app/client/src')) throw new Error('client/src should not be in runtime image')
+  console.log(JSON.stringify({ runtimeDepsOk: true, wasm: true, bcryptjs: true, jsonwebtoken: true, pkgCount }))
+})().catch(e => { console.error(e.message); process.exit(4) })
+`
+      const res = run('docker', ['exec', container, 'node', '-e', code], { env: process.env, timeout: 60000 })
+      const line = res.out.trim().split(/\r?\n/).filter(Boolean).pop() || ''
+      let parsed = null
+      try { parsed = JSON.parse(line) } catch { parsed = null }
+      assert.ok(parsed && parsed.runtimeDepsOk === true, `依赖隔离校验未通过：${res.out.slice(-1000)}`)
+      assert.equal(parsed.wasm, true)
+      assert.equal(parsed.bcryptjs, true)
+      assert.equal(parsed.jsonwebtoken, true)
+      return `express/sql.js/bcryptjs/jsonwebtoken/axios 等 9 项服务端依赖齐全；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=${parsed.pkgCount}；client/dist 托管且无 client/src`
+    })
+
     await step('6. 注册、登录与家庭数据写入/读回', async () => {
       const reg = await request(base, 'POST', '/api/auth/register', {
         body: { username: memberUsername, displayName: 'Docker验收', password: memberPassword, invitationCode: inviteCode }

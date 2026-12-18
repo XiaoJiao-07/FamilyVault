@@ -24,8 +24,9 @@ ENV NODE_ENV=production \
 COPY package*.json ./
 COPY client/package*.json client/
 COPY server/package*.json server/
-# 只安装生产依赖（npm workspaces 解析到 /app/node_modules，服务端从 /app/server 向上解析）
-RUN npm ci --omit=dev --no-audit --no-fund
+# 只安装 server workspace 的生产依赖：不携带 client 的 Vue/Vant/Capacitor CLI/Vite 等依赖与工具链
+# 服务端依赖均无安装脚本（package-lock 中 hasInstallScript 仅客户端/开发依赖），故 --ignore-scripts 安全
+RUN npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund
 
 COPY server/ server/
 COPY --from=build /app/client/dist client/dist

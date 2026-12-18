@@ -113,11 +113,12 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
 7. 数据持久化：Compose 使用命名卷 `familyvault-data` 挂载 `/app/data`（含 `database.sqlite`、`.bak`、`uploads/`、`media-archive/`）。必须为该卷建立宿主机/异地只读备份；不要只备份源代码。
 8. 首次部署后立即做一次媒体备份基线（若已有媒体）：对每个家庭登录后调用 `POST /api/upload/backup` 并检查返回 `ok:true`；后续按第 4 节周期执行。
 9. 镜像构建与容器运行约束（当前 `Dockerfile`/`docker-compose.yml`）：
-   - 多阶段构建：`node:24-alpine` 构建阶段安装全部依赖并执行 `npm run build --workspace=client` 生成前端产物；运行阶段仅 `npm ci --omit=dev` 安装生产依赖，复制 `server/` 与构建出的 `client/dist`，启动命令 `node server/src/app.js`；服务端从 `/app/client/dist` 托管前端静态文件。
+   - 多阶段构建：`node:24-alpine` 构建阶段安装全部依赖并执行 `npm run build --workspace=client` 生成前端产物；运行阶段仅执行 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund` 安装 **server workspace 的生产依赖**，复制 `server/` 与构建出的 `client/dist`，启动命令 `node server/src/app.js`；服务端从 `/app/client/dist` 托管前端静态文件（镜像内不含 `client/src` 源码）。
    - 持久化：`/app/data` 挂载命名卷 `familyvault-data`，同时覆盖 `database.sqlite`（及 `.bak`）、`uploads/`、`media-archive/`；不要只挂载其中某个子目录而漏掉其他数据。
    - 密钥门禁：`docker-compose.yml` 对 `JWT_SECRET`、`MEDIA_SECRET` 使用 `${VAR:?...}` 必填校验；缺少任一密钥时 `docker compose up` 直接失败且不会创建容器；不要把密钥写入镜像、`docker-compose.yml` 或提交到仓库。
    - 健康检查：镜像 `HEALTHCHECK` 与 compose `healthcheck` 均请求 `GET /api/health`；`docker compose ps` 应显示 `healthy`。
-   - 运行镜像依赖构成（第十三阶段分析，暂未改动构建方式）：运行阶段在仓库根执行 `npm ci --omit=dev`，npm workspaces 会安装 `server` 与 `client` 两个 workspace 的全部生产依赖；因此除服务端依赖外，还会携带 `vue`/`vant`/`d3`/`leaflet`/`pinia`/`vue-router`、`@capacitor/core`/`@capacitor/android`/`@capacitor/cli` 及其 `@ionic/*`/`native-run`/`tar`/`xml2js` 等移动端工具链，以及 `@tencent-ai/workbuddy-cloud-sdk` 等客户端生产依赖（`vite`/`playwright`/`concurrently` 等 devDependencies 不会被安装）。运行阶段只需 `server/` 与已构建的 `client/dist`。经隔离实测，`npm ci --omit=dev --workspace=server --include-workspace-root=false` 仅安装 127 个包（约 36.6MB，对比当前 307 个包约 120.7MB），但为不破坏 workspace 构建，本阶段未修改 Dockerfile 安装命令；后续如需瘦身应按第 2.1.1 节重新执行完整 Docker 验收。
+   - 运行镜像依赖隔离（第十四阶段优化）：运行阶段只安装 `server` workspace 的生产依赖，不再携带 `client` workspace 的 `vue`/`vant`/`d3`/`leaflet`/`pinia`/`vue-router`、`@capacitor/core`/`@capacitor/android`/`@capacitor/cli` 及其 `@ionic/*`/`native-run`/`tar`/`xml2js` 移动端工具链、`@tencent-ai/workbuddy-cloud-sdk`、`typescript` 等客户端依赖（`vite`/`playwright`/`concurrently` 等 devDependencies 原本也不安装）。`server` 生产依赖闭包在 `package-lock.json` 中均无 `hasInstallScript` 安装脚本，故 `--ignore-scripts` 不会遗漏构建步骤；服务端依赖（`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`cors`/`dotenv`/`multer`/`node-cron`）仍解析到 `/app/node_modules`，`sql.js` 的 `sql-wasm.wasm` 随包就位。隔离实测：优化前 `npm ci --omit=dev` 安装 307 个包（`node_modules` 约 120.7MB，文件 7856 个）；优化后安装 127 个包（约 36.58MB，文件 1427 个），减少 149 个包（安装包数）/约 84.12MB（`node_modules` 文件体积 −69.7%）。CI `docker-deploy-acceptance` 会在真实镜像内断言无客户端工具链且 `sql.js` WASM/`bcryptjs`/`jsonwebtoken` 可运行，实际镜像体积见验收报告。
+   - CI Actions 运行时（第十四阶段升级）：`.github/workflows/ci.yml` 两个 Job 统一使用 `actions/checkout@v6` 与 `actions/setup-node@v7`（均为 `node24` Action 运行时，消除 Node 20 Action 运行时警告），`node-version: 24`、`build-and-smoke` 的 `cache: npm` 保持不变。Runner 最低要求：`actions/setup-node@v7` 需 Actions Runner >= `v2.327.1`，`actions/checkout@v6` 的 node24 运行时需 >= `v2.327.1`（其容器 Action 凭据特性需 >= `v2.329.0`）；GitHub 托管 `ubuntu-latest` 满足要求，自托管 Runner 需先升级。
 
 #### 2.1.1 Docker 真实部署验收（镜像构建 + 容器重启持久化）
 
@@ -131,7 +132,8 @@ node scripts/docker-acceptance.mjs
 该脚本会真实构建镜像并以唯一 Compose project（`fvci-*`）启动容器，所有资源均在唯一 project 名下，使用随机独立 `JWT_SECRET`/`MEDIA_SECRET`/管理员密码/邀请码与独立主机端口，不读取仓库 `.env`、不打印密钥，失败时也会清理；CI 另有 `if: always()` 兜底清理步骤（只按本次状态文件中的唯一 project 清理）。验收项：
 
 1. `docker compose config` 校验（唯一项目名、独立端口、命名卷、健康检查配置）；
-2. `docker compose build` 真实多阶段镜像构建（前端产物 + 生产依赖）；
+2. `docker compose build` 真实多阶段镜像构建（前端产物 + 仅 server workspace 生产依赖）；
+2b. 容器内依赖隔离校验：`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios` 等 9 项服务端依赖齐全，`vue`/`vant`/`@capacitor`/`vite`/`@ionic` 等客户端工具链不存在，`sql.js` WASM 初始化与查询、`bcryptjs`、`jsonwebtoken` 运行正常，且 `client/dist` 存在、`client/src` 不存在；
 3. 缺少 `JWT_SECRET`、缺少 `MEDIA_SECRET` 时 `compose up` 均按预期失败且不创建容器；
 4. 启动容器并等待 Docker 健康检查 `healthy`、`/api/health` 返回 `ok`、首页 200 且由服务端托管；
 5. 注册、登录、写入并读回家庭数据；
