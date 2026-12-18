@@ -89,7 +89,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onActivated } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast, showDialog } from 'vant'
 import storage, { STORAGE_KEYS } from '@/utils/storage'
@@ -197,10 +197,6 @@ onMounted(() => {
   rebuild()
 })
 
-// keep-alive 缓存：从别处补了内容再回来，重新生成一次
-onActivated(() => {
-  rebuild()
-})
 </script>
 
 <style scoped>

@@ -239,7 +239,7 @@
 
 <script setup>
 import { useRouter, useRoute } from 'vue-router'
-import { ref, computed, onMounted, onUnmounted, onActivated, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -665,7 +665,7 @@ const initMap = () => {
   drawMigrationRoute()
   fitToLocations()
 
-  // 页面刚插入时容器高度可能还没定下来（安卓地址栏、keep-alive 恢复），
+  // 页面刚插入时容器高度可能还没定下来（安卓地址栏等），
   // Leaflet 只按自己量到的尺寸裁瓦片，不重新量就会只画一半。
   resyncMapSize()
 }
@@ -1048,6 +1048,8 @@ onMounted(async () => {
   sheetHeight.value = snapPoints()[0]
   window.addEventListener('resize', onResize)
   window.addEventListener('orientationchange', onResize)
+  // 不再使用 keep-alive 缓存，/map?focus=<id> 在首次挂载时也要聚焦到目标地点
+  focusFromQuery()
 })
 
 /** 从「记忆地点」列表点过来：/map?focus=<id> 直接飞过去并打开详情 */
@@ -1058,15 +1060,6 @@ const focusFromQuery = () => {
   if (!loc) return
   setTimeout(() => flyToLocation(loc), 500)
 }
-
-// keep-alive 缓存后再次进来：DOM 是重新挂回页面的，Leaflet 还记着上一次的尺寸
-onActivated(() => {
-  nextTick(() => {
-    clampSheet()
-    resyncMapSize()
-    focusFromQuery()
-  })
-})
 
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)

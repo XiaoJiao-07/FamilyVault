@@ -25,6 +25,7 @@
   "author": "XiaoJiao-07",
   "license": "MIT",
   "devDependencies": {
-    "concurrently": "^8.2.2"
+    "concurrently": "^8.2.2",
+    "playwright": "^1.66.1"
   }
 }

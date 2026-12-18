@@ -35,6 +35,13 @@ jobs:
       - name: 构建前端
         run: npm run build
 
+      - name: 安装浏览器 E2E 依赖（Playwright Chromium）
+        run: |
+          npx playwright install --with-deps chromium
+
+      - name: 真实浏览器端到端验收（发布前验收）
+        run: node --test e2e/release-browser-e2e.test.mjs
+
       - name: 启动服务端
         run: |
           export NODE_ENV=production

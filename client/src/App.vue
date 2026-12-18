@@ -1,13 +1,12 @@
 <template>
   <div class="app-container" :class="{ 'no-tabbar': hideTabbar }">
     <!-- 标签页之间直接切换，不做淡入淡出：
-         原来 out-in 模式会先让旧页淡出 250ms、再让新页淡入 250ms，
-         中间有半秒整屏空白，手机上就像点一下就白了一下。
-         页面本身用 keep-alive 缓存，切回来是瞬间的。 -->
+         不再用 keep-alive 缓存页面实例。账号退出/切换或家庭切换后，
+         若复用旧实例，页面 setup/onMounted 中读取的上一账号数据不会刷新，
+         会在新账号界面短暂或持续显示旧家庭内容；改为每次路由进入都重新挂载，
+         以 localStorage 当前作用域重新读取，彻底避免跨账号/跨家庭缓存泄漏。 -->
     <router-view v-slot="{ Component, route }">
-      <keep-alive>
-        <component :is="Component" :key="route.path" />
-      </keep-alive>
+      <component :is="Component" :key="route.fullPath" />
     </router-view>
 
     <!-- 底部导航栏：登录/欢迎等独立页面不显示 -->
