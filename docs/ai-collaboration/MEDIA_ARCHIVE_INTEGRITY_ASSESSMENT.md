@@ -115,7 +115,7 @@
 第七轮将第 6 节的“仅清单”推进为可执行的二进制备份/恢复服务，仍**不移动、不删除任何生产媒体文件**；备份只读取 `uploads/`，恢复只在目标缺失时写入，已有文件绝不覆盖：
 
 1. **真实备份服务**（`server/src/services/mediaIntegrity.js`）：
-   - `backupMediaFileSync`：校验源文件存在、记录大小与记录 SHA-256；在目标同目录写临时文件（`wx` + 完整写入循环 + `fsyncSync`），再次计算临时文件 SHA-256/大小与源文件及记录一致后，使用 `linkSync`（原子、目标存在即 `EEXIST`，不覆盖）落位；硬链接不受支持时退化为 `COPYFILE_EXCL`（内核保证不覆盖）。任一步失败清理本次临时文件，不产生/覆盖目标文件。
+   - `backupMediaFileSync`：校验源文件存在、记录大小与记录 SHA-256；在目标同目录写临时文件（`wx` + 完整写入循环 + `fsyncSync`），再次计算临时文件 SHA-256/大小与源文件及记录一致后，使用同目录 `linkSync` 原子落位（目标存在即 `EEXIST`，不覆盖；不支持硬链接的文件系统直接明确失败，不退化为非原子复制）。任一步失败清理本次临时文件，不产生/覆盖目标文件。
    - 已有备份一致时幂等返回 `already-present` 且不重写；内容不一致返回 409 `backup-conflict`，保留已有文件。
    - `backupFamilyMediaSync`：遍历 `media_files`，历史记录无 SHA-256 时明确失败 `missing-recorded-sha256`，整体返回逐项结果与失败汇总；`upload.js` 新增 `POST /api/upload/backup`（需登录、仅当前家庭）。
 2. **归档接入与失败闭锁**（`server/src/services/familyJoin.js`）：

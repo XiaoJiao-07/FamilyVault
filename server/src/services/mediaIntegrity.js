@@ -482,35 +482,14 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
 
   let placed = false
   try {
-    try {
-      // 同目录硬链接是原子操作，且目标已存在时必定 EEXIST，不会覆盖
-      fsImpl.linkSync(tempPath, destPath)
-      placed = true
-    } catch (linkError) {
-      if (linkError?.code === 'EEXIST') {
-        safeUnlinkSync(fsImpl, tempPath)
-        return inspectDestination()
-      }
-      const unsupported = ['EPERM', 'ENOTSUP', 'ENOSYS', 'EINVAL'].includes(linkError?.code)
-      if (!unsupported || typeof fsImpl.copyFileSync !== 'function' || fs.constants?.COPYFILE_EXCL == null) {
-        throw linkError
-      }
-      // 少数文件系统不支持硬链接：退化为 COPYFILE_EXCL（内核保证不覆盖），仍先有完整已校验临时文件
-      try {
-        fsImpl.copyFileSync(tempPath, destPath, fs.constants.COPYFILE_EXCL)
-        placed = true
-      } catch (copyError) {
-        if (copyError?.code === 'EEXIST') {
-          safeUnlinkSync(fsImpl, tempPath)
-          return inspectDestination()
-        }
-        throw copyError
-      }
-    }
+    // 同目录硬链接是原子操作：要么目标完整出现，要么失败；目标已存在时必定 EEXIST，不会覆盖。
+    // 不支持硬链接的文件系统直接明确失败，不退化为非原子/可能覆盖的复制。
+    fsImpl.linkSync(tempPath, destPath)
+    placed = true
   } catch (error) {
     safeUnlinkSync(fsImpl, tempPath)
     if (error?.code === 'EEXIST') return inspectDestination()
-    return backupFailure(503, 'backup-io-error', '媒体备份原子落位失败', {
+    return backupFailure(503, 'backup-io-error', '媒体备份原子落位失败（目标文件系统需支持原子硬链接且不覆盖已有文件）', {
       error: error?.message || String(error),
       created: false,
       tempCleaned: true
