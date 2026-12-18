@@ -188,6 +188,7 @@ docker logs familyvault
 访问 `http://localhost:3000`（生产模式，单端口同时提供前端与 API）。
 
 > 正式发布前请按 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 执行环境变量配置、数据库迁移、媒体备份/恢复、密钥轮换、回滚与灾难恢复演练。
+> 可重复的隔离 Staging 部署与验收：`node scripts/staging-acceptance.mjs`（生命周期：`node scripts/staging.mjs init|start|health|stop|status|clean`）。
 
 ### 本地开发
 

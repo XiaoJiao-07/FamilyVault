@@ -6,25 +6,30 @@
  *
  * 安全约束：
  * - 只处理 sha256 为 NULL/空串的记录；已有非空 SHA-256 绝不覆盖（候选查询与 UPDATE 双重保护）；
- * - 通过数据库 filename 在上传目录解析（拒绝路径穿越/非法文件名），只读取普通文件（lstat 不跟随符号链接）；
- * - 必须校验文件存在且大小与数据库记录一致，再对真实文件内容流式计算 SHA-256；
+ * - 通过数据库 filename 在上传目录解析（拒绝路径穿越/非法文件名），lstat 拒绝符号链接与非普通文件；
+ * - 以同一个只读文件句柄完成 fstat 身份/大小/元数据校验与真实内容 SHA-256 计算（不按路径二次打开）；
+ * - 打开后立即 fstat 并核对 dev/ino/mode/size 等元数据与 lstat 一致，读取结束后再次 fstat 复核；
+ *   文件在检查或读取期间被替换、截断/追加或元数据变化时拒绝回填（source-changed）；
+ * - 必须校验文件大小与数据库记录一致，再对真实文件内容流式计算 SHA-256；
  *   绝不根据扩展名或 MIME 推断哈希；
- * - 文件缺失、大小不一致、路径不安全、非普通文件、读取失败时明确标记失败，不改数据库、不伪造哈希；
+ * - 文件缺失、大小不一致、路径不安全、符号链接/非普通文件、读取失败、读取期间变化时明确标记失败，
+ *   不改数据库、不伪造哈希；
  * - 所有成功计算的哈希通过 runPersistedMutation 在单个 SQLite 事务中写入并落盘；
  *   写盘失败时内存回滚，数据库保持原状；重复执行/中断后重跑幂等；
  * - 只读源文件，不删除、不移动、不覆盖任何历史媒体文件。
  */
 
 import fs from 'fs'
+import crypto from 'crypto'
 import { getUploadDir } from '../config/paths.js'
 import { runPersistedMutation, getPersistenceState } from '../models/database.js'
 import {
   isSafeMediaFilename,
-  resolveMediaPath,
-  sha256FileSync
+  resolveMediaPath
 } from './mediaIntegrity.js'
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/
+const HASH_READ_CHUNK_SIZE = 64 * 1024
 
 function queryAll(db, sql, params = []) {
   const stmt = db.prepare(sql)
@@ -61,7 +66,65 @@ function parseExpectedSize(row) {
   return { ok: true, size }
 }
 
-/** 只读检查单个候选记录：路径安全、普通文件、存在、大小一致，再计算真实内容 SHA-256 */
+function closeQuietly(fsImpl, fd) {
+  if (fd === null || fd === undefined) return
+  try { fsImpl.closeSync(fd) } catch { /* 关闭失败不覆盖原始错误 */ }
+}
+
+function unreadableResult(error, message) {
+  return {
+    ok: false,
+    reason: 'source-unreadable',
+    message,
+    error: error?.message || String(error)
+  }
+}
+
+function statMetaSnapshot(stat) {
+  return {
+    dev: Number(stat?.dev ?? 0),
+    ino: Number(stat?.ino ?? 0),
+    mode: Number(stat?.mode ?? 0),
+    size: Number(stat?.size ?? 0),
+    mtimeMs: Number(stat?.mtimeMs ?? 0),
+    ctimeMs: Number(stat?.ctimeMs ?? 0),
+    birthtimeMs: Number(stat?.birthtimeMs ?? 0)
+  }
+}
+
+/** 比较 lstat 与打开后 fstat 的文件身份（dev/ino + 必要元数据；兼容 ino 为 0 的平台） */
+function sameFileIdentity(a, b) {
+  const sa = statMetaSnapshot(a)
+  const sb = statMetaSnapshot(b)
+  if (sa.dev !== sb.dev || sa.ino !== sb.ino) return false
+  if (sa.ino !== 0 || sa.dev !== 0) return true
+  return sa.size === sb.size &&
+    sa.mode === sb.mode &&
+    sa.mtimeMs === sb.mtimeMs &&
+    sa.ctimeMs === sb.ctimeMs &&
+    sa.birthtimeMs === sb.birthtimeMs
+}
+
+function statMetadataChanged(before, after) {
+  return before.size !== after.size ||
+    before.mode !== after.mode ||
+    before.mtimeMs !== after.mtimeMs ||
+    before.ctimeMs !== after.ctimeMs ||
+    before.birthtimeMs !== after.birthtimeMs ||
+    before.dev !== after.dev ||
+    before.ino !== after.ino
+}
+
+function openReadFlags() {
+  // POSIX 上使用 O_NOFOLLOW 防止 lstat 后被替换为符号链接；Windows 无此常量，依赖 lstat + fstat 身份核对
+  const noFollow = process.platform === 'win32' ? 0 : (fs.constants.O_NOFOLLOW || 0)
+  return fs.constants.O_RDONLY | noFollow
+}
+
+/**
+ * 只读检查单个候选记录：路径安全、lstat 拒绝符号链接/非普通文件、
+ * 同一打开句柄 fstat 核对身份与大小、读取真实内容 SHA-256 后再次 fstat 确认文件未变化。
+ */
 function inspectLegacyMediaRow(row, uploadDir, fsImpl) {
   const filename = row?.filename ?? null
   if (!isSafeMediaFilename(filename)) {
@@ -72,53 +135,148 @@ function inspectLegacyMediaRow(row, uploadDir, fsImpl) {
     return { ok: false, reason: 'unsafe-filename', message: '媒体文件路径越界，拒绝回填' }
   }
 
-  let stat
+  let lstat
   try {
-    // lstat：不跟随符号链接，确保只接受上传目录内的普通文件
-    stat = fsImpl.lstatSync(filePath)
+    // lstat：不跟随符号链接，先拒绝符号链接与非普通文件
+    lstat = fsImpl.lstatSync(filePath)
   } catch (error) {
     if (error?.code === 'ENOENT') {
       return { ok: false, reason: 'source-missing', message: '历史媒体源文件缺失，无法计算 SHA-256' }
     }
-    return {
-      ok: false,
-      reason: 'source-unreadable',
-      message: '无法读取历史媒体源文件元数据，未修改数据库',
-      error: error?.message || String(error)
-    }
+    return unreadableResult(error, '无法读取历史媒体源文件元数据，未修改数据库')
   }
-  if (!stat.isFile()) {
-    return { ok: false, reason: 'not-regular-file', message: '历史媒体路径不是普通文件（不跟随符号链接），拒绝回填' }
+  if (typeof lstat.isSymbolicLink === 'function' && lstat.isSymbolicLink()) {
+    return { ok: false, reason: 'symlink-rejected', message: '历史媒体路径是符号链接，拒绝跟随读取与回填' }
+  }
+  if (!lstat.isFile()) {
+    return { ok: false, reason: 'not-regular-file', message: '历史媒体路径不是普通文件，拒绝回填' }
   }
 
   const expected = parseExpectedSize(row)
   if (!expected.ok) return expected
-  if (stat.size !== expected.size) {
+  if (lstat.size !== expected.size) {
     return {
       ok: false,
       reason: 'size-mismatch',
       message: '磁盘文件大小与数据库记录不一致，拒绝回填',
       expectedSize: expected.size,
-      actualSize: stat.size
+      actualSize: lstat.size
     }
   }
 
-  let sha256
+  const fstatFn = typeof fsImpl.fstatSync === 'function' ? fsImpl.fstatSync.bind(fsImpl) : fs.fstatSync
+  const readFn = typeof fsImpl.readSync === 'function' ? fsImpl.readSync.bind(fsImpl) : fs.readSync
+  const openFn = typeof fsImpl.openSync === 'function' ? fsImpl.openSync.bind(fsImpl) : fs.openSync
+
+  let fd = null
   try {
-    sha256 = sha256FileSync(filePath, fsImpl)
-  } catch (error) {
-    return {
-      ok: false,
-      reason: 'source-unreadable',
-      message: '读取历史媒体文件计算 SHA-256 失败，未修改数据库',
-      error: error?.message || String(error)
+    try {
+      fd = openFn(filePath, openReadFlags())
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        return { ok: false, reason: 'source-missing', message: '历史媒体源文件缺失，无法计算 SHA-256' }
+      }
+      if (error?.code === 'ELOOP') {
+        return { ok: false, reason: 'symlink-rejected', message: '历史媒体路径是符号链接，拒绝跟随读取与回填' }
+      }
+      return unreadableResult(error, '无法打开历史媒体源文件，未修改数据库')
     }
-  }
-  if (!SHA256_HEX_RE.test(sha256)) {
-    return { ok: false, reason: 'source-unreadable', message: '计算得到的 SHA-256 格式无效，未修改数据库' }
-  }
 
-  return { ok: true, sha256, size: stat.size }
+    let openedStat
+    try {
+      openedStat = fstatFn(fd)
+    } catch (error) {
+      return unreadableResult(error, '无法读取历史媒体文件句柄元数据，未修改数据库')
+    }
+    if (typeof openedStat.isSymbolicLink === 'function' && openedStat.isSymbolicLink()) {
+      return { ok: false, reason: 'symlink-rejected', message: '历史媒体文件句柄指向符号链接，拒绝回填' }
+    }
+    if (!openedStat.isFile()) {
+      return { ok: false, reason: 'not-regular-file', message: '历史媒体文件句柄不是普通文件，拒绝回填' }
+    }
+    if (!sameFileIdentity(lstat, openedStat) || openedStat.size !== lstat.size) {
+      return {
+        ok: false,
+        reason: 'source-changed',
+        message: '历史媒体文件在检查期间被替换或修改，拒绝回填',
+        expectedSize: expected.size,
+        actualSize: Number(openedStat.size)
+      }
+    }
+    if (openedStat.size !== expected.size) {
+      return {
+        ok: false,
+        reason: 'size-mismatch',
+        message: '磁盘文件大小与数据库记录不一致，拒绝回填',
+        expectedSize: expected.size,
+        actualSize: openedStat.size
+      }
+    }
+
+    const beforeMeta = statMetaSnapshot(openedStat)
+    const hash = crypto.createHash('sha256')
+    const buffer = Buffer.allocUnsafe(HASH_READ_CHUNK_SIZE)
+    let offset = 0
+    try {
+      while (true) {
+        const bytesRead = readFn(fd, buffer, 0, buffer.length, offset)
+        if (!Number.isInteger(bytesRead) || bytesRead < 0) {
+          return {
+            ok: false,
+            reason: 'source-unreadable',
+            message: '读取历史媒体文件返回无效字节数，未修改数据库'
+          }
+        }
+        if (bytesRead === 0) break
+        offset += bytesRead
+        if (offset > expected.size) {
+          return {
+            ok: false,
+            reason: 'source-changed',
+            message: '历史媒体文件在读取期间变长，拒绝回填',
+            expectedSize: expected.size,
+            actualSize: offset
+          }
+        }
+        hash.update(buffer.subarray(0, bytesRead))
+      }
+    } catch (error) {
+      return unreadableResult(error, '读取历史媒体文件计算 SHA-256 失败，未修改数据库')
+    }
+    if (offset !== expected.size) {
+      return {
+        ok: false,
+        reason: 'source-changed',
+        message: '历史媒体文件在读取期间长度发生变化，拒绝回填',
+        expectedSize: expected.size,
+        actualSize: offset
+      }
+    }
+
+    let afterStat
+    try {
+      afterStat = fstatFn(fd)
+    } catch (error) {
+      return unreadableResult(error, '读取完成后无法复核历史媒体文件元数据，未修改数据库')
+    }
+    if (!sameFileIdentity(openedStat, afterStat) || statMetadataChanged(beforeMeta, statMetaSnapshot(afterStat))) {
+      return {
+        ok: false,
+        reason: 'source-changed',
+        message: '历史媒体文件在读取期间被修改或替换，拒绝回填',
+        expectedSize: expected.size,
+        actualSize: Number(afterStat.size)
+      }
+    }
+
+    const sha256 = hash.digest('hex')
+    if (!SHA256_HEX_RE.test(sha256)) {
+      return { ok: false, reason: 'source-unreadable', message: '计算得到的 SHA-256 格式无效，未修改数据库' }
+    }
+    return { ok: true, sha256, size: openedStat.size }
+  } finally {
+    closeQuietly(fsImpl, fd)
+  }
 }
 
 function failureStatus(items) {

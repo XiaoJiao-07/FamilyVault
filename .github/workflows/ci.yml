@@ -42,6 +42,9 @@ jobs:
       - name: 真实浏览器端到端验收（发布前验收）
         run: node --test e2e/release-browser-e2e.test.mjs
 
+      - name: Staging 部署验收（隔离环境）
+        run: npm run staging:acceptance
+
       - name: 启动服务端
         run: |
           export NODE_ENV=production

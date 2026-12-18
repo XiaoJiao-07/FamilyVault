@@ -6,7 +6,26 @@
 
 ## 1. 环境变量清单
 
-所有变量均可通过进程环境或 `server/.env` 提供（`server/.env.example` 为模板）。相对路径按 `server/` 目录解析，例如 `../data/database.sqlite` → `<仓库>/data/database.sqlite`；在 Docker 镜像内仓库根为 `/app`。
+所有变量均可通过进程环境或 `.env` 文件提供（`server/.env.example` 为模板）。相对路径按 `server/` 目录解析，例如 `../data/database.sqlite` → `<仓库>/data/database.sqlite`；在 Docker 镜像内仓库根为 `/app`。
+
+### 1.1 不同部署模式下 `.env` 的读取位置
+
+`server/src/config/env.js` 启动时按以下顺序调用 `dotenv.config({ override: false })`：
+
+1. 当前工作目录下的 `.env`（`process.cwd()/.env`）；
+2. 服务端目录的 `server/.env`（相对 `server/src/config/env.js` 解析）。
+
+`override: false` 且进程已注入同名环境变量时，**进程环境变量始终优先**；后加载的文件不会覆盖已有值。不同部署模式的差异：
+
+| 部署模式 | 启动命令示例 | 读取的 `.env` |
+|---|---|---|
+| 本地开发（仓库根） | `npm run dev`（`cwd` = 仓库根） | `<仓库>/.env`，随后 `server/.env`（推荐维护 `server/.env`） |
+| 本地生产（仓库根） | `NODE_ENV=production node server/src/app.js` | `<仓库>/.env`，随后 `server/.env`；进程环境变量优先 |
+| 本地生产（server 目录） | `cd server && NODE_ENV=production node src/app.js` | 仅 `server/.env`（`cwd` 即 `server/`，两次候选均指向它），**不会读取仓库根 `.env`** |
+| Docker Compose | `docker compose up -d` 或 `docker compose --env-file server/.env up -d` | Compose 仅用 `.env` / `--env-file` 做 `docker-compose.yml` 中的 `${VAR}` 插值；容器内应用只收到 compose `environment:` 显式列出的变量（当前为 `NODE_ENV`、`JWT_SECRET`、`MEDIA_SECRET`、`ADMIN_*`、`INITIAL_INVITATION_CODE`、AI Key 等），不会自动读取 `server/.env` 中的 `DATABASE_PATH`/`UPLOAD_DIR`/`MEDIA_BACKUP_DIR`（容器固定使用 `/app/data/...` 与命名卷） |
+| Staging 脚本 | `node scripts/staging.mjs start --root <dir>` | 不读取仓库 `.env`；由 staging state 显式注入独立路径与密钥，并清除外层同名变量 |
+
+Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定的文件 > 项目根目录 `.env`；若同时存在多个来源，请确认实际生效值（不要用 `docker compose config` 把密钥打印到共享终端/日志）。
 
 | 变量 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
@@ -40,21 +59,45 @@
 ### 2.1 推荐：Docker Compose
 
 1. 准备主机：安装 Docker / Docker Compose，建议由反向代理（Nginx/Caddy）提供 HTTPS 并仅暴露 443。
-2. 拉取代码并固定发布提交：`git fetch origin && git checkout <release-sha>`。
-3. 生成并妥善保存两个独立强密钥（不要相同，不要写入 shell 历史/仓库）：
+2. 拉取代码并固定发布提交（在仓库根目录执行 compose 命令）：
    ```bash
-   export JWT_SECRET=$(openssl rand -hex 32)
-   export MEDIA_SECRET=$(openssl rand -hex 32)
-   # 可选但推荐：显式设置管理员密码；不设置则首次启动随机生成并打印一次
-   export ADMIN_PASSWORD='<强密码>'
-   # 可选：指定初始邀请码；留空则随机生成并打印一次
-   # export INITIAL_INVITATION_CODE='<邀请码>'
+   git fetch origin
+   git checkout <release-sha>
    ```
+3. 配置环境变量文件（二选一，勿提交真实值，权限建议 `chmod 600`）：
+   - **方式 A（推荐，Compose 默认）**：项目根目录 `.env`
+     ```bash
+     cp server/.env.example .env
+     # 编辑 .env：将 JWT_SECRET、MEDIA_SECRET 改为 openssl rand -hex 32 生成的独立强随机值，
+     # 设置 ADMIN_PASSWORD 等；NODE_ENV 由 compose 固定为 production
+     chmod 600 .env
+     ```
+     注意：`server/.env.example` 中的相对路径（`../data/...`）只对本地 Node 启动有意义；compose 容器内固定使用 `/app/data/...` 与命名卷，除非在 `docker-compose.yml` 中显式增加对应 `environment`/`volumes`。
+   - **方式 B**：使用 `server/.env` 并通过 `--env-file` 显式指定：
+     ```bash
+     cp server/.env.example server/.env
+     # 编辑 server/.env 填入独立强随机 JWT_SECRET / MEDIA_SECRET / ADMIN_PASSWORD 等
+     chmod 600 server/.env
+     ```
+     之后所有 compose 命令都带 `--env-file server/.env`：
+     ```bash
+     docker compose --env-file server/.env up -d --build
+     docker compose --env-file server/.env ps
+     docker compose --env-file server/.env logs --tail=200 familyvault
+     ```
+   - 也可以在 shell 中 `export JWT_SECRET=$(openssl rand -hex 32)`、`export MEDIA_SECRET=$(openssl rand -hex 32)`（shell 变量优先于 `.env`/`--env-file`，注意不要留在共享历史中）。
+   - Compose 只把 `docker-compose.yml` 的 `environment:` 中列出的变量注入容器；修改 `.env`/`server/.env` 后需 `up -d --force-recreate` 或重建容器才会生效。
 4. 启动：
    ```bash
+   # 方式 A（根目录 .env）：
    docker compose up -d --build
    docker compose ps
    docker compose logs --tail=200 familyvault
+
+   # 方式 B（server/.env）：
+   # docker compose --env-file server/.env up -d --build
+   # docker compose --env-file server/.env ps
+   # docker compose --env-file server/.env logs --tail=200 familyvault
    ```
 5. 记录首次日志中的管理员账号/密码/邀请码（仅首次启动打印；若漏记，删除数据卷会丢失数据，不可取，应改用已有管理员重置流程或离线检查数据库）。
 6. 验证：
@@ -73,6 +116,8 @@
 ```bash
 npm ci --no-audit --no-fund
 npm run build
+# 推荐：在仓库根使用 server/.env（相对路径按 server/ 解析）或 server/.env；
+# 也可直接 export；进程环境变量优先于 .env
 export NODE_ENV=production
 export JWT_SECRET=$(openssl rand -hex 32)
 export MEDIA_SECRET=$(openssl rand -hex 32)
@@ -80,7 +125,7 @@ export ADMIN_PASSWORD='<强密码>'
 node server/src/app.js
 ```
 
-说明：应用会先执行启动门禁 `assertSecurityConfig()`（生产缺密钥/弱密钥直接拒绝启动），再加载数据库、执行幂等建表/迁移、种子管理员与邀请码、启动时回填历史媒体 SHA-256，最后落盘启动；任一启动落盘失败会直接抛错退出，不带未持久化状态假装成功。
+说明：上述命令在仓库根执行，会读取 `<仓库>/.env` 与 `server/.env`（若存在）；若改为 `cd server && NODE_ENV=production node src/app.js`，则只读取 `server/.env` 与进程环境变量，不读取仓库根 `.env`。应用会先执行启动门禁 `assertSecurityConfig()`（生产缺密钥/弱密钥直接拒绝启动），再加载数据库、执行幂等建表/迁移、种子管理员与邀请码、启动时回填历史媒体 SHA-256，最后落盘启动；任一启动落盘失败会直接抛错退出，不带未持久化状态假装成功。
 
 ## 3. 数据库迁移步骤
 
@@ -92,22 +137,38 @@ node server/src/app.js
    - `seedInitialData()` 仅在无用户时创建管理员/邀请码；已有用户但无可用邀请码时补一个有效邀请码；
    - `ensureFamilies()` 为早期无家庭账号补建家庭；
    - 启动时调用 `backfillHistoricalMediaHashes()` 为 `sha256 IS NULL/空` 的历史媒体记录回填真实内容哈希（失败不阻断启动、不伪造哈希）。
-2. **发布前预检（推荐在隔离副本执行）**：
+   - 历史媒体回填使用单个只读文件句柄完成 `lstat` 拒绝符号链接/非普通文件、`fstat` 身份与元数据核对、读取真实内容 SHA-256 以及读取后再次 `fstat` 复核；文件在检查或读取期间被替换/修改（`source-changed`）时拒绝回填，已有非空 SHA-256 绝不覆盖。
+2. **发布前预检（必须复制数据库、uploads、media-archive 三份副本，脚本只操作副本）**：
    ```bash
-   # 停止写入或直接对副本操作；绝不修改生产原文件
-   cp data/database.sqlite /tmp/fv-migration-check.sqlite
-   DATABASE_PATH=/tmp/fv-migration-check.sqlite \
-   UPLOAD_DIR=/tmp/fv-uploads-copy \
-   node server/src/scripts/backfill-media-hashes.js; echo "exit=$?"
+   # 在仓库根目录执行；PREFLIGHT 为系统临时目录中新建的副本目录，不触碰生产原文件
+   PREFLIGHT=$(mktemp -d "${TMPDIR:-/tmp}/fv-migration-preflight-XXXXXX")
+   cp data/database.sqlite "$PREFLIGHT/database.sqlite"
+   cp -R data/uploads "$PREFLIGHT/uploads"
+   mkdir -p "$PREFLIGHT/media-archive"
+   if [ -d data/media-archive ]; then cp -R data/media-archive/. "$PREFLIGHT/media-archive/"; fi
+   # 可选：复制 .bak 作为对照；迁移脚本只读取副本路径
+   if [ -f data/database.sqlite.bak ]; then cp data/database.sqlite.bak "$PREFLIGHT/database.sqlite.bak"; fi
+
+   DATABASE_PATH="$PREFLIGHT/database.sqlite" \
+   UPLOAD_DIR="$PREFLIGHT/uploads" \
+   MEDIA_BACKUP_DIR="$PREFLIGHT/media-archive" \
+   NODE_ENV=production \
+   node server/src/scripts/backfill-media-hashes.js
+   STATUS=$?
+   echo "exit=$STATUS"
+   # 确认副本目录路径后按精确路径清理：echo "$PREFLIGHT"; rm -rf -- "$PREFLIGHT"
    ```
-   退出码：`0` 全部成功或无需回填；`2` 存在无法回填的记录（如源文件缺失、大小不一致、路径不安全/非普通文件）；`3` 持久化或 IO 失败；`1` 脚本异常。
+   预检必须同时复制 `uploads` 与 `media-archive`，并将三个路径都指向副本；不得把 `DATABASE_PATH`/`UPLOAD_DIR`/`MEDIA_BACKUP_DIR` 指向生产目录运行维护脚本。退出码：`0` 全部成功或无需回填；`2` 存在无法回填的记录（如源文件缺失、大小不一致、路径不安全/符号链接/非普通文件、文件在检查或读取期间变化）；`3` 持久化或 IO 失败；`1` 脚本异常。
 3. **正式迁移步骤**：
    - 先对 `data/` 做完整只读快照（数据库 + `uploads/` + `media-archive/`）；
    - 按第 2 节步骤发布新版本并观察启动日志：历史媒体回填成功/失败数量、管理员/邀请码仅首次打印；
-   - 若日志提示回填未全部完成，记录失败文件名与原因（多为源文件缺失/大小不一致），修复源文件后重跑显式维护任务：
+   - 若日志提示回填未全部完成，记录失败文件名与原因（多为源文件缺失/大小不一致/检查期间变化），修复源文件后重跑显式维护任务（在仓库根目录执行，显式使用绝对路径避免相对路径解析歧义）：
      ```bash
-     set -a; . server/.env; set +a
-     NODE_ENV=production node server/src/scripts/backfill-media-hashes.js
+     NODE_ENV=production \
+     DATABASE_PATH="$PWD/data/database.sqlite" \
+     UPLOAD_DIR="$PWD/data/uploads" \
+     MEDIA_BACKUP_DIR="$PWD/data/media-archive" \
+     node server/src/scripts/backfill-media-hashes.js
      ```
      该任务只读源文件，成功项在单事务内经持久化边界落盘；写盘失败返回非 0 且内存回滚，可安全重试；重复执行幂等，已有非空 SHA-256 绝不覆盖。
 4. **迁移验证**：启动后 `GET /api/health`、管理员登录、`GET /api/family`、`GET /api/upload/integrity` 检查 `summary.integrityFailed`；如存在 `missing/hash-mismatch` 记录，家庭切换时会被有意阻断，需按第 4 节修复或从离线副本补齐后再切换。
@@ -168,11 +229,17 @@ curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
 
 1. 生成新密钥：`openssl rand -hex 32`（分别生成；不得复用旧值或彼此相同）。
 2. 更新部署密钥存储（Compose 环境、系统密钥管理或受控 `.env`，权限最小化，不写入仓库/日志）。
-3. 滚动重启服务：
+3. 滚动重启服务（按部署时使用的环境变量来源选择命令；在仓库根目录执行）：
    ```bash
+   # 方式 A：根目录 .env（compose 默认读取）
    docker compose up -d --force-recreate familyvault
    docker compose logs --tail=100 familyvault
+
+   # 方式 B：server/.env（显式 --env-file，必须携带该参数）
+   # docker compose --env-file server/.env up -d --force-recreate familyvault
+   # docker compose --env-file server/.env logs --tail=100 familyvault
    ```
+   若通过 shell `export` 注入，需在同一 shell 环境执行；重启后确认 `docker compose ps` 显示新容器已运行。
 4. 影响：所有旧登录 token 立即失效（用户需重新登录）；所有旧媒体签名 URL 立即失效（前端会重新换取签名）。请选择低峰窗口并提前通知成员。
 5. 验证：`/api/health` 正常；新登录成功；旧 token 访问返回 401；新上传/下载签名正常；确认新密钥未出现在日志/仓库。
 6. 若仅怀疑 `MEDIA_SECRET` 泄漏，可只轮换 `MEDIA_SECRET`，不强制所有用户重新登录；若 `JWT_SECRET` 泄漏则两者都应轮换。
@@ -187,13 +254,61 @@ curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
 
 1. **准备**：回滚前先快照当前 `data/`（数据库、`uploads/`、`media-archive/`），记录当前提交 SHA 与镜像标签。
 2. **应用回滚**：
-   - 二进制/镜像部署：切回上一个已验证镜像标签并 `docker compose up -d`；或 `git checkout <上一验证提交>` 后重新构建；
+   - 二进制/镜像部署：切回上一个已验证镜像标签并重启（根目录 `.env` 使用 `docker compose up -d --force-recreate`；`server/.env` 使用 `docker compose --env-file server/.env up -d --force-recreate`）；或 `git checkout <上一验证提交>` 后重新构建；
    - 禁止强推 `main` 或跳过验证；回滚提交记录与原因。
 3. **数据库兼容**：新版本迁移只做幂等建表/加 `media_files.sha256` 列；旧版本代码可读取含该列的库（忽略该列），但回滚前必须确认旧版不会因新增表/列失败，并避免在回滚窗口继续写入。若确需恢复旧库快照，必须停服后从已验证的离线备份恢复，并保持 `uploads/`/`media-archive/` 同时间点一致。
 4. **回滚后验证**：`/api/health`、登录、`/api/family`、读写 `/api/data`、`/api/upload/integrity`；核对没有 `persistence-failed` 或 503 日志。
 5. **禁止**：不要在服务运行中直接覆盖 `database.sqlite`（会被内存状态覆盖）；不要删除 `uploads/` 或 `media-archive/` 作为回滚手段。
 
-## 7. 灾难恢复演练流程（隔离环境）
+## 7. 可重复的 Staging 部署与验收（隔离环境）
+
+提供两个可执行脚本：`scripts/staging.mjs`（Staging 生命周期）与 `scripts/staging-acceptance.mjs`（完整验收流程）。Staging 每次在系统临时目录创建唯一目录 `familyvault-staging-*`，包含独立的 `data/database.sqlite`、`data/uploads`、`data/media-archive`、独立 `JWT_SECRET`/`MEDIA_SECRET`/管理员/初始邀请码与随机端口；启动前校验所有路径均位于本次 root 内且未指向仓库/生产数据目录，不读取仓库 `.env`（避免误用生产密钥）。`clean` 只会清理带本次创建标记、位于系统临时目录且目录名前缀匹配的精确 root，不使用通配符删除。
+
+### 7.1 Staging 生命周期命令
+
+```bash
+# 1) 创建隔离环境（输出 STAGING_ROOT 与各目录；不启动服务）
+OUT=$(node scripts/staging.mjs init)
+echo "$OUT"
+ROOT=$(printf '%s\n' "$OUT" | sed -n 's/^STAGING_ROOT=//p')
+
+# 2) 启动、健康检查、查看状态（服务进程使用独立端口与独立密钥）
+node scripts/staging.mjs start --root "$ROOT"
+node scripts/staging.mjs health --root "$ROOT"
+node scripts/staging.mjs status --root "$ROOT"
+
+# 3) 停止（不删除数据，便于重启恢复验证）
+node scripts/staging.mjs stop --root "$ROOT"
+
+# 4) 精确清理本次创建的临时目录（先停止该目录记录的进程，再校验标记后删除）
+node scripts/staging.mjs clean --root "$ROOT"
+```
+
+说明：`init/start/health/stop/clean/status` 均接受 `--root <dir>`（或 `STAGING_ROOT` 环境变量）；`start` 输出 `STAGING_URL`、`STAGING_PID`、`RELEASE_ID`、`LOG_FILE`，不打印密钥。首次初始化日志位于临时 root 的 `logs/server.log`（可能包含 staging 专用随机管理员密码，权限 0600，随 `clean` 删除；不要复制到仓库或聊天）。`clean` 对缺少创建标记、位于系统临时目录之外或目录名前缀不匹配的路径一律拒绝，不会触碰生产目录。
+
+### 7.2 一键全流程验收（实际执行项）
+
+```bash
+node scripts/staging-acceptance.mjs
+# 或 npm run staging:acceptance
+```
+
+该命令在全新的隔离 Staging 根目录中实际执行并逐项输出 `[PASS]`，末尾输出 `STAGING_ACCEPTANCE_RESULT={"ok":true,...}`（失败时退出码非 0 且打印失败步骤）：
+
+1. 创建独立 Staging 环境 + 路径防护（独立 DB/uploads/media-archive/双密钥；生产与仓库数据路径拒绝；非 staging 目录拒绝清理且不删除）；
+2. 首次初始化、启动、健康检查与管理员/邀请码种子；
+3. 通过初始邀请码注册两个账号并登录/校验 `/api/auth/me`；
+4. 家庭切换：A 写入数据后加入 B，验证旧家庭归档、B 数据可见、A 旧数据不可见；
+5. 媒体：真实 PNG 上传、签名 URL 下载、`/api/upload/backup`、删除 staging 源文件后 `/integrity` 报缺失、`/api/upload/restore` 恢复并校验字节/SHA-256；
+6. 停止并确认健康检查失败 → 重启同一 Staging 数据目录 → 登录、数据、媒体完整性与重新签名下载均通过；
+7. 发布版本升级演练：停止、准备独立 release v2 目录、用 v2 启动并验证既有数据/媒体保留、写入升级后标记数据；
+8. 应用回滚演练：切回 release v1 启动，验证升级后数据仍兼容可读、媒体完整性通过；
+9. 快照回滚演练：恢复升级前的 `database.sqlite` + `uploads` + `media-archive` 快照并启动 v1，验证升级后标记回退、既有数据与媒体一致；
+10. 停止并精确清理：验证无标记临时目录被拒绝清理且未被删除，本次 Staging root 被停止并清理（目录不存在）。
+
+CI 的 `Staging 部署验收（隔离环境）` 步骤会执行 `npm run staging:acceptance`；本地执行同样只使用系统临时目录，不访问、不删除、不覆盖任何生产数据库或生产媒体。
+
+## 8. 灾难恢复演练流程（隔离环境）
 
 目标：验证数据库损坏/丢失、媒体丢失/损坏、密钥丢失场景下的恢复能力，不触碰生产。
 
@@ -212,11 +327,12 @@ curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
 6. **场景 D：持久化故障**：在临时目录模拟磁盘写满/权限失败（只对演练目录），确认写接口返回 503 `persistence-failed`、内存回滚、失败后重启从磁盘读到上一个一致版本；不得在生产验证故障注入。
 7. **收尾**：记录演练时间、恢复点（RPO）、恢复耗时（RTO）、失败项与整改项；销毁演练副本（仅限临时目录，确认路径后执行）；核对生产未受影响。
 
-## 8. 发布前检查清单
+## 9. 发布前检查清单
 
 - [ ] `main` 未被修改；发布变更在发布分支并通过审查；
 - [ ] `NODE_ENV=production`，`JWT_SECRET`/`MEDIA_SECRET` 为独立强随机值，管理员密码已设置或已记录随机值；
-- [ ] `npm ci && npm run build` 成功；服务端测试、客户端测试、浏览器 E2E 全部通过；
+- [ ] `npm ci && npm run build` 成功；服务端测试、客户端测试、浏览器 E2E、`npm run staging:acceptance` 全部通过；
+- [ ] 迁移预检/正式迁移命令只作用于副本或已备份数据；Docker Compose 使用根目录 `.env` 或 `--env-file server/.env` 已确认一致；
 - [ ] 已建立数据库 + `uploads/` + `media-archive/` 的离线备份并验证可读；
 - [ ] `GET /api/upload/integrity` 无未解决失败项；`POST /api/upload/backup` 对活跃家庭返回 `ok:true`；
 - [ ] 回滚镜像/提交与恢复步骤已确认，演练记录归档；
