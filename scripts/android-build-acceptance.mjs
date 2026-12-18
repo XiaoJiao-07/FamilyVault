@@ -315,7 +315,7 @@ export function parseAaptBadging(text) {
     out.versionCode = Number(pkg[2])
     out.versionName = pkg[3]
   }
-  const min = String(text).match(/^sdkVersion:'(\d+)'/m)
+  const min = String(text).match(/^(?:minSdkVersion|sdkVersion):'(\d+)'/m)
   if (min) out.minSdk = Number(min[1])
   const target = String(text).match(/^targetSdkVersion:'(\d+)'/m)
   if (target) out.targetSdk = Number(target[1])
@@ -600,6 +600,9 @@ export function verifyInstalledApk({ apkPath, buildToolsDir, kind }) {
     const parsed = parseAaptBadging(`${badging.stdout}\n${badging.stderr}`)
     const policy = evaluateManifestPolicy(parsed)
     errors.push(...policy.errors.map(e => `APK ${e}`))
+    if (parsed.minSdk === null) {
+      errors.push(`APK aapt2 badging 诊断：exit=${badging.status} output=${`${badging.stdout}\n${badging.stderr}`.replace(/\s+/g, ' ').slice(0, 500)}`)
+    }
     info.manifest = policy.info
 
     const tree = runCapture(aapt2, ['dump', 'xmltree', apkPath, '--file', 'AndroidManifest.xml'], path.dirname(apkPath))
@@ -618,6 +621,10 @@ export function verifyInstalledApk({ apkPath, buildToolsDir, kind }) {
     if (sign.status !== 0) parsed.verified = false
     const policy = evaluateSignerPolicy(parsed, kind)
     errors.push(...policy.errors.map(e => `APK ${e}`))
+    if (!policy.ok) {
+      // 输出原始诊断片段（截断），便于定位 apksigner 工具/输出格式问题
+      errors.push(`APK apksigner 诊断：exit=${sign.status} output=${text.replace(/\s+/g, ' ').slice(0, 600)}`)
+    }
     info.signature = policy.info
   }
   return { ok: errors.length === 0, errors, info }

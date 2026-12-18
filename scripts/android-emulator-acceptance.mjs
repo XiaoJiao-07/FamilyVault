@@ -688,13 +688,18 @@ async function step(checks, id, fn) {
   }
 }
 
-async function launchFresh(device, localPort) {
+async function launchFresh(device, localPort, mountTimeout = 30000) {
   device.forceStop()
   await sleep(900)
   const startOut = device.startApp()
   const page = new WebViewPage(device, localPort)
   await page.connect(45000)
-  await waitAppMounted(page, 30000)
+  try {
+    await waitAppMounted(page, mountTimeout)
+  } catch (e) {
+    e.page = page
+    throw e
+  }
   return { page, startOut }
 }
 
@@ -711,13 +716,19 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   }
   const logcatStart = () => { try { device.adb(['logcat', '-c']) } catch { /* ignore */ } }
 
-  // 设备信息
+  // 设备信息（含系统 WebView 版本，便于定位老旧 WebView 内核兼容问题）
+  const webviewOf = pkg => (device.shell(`dumpsys package ${pkg} | grep versionName`).stdout || '').trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('; ')
   const deviceInfo = {
     androidRelease: device.getProp('ro.build.version.release'),
     apiLevel: device.getProp('ro.build.version.sdk'),
     abi: device.getProp('ro.product.cpu.abi'),
     model: device.getProp('ro.product.model'),
-    manufacturer: device.getProp('ro.product.manufacturer')
+    manufacturer: device.getProp('ro.product.manufacturer'),
+    webview: {
+      google: webviewOf('com.google.android.webview'),
+      aosp: webviewOf('com.android.webview'),
+      current: (device.shell('dumpsys webviewupdate | grep -E "Current WebView package|versionName|Fallback"').stdout || '').trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('; ').slice(0, 300)
+    }
   }
   console.log(`[android-emulator] 设备信息：${JSON.stringify(deviceInfo)}`)
 
@@ -736,8 +747,32 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   // 2. 首次启动（全新数据 → 欢迎页 → 开始使用 → 登录页）
   await step(checks, 'launch', async () => {
     logcatStart()
-    const launched = await launchFresh(device, localPort)
-    page = launched.page
+    // 老旧模拟器（API 26）首启 + SwiftShader 较慢：给予 60s 挂载窗口，失败时抓取根因诊断
+    let launched
+    try {
+      launched = await launchFresh(device, localPort, 60000)
+      page = launched.page
+    } catch (e) {
+      let diag = null
+      const pages = e && e.page ? e.page : null
+      try {
+        if (pages) {
+          diag = await pageEval(pages, `return JSON.stringify({
+            href: location.href, readyState: document.readyState, ua: navigator.userAgent,
+            bodyText: document.body ? document.body.innerText.slice(0, 200) : '',
+            appHtmlLen: document.querySelector('#app') ? document.querySelector('#app').innerHTML.length : -1,
+            scripts: Array.from(document.scripts).map(s => ({ type: s.type || '', src: s.src || '', nomodule: s.noModule, inlineLen: s.src ? 0 : (s.textContent || '').length })),
+            noModuleSupported: 'noModule' in HTMLScriptElement.prototype,
+            resources: performance.getEntriesByType('resource').filter(r => /\\.js(\\?|$)/.test(r.name)).map(r => ({ name: r.name.split('/').pop(), duration: Math.round(r.duration), size: r.transferSize })).slice(0, 12)
+          })`, { timeoutMs: 8000 })
+        }
+      } catch { /* ignore */ }
+      const chromiumLog = device.logcat().split(/\r?\n/).filter(l => /chromium|Console|Uncaught|SyntaxError|TypeError|ReferenceError|net::ERR|ERR_/i.test(l)).slice(-25)
+      try {
+        fs.writeFileSync(path.join(outDir, 'launch-diagnostics.txt'), JSON.stringify({ error: e.message, diag: diag ? JSON.parse(diag) : null, exceptions: pages?.exceptions || [], consoleErrors: pages?.consoleErrors || [], chromiumLog }, null, 2))
+      } catch { /* ignore */ }
+      throw new Error(`应用挂载失败（WebView 版本：${JSON.stringify(deviceInfo.webview)}）：${String(e.message).slice(0, 400)} diag=${String(diag).slice(0, 900)} chromium=${chromiumLog.slice(-4).join(' | ').slice(0, 600)}`)
+    }
     const info = await waitPage(page, `
       const root = document.querySelector('#app');
       if (!root || root.children.length === 0) return null;
@@ -828,8 +863,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   await step(checks, 'data-read', async () => {
     await sleep(1800) // 等待 500ms 防抖上传 + 网络请求
     const serverData = await hostApi(hostBase, 'GET', '/api/data/heirlooms', { token: userToken })
-    const rows = serverData.json?.data?.value || serverData.json?.value || []
-    if (serverData.status !== 200 || !JSON.stringify(rows).includes(TITLE_A)) {
+    const payload = serverData.json?.data ?? serverData.json
+    if (serverData.status !== 200 || !JSON.stringify(payload).includes(TITLE_A)) {
       throw new Error(`服务端未收到 UI 写入的数据：${serverData.status} ${JSON.stringify(serverData.json).slice(0, 300)}`)
     }
     await navigate(page, `${TEST_SERVER_URL}/heirloom`)

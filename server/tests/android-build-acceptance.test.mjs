@@ -242,6 +242,11 @@ test('Release APK badging 解析与权限/SDK/版本策略：符合预期通过�
   assert.equal(ok.ok, true, ok.errors.join('；'))
   assert.equal(ok.info.minSdk, 26)
 
+  // Android build-tools 37 的 aapt2 badging 使用 minSdkVersion:'26' 字段名（旧版为 sdkVersion）
+  const altParsed = parseAaptBadging(realisticBadging().replace("sdkVersion:'26'", "minSdkVersion:'26'"))
+  assert.equal(altParsed.minSdk, 26)
+  assert.equal(evaluateManifestPolicy(altParsed).ok, true)
+
   // AndroidX 合并的包内动态接收器权限允许存在
   const withDynamic = evaluateManifestPolicy(parseAaptBadging(realisticBadging({
     permissions: [...EXPECTED_MANIFEST.requiredPermissions, 'com.familyvault.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION']
