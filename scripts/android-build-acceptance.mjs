@@ -121,6 +121,9 @@ export function verifyAndroidLayout(root = DEFAULT_ROOT) {
     if (/project\(\s*['"]:capacitor-cordova-android-plugins['"]\s*\)/.test(text)) {
       errors.push('app/build.gradle 不得静态依赖 :capacitor-cordova-android-plugins（Capacitor 9 由 capacitor.build.gradle 按 Cordova 插件开关注入）')
     }
+    if (/getDefaultProguardFile\(\s*['"]proguard-android\.txt['"]\s*\)/.test(text)) {
+      errors.push("app/build.gradle 不得使用 getDefaultProguardFile('proguard-android.txt')（AGP 9 已移除，改用 proguard-android-optimize.txt）")
+    }
   }
 
   const variablesGradle = path.join(androidDir, 'variables.gradle')

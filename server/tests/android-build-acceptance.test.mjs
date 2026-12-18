@@ -193,6 +193,10 @@ test('Capacitor 9 Android 布局校验：拒绝静态 Cordova 工程引入与旧
     const staleAppDep = verifyAndroidLayout(tmp)
     assert.equal(staleAppDep.ok, false)
     assert.ok(staleAppDep.errors.some(e => /app\/build\.gradle 不得静态依赖/.test(e)), staleAppDep.errors.join('；'))
+    restore('app/build.gradle', `${validAppBuild}\nandroid { buildTypes { release { proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro' } } }\n`)
+    const legacyProguard = verifyAndroidLayout(tmp)
+    assert.equal(legacyProguard.ok, false)
+    assert.ok(legacyProguard.errors.some(e => /proguard-android\.txt/.test(e)), legacyProguard.errors.join('；'))
     restore('app/build.gradle', validAppBuild)
 
     restore('variables.gradle', 'ext {\n    minSdkVersion = 24\n    compileSdkVersion = 36\n    targetSdkVersion = 36\n}\n')
