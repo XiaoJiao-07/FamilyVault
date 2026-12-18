@@ -19,6 +19,9 @@ jobs:
       - name: 安装依赖
         run: npm ci --no-audit --no-fund
 
+      - name: 依赖安全门禁（server 生产依赖 Critical/High 阻断 + 全量漏洞处置记录 + 锁文件一致性 + Docker 隔离）
+        run: node scripts/dependency-security-gate.mjs
+
       - name: 运行自动化测试
         run: |
           node --test server/tests/*.test.mjs
@@ -33,7 +36,9 @@ jobs:
           rm -rf "$MIG_DIR"
 
       - name: 构建前端
-        run: npm run build
+        run: |
+          npm run build
+          node scripts/verify-client-build.mjs
 
       - name: 安装浏览器 E2E 依赖（Playwright Chromium）
         run: |
@@ -99,6 +104,33 @@ jobs:
             -H "Authorization: Bearer $TOKEN" | grep -q '"ok":true'
 
           echo "✅ 全部通过"
+
+  android-build-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建前端并校验 PWA 构建产物
+        run: |
+          npm run build
+          node scripts/verify-client-build.mjs
+
+      - name: Capacitor Android 同步与 Gradle Debug 构建验收（APK 内容校验）
+        run: node scripts/android-build-acceptance.mjs
 
   docker-deploy-acceptance:
     runs-on: ubuntu-latest

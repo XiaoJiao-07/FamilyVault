@@ -19,7 +19,10 @@
     "staging": "node scripts/staging.mjs",
     "staging:acceptance": "node scripts/staging-acceptance.mjs",
     "upgrade:acceptance": "node scripts/upgrade-acceptance.mjs",
-    "docker:acceptance": "node scripts/docker-acceptance.mjs"
+    "docker:acceptance": "node scripts/docker-acceptance.mjs",
+    "security:gate": "node scripts/dependency-security-gate.mjs",
+    "verify:build": "node scripts/verify-client-build.mjs",
+    "android:acceptance": "node scripts/android-build-acceptance.mjs"
   },
   "keywords": [
     "family",
@@ -34,5 +37,16 @@
   "devDependencies": {
     "concurrently": "^8.2.2",
     "playwright": "^1.66.1"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "15.0.8"
+    },
+    "nodemon": {
+      "minimatch": "11.0.18"
+    },
+    "@capacitor/assets": {
+      "node-html-parser": "9.0.22"
+    }
   }
 }

@@ -475,6 +475,20 @@ if (multerMajor < 2 || (multerMajor === 2 && multerMinor < 5)) {
   console.error('MULTER_TOO_OLD=' + multerPkg.version)
   process.exit(5)
 }
+const cronPkg = req('node-cron/package.json')
+const [cronMajor, cronMinor] = String(cronPkg.version).split('.').map(Number)
+if (cronMajor < 4 || (cronMajor === 4 && cronMinor < 6)) {
+  console.error('NODE_CRON_TOO_OLD=' + cronPkg.version)
+  process.exit(6)
+}
+if (Object.keys(cronPkg.dependencies || {}).length !== 0) {
+  console.error('NODE_CRON_HAS_DEPS=' + JSON.stringify(cronPkg.dependencies))
+  process.exit(7)
+}
+if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_modules/uuid')) {
+  console.error('UUID_PRESENT_IN_RUNTIME_IMAGE')
+  process.exit(8)
+}
 ;(async () => {
   const SQL = await initSqlJs()
   const db = new SQL.Database()
@@ -490,7 +504,7 @@ if (multerMajor < 2 || (multerMajor === 2 && multerMinor < 5)) {
   const pkgCount = entries.length - scoped.length + scoped.reduce((sum, n) => sum + fs.readdirSync(path.join('/app/node_modules', n)).length, 0)
   if (!fs.existsSync('/app/client/dist/index.html')) throw new Error('client/dist missing')
   if (fs.existsSync('/app/client/src')) throw new Error('client/src should not be in runtime image')
-  console.log(JSON.stringify({ runtimeDepsOk: true, wasm: true, bcryptjs: true, jsonwebtoken: true, multer: multerPkg.version, pkgCount }))
+  console.log(JSON.stringify({ runtimeDepsOk: true, wasm: true, bcryptjs: true, jsonwebtoken: true, multer: multerPkg.version, cron: cronPkg.version, uuidPresent: false, pkgCount }))
 })().catch(e => { console.error(e.message); process.exit(4) })
 `
       const res = run('docker', ['exec', container, 'node', '-e', code], { env: process.env, timeout: 60000 })
@@ -502,7 +516,9 @@ if (multerMajor < 2 || (multerMajor === 2 && multerMinor < 5)) {
       assert.equal(parsed.bcryptjs, true)
       assert.equal(parsed.jsonwebtoken, true)
       assert.match(String(parsed.multer || ''), /^2\.(?:[5-9]|\d{2,})\.\d+$/, `容器内 Multer 必须为 >= 2.5.0，实际：${parsed.multer}`)
-      return `express/sql.js/bcryptjs/jsonwebtoken/axios/multer 等 9 项服务端依赖齐全（multer=${parsed.multer}）；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=${parsed.pkgCount}；client/dist 托管且无 client/src`
+      assert.match(String(parsed.cron || ''), /^4\.(?:[6-9]|\d{2,})\.\d+$/, `容器内 node-cron 必须为 >= 4.6.0，实际：${parsed.cron}`)
+      assert.equal(parsed.uuidPresent, false, '生产镜像内不得存在 uuid@8.3.2 旧链路')
+      return `express/sql.js/bcryptjs/jsonwebtoken/axios/multer/node-cron 等 9 项服务端依赖齐全（multer=${parsed.multer}，node-cron=${parsed.cron}，uuid 已移除）；无 vue/vant/@capacitor/vite/@ionic 等客户端工具链；sql.js WASM 初始化与查询、bcryptjs、jsonwebtoken 运行正常；node_modules 包数=${parsed.pkgCount}；client/dist 托管且无 client/src`
     })
 
     await step('6. 注册、登录与家庭数据写入/读回', async () => {

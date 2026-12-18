@@ -28,12 +28,14 @@ function splitDockerStages(dockerfile) {
   return stages
 }
 
-test('CI 工作流全部 Action 升级为 Node 24 运行时版本（checkout@v6 / setup-node@v7）', () => {
+test('CI 工作流全部 Action 升级为 Node 24 运行时版本（checkout@v6 / setup-node@v7 / setup-java@v6）', () => {
   const ci = read('.github/workflows/ci.yml')
   const checkouts = [...ci.matchAll(/uses:\s*actions\/checkout@(\S+)/g)].map(m => m[1])
   const setupNodes = [...ci.matchAll(/uses:\s*actions\/setup-node@(\S+)/g)].map(m => m[1])
-  assert.equal(checkouts.length, 2, '两个 Job 都应使用 actions/checkout')
-  assert.equal(setupNodes.length, 2, '两个 Job 都应使用 actions/setup-node')
+  const setupJavas = [...ci.matchAll(/uses:\s*actions\/setup-java@(\S+)/g)].map(m => m[1])
+  assert.equal(checkouts.length, 3, 'build / android / docker 三个 Job 都应使用 actions/checkout')
+  assert.equal(setupNodes.length, 3, 'build / android / docker 三个 Job 都应使用 actions/setup-node')
+  assert.deepEqual(setupJavas, ['v6'], 'Android 构建 Job 应使用 actions/setup-java@v6')
   for (const ref of checkouts) {
     assert.equal(ref, 'v6', `actions/checkout 必须升级到支持 Node 24 运行时的 v6，实际 ${ref}`)
   }
@@ -41,15 +43,38 @@ test('CI 工作流全部 Action 升级为 Node 24 运行时版本（checkout@v6 
     assert.equal(ref, 'v7', `actions/setup-node 必须升级到支持 Node 24 运行时的 v7，实际 ${ref}`)
   }
   assert.doesNotMatch(ci, /actions\/(checkout|setup-node)@v[1-4]\b/, 'CI 不得残留 Node 20 运行时的旧版本 Action')
-  assert.doesNotMatch(ci, /uses:\s*actions\/(?!checkout@v6|setup-node@v7)\S+/, '不应引入其他未审查的 Action')
+  assert.doesNotMatch(ci, /uses:\s*actions\/(?!checkout@v6|setup-node@v7|setup-java@v6)\S+/, '不应引入其他未审查的 Action')
+  assert.match(ci, /distribution:\s*temurin/, 'Android 构建必须使用 Temurin JDK')
+  assert.match(ci, /java-version:\s*['"]?21['"]?/, 'Capacitor 9 要求 Java 21 编译（cap sync 生成 JavaVersion.VERSION_21）')
 
-  // Node 24 测试版本与缓存行为保持不变
+  // Node 24 测试版本与缓存行为保持：build / android 使用 npm 缓存，docker Job 保持无缓存
   const versions = [...ci.matchAll(/node-version:\s*(\S+)/g)].map(m => m[1])
-  assert.deepEqual(versions, ['24', '24'], '两个 Job 的 node-version 必须保持 24')
-  assert.equal((ci.match(/cache:\s*npm/g) || []).length, 1, 'build-and-smoke 必须保持 npm 缓存配置')
-  const buildJob = ci.split('docker-deploy-acceptance:')[0]
+  assert.deepEqual(versions, ['24', '24', '24'], '三个 Job 的 node-version 必须保持 24')
+  assert.equal((ci.match(/cache:\s*npm/g) || []).length, 2, 'build-and-smoke 与 android-build-acceptance 应配置 npm 缓存')
+  const buildJob = ci.split('android-build-acceptance:')[0]
+  const androidJob = ci.split('android-build-acceptance:')[1].split('docker-deploy-acceptance:')[0]
+  const dockerJob = ci.split('docker-deploy-acceptance:')[1]
   assert.match(buildJob, /cache:\s*npm/, 'npm 缓存必须保留在 build-and-smoke Job')
-  assert.doesNotMatch(ci.split('docker-deploy-acceptance:')[1], /cache:\s*npm/, 'docker Job 原缓存行为保持不变（未配置 cache）')
+  assert.match(androidJob, /cache:\s*npm/, 'Android 构建 Job 应复用 npm 缓存')
+  assert.doesNotMatch(dockerJob, /cache:\s*npm/, 'docker Job 原缓存行为保持不变（未配置 cache）')
+  assert.doesNotMatch(androidJob, /docker/, 'Android 构建 Job 不应依赖 Docker')
+})
+
+test('CI 安装依赖门禁：依赖安全门禁在测试前运行，构建产物校验在构建后运行，Android Job 执行真实 Gradle 构建验收', () => {
+  const ci = read('.github/workflows/ci.yml')
+  const buildJob = ci.split('android-build-acceptance:')[0]
+  const gateIdx = buildJob.indexOf('node scripts/dependency-security-gate.mjs')
+  const testIdx = buildJob.indexOf('node --test server/tests/*.test.mjs')
+  const buildIdx = buildJob.indexOf('npm run build')
+  const verifyIdx = buildJob.indexOf('node scripts/verify-client-build.mjs')
+  assert.ok(gateIdx > 0, 'build-and-smoke 必须执行依赖安全门禁')
+  assert.ok(gateIdx < testIdx, '依赖安全门禁必须在自动化测试前执行并在失败时阻断 CI')
+  assert.ok(verifyIdx > buildIdx, '客户端构建产物校验必须在 npm run build 之后执行')
+  const androidJob = ci.split('android-build-acceptance:')[1].split('docker-deploy-acceptance:')[0]
+  assert.match(androidJob, /node scripts\/android-build-acceptance\.mjs/, 'Android Job 必须执行 Android 构建验收脚本')
+  assert.match(androidJob, /node scripts\/verify-client-build\.mjs/, 'Android Job 应先校验 Web 构建产物')
+  const dockerJob = ci.split('docker-deploy-acceptance:')[1]
+  assert.match(dockerJob, /node scripts\/docker-acceptance\.mjs/, 'Docker Job 保持不变')
 })
 
 test('Dockerfile 运行阶段仅安装 server workspace 生产依赖（不含客户端 Vue/Vant/Capacitor/Vite 工具链）', () => {

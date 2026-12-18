@@ -118,7 +118,7 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
    - 密钥门禁：`docker-compose.yml` 对 `JWT_SECRET`、`MEDIA_SECRET` 使用 `${VAR:?...}` 必填校验；缺少任一密钥时 `docker compose up` 直接失败且不会创建容器；不要把密钥写入镜像、`docker-compose.yml` 或提交到仓库。
    - 健康检查：镜像 `HEALTHCHECK` 与 compose `healthcheck` 均请求 `GET /api/health`；`docker compose ps` 应显示 `healthy`。
    - 运行镜像依赖隔离（第十四阶段优化）：运行阶段只安装 `server` workspace 的生产依赖，不再携带 `client` workspace 的 `vue`/`vant`/`d3`/`leaflet`/`pinia`/`vue-router`、`@capacitor/core`/`@capacitor/android`/`@capacitor/cli` 及其 `@ionic/*`/`native-run`/`tar`/`xml2js` 移动端工具链、`@tencent-ai/workbuddy-cloud-sdk`、`typescript` 等客户端依赖（`vite`/`playwright`/`concurrently` 等 devDependencies 原本也不安装）。`server` 生产依赖闭包在 `package-lock.json` 中均无 `hasInstallScript` 安装脚本，故 `--ignore-scripts` 不会遗漏构建步骤；服务端依赖（`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`cors`/`dotenv`/`multer`/`node-cron`）仍解析到 `/app/node_modules`，`sql.js` 的 `sql-wasm.wasm` 随包就位。隔离实测：优化前 `npm ci --omit=dev` 安装 307 个包（`node_modules` 约 120.7MB，文件 7856 个）；优化后安装 127 个包（约 36.58MB，文件 1427 个），npm 安装包数减少 180 个，`node_modules` 文件体积减少约 84.12MB（−69.7%）。CI `docker-deploy-acceptance` 会在真实镜像内断言无客户端工具链且 `sql.js` WASM/`bcryptjs`/`jsonwebtoken` 可运行（真实镜像实测通过，镜像体积由 138MB 降至 91MB，见验收报告）。
-   - CI Actions 运行时（第十四阶段升级）：`.github/workflows/ci.yml` 两个 Job 统一使用 `actions/checkout@v6` 与 `actions/setup-node@v7`（均为 `node24` Action 运行时，消除 Node 20 Action 运行时警告），`node-version: 24`、`build-and-smoke` 的 `cache: npm` 保持不变。Runner 最低要求：`actions/setup-node@v7` 需 Actions Runner >= `v2.327.1`，`actions/checkout@v6` 的 node24 运行时需 >= `v2.327.1`（其容器 Action 凭据特性需 >= `v2.329.0`）；GitHub 托管 `ubuntu-latest` 满足要求，自托管 Runner 需先升级。
+   - CI Actions 运行时（第十四至十六阶段升级）：`.github/workflows/ci.yml` 三个 Job（`build-and-smoke`、`android-build-acceptance`、`docker-deploy-acceptance`）统一使用 `actions/checkout@v6` 与 `actions/setup-node@v7`（均为 `node24` Action 运行时，消除 Node 20 Action 运行时警告）；Android 构建 Job 另使用 `actions/setup-java@v6`（Temurin JDK 21，Capacitor 9 要求 `JavaVersion.VERSION_21`），`build-and-smoke` 与 `android-build-acceptance` 的 `cache: npm` 配置，Docker Job 保持无缓存；`node-version: 24` 保持不变。Runner 最低要求：`actions/setup-node@v7` 需 Actions Runner >= `v2.327.1`，`actions/checkout@v6` 的 node24 运行时需 >= `v2.327.1`（其容器 Action 凭据特性需 >= `v2.329.0`）；GitHub 托管 `ubuntu-latest` 满足要求（且预装 Android SDK 36），自托管 Runner 需先升级并具备 JDK 21 与 Android SDK。
 
 #### 2.1.1 Docker 真实部署验收（镜像构建 + 容器重启持久化）
 
@@ -133,7 +133,7 @@ node scripts/docker-acceptance.mjs
 
 1. `docker compose config` 校验（唯一项目名、独立端口、命名卷、健康检查配置）；
 2. `docker compose build` 真实多阶段镜像构建（前端产物 + 仅 server workspace 生产依赖）；
-2b. 容器内依赖隔离校验：`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`multer` 等 9 项服务端依赖齐全且 **Multer 版本 >= 2.5.0**，`vue`/`vant`/`@capacitor`/`vite`/`@ionic` 等客户端工具链不存在，`sql.js` WASM 初始化与查询、`bcryptjs`、`jsonwebtoken` 运行正常，且 `client/dist` 存在、`client/src` 不存在；
+2b. 容器内依赖隔离校验：`express`/`sql.js`/`bcryptjs`/`jsonwebtoken`/`axios`/`multer`/`node-cron` 等 9 项服务端依赖齐全且 **Multer 版本 >= 2.5.0、node-cron 版本 >= 4.6.0（且零依赖、容器内无 uuid）**，`vue`/`vant`/`@capacitor`/`vite`/`@ionic` 等客户端工具链不存在，`sql.js` WASM 初始化与查询、`bcryptjs`、`jsonwebtoken` 运行正常，且 `client/dist` 存在、`client/src` 不存在；
 3. 缺少 `JWT_SECRET`、缺少 `MEDIA_SECRET` 时 `compose up` 均按预期失败且不创建容器；
 4. 启动容器并等待 Docker 健康检查 `healthy`、`/api/health` 返回 `ok`、首页 200 且由服务端托管；
 5. 注册、登录、写入并读回家庭数据；
@@ -310,7 +310,47 @@ curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
 - **异常请求语义**：其余 Multer 限制/字段错误（错误字段名、重复文件、超量字段/过长字段名/嵌套过深/数组下标过大等）返回 400 `upload-error`；畸形 multipart（缺 boundary、非法 part header、截断表单等 busboy 解析错误）返回 400 `malformed-multipart`；客户端主动断开返回 `upload-aborted`（连接已关闭时不写响应），绝不落入未处理异常导致进程退出。
 - **清理与资源释放**：Multer 2.5.0 在文件超限、类型拒绝、重复文件、畸形请求、客户端中断等路径会等待写入流关闭并删除本次已写入/部分写入的文件；路由层 `cleanupFailedUpload` 只删除本次上传且严格位于 `UPLOAD_DIR` 内、文件名匹配的单个文件；持久化落盘失败返回 503 `persistence-failed` 后同样清理本次新文件。异常/中断请求不会在 `UPLOAD_DIR` 留下孤儿文件，也不会修改既有媒体文件。
 - **专项验收**：`node --test server/tests/upload-chain-audit.test.mjs` 覆盖版本一致性、合法图片/音频上传与 SHA-256/签名下载/完整性/备份/恢复、非法类型与伪造魔数、超限 413、恶意 multipart/异常字段/原型污染尝试、上传中断清理与持久化失败清理。
-- **依赖审计现状（第十五阶段记录）**：`npm audit` 全部依赖 19 项（critical 2 / high 1 / moderate 16）；`npm audit --omit=dev` 6 项（critical 1 / high 1 / moderate 4，均来自 `client` workspace 的 `@capacitor/cli`、`@capacitor/assets`、`vite-plugin-pwa`/`workbox-build` 工具链，不进入运行镜像）；按 `package-lock.json` 解析出的 **server 生产依赖闭包（109 个包）仅剩 2 项 moderate**：`node-cron@3.0.3` 与 `uuid@8.3.2`（`node-cron` 使用 `uuid.v4()` 字符串模式，不经过公告所述 v3/v5/v6 外部 buffer 路径；修复需升级到 `node-cron@4.6.0` 主版本，需单独验证调度 API/行为后再实施）。其余 `uuid@7`/`glob`/`minimatch`/`tar`/`cross-spawn` 均为客户端/构建工具传递依赖；`semver` 已按审计做非破坏性锁文件补丁升级 `7.8.5→7.8.6`（并同步嵌套 `6.3.1→6.3.2`）。详细清单与处置见验收报告。
+- **依赖审计现状（第十五阶段记录）**：`npm audit` 全部依赖 19 项（critical 2 / high 1 / moderate 16）；`npm audit --omit=dev` 6 项（critical 1 / high 1 / moderate 4，均来自 `client` workspace 的 `@capacitor/cli`、`@capacitor/assets`、`vite-plugin-pwa`/`workbox-build` 工具链，不进入运行镜像）；按 `package-lock.json` 解析出的 **server 生产依赖闭包（109 个包）仅剩 2 项 moderate**：`node-cron@3.0.3` 与 `uuid@8.3.2`（`node-cron` 使用 `uuid.v4()` 字符串模式，不经过公告所述 v3/v5/v6 外部 buffer 路径；修复需升级到 `node-cron@4.6.0` 主版本，需单独验证调度 API/行为后再实施）。其余 `uuid@7`/`glob`/`minimatch`/`tar`/`cross-spawn` 均为客户端/构建工具传递依赖；`semver` 已按审计做非破坏性锁文件补丁升级 `7.8.5→7.8.6`（并同步嵌套 `6.3.1→6.3.2`）。详细清单与处置见验收报告。**第十六阶段已对上述剩余 19 项完成定向治理，现状为 0 项，见 4.5。**
+
+### 4.5 依赖安全债务治理与依赖安全门禁（第十六阶段）
+
+**依赖升级清单（仅定向升级，未执行 `npm audit fix --force`）**
+
+| 范围 | 依赖 | 变更前 | 变更后 | 说明 |
+|---|---|---|---|---|
+| server 运行依赖 | `node-cron` | `3.0.3`（依赖 `uuid@8.3.2`） | `4.6.0`（零依赖） | 移除 `uuid@8.3.2`；生产代码当前未注册任何 cron 任务 |
+| client 依赖/构建 | `@capacitor/cli` / `core` / `android` | `8.6.0` | `9.2.0` | 淘汰 `tar@7.5.22`(high) 与旧 `cross-spawn@7.0.6`(critical)；要求 Node >=24，Android 编译 Java 21 |
+| client 构建 | `vite` | `5.4.21` | `8.4.4` | 修复 critical RCE 等 9 项；Vite 8 改用 rolldown，不再安装 `esbuild@0.21.5` |
+| client 构建 | `@vitejs/plugin-vue` | `5.2.4` | `6.1.2` | 配套 Vite 8 peer 范围 |
+| client 构建 | `unplugin-vue-components` | `0.26.0` | `32.1.0` | 消除 `minimatch@9.0.9` 链路，VantResolver 配置不变 |
+| 传递（tapezedev 等） | `@trapezedev/project` / `xcode` / `cross-spawn` / `rimraf` / `tar` / `terser` | `7.1.11` / `3.0.1` / `7.0.6` / `6.1.3` / `7.5.22` / `5.51.2` | `7.1.13` / `4.0.0` / `7.1.2` / `6.1.5` / `8.1.9` / `5.51.4` | 定向 `npm update` 锁文件刷新；移除嵌套 `uuid@7.0.3`、`glob@13.0.6` |
+| 精确 override（构建/开发工具） | `workbox-build > glob` | `11.1.0` | `15.0.8` | 无上游修复版本；验证 `globSync` API 与真实 PWA 构建（78 条 precache） |
+| 精确 override（构建/开发工具） | `nodemon > minimatch` | `10.2.6` | `11.0.18` | 无上游修复版本；验证 nodemon `minimatch`/ignore 匹配行为 |
+| 精确 override（开发工具） | `@capacitor/assets > node-html-parser` | `5.4.2`（css-select 4.3.0/css-what 6.2.2） | `9.0.22`（css-select 7.0.0/css-what 8.1.0） | 仅本地图标生成 CLI；验证模块加载与选择器/innerText API |
+
+**node-cron 4.x API 与调度语义变化（已用专项测试验证）**
+
+- 保留默认导出 `schedule(expr, fn, opts)`、`validate`/`validateDetailed`、`parse`；4.x 新增 `createTask`、`getTasks`/`getTask`、`destroy()`、`noOverlap`、命名任务与事件（`execution:started/finished/failed/overlap/skipped` 等）。
+- 起始语义：`schedule()` 立即进入调度；v3 的 `scheduled:false` 对应 v4 的 `createTask()`（初始 `stopped`，显式 `start()` 后才触发）。
+- 取消语义：`stop()` 暂停且可 `start()` 恢复；`destroy()` 永久销毁并从任务表移除；`getStatus()` 返回 `idle/running/stopped/destroyed`。
+- 时区：`options.timezone` 支持 IANA 时区并按 wall-clock 计算（如 `0 0 1 1 *` + `Asia/Shanghai` 的 `getNextRun()` 为 UTC 前一日 16:00）；非法时区抛错。
+- 防重入/异常：`noOverlap:true` 时上一轮未结束会跳过重叠触发并发出 `execution:overlap`；回调抛错仅触发 `execution:failed`，不使进程崩溃且后续调度继续。
+- 现状核查：`server/src` 当前未导入 `node-cron`、未注册任何定时任务，故本次主版本升级对现有运行时行为无影响；如后续启用，需按上述 v4 语义接入并补充业务级验收。
+
+**依赖安全门禁（CI 阻断）**
+
+- 门禁脚本：`node scripts/dependency-security-gate.mjs`（CI `build-and-smoke` 在 `npm ci` 后、测试前执行；本地 `npm run security:gate`）。
+- 阻断规则：
+  1. **server 生产依赖闭包出现任何 Critical / High 立即失败**（即使存在 accepted 记录也拒绝）；
+  2. 全部依赖中的 Critical / High 必须在 `docs/security/dependency-dispositions.json` 有明确处置记录；未登记则失败；`fixed` 记录若仍出现在当前审计中视为矛盾并失败；
+  3. 处置记录必须包含 `package`、`range`、`severity`、`scope`、`dependencyPath`、`advisoryIds`、`fixVersion`、`resolution`、`status`、`remainingRisk`；`accepted` 仅允许非 `server-runtime` 范围并必须写明剩余风险；
+  4. `package-lock.json` 与 `package.json`（root/server/client）依赖声明完全一致、锁文件 v3、实际安装版本一致；`overrides` 必须在锁文件解析结果中真实生效；
+  5. Dockerfile 运行阶段必须且仅能 `npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts`，仅从构建阶段复制 `client/dist`，不得复制 `client/` 源码；server 生产闭包不得含客户端/构建依赖或 `hasInstallScript` 安装脚本、不得含 `uuid`。
+- 当前审计结果（升级后）：`npm audit`、`npm audit --omit=dev`、`npm audit --omit=dev --workspace=server` 均为 **0 项（critical 0 / high 0 / moderate 0）**；server 生产闭包 108 包、0 安装脚本、无 `uuid`。
+- 处置记录基线：`docs/security/dependency-dispositions.json` 保留第十六阶段基线 19 项（critical 2 / high 1 / moderate 16）的依赖路径、影响范围、修复版本、验证方式与剩余风险；详细说明见 `docs/security/DEPENDENCY_SECURITY.md`。
+- 客户端构建产物校验：`node scripts/verify-client-build.mjs`（`npm run verify:build`；CI 构建后执行）校验带 hash 的 JS/CSS、PWA `sw.js` precache 条目、workbox 运行时、manifest 与 `registerSW.js`。
+- Android 构建链路验收：`node scripts/android-build-acceptance.mjs`（CI `android-build-acceptance` Job：`npm run build` → `verify-client-build` → `cap sync android` → `./gradlew assembleDebug` → 解析 APK 校验 manifest/dex/public 资源/capacitor.config.json）；本地无 Android SDK 可执行 `node scripts/android-build-acceptance.mjs --sync-only` 校验 Capacitor 9 布局/JDK 21 配置/Web 产物同步，不得以 `--sync-only` 替代 CI 真实 Gradle 构建。
+- 本地无法执行的 Android Gradle 与 Docker 真实验收由 CI 两个对应 Job 完成，验收证据记录在 `docs/ai-collaboration/RELEASE_READINESS_ACCEPTANCE.md`。
 
 ## 5. 密钥轮换流程
 
