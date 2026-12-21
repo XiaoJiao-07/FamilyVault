@@ -1360,3 +1360,8 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
   2. 隔离、替换、撤销落盘各阶段父目录 fsync 失败时的 fail-closed 状态与崩溃持久化顺序（持久化顺序断言、替换后失败保留标记/证据、下次启动撤销）是否完整；
   3. Windows `O_RDWR` 目录句柄与 POSIX `O_RDONLY|O_DIRECTORY` 的平台边界说明、网络/共享文件系统不支持时的 fail-closed 处理及文档披露是否可接受；
   4. 标记清理失败保留标记并继续运行、后续启动再次撤销的语义是否满足“不重新激活旧会话”；E-I 真实进程测试、全量回归与 CI Run `50819244279` 结果是否接受；本阶段不自行宣布可发布。
+
+## 附：第二十二阶段 CI 复验记录
+
+- 代码提交 `33bf854cc26defeb18daf29d2b3625c5b4c789db` 的 Run [`50819244279`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279) 为完整 `success`（9 success + `android-api24-emulator` skipped），包含 `build-and-smoke`（服务端 247/247、Staging 11/11、升级验收）、Node 24/26、Docker、Android API 26/34/36 全部通过。
+- 验收报告文档提交 `0b0917b2d277644bfe9925253d6058558535b6f2` 的 Run [`50820912447`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50820912447)：其余 8 个 Job success + `android-api24-emulator` skipped；`android-emulator-acceptance (API 34)`（Job `156842926374`，https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50820912447/job/156842926374 ）在第 9 步失败：系统 PhotoPicker 显示 “This app can only access the photos you select / No photos or videos”，未显示已索引的测试图片 `fv-chooser-e2e.png`，导致 `media-upload-image` 及其后续检查前置失败（此前 install/launch/register/data-write/data-read 均 PASS、设备设置已恢复，`restoreOk:true`）。该次为系统照片选择器环境抖动（第十九、二十一阶段 CI 亦出现过相同签名，且本阶段代码提交 Run `50819244279` 的 API 34 Job 已通过），本阶段未修改任何 Android 代码/依赖/清单。后续文档复验 Run 结果记录在 PR #2 完成通知与交付说明中。
