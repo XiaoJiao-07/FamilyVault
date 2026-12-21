@@ -28,6 +28,7 @@ import {
   findChooserNavNode,
   findChooserConfirmNode,
   findChooserImageCandidate,
+  chooserTapPoints,
   PNG_SHA256,
   CHOOSER_FIXTURE_NAME
 } from '../../scripts/android-emulator-acceptance.mjs'
@@ -327,8 +328,7 @@ test('系统文件选择器真实选择：解析文件名/导航目录/确认按
   assert.doesNotMatch(src, /nativeFileEvidence\.name !== CHOOSER_FIXTURE_NAME/, 'PhotoPicker 经 MediaStore 返回的文件名可能是媒体 ID，不得用文件名做硬断言；必须用 SHA-256 校验')
   assert.match(src, /nativeFileEvidence\.sha256\.startsWith\('error:'\)/, 'FileReader 读取失败时应回退到上传后下载 SHA-256 校验，而不是伪造通过')
   assert.match(src, /attempt <= 3 && !nativeFileEvidence/, 'PhotoPicker 偶发不回调时最多重试 3 次真实系统选择，断言不放宽')
-  assert.match(src, /More options\|更多选项/, 'Android 13+ 必须支持从 PhotoPicker 更多选项进入系统文件树（DocumentsUI）')
-  assert.match(src, /Browse files\|Browse\|Files/, '必须支持 Browse files 导航以按文件名精确选择')
+  assert.match(src, /chooserTapPoints\(cand\)/, '合并无障碍节点中心落空时须使用补充落点（不作弊绕过系统选择器）')
   assert.match(src, /device\.keyevent\(66\)/, 'DocumentsUI 选中后未提交时须用回车确认真实选择')
   assert.match(src, /content call --uri content:\/\/media --method scan_volume/, 'Android 12+ 必须显式触发 MediaStore 索引，否则 PhotoPicker 看不到推送图片')
   assert.doesNotMatch(src, /__injectFile\('input\[type="file"\]\[accept="image\/\*"\]', 'emu-test\.png'/, '真实图片上传不得再使用 JS 注入替代系统选择器')
@@ -339,6 +339,20 @@ test('系统文件选择器点击候选后必须校验选择器已退出前台�
   assert.match(src, /isPhotoPicker = f => \/PhotoPicker\|photopicker\|providers\\\.media\/i\.test\(f\)/, 'PhotoPicker 需识别 Activity 以决定候选优先级')
   assert.match(src, /const candidates = isPhotoPicker\(focus\) \? \[imgCand, fileCand\] : \[fileCand, imgCand\]/, 'PhotoPicker 上优先点击缩略图节点（文件名节点可能是合并容器）')
   assert.match(src, /!focusRe\.test\(afterFocus\)/, '点击候选后必须校验选择器已退出前台才认为选中成功')
-  assert.match(src, /triedTap\.push\(cand\.center\)/, '未命中时须记录已点击坐标并尝试其它候选')
+  assert.match(src, /triedTap\.push\(pt\)/, '未命中时须记录已点击坐标并尝试其它候选')
+  assert.match(src, /device\.keyevent\(4\)/, '误入查看器等外部界面时须返回选择器继续真实选择')
+  assert.match(src, /appRe\.test\(afterFocus\)/, '仅当焦点回到应用时才视为选中成功')
   assert.match(src, /findChooserConfirmNode\(device\.uiDump\(\)\)/, '点击后仍在前台但出现确认按钮时应交由确认流程处理')
+})
+
+test('合并缩略图节点的补充点击落点：左端正方形区域中心，且去重', () => {
+  // PhotoPicker 将多列缩略图合并为一个无障碍节点时，中心点可能落在空白处
+  const merged = { text: 'fv-chooser-e2e.png', center: [218, 372], bounds: [116, 300, 320, 445] }
+  const pts = chooserTapPoints(merged)
+  assert.deepEqual(pts[0], [218, 372])
+  assert.deepEqual(pts[1], [189, 373], '左端正方形中心应落在第二列缩略图内')
+  // 普通行节点（高宽接近）只有中心点
+  const row = { text: 'fv-chooser-e2e.png', center: [104, 313], bounds: [20, 300, 190, 326] }
+  assert.deepEqual(chooserTapPoints(row), [[104, 313]])
+  assert.deepEqual(chooserTapPoints(null), [])
 })

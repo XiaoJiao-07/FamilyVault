@@ -1048,15 +1048,33 @@ export function pushChooserFixture(device, outDir) {
 }
 
 // 在真实系统文件选择器中点击目标图片（必要时先浏览 Downloads/Images 目录），并点击打开/使用确认
+// 候选节点的点击坐标：中心点之外，对宽大于高的合并无障碍节点（多列缩略图被合并）补充左侧正方形区域中心，
+// 避免中心点落在缩略图之间的空白处导致点击无效。
+export function chooserTapPoints(node) {
+  if (!node) return []
+  const pts = []
+  if (Array.isArray(node.center) && node.center.length === 2) pts.push(node.center)
+  const b = node.bounds
+  if (Array.isArray(b) && b.length === 4) {
+    const w = b[2] - b[0]
+    const h = b[3] - b[1]
+    if (w > h * 1.3 && h >= 48) {
+      const side = Math.min(h, w)
+      pts.push([Math.round(b[0] + side / 2), Math.round(b[1] + side / 2)])
+    }
+  }
+  return pts.filter((p, i) => pts.findIndex(q => q[0] === p[0] && q[1] === p[1]) === i)
+}
+
 async function selectChooserFile(device, fileName, apiLevel = 0) {
   const focusRe = /documentsui|chooser|ResolverActivity|ChooserActivity|PhotoPicker|PickerActivity|providers\.media|PickActivity|MediaPicker/i
+  const appRe = /com\.familyvault\.app/i
   let focus = ''
   let fileNode = null
   const navTargets = []
   const triedTap = []
+  let otherFocus = ''
   let photoPermissionTapped = false
-  let moreOptionsTapped = false
-  let browseFilesTapped = false
   const isPhotoPicker = f => /PhotoPicker|photopicker|providers\.media/i.test(f)
   for (let attempt = 0; attempt < 40 && !fileNode; attempt += 1) {
     focus = device.focusInfo()
@@ -1071,51 +1089,42 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
       await sleep(600)
       continue
     }
-    // Android 13+ PhotoPicker 的缩略图点击偶发不回调，优先从「More options → Browse files」
-    // 进入系统 DocumentsUI 文件树，按文件名精确选择；不可用时再回退到缩略图选择。
-    if (Number(apiLevel) >= 33 && !browseFilesTapped) {
-      const more = nodes.find(n => n.center && /^(More options|更多选项)$/i.test(String(n.text || n.desc || '').trim()))
-      if (more && !moreOptionsTapped) {
-        device.tap(more.center[0], more.center[1])
-        moreOptionsTapped = true
-        navTargets.push('More options')
-        await sleep(700)
-        continue
-      }
-      const browse = nodes.find(n => n.center && /^(Browse files|Browse|Files|Internal storage|This device|浏览文件|文件|内部存储|此设备)$/i.test(String(n.text || n.desc || '').trim()))
-      if (browse) {
-        device.tap(browse.center[0], browse.center[1])
-        browseFilesTapped = true
-        navTargets.push(String(browse.text || browse.desc || '').trim())
-        await sleep(800)
-        continue
-      }
-    }
-    // 以「选择器是否退出前台」验证点击是否真正命中：
-    // PhotoPicker 上文件名无障碍节点可能合并多列缩略图（中心点落在空白处），
-    // 点击无效应继续尝试缩略图节点等其它候选，而不是带着未选中的状态进入回调等待。
+    // PhotoPicker 优先点击缩略图节点；DocumentsUI 优先按文件名节点。
+    // 以「点击后选择器退出前台且回到应用」验证命中，未命中则尝试其它候选/坐标点。
     const fileCand = findChooserFileNode(nodes, fileName)
     const imgCand = findChooserImageCandidate(nodes)
     const candidates = isPhotoPicker(focus) ? [imgCand, fileCand] : [fileCand, imgCand]
     let tapped = null
     for (const cand of candidates) {
-      if (!cand || !cand.center) continue
-      if (triedTap.some(p => Math.abs(p[0] - cand.center[0]) <= 4 && Math.abs(p[1] - cand.center[1]) <= 4)) continue
-      triedTap.push(cand.center)
-      device.tap(cand.center[0], cand.center[1])
-      await sleep(900)
-      const afterFocus = device.focusInfo()
-      if (!focusRe.test(afterFocus)) { tapped = cand; break }
-      // 多选/需确认的选择器：点击后仍在前台但已出现确认按钮，交由后续确认流程处理
-      if (findChooserConfirmNode(device.uiDump())) { tapped = cand; break }
+      if (!cand) continue
+      for (const pt of chooserTapPoints(cand)) {
+        if (triedTap.some(p => Math.abs(p[0] - pt[0]) <= 4 && Math.abs(p[1] - pt[1]) <= 4)) continue
+        triedTap.push(pt)
+        device.tap(pt[0], pt[1])
+        await sleep(900)
+        const afterFocus = device.focusInfo()
+        if (!focusRe.test(afterFocus)) {
+          if (appRe.test(afterFocus) || !afterFocus.trim()) { tapped = cand; break }
+          // 进入了查看器等其它界面（非应用）：返回选择器后继续，不视为选中
+          otherFocus = afterFocus.replace(/\s+/g, ' ').slice(0, 160)
+          device.keyevent(4)
+          await sleep(900)
+          if (!focusRe.test(device.focusInfo())) device.keyevent(4)
+          await sleep(600)
+          continue
+        }
+        // 多选/需确认的选择器：点击后仍在前台但已出现确认按钮，交由后续确认流程处理
+        if (findChooserConfirmNode(device.uiDump())) { tapped = cand; break }
+      }
+      if (tapped) break
     }
     if (tapped) {
-      fileNode = tapped
+      fileNode = { ...tapped, tappedCenter: triedTap[triedTap.length - 1] }
       break
     }
     if (triedTap.length) {
       // 候选已点击但选择器仍在前台：等待缩略图/加载完成后重新读取界面再试
-      const allTried = candidates.every(c => !c || !c.center || triedTap.some(p => Math.abs(p[0] - c.center[0]) <= 4 && Math.abs(p[1] - c.center[1]) <= 4))
+      const allTried = candidates.every(c => !c || chooserTapPoints(c).every(pt => triedTap.some(p => Math.abs(p[0] - pt[0]) <= 4 && Math.abs(p[1] - pt[1]) <= 4)))
       if (allTried) triedTap.length = 0
       await sleep(500)
       continue
@@ -1131,7 +1140,7 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
     await sleep(300)
   }
   if (!fileNode) {
-    throw new Error(`系统文件选择器中未找到测试图片 ${fileName}（焦点=${focus.replace(/\s+/g, ' ').slice(0, 200)}；浏览目录=${JSON.stringify(navTargets)}；UI=${JSON.stringify(device.uiDump().map(n => n.text || n.desc).filter(Boolean).slice(0, 20))}）`)
+    throw new Error(`系统文件选择器中未找到测试图片 ${fileName}（焦点=${focus.replace(/\s+/g, ' ').slice(0, 200)}；浏览目录=${JSON.stringify(navTargets)}；其它界面=${otherFocus}；UI=${JSON.stringify(device.uiDump().map(n => n.text || n.desc).filter(Boolean).slice(0, 20))}）`)
   }
   let confirmed = false
   for (let i = 0; i < 8 && !confirmed; i += 1) {
@@ -1147,11 +1156,11 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
   return {
     focus: focus.replace(/\s+/g, ' ').slice(0, 200),
     file: String(fileNode.text || fileNode.desc || fileName).slice(0, 120),
-    fileCenter: fileNode.center,
+    fileCenter: fileNode.tappedCenter || fileNode.center,
+    fileBounds: fileNode.bounds || null,
     navTargets,
+    otherFocus,
     photoPermissionTapped,
-    moreOptionsTapped,
-    browseFilesTapped,
     confirmed
   }
 }
