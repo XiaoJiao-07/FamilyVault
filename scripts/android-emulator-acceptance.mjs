@@ -1137,13 +1137,41 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       return { active: localStorage.getItem('familyvault__active_family') || '', name: (fam && fam.textContent ? fam.textContent : '').trim() };
     `)
     if (String(beforeFamily.active) !== String(familyAId)) throw new Error(`切换前活动家庭不是 A：${beforeFamily.active}`)
-    await pageEval(page, `
-      const input = document.querySelector('.join-row input');
-      __set(input, ${js(familyB.inviteCode)});
-      __click('.join-btn');
-      return true;
-    `)
-    await waitPage(page, `return Boolean(document.querySelector('.van-dialog'));`, { timeoutMs: 8000, label: '加入家庭确认弹窗' })
+    // 输入邀请码并点击加入：若确认弹窗未出现（输入被重渲染覆盖等偶发情况）则重新输入并再点击，最多 3 次；
+    // 仍不出现则失败（不放宽对确认弹窗与切换结果的断言）。
+    let dialogReady = false
+    let joinAttempts = 0
+    let joinToast = ''
+    for (let attempt = 1; attempt <= 3 && !dialogReady; attempt += 1) {
+      joinAttempts = attempt
+      await pageEval(page, `
+        const input = document.querySelector('.join-row input');
+        if (input && input.scrollIntoView) input.scrollIntoView({ block: 'center' });
+        __set(input, ${js(familyB.inviteCode)});
+        return input.value;
+      `)
+      const value = await pageEval(page, `const input = document.querySelector('.join-row input'); return input ? input.value : '';`)
+      if (String(value).toUpperCase() !== String(familyB.inviteCode).toUpperCase()) continue
+      await sleep(150)
+      await pageEval(page, `const btn = document.querySelector('.join-btn'); if (btn) btn.click(); return Boolean(btn);`)
+      const waitUntil = Date.now() + 3500
+      while (Date.now() < waitUntil && !dialogReady) {
+        await sleep(250)
+        try {
+          const state = await pageEval(page, `
+            return {
+              dialog: Boolean(document.querySelector('.van-dialog')),
+              toast: Array.from(document.querySelectorAll('.van-toast')).map(n => (n.innerText || n.textContent || '').trim()).filter(Boolean).join('|')
+            };
+          `)
+          if (state.dialog) { dialogReady = true; break }
+          if (state.toast) joinToast = state.toast
+        } catch { /* ignore */ }
+      }
+    }
+    if (!dialogReady) {
+      throw new Error(`等待加入家庭确认弹窗超时（尝试 ${joinAttempts} 次，当前提示=${JSON.stringify(joinToast)}）`)
+    }
     await sleep(400)
     await pageEval(page, `__click('.van-dialog__confirm'); return true;`)
     // 加入成功后 AboutPage 会 window.location.reload()，等待新家庭名称出现
@@ -1272,6 +1300,23 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
 
   // 16. 录音权限申请弹窗 + 拒绝处理
   await step(checks, 'record-permission-request', async () => {
+    // API 26 旧模拟器 SystemUI 在权限弹窗触发 keyguard occluded 时反复 NPE 崩溃并弹出
+    // "System UI has stopped" 长期遮挡权限弹窗；若允许（google_apis 模拟器 shell 具备组件启用状态权限），
+    // 在权限弹窗验证期间临时停用 SystemUI，验证结束后恢复；停用失败则回退到下方崩溃弹窗恢复逻辑。
+    let systemUiDisabled = false
+    if (Number(apiLevel) === 26) {
+      const r = device.shell('pm disable-user --user 0 com.android.systemui')
+      const out = `${r.stdout || ''}\n${r.stderr || ''}`
+      systemUiDisabled = r.status === 0 && /disabled/i.test(out)
+      console.log(`[android-emulator] API 26 临时停用 SystemUI 规避权限弹窗崩溃循环：${systemUiDisabled ? 'ok' : 'failed: ' + out.replace(/\s+/g, ' ').slice(0, 160)}`)
+      if (systemUiDisabled) {
+        await sleep(1200)
+        const nodes = device.uiDump()
+        const closeBtn = nodes.find(n => /^(Close app|OK|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
+        if (closeBtn && closeBtn.center) device.tap(closeBtn.center[0], closeBtn.center[1])
+        await sleep(500)
+      }
+    }
     device.shell(`pm revoke ${PKG} android.permission.RECORD_AUDIO`)
     await sleep(600)
     closePage()
@@ -1352,25 +1397,41 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}，最近关闭动作 ${lastDismiss}，重新点击录音 ${recordRetries} 次；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
     }
     const dialogTexts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
-    // 直接点击拒绝按钮（检测到弹窗后不再插入截图等慢操作，避免 SystemUI 崩溃弹窗重新遮挡导致点击落空）；
-    // 若点击后未收到应用拒绝提示，则重新检查弹窗并在必要时先关闭崩溃弹窗再重试点击。
+    // 直接点击拒绝按钮（检测到弹窗后不插入截图等慢操作，避免 SystemUI 崩溃弹窗重新遮挡导致点击落空）；
+    // 若点击后未收到应用拒绝提示，则关闭崩溃弹窗后立即按缓存的拒绝按钮坐标再次点击
+    //（关闭后权限弹窗即位于最上层；重新 dump 耗时较长会再次错过可见窗口）。
+    const denyKnown = findDialogAction(dialogNodes, 'deny')
+    if (!denyKnown || !denyKnown.center) throw new Error(`权限弹窗缺少拒绝按钮：${JSON.stringify(dialogTexts)}`)
+    let denyTarget = denyKnown.center
     let denied = false
     let denyTaps = 0
     let denyRounds = 0
     let lastDenyFocus = ''
-    for (let round = 0; round < 10 && !denied; round += 1) {
+    for (let round = 0; round < 12 && !denied; round += 1) {
       denyRounds += 1
-      let nodes = round === 0 ? dialogNodes : device.uiDump()
-      const first = nodes.map(n => String(n.text || n.desc || ''))
-      if (first.some(t => /System UI has stopped|System UI isn't responding/i.test(t)) || !findDialogAction(nodes, 'deny')) {
-        const closeBtn = nodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
-        if (closeBtn && closeBtn.center) device.tap(closeBtn.center[0], closeBtn.center[1])
-        await sleep(350)
-        nodes = device.uiDump()
+      if (round > 0) {
+        const nodes = device.uiDump()
+        const texts = nodes.map(n => String(n.text || n.desc || ''))
+        const crash = texts.some(t => /System UI has stopped|System UI isn't responding/i.test(t))
+        const denyNow = findDialogAction(nodes, 'deny')
+        if (crash) {
+          const closeBtn = nodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
+          if (closeBtn && closeBtn.center) {
+            device.tap(closeBtn.center[0], closeBtn.center[1])
+            await sleep(300)
+          } else {
+            device.keyevent(4)
+            await sleep(250)
+            continue
+          }
+        } else if (denyNow && denyNow.center) {
+          denyTarget = denyNow.center
+        } else {
+          await sleep(250)
+          continue
+        }
       }
-      const deny = findDialogAction(nodes, 'deny')
-      if (!deny || !deny.center) { await sleep(300); continue }
-      device.tap(deny.center[0], deny.center[1])
+      device.tap(denyTarget[0], denyTarget[1])
       denyTaps += 1
       // 等待应用收到拒绝结果（toast）；点击落空（被异常弹窗拦截）时进入下一轮重新点击
       const waitUntil = Date.now() + 4000
@@ -1393,6 +1454,10 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     `)
     if (!after.alive) throw new Error('拒绝录音权限后页面崩溃')
     if (!after.recordBtnVisible) throw new Error('拒绝录音权限后录音按钮未恢复（可能卡在录音态）')
+    if (systemUiDisabled) {
+      device.shell('pm enable com.android.systemui')
+      await sleep(800)
+    }
     return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮）→ 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃`
   }, { retryOnSystemKill: true, device })
 
