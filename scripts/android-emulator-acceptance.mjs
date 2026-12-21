@@ -725,14 +725,44 @@ function record(checks, id, status, detail) {
 
 class StepAbort extends Error {}
 
-async function step(checks, id, fn) {
+export function isAppProcessDeathMessage(msg) {
+  return /应用进程尚未启动|连接 WebView DevTools 失败|CDP 连接已关闭|CDP 未连接|CDP WebSocket|Target closed/i.test(String(msg || ''))
+}
+
+// 应用进程消失且 logcat 无自身 FATAL、存在系统因 provider 进程死亡而回收应用的记录：
+// 属于模拟器环境问题（如 API 34 GMS 自重启导致依赖 FontsProvider 的应用被系统回收），
+// 允许对应验收项重新启动应用后重试一次；应用自身崩溃仍直接失败。
+async function isSystemKilledWithoutAppCrash(device, msg) {
+  if (!device || !isAppProcessDeathMessage(msg)) return false
   try {
-    const detail = await fn()
-    record(checks, id, 'pass', detail || '')
-    return true
-  } catch (e) {
-    record(checks, id, 'fail', e && e.message ? e.message : String(e))
-    throw new StepAbort(`检查失败 ${id}：${e && e.message ? e.message : e}`)
+    const pid = (device.shell(`pidof ${PKG}`).stdout || '').trim()
+    if (pid) return false
+    const log = device.logcat()
+    if (/FATAL EXCEPTION[\s\S]{0,800}Process: com\.familyvault\.app/.test(log)) return false
+    if (/Process: com\.familyvault\.app[\s\S]{0,800}FATAL EXCEPTION/.test(log)) return false
+    return new RegExp(`Killing \\d+:${PKG.replace(/\./g, '\\.')}/[^\\n]*depends on provider`).test(log)
+  } catch {
+    return false
+  }
+}
+
+async function step(checks, id, fn, opts = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const detail = await fn()
+      record(checks, id, 'pass', detail || '')
+      return true
+    } catch (e) {
+      const msg = e && e.message ? e.message : String(e)
+      if (attempt === 1 && opts.retryOnSystemKill && await isSystemKilledWithoutAppCrash(opts.device, msg)) {
+        console.log(`[android-emulator] 检测到应用被系统进程回收（非应用崩溃），2.5s 后重试检查 ${id}：${msg.slice(0, 120)}`)
+        try { opts.onRetry?.() } catch { /* ignore */ }
+        await sleep(2500)
+        continue
+      }
+      record(checks, id, 'fail', msg)
+      throw new StepAbort(`检查失败 ${id}：${msg}`)
+    }
   }
 }
 
@@ -1224,7 +1254,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     if (titles.some(t => t.includes(TITLE_A))) throw new Error(`重新进入后出现 A 家庭数据：${JSON.stringify(titles)}`)
     shot('04-state-restored')
     return `force-stop 后重新进入：自动登录 ${TEST_USER.displayName}，activeFamily=${state.active}，titles=${JSON.stringify(titles)}`
-  })
+  }, { retryOnSystemKill: true, device })
 
   // 15. 有 WebView 历史时返回键回退页面（首页 → 关于 → 返回键 → 首页）
   await step(checks, 'back-navigation', async () => {
@@ -1238,7 +1268,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     const focus = device.focusInfo()
     if (!new RegExp(PKG.replace(/\./g, '\\.')).test(focus)) throw new Error(`返回键回退后应用不在前台：${focus.replace(/\s+/g, ' ').slice(0, 200)}`)
     return `返回键：/about → ${await pageEval(page, `return location.pathname;`)}（应用保持前台）`
-  })
+  }, { retryOnSystemKill: true, device })
 
   // 16. 录音权限申请弹窗 + 拒绝处理
   await step(checks, 'record-permission-request', async () => {
@@ -1286,19 +1316,13 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
           lastDismiss = `tap(${closeBtn.center[0]},${closeBtn.center[1]})`
         } else {
           device.keyevent(4)
-          lastDismiss = 'keyevent4'
+          device.shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
+          lastDismiss = 'keyevent4+broadcast'
         }
         systemDialogDismissed += 1
-        await sleep(900)
-        // 异常弹窗关闭后立即检查其下方是否已是权限弹窗
-        let after = device.uiDump()
-        if (!(findDialogAction(after, 'allow') || findDialogAction(after, 'deny'))) {
-          // 关闭动作未生效时尝试系统广播关闭系统级错误弹窗，再检查权限弹窗
-          device.shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
-          await sleep(600)
-          after = device.uiDump()
-          lastDismiss += '+broadcast'
-        }
+        // 关闭后尽快 dump：API 26 系统 SystemUI 异常弹窗约每 3s 复现，需抓住其下方的权限弹窗可见窗口
+        await sleep(500)
+        const after = device.uiDump()
         if (findDialogAction(after, 'allow') || findDialogAction(after, 'deny')) {
           dialogNodes = after
           dialogDetected = true
@@ -1328,18 +1352,49 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}，最近关闭动作 ${lastDismiss}，重新点击录音 ${recordRetries} 次；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
     }
     const dialogTexts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
-    const denyNode = findDialogAction(dialogNodes, 'deny')
-    if (!denyNode || !denyNode.center) throw new Error(`权限弹窗缺少拒绝按钮：${JSON.stringify(dialogTexts)}`)
-    shot('05-record-permission-dialog')
-    device.tap(denyNode.center[0], denyNode.center[1])
-    await waitPage(page, `return __toastSeen('麦克风权限被拒绝|权限被拒绝');`, { timeoutMs: 12000, label: '拒绝录音权限后的错误提示' })
+    // 直接点击拒绝按钮（检测到弹窗后不再插入截图等慢操作，避免 SystemUI 崩溃弹窗重新遮挡导致点击落空）；
+    // 若点击后未收到应用拒绝提示，则重新检查弹窗并在必要时先关闭崩溃弹窗再重试点击。
+    let denied = false
+    let denyTaps = 0
+    let denyRounds = 0
+    let lastDenyFocus = ''
+    for (let round = 0; round < 10 && !denied; round += 1) {
+      denyRounds += 1
+      let nodes = round === 0 ? dialogNodes : device.uiDump()
+      const first = nodes.map(n => String(n.text || n.desc || ''))
+      if (first.some(t => /System UI has stopped|System UI isn't responding/i.test(t)) || !findDialogAction(nodes, 'deny')) {
+        const closeBtn = nodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
+        if (closeBtn && closeBtn.center) device.tap(closeBtn.center[0], closeBtn.center[1])
+        await sleep(350)
+        nodes = device.uiDump()
+      }
+      const deny = findDialogAction(nodes, 'deny')
+      if (!deny || !deny.center) { await sleep(300); continue }
+      device.tap(deny.center[0], deny.center[1])
+      denyTaps += 1
+      // 等待应用收到拒绝结果（toast）；点击落空（被异常弹窗拦截）时进入下一轮重新点击
+      const waitUntil = Date.now() + 4000
+      while (Date.now() < waitUntil) {
+        await sleep(250)
+        try {
+          const seen = await pageEval(page, `return __toastSeen('麦克风权限被拒绝|权限被拒绝');`, { timeoutMs: 2500 })
+          if (seen) { denied = true; break }
+        } catch { /* ignore */ }
+      }
+      lastDenyFocus = device.focusInfo().replace(/\s+/g, ' ').slice(0, 200)
+    }
+    if (!denied) {
+      const texts = device.uiDump().map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
+      throw new Error(`点击拒绝后未收到权限拒绝提示（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮；焦点：${lastDenyFocus}；UI=${JSON.stringify(texts)}）`)
+    }
+    shot('05-record-permission-denied')
     const after = await pageEval(page, `
       return { toasts: window.__fvToasts || [], recordBtnVisible: Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null, alive: Boolean(document.querySelector('.interview-page')) };
     `)
     if (!after.alive) throw new Error('拒绝录音权限后页面崩溃')
     if (!after.recordBtnVisible) throw new Error('拒绝录音权限后录音按钮未恢复（可能卡在录音态）')
-    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝 → 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃`
-  })
+    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮）→ 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃`
+  }, { retryOnSystemKill: true, device })
 
   // 17. 授权后录音 → 上传 → 音频下载与完整性
   await step(checks, 'record-upload', async () => {
@@ -1623,6 +1678,10 @@ async function main() {
     // “System UI has stopped”并长期遮挡其下方的运行时权限弹窗（焦点仍在 packageinstaller），
     // 仅关闭弹窗无法恢复。隐藏错误弹窗不改变被测应用行为，仅避免系统弹窗遮挡测试目标。
     device.shell('settings put global hide_error_dialogs 1')
+    // 关闭锁屏：API 26 模拟器上 GrantPermissionsActivity 触发 KeyguardViewMediator.setOccluded，
+    // 旧 SystemUI 会因 NavigationBarFragment 为空反复 NPE 崩溃并弹出 "System UI has stopped" 遮挡权限弹窗
+    device.shell('locksettings set-disabled true')
+    device.shell('wm dismiss-keyguard')
 
     // 将设备 localhost:3100 反向映射到宿主机 3100：localhost 为安全上下文，WebView 才开放
     // getUserMedia（录音权限/录音）与 Service Worker（PWA 离线缓存）

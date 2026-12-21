@@ -15,6 +15,7 @@ import {
   parseUiNodes,
   findDialogAction,
   summarizeChecks,
+  isAppProcessDeathMessage,
   resolveAdbSerial
 } from '../../scripts/android-emulator-acceptance.mjs'
 
@@ -131,6 +132,19 @@ test('WebView 语法兼容：Vite 构建目标显式降级到 chrome69（Android
   assert.match(cfg, /importScripts:\s*\[\s*['"]sw-polyfill\.js['"]\s*\]/, 'Workbox 必须在 SW 顶层 importScripts 补齐 polyfill')
   const swPoly = fs.readFileSync(path.join(ROOT, 'client/public/sw-polyfill.js'), 'utf8')
   assert.match(swPoly, /typeof Promise\.allSettled !== 'function'/, 'sw-polyfill.js 必须在缺失时补齐 Promise.allSettled')
+})
+
+test('应用进程消失/CDP 断连错误识别：仅系统回收场景允许重试，业务断言失败不重试', () => {
+  assert.equal(isAppProcessDeathMessage('等待录音按钮超时（20000ms）：连接 WebView DevTools 失败：应用进程尚未启动 snapshot='), true)
+  assert.equal(isAppProcessDeathMessage('CDP 连接已关闭'), true)
+  assert.equal(isAppProcessDeathMessage('CDP 未连接'), true)
+  assert.equal(isAppProcessDeathMessage('CDP WebSocket 连接失败'), true)
+  assert.equal(isAppProcessDeathMessage('点击拒绝后未收到权限拒绝提示'), false)
+  assert.equal(isAppProcessDeathMessage('等待重新进入后 B 家庭数据超时 snapshot={}'), false)
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+  assert.match(src, /depends on provider/, '仅当 logcat 显示应用因 provider 所属系统进程死亡被回收时才允许重试')
+  assert.match(src, /FATAL EXCEPTION\[\\s\\S\]\{0,800\}Process: com\\\.familyvault\\\.app/, '应用自身 FATAL 崩溃绝不允许重试掩盖')
+  assert.match(src, /retryOnSystemKill: true, device/, 'state-restore/back-navigation/record-permission-request 需启用系统回收重试')
 })
 
 test('adb 设备序列号解析：优先使用 ANDROID_SERIAL 环境变量', () => {
