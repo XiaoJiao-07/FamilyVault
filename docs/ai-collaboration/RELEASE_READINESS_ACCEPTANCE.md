@@ -810,22 +810,26 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
   - `ae5e27d5`：WebView CDP 连接断开后重建独立连接并重试；API 26 隐藏系统错误弹窗
   - `66af8edd`：失败时保留 logcat/截图/焦点证据；ci.yml 步骤名同步 localhost 测试源
   - `40127a66`：权限弹窗拒绝点击多轮重试（去除点击前截图慢操作）；应用被系统 provider 进程回收（非自身崩溃）时重试检查
-- **最终全绿 CI Run**（head `40127a6677a7f8960d22cb37225211ac369676b4`，8 个 Job 全部 success）：
-  https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027
-  - `build-and-smoke`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602477
-  - `node-runtime-compat (Node 24)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602547
-  - `node-runtime-compat (Node 26)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602038
-  - `android-build-acceptance`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602511
-  - `android-emulator-acceptance (API 26)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602347
-  - `android-emulator-acceptance (API 34)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602603
-  - `android-emulator-acceptance (API 36)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602517
-  - `docker-deploy-acceptance`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602604
+  - `8df686af`：模拟器验收稳定化——API 26 权限验证期间临时停用 SystemUI 并在结束后恢复、崩溃弹窗关闭后按缓存拒绝坐标重点击；家庭加入输入/确认弹窗重试（不放宽任何断言）
+  - `9eb2e84d`：本报告、运行手册与依赖安全文档更新（该文档提交自身的 CI run `50771072978` 仅模拟器 API 26/36 因上述两项环境抖动失败；`8df686af` 稳定化后全绿）
+- **最终全绿 CI Run**（最终 head `8df686afef9089c82f43dd886befd3b3faed1074`，8 个 Job 全部 success）：
+  https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925
+  - `build-and-smoke`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925/job/156678296723
+  - `node-runtime-compat (Node 24)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925/job/156678296366
+  - `node-runtime-compat (Node 26)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925/job/156678296962
+  - `android-build-acceptance`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925/job/156678296876
+  - `android-emulator-acceptance (API 26)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925/job/156678296851
+  - `android-emulator-acceptance (API 34)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925/job/156678297011
+  - `android-emulator-acceptance (API 36)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925/job/156678296970
+  - `docker-deploy-acceptance`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50772464925/job/156678296969
+  - 代码提交 `40127a66` 的独立 Run `50769265027` 亦为 8 Job 全 success（三 API 均 20/20）。
 - 迭代 Run（失败原因均已定位并修复，未通过削弱断言或伪造通过绕过）：
   - `50259099750`/`50260143241`：Android 构建 aapt2 解析、AAB 签名校验解析（`jarsigner -strict` 对临时证书过期警告误报）、模拟器 API 26 WebView 69 语法错误（`?.`/`??`）与旧工具链兼容
   - `50261462629`/`50262654627`：WebView 69 缺 `globalThis`/`Object.fromEntries`；模拟器启动/登录落盘竞态
   - `50761776695`：`10.0.2.2` 非安全上下文导致 `navigator.mediaDevices` 与 Service Worker 不可用 → 改为 `localhost:3100` + `adb reverse` + `sw-polyfill.js`
   - `50763526544`/`50764469958`：API 34/36 逐步通过；API 26 SystemUI 崩溃弹窗遮挡、API 34 CDP 调试连接断开
-  - `50765872292`/`50767466372`：API 34 权限拒绝点击前截图延迟导致崩溃弹窗再次遮挡、GMS 模块配置变更自重启触发系统回收应用（`FontsProvider` provider 依赖死亡）；补充失败现场 logcat/截图与精确重试条件后，`50769265027` 三个 API 全部 20/20
+  - `50765872292`/`50767466372`：API 34 权限拒绝点击前截图延迟导致崩溃弹窗再次遮挡、GMS 模块配置变更自重启触发系统回收应用（`FontsProvider` provider 依赖死亡）；补充失败现场 logcat/截图与精确重试条件后，Run `50769265027`（head `40127a66`）三个 API 首次 20/20 全通过
+  - `50771072978`（文档提交 `9eb2e84d`）：代码未变，仅模拟器环境再次抖动——API 26 崩溃弹窗在 dump 与点击之间重新遮挡导致拒绝点击落空（1 次点击/10 轮未捕获可见窗口）、API 36 家庭加入点击后确认弹窗未弹出；`8df686af` 增加 API 26 权限验证期间临时停用 SystemUI / 缓存拒绝坐标重点击与家庭加入输入确认重试（仍严格要求确认弹窗与切换断言），Run `50772464925` 全部 8 Job 全绿，三 API 均 20/20
 
 ## 2. Android 模拟器真实验收（API 26 / 34 / 36，全部 20/20 PASS）
 
@@ -856,8 +860,8 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 | 13 | `back-exit` 无历史时返回键退出 | PASS×3 | 返回键退出 Activity，焦点回到 launcher |
 | 14 | `state-restore` 强停后重进恢复 | PASS×3 | `force-stop` 后重进自动登录，`activeFamily=3`，仅 B 数据，token/作用域保留 |
 | 15 | `back-navigation` 有历史时返回键回退 | PASS×3 | `/about` → `/` 且应用保持前台 |
-| 16 | `record-permission-request` 录音权限弹窗与拒绝 | PASS×3 | 真实系统弹窗：API 26 `Allow/DENY/ALLOW`；API 34/36 `While using the app/Only this time/Don’t allow`；点击拒绝 → toast `麦克风权限被拒绝，请在浏览器设置中允许访问麦克风`，录音按钮恢复、页面存活 |
-| 17 | `record-upload` 授权后录音上传与音频校验 | PASS×3 | 真实 `getUserMedia` 录音并上传：`bytes=12121/8250/13256`、`hex=1a45dfa3`（WebM/EBML 魔数）、`audio/webm`，语音消息生成，完整性 `ok` |
+| 16 | `record-permission-request` 录音权限弹窗与拒绝 | PASS×3 | 真实系统弹窗：API 26 `Allow/DENY/ALLOW`；API 34/36 `While using the app/Only this time/Don’t allow`；点击拒绝（最终 Run 中 API 26 为崩溃弹窗遮挡后按缓存坐标第 2 轮成功，API 34/36 1 次成功）→ toast `麦克风权限被拒绝，请在浏览器设置中允许访问麦克风`，录音按钮恢复、页面存活 |
+| 17 | `record-upload` 授权后录音上传与音频校验 | PASS×3 | 真实 `getUserMedia` 录音并上传：`bytes=12515/11088/10683`（API 26/34/36）、`hex=1a45dfa3`（WebM/EBML 魔数）、`audio/webm`，语音消息生成，完整性 `ok` |
 | 18 | `webview-offline-recovery` 断网与恢复 | PASS×3 | 关闭宿主机测试服务端后 SW 以预缓存外壳进入 `/isolation-failure`（`controller=true`），不渲染旧家庭数据、token/activeFamily 保留；恢复监听后点击「重试归档并继续」回首页 |
 | 19 | `pwa-offline-cache` Service Worker 缓存 | PASS×3 | SW 激活并接管（`controller=true`），1 个缓存共 75 个资源，预缓存包含 `index.html` |
 | 20 | `no-app-crash` 全程无应用崩溃 | PASS×3 | logcat 无 `FATAL EXCEPTION`；WebView `Runtime.exceptionThrown=0` |
@@ -867,9 +871,9 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 - **安全上下文**：Android WebView 在非安全 `http://10.0.2.2:3100` 下不提供 `navigator.mediaDevices.getUserMedia` 与 Service Worker；改为 `http://localhost:3100` 并由脚本 `adb reverse tcp:3100 tcp:3100` 映射到宿主机隔离服务，测试结束清理。仓库源 `AndroidManifest.xml` 保持干净（仅 `allowBackup="false"`，无 `networkSecurityConfig`），测试用 `network_security_config.xml` 仅由 Capacitor 在 `--build-only` 临时生成并在 finally 恢复。
 - **WebView 69（Chromium 69）兼容**：`client/vite.config.js` 设 `build.target: ['chrome69']`；`client/index.html` 内联 ES5 polyfill 补齐 `globalThis`、`Object.fromEntries`；新增 `client/public/sw-polyfill.js` 以 ES5 补齐 `Promise.allSettled`（Workbox 7 `doneWaiting()` 依赖），并在 `workbox.importScripts` 中最先注入；验收脚本 `pageEval` 字符串去除 `?.`/`??`（Chrome 69 语法错误）。
 - **CDP 调试连接恢复**：模拟器 WebView 渲染进程重建/调试连接中断时，`WebViewPage.connect` 每次新建独立 `CdpConnection`，`reconnect()` 重新发现 devtools 目标，`cdpSend()` 对连接类错误重连一次并重发（`pageEval`/`navigate` 统一走该封装）。
-- **API 26 SystemUI 崩溃循环（环境问题）**：该模拟器 SystemUI 在 `GrantPermissionsActivity` 显示时因 `KeyguardViewMediator.setOccluded → NavigationBarFragment` 空引用反复 NPE（约每 3s 重启一次），其 “System UI has stopped” 弹窗长期遮挡权限弹窗，且弹窗坐标与权限弹窗重叠。处理：启动后 `settings put global hide_error_dialogs 1`、关闭锁屏（`locksettings set-disabled true` + `wm dismiss-keyguard`）；焦点轮询仅在权限控制器/崩溃弹窗聚焦时 dump；关闭崩溃弹窗后快速 dump 抓住权限弹窗可见窗口；检测到权限弹窗后**立即**点击拒绝（移除点击前截图慢操作，避免崩溃弹窗重新覆盖），未收到拒绝 toast 则多轮重试（实测 1 次点击成功）。
+- **API 26 SystemUI 崩溃循环（环境问题）**：该模拟器 SystemUI 在 `GrantPermissionsActivity` 显示时因 `KeyguardViewMediator.setOccluded → NavigationBarFragment` 空引用反复 NPE（约每 3s 重启一次），其 “System UI has stopped” 弹窗长期遮挡权限弹窗，且弹窗坐标与权限弹窗重叠。处理：启动后 `settings put global hide_error_dialogs 1`、关闭锁屏（`locksettings set-disabled true` + `wm dismiss-keyguard`）；权限验证期间尝试 `pm disable-user --user 0 com.android.systemui` 临时停用 SystemUI（验证后 `pm enable` 恢复；最终 Run 中该方式成功，权限弹窗无遮挡出现）；同时保留崩溃弹窗关闭 + 焦点轮询快速 dump 检测权限弹窗、检测后**立即**点击拒绝（移除点击前截图慢操作）并在崩溃弹窗再次遮挡时按缓存拒绝按钮坐标关窗后重点击的多轮重试；停用失败时自动回退到该逻辑。
 - **API 34 模拟器 GMS 自重启回收应用（环境问题）**：GMS 因模块配置变更自重启（`ChimeraModuleLdr ... forcing restart`），Android 因 `FontsProvider` provider 所在进程死亡级联回收本应用。处理：`step()` 对 `state-restore`/`back-navigation`/`record-permission-request` 仅在满足“错误为进程/CDP 类 + `pidof` 为空 + logcat 无本应用 `FATAL EXCEPTION` + logcat 存在 `Killing <pid>:com.familyvault.app... depends on provider`”时重试一次；**应用自身 FATAL 崩溃或业务断言失败一律直接失败，不重试掩盖**。该次最终 Run 未触发重试即通过。
-- **其它运行竞态修复**：登录后等待 1.6s 使 WebView `localStorage` 异步落盘再 force-stop；非法上传前等待照片网格渲染基线；`file-chooser` 状态补记；权限弹窗按钮正则兼容 API 26（`ALLOW/DENY`）与 API 34/36（`While using the app/Only this time/Don’t allow`）。
+- **其它运行竞态修复**：登录后等待 1.6s 使 WebView `localStorage` 异步落盘再 force-stop；非法上传前等待照片网格渲染基线；`file-chooser` 状态补记；权限弹窗按钮正则兼容 API 26（`ALLOW/DENY`）与 API 34/36（`While using the app/Only this time/Don’t allow`）；家庭加入在输入邀请码并点击后等待确认弹窗，未出现则重新输入并再次点击（最多 3 次，仍严格要求确认弹窗出现与切换后隔离结果）。
 
 ## 3. Release APK / AAB 产物评估（仅 CI 临时测试签名）
 
@@ -895,12 +899,12 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 ## 5. 差异与回归审查
 
 - **`.gitattributes` LF 规则生效复核**：在 `core.autocrlf=true` 的全新克隆中检出当前分支（221 个跟踪文件），`git ls-files --eol` 结果：`162 i/lf w/lf`、`59 i/-text w/-text`（二进制），`w/crlf=0`，证明 `* text=auto eol=lf` 与二进制规则真实生效（此前观察到的 CRLF 为旧检出缓存）。
-- **差异构成**（`origin/main...` 当前 head `40127a66`，110 个文件）：
-  - 原始统计：`27417 insertions(+), 3016 deletions(-)`
-  - `--ignore-space-at-eol`：`27409 insertions(+), 3008 deletions(-)`
+- **差异构成**（`origin/main...` 截至代码提交 `8df686af`，110 个文件；本报告等文档提交仅追加文档内容）：
+  - 原始统计：`27700 insertions(+), 3016 deletions(-)`
+  - `--ignore-space-at-eol`：`27692 insertions(+), 3008 deletions(-)`
   - 差异仅 8 个文件各 1 行 EOL 噪声（`client/android/settings.gradle`、`client/android/variables.gradle`、`package.json`、`server/package.json`、`server/src/app.js`、`server/src/models/database.js`、`server/src/routes/capsule.js`、`server/src/routes/graph.js`）；二进制 `gradle-wrapper.jar` 为格式替换（43764 → 48749 bytes），无逻辑变化。不存在被空白差异掩盖的逻辑改动。
-  - 第十七阶段增量（`e5c4bf52..40127a66`）：18 个文件，`3361 insertions(+), 70 deletions(-)`。
-- **回归覆盖**（最终 Run `50769265027`）：
+  - 第十七阶段增量（`e5c4bf52..8df686af`）：20 个文件，`3645 insertions(+), 71 deletions(-)`。
+- **回归覆盖**（最终 Run `50772464925`）：
   - `build-and-smoke`：server **172/172**、client **37/37**、依赖门禁 ok、前端构建 + PWA 产物校验（precache 79）ok、历史媒体哈希回填专项 **8/8**、切换兼容专项 **3/3**、真实浏览器 E2E **6/6**（含家庭隔离、登录退出、媒体完整性、localStorage 异常与隔离页）、PWA 离线缓存与网络恢复 E2E **1/1**、Staging 部署验收 10 步 `ok:true`、Schema 升级验收 6 步 `ok:true`、PID safety **7/7**、API 冒烟 `✅ 全部通过`。
   - `android-emulator-acceptance`：API 26/34/36 各 20/20，覆盖家庭切换隔离、退出/登录、媒体上传下载与完整性、录音权限/录音上传、离线 PWA 与隔离恢复、状态恢复、返回键、无崩溃。
   - `android-build-acceptance`：Debug APK、Release APK、Release AAB 构建与 manifest/权限/签名校验全部 PASS。
@@ -919,6 +923,6 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 - **应用商店发布链路未验证**：未使用生产签名密钥、未执行 AAB 上传/审核/Play App Signing/内部测试轨道；本阶段产物仅用于验证构建与元数据，不能直接作为商店上架包。
 - **iOS/其它平台未构建验收**（不在本阶段范围）；Android 8.0 以下不受支持（minSdk 26 保持不降级，需发布侧确认设备覆盖策略）。
 - **API 26 WebView 为 Chrome 69.0.3497.100**：已通过 polyfill 与构建降级在该内核下实测通过；极老旧 WebView 的性能、硬件加速解码与未来新特性不在覆盖范围。
-- **模拟器环境脆弱性**：API 26 SystemUI 崩溃循环与 API 34 GMS 自重启属于系统镜像缺陷；验收脚本中的错误弹窗隐藏、锁屏关闭与“仅 provider 级联回收且无应用 FATAL 时重试一次”均为测试环境适配，不改变被测应用逻辑，也不掩盖应用自身崩溃或业务断言失败；重试逻辑在本次最终 Run 中未触发。
+- **模拟器环境脆弱性**：API 26 SystemUI 崩溃循环与 API 34 GMS 自重启属于系统镜像缺陷；验收脚本中的错误弹窗隐藏、锁屏关闭、API 26 权限验证期间临时停用 SystemUI（验证后恢复）与“仅 provider 级联回收且无应用 FATAL 时重试一次”均为测试环境适配，不改变被测应用逻辑，也不掩盖应用自身崩溃或业务断言失败；系统级联回收重试逻辑在最终 Run 中未触发。
 - **Node 24/26**：Node 26 仅通过 CI 兼容矩阵验证，未在生产 Docker/生产环境部署验证；生产仍固定 Node 24。
 - 未进行真机性能/耗电/启动时长基准测试；未做第三方依赖源码级审计与 SBOM 生成。

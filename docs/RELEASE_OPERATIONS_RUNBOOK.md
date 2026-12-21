@@ -531,7 +531,7 @@ node scripts/android-emulator-acceptance.mjs --run --api-level 36 --out-dir "$PW
 - 每项结果在标准输出与 `result.json` 中区分为 `pass` / `fail` / `not-covered`；任何 `fail` 退出码非 0。不得以“构建成功”替代设备验收。
 - CI `android-emulator-acceptance` Job 以矩阵执行 API 26/34/36，并上传证据 artifact（保留 14 天）。测试项包括：安装/启动、注册、登录、数据读写、家庭切换隔离、媒体上传/下载/完整性、非法上传、系统文件选择器、录音权限弹窗拒绝与授权录音上传、返回键导航与退出、强停状态恢复、断网隔离恢复、PWA Service Worker 缓存、全程无应用崩溃。
 - 已知模拟器环境问题与脚本处理（属于测试环境适配，不改变应用逻辑，不掩盖应用崩溃/业务失败）：
-  - **API 26（Android 8.0，WebView 69）**：`GrantPermissionsActivity` 触发 `KeyguardViewMediator.setOccluded` 导致旧 SystemUI 反复 NPE 并弹出 “System UI has stopped” 遮挡权限弹窗；脚本启动时设置 `hide_error_dialogs=1`、关闭锁屏，权限弹窗检测采用焦点轮询 + 关闭崩溃弹窗后立即点击拒绝并多轮重试。WebView 69 兼容由 `vite build.target=['chrome69']`、内联 `globalThis`/`Object.fromEntries` polyfill 与 `sw-polyfill.js`（`Promise.allSettled`）保证。
+  - **API 26（Android 8.0，WebView 69）**：`GrantPermissionsActivity` 触发 `KeyguardViewMediator.setOccluded` 导致旧 SystemUI 反复 NPE 并弹出 “System UI has stopped” 遮挡权限弹窗；脚本启动时设置 `hide_error_dialogs=1`、关闭锁屏，并在权限弹窗验证期间尝试 `pm disable-user --user 0 com.android.systemui` 临时停用 SystemUI（验证后 `pm enable` 恢复）；若停用失败则回退为关闭崩溃弹窗后立即点击拒绝、并在弹窗再次遮挡时按缓存拒绝坐标重试。WebView 69 兼容由 `vite build.target=['chrome69']`、内联 `globalThis`/`Object.fromEntries` polyfill 与 `sw-polyfill.js`（`Promise.allSettled`）保证。
   - **API 34**：GMS 模块配置变更自重启会因 `FontsProvider` provider 进程死亡级联回收应用；仅当错误为进程/CDP 类、`pidof` 为空、logcat 无本应用 `FATAL EXCEPTION` 且存在 `Killing ... depends on provider` 时才重试一次。应用自身崩溃或断言失败不会重试。
   - 模拟器偶发 CDP 调试连接断开由 `CdpConnection` 重建 + `cdpSend` 重连重试处理。
 - 真机未在 CI 覆盖：发布前需在实体设备补验麦克风硬件、音频焦点/打断、厂商 ROM 权限弹窗、弱网切换与真实文件选择器（见验收报告第十七阶段未覆盖项）。
