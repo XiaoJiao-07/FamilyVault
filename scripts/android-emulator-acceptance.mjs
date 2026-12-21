@@ -1025,6 +1025,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     chooser.status = 'not-covered'
     chooser.detail = `文件选择器检测异常（未影响上传链路验证）：${e.message}`
   }
+  record(checks, 'file-chooser', chooser.status, chooser.detail)
   // 若选择器被打开但未检测到焦点，返回键兜底：仅在页面状态仍可访问时继续；后续上传测试会重新导航到 /graph
   if (chooser.status === 'not-covered') {
     // 重新加载图谱页，避免系统文件选择器停留在前台影响后续操作
@@ -1240,12 +1241,36 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await pageEval(page, `__click('.start-btn'); return true;`)
     await waitPage(page, `return Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null;`, { timeoutMs: 20000, label: '录音按钮' })
     await pageEval(page, `__watchToasts(); window.__fvToasts = []; __click('.record-btn'); return true;`)
-    // 等待系统运行时权限弹窗出现
+    // 等待系统运行时权限弹窗出现：
+    // - 先轮询窗口焦点，只有焦点指向权限控制器（或系统异常弹窗）时才做 uiautomator dump，
+    //   避免在 API 26 旧模拟器上高频 dump 干扰 SystemUI；
+    // - Android 8.0 模拟器偶发弹出 "System UI has stopped" 遮挡权限弹窗：关闭后重新点击录音继续等待。
     let dialogNodes = []
     let dialogDetected = false
-    for (let i = 0; i < 40; i += 1) {
-      await sleep(400)
+    let systemDialogDismissed = 0
+    for (let i = 0; i < 50; i += 1) {
+      await sleep(350)
+      const focus = device.focusInfo()
+      const interesting = /GrantPermissionsActivity|permissioncontroller|packageinstaller|Application Error|systemui|not responding/i.test(focus)
+      if (!interesting && i % 5 !== 0) continue
       dialogNodes = device.uiDump()
+      const crashTexts = dialogNodes.map(n => String(n.text || n.desc || ''))
+      const crashDialog = crashTexts.some(t => /System UI has stopped|System UI isn't responding|keeps stopping|isn't responding/i.test(t))
+      if (crashDialog) {
+        const closeBtn = dialogNodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
+        if (closeBtn && closeBtn.center) device.tap(closeBtn.center[0], closeBtn.center[1])
+        systemDialogDismissed += 1
+        await sleep(1500)
+        // 若权限弹窗被系统崩溃取消，录音按钮恢复后重新触发
+        try {
+          await pageEval(page, `
+            const b = document.querySelector('.record-btn');
+            if (b && b.offsetParent !== null) b.click();
+            return true;
+          `)
+        } catch { /* ignore */ }
+        continue
+      }
       if (findDialogAction(dialogNodes, 'allow') || findDialogAction(dialogNodes, 'deny')) {
         dialogDetected = true
         break
@@ -1254,7 +1279,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     if (!dialogDetected) {
       const texts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 20)
       const focus = device.focusInfo().replace(/\s+/g, ' ').slice(0, 220)
-      throw new Error(`点击录音后未检测到系统权限申请弹窗（当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
+      throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
     }
     const dialogTexts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
     const denyNode = findDialogAction(dialogNodes, 'deny')
