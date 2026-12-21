@@ -790,3 +790,135 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 - **Gradle 弃用警告**：Gradle 9.8.2 报告部分弃用特性将在 Gradle 10 失效，本次构建通过，列为后续工具链维护项。
 - **剩余依赖处置**：`docs/security/dependency-dispositions.json` 19 项均标记 `fixed`；3 处 `overrides` 待上游发布修复版本后移除；未进行无差别依赖升级、未执行 `npm audit fix --force`、未做第三方依赖源码级人工审计或 SBOM 生成。
 - **未部署生产 / 未合并 PR**：`main` 未修改，PR #2 保持 open/unmerged；未触碰真实用户数据库、媒体或生产密钥；等待技术负责人独立复核。
+
+---
+
+# 第十七阶段：移动端发布验收与运行时兼容性（2026-12-21）
+
+> 范围：保持 Capacitor 9.2.0 / minSdk 26 不变，通过 GitHub Actions Android 模拟器（API 26/34/36）完成真实安装、启动与功能验收；评估 Release APK/AAB（仅 CI 临时测试签名）；核实并增加 Node 24/26 CI 兼容矩阵；复核 `.gitattributes` LF 规则与 `git diff` 差异构成；补充回归与安全审查。`main` 始终为 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507`，PR #2 保持 open/unmerged；未部署生产、未上传应用商店、未操作任何真实用户数据或生产密钥。**本阶段不自行宣布可发布，等待技术负责人独立复核。**
+
+## 1. 提交与 CI 结果
+
+- 本阶段代码/测试提交（均在 `fix/family-switch-data-leak`）：
+  - `dfcfd88e`：模拟器验收脚本、Release APK/AAB 校验、Node 24/26 兼容矩阵与移动端运行时基础修复
+  - `2a719a35`：aapt2 `minSdkVersion`/响应 `data` 形状解析、apksigner 诊断补充
+  - `8157ae5a`：Vite `build.target: ['chrome69']`、模拟器启动/欢迎页竞态与 Gradle 限流重试
+  - `714565d7`：WebView 69 运行时 polyfill（`globalThis` / `Object.fromEntries`）、apksigner V2 签名解析、图谱节点选择器
+  - `a232d054`：AAB `jarsigner`/`keytool` 证书解析（兼容 CI 临时证书过期警告）、WebView 69 语法兼容、登录落盘等待、文件选择器与照片基线竞态
+  - `c66f447e`：测试源改为 `http://localhost:3100`（`adb reverse` 安全上下文）覆盖录音权限与 PWA 离线缓存；Service Worker 补齐 `Promise.allSettled`（`sw-polyfill.js`）
+  - `5259cdea`：补记 `file-chooser` 结果；权限弹窗检测改为焦点轮询并恢复 API 26 SystemUI 崩溃弹窗
+  - `ae5e27d5`：WebView CDP 连接断开后重建独立连接并重试；API 26 隐藏系统错误弹窗
+  - `66af8edd`：失败时保留 logcat/截图/焦点证据；ci.yml 步骤名同步 localhost 测试源
+  - `40127a66`：权限弹窗拒绝点击多轮重试（去除点击前截图慢操作）；应用被系统 provider 进程回收（非自身崩溃）时重试检查
+- **最终全绿 CI Run**（head `40127a6677a7f8960d22cb37225211ac369676b4`，8 个 Job 全部 success）：
+  https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027
+  - `build-and-smoke`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602477
+  - `node-runtime-compat (Node 24)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602547
+  - `node-runtime-compat (Node 26)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602038
+  - `android-build-acceptance`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602511
+  - `android-emulator-acceptance (API 26)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602347
+  - `android-emulator-acceptance (API 34)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602603
+  - `android-emulator-acceptance (API 36)`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602517
+  - `docker-deploy-acceptance`：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50769265027/job/156667602604
+- 迭代 Run（失败原因均已定位并修复，未通过削弱断言或伪造通过绕过）：
+  - `50259099750`/`50260143241`：Android 构建 aapt2 解析、AAB 签名校验解析（`jarsigner -strict` 对临时证书过期警告误报）、模拟器 API 26 WebView 69 语法错误（`?.`/`??`）与旧工具链兼容
+  - `50261462629`/`50262654627`：WebView 69 缺 `globalThis`/`Object.fromEntries`；模拟器启动/登录落盘竞态
+  - `50761776695`：`10.0.2.2` 非安全上下文导致 `navigator.mediaDevices` 与 Service Worker 不可用 → 改为 `localhost:3100` + `adb reverse` + `sw-polyfill.js`
+  - `50763526544`/`50764469958`：API 34/36 逐步通过；API 26 SystemUI 崩溃弹窗遮挡、API 34 CDP 调试连接断开
+  - `50765872292`/`50767466372`：API 34 权限拒绝点击前截图延迟导致崩溃弹窗再次遮挡、GMS 模块配置变更自重启触发系统回收应用（`FontsProvider` provider 依赖死亡）；补充失败现场 logcat/截图与精确重试条件后，`50769265027` 三个 API 全部 20/20
+
+## 2. Android 模拟器真实验收（API 26 / 34 / 36，全部 20/20 PASS）
+
+运行方式：CI `android-emulator` Job 使用 `reactivecircus/android-emulator-runner@v2.38.0`、`target: google_apis`、`arch: x86_64`、KVM 硬件加速、`-no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -no-metrics`；`--build-only` 仅以 `CAPACITOR_SERVER_URL=http://localhost:3100` 构建验收 APK，`--run` 在模拟器内真实 `adb install` 并逐项执行；测试服务端为临时目录隔离实例（临时数据库/上传目录/独立端口），结束时清理。证据（`result.json`、截图、失败时 `failure-logcat.txt`/`failure-screen.png`/`failure-focus.txt`）按 API 上传 artifact，保留 14 天。
+
+| API | Android | 系统 WebView | 结果 | 汇总 |
+|---|---|---|---|---|
+| 26 | 8.0.0 | Chrome/WebView `69.0.3497.100` | **20/20 PASS** | `total=20 pass=20 fail=0 notCovered=0` |
+| 34 | 14 | `com.google.android.webview 113.0.5672.136` | **20/20 PASS** | `total=20 pass=20 fail=0 notCovered=0` |
+| 36 | 16 | `com.google.android.webview 133.0.6943.137` | **20/20 PASS** | `total=20 pass=20 fail=0 notCovered=0` |
+
+覆盖矩阵（同一套 20 项在 API 26/34/36 均实际执行并通过）：
+
+| # | 验收项 | 结果 | 关键证据（API 26 / 34 / 36 实测） |
+|---|---|---|---|
+| 1 | `install` APK 真实安装 | PASS×3 | `adb install -r -t` → `Performing Streamed Install / Success` |
+| 2 | `launch` 启动与 WebView 加载 | PASS×3 | origin=`http://localhost:3100`，UA 为系统 WebView（`Android 8.0.0; wv` / 14 / 16），`capacitor=true` |
+| 3 | `register` UI 注册（含邀请码） | PASS×3 | 创建账号与家庭 A，token 正常写入（len=189） |
+| 4 | `data-write` UI 写入家庭数据 | PASS×3 | 新增传家宝 `EmuHeirloomA` 并渲染卡片 |
+| 5 | `data-read` 重载后服务端读回 | PASS×3 | 服务端持久化 + 整页重载后 UI 读回一致 |
+| 6 | `media-upload-image` 真实 PNG 上传 | PASS×3 | 经应用内 `input[type=file]` change 上传合法 PNG；toast `添加成功/正在上传…/已上传` |
+| 7 | `media-download-image` 下载与完整性 | PASS×3 | `status=200 bytes=70 hex=89504e470d0a1a0a contentType=image/png`，`/api/upload/integrity` 全部 `ok` |
+| 8 | `file-chooser` 系统文件选择器 | PASS×3 | 点击上传后系统选择器在前台：API 26 `com.android.documentsui/.picker.PickActivity`；API 34/36 `PhotoPickerGetContentActivity`；返回键关闭 |
+| 9 | `media-upload-invalid` 非法上传异常 | PASS×3 | toast `上传文件内容与扩展名/MIME 类型不一致`，照片数量不变、应用不崩溃 |
+| 10 | `family-switch` 家庭切换与隔离 | PASS×3 | A→B：`activeFamily=3`、`archiveKeys=1`、列表仅 `BFamilyHeirloom`（无 A 数据） |
+| 11 | `logout` 退出登录 | PASS×3 | token/active 清理，旧作用域归档 2 个 |
+| 12 | `login` UI 登录 | PASS×3 | 登录成功，`activeFamily=3` |
+| 13 | `back-exit` 无历史时返回键退出 | PASS×3 | 返回键退出 Activity，焦点回到 launcher |
+| 14 | `state-restore` 强停后重进恢复 | PASS×3 | `force-stop` 后重进自动登录，`activeFamily=3`，仅 B 数据，token/作用域保留 |
+| 15 | `back-navigation` 有历史时返回键回退 | PASS×3 | `/about` → `/` 且应用保持前台 |
+| 16 | `record-permission-request` 录音权限弹窗与拒绝 | PASS×3 | 真实系统弹窗：API 26 `Allow/DENY/ALLOW`；API 34/36 `While using the app/Only this time/Don’t allow`；点击拒绝 → toast `麦克风权限被拒绝，请在浏览器设置中允许访问麦克风`，录音按钮恢复、页面存活 |
+| 17 | `record-upload` 授权后录音上传与音频校验 | PASS×3 | 真实 `getUserMedia` 录音并上传：`bytes=12121/8250/13256`、`hex=1a45dfa3`（WebM/EBML 魔数）、`audio/webm`，语音消息生成，完整性 `ok` |
+| 18 | `webview-offline-recovery` 断网与恢复 | PASS×3 | 关闭宿主机测试服务端后 SW 以预缓存外壳进入 `/isolation-failure`（`controller=true`），不渲染旧家庭数据、token/activeFamily 保留；恢复监听后点击「重试归档并继续」回首页 |
+| 19 | `pwa-offline-cache` Service Worker 缓存 | PASS×3 | SW 激活并接管（`controller=true`），1 个缓存共 75 个资源，预缓存包含 `index.html` |
+| 20 | `no-app-crash` 全程无应用崩溃 | PASS×3 | logcat 无 `FATAL EXCEPTION`；WebView `Runtime.exceptionThrown=0` |
+
+关键兼容性与测试环境修复（均为移动端真实运行问题，而非仅构建/脚本层面）：
+
+- **安全上下文**：Android WebView 在非安全 `http://10.0.2.2:3100` 下不提供 `navigator.mediaDevices.getUserMedia` 与 Service Worker；改为 `http://localhost:3100` 并由脚本 `adb reverse tcp:3100 tcp:3100` 映射到宿主机隔离服务，测试结束清理。仓库源 `AndroidManifest.xml` 保持干净（仅 `allowBackup="false"`，无 `networkSecurityConfig`），测试用 `network_security_config.xml` 仅由 Capacitor 在 `--build-only` 临时生成并在 finally 恢复。
+- **WebView 69（Chromium 69）兼容**：`client/vite.config.js` 设 `build.target: ['chrome69']`；`client/index.html` 内联 ES5 polyfill 补齐 `globalThis`、`Object.fromEntries`；新增 `client/public/sw-polyfill.js` 以 ES5 补齐 `Promise.allSettled`（Workbox 7 `doneWaiting()` 依赖），并在 `workbox.importScripts` 中最先注入；验收脚本 `pageEval` 字符串去除 `?.`/`??`（Chrome 69 语法错误）。
+- **CDP 调试连接恢复**：模拟器 WebView 渲染进程重建/调试连接中断时，`WebViewPage.connect` 每次新建独立 `CdpConnection`，`reconnect()` 重新发现 devtools 目标，`cdpSend()` 对连接类错误重连一次并重发（`pageEval`/`navigate` 统一走该封装）。
+- **API 26 SystemUI 崩溃循环（环境问题）**：该模拟器 SystemUI 在 `GrantPermissionsActivity` 显示时因 `KeyguardViewMediator.setOccluded → NavigationBarFragment` 空引用反复 NPE（约每 3s 重启一次），其 “System UI has stopped” 弹窗长期遮挡权限弹窗，且弹窗坐标与权限弹窗重叠。处理：启动后 `settings put global hide_error_dialogs 1`、关闭锁屏（`locksettings set-disabled true` + `wm dismiss-keyguard`）；焦点轮询仅在权限控制器/崩溃弹窗聚焦时 dump；关闭崩溃弹窗后快速 dump 抓住权限弹窗可见窗口；检测到权限弹窗后**立即**点击拒绝（移除点击前截图慢操作，避免崩溃弹窗重新覆盖），未收到拒绝 toast 则多轮重试（实测 1 次点击成功）。
+- **API 34 模拟器 GMS 自重启回收应用（环境问题）**：GMS 因模块配置变更自重启（`ChimeraModuleLdr ... forcing restart`），Android 因 `FontsProvider` provider 所在进程死亡级联回收本应用。处理：`step()` 对 `state-restore`/`back-navigation`/`record-permission-request` 仅在满足“错误为进程/CDP 类 + `pidof` 为空 + logcat 无本应用 `FATAL EXCEPTION` + logcat 存在 `Killing <pid>:com.familyvault.app... depends on provider`”时重试一次；**应用自身 FATAL 崩溃或业务断言失败一律直接失败，不重试掩盖**。该次最终 Run 未触发重试即通过。
+- **其它运行竞态修复**：登录后等待 1.6s 使 WebView `localStorage` 异步落盘再 force-stop；非法上传前等待照片网格渲染基线；`file-chooser` 状态补记；权限弹窗按钮正则兼容 API 26（`ALLOW/DENY`）与 API 34/36（`While using the app/Only this time/Don’t allow`）。
+
+## 3. Release APK / AAB 产物评估（仅 CI 临时测试签名）
+
+由 `scripts/android-build-acceptance.mjs --release` 在 CI 真实 Gradle 构建并校验（`aapt2` 解 manifest、`apksigner verify --verbose --print-certs` 解 APK 签名、AAB 经 `jarsigner -verify`（去掉 `-strict`，避免 2 天有效期临时证书的“即将过期”警告误报为失败）+ `keytool -printcert -jarfile` 解析 DN/SHA-256、bundletool 1.18.3 校验 AAB manifest）。CI 临时签名材料与 `keystore.properties` 在构建后清理（CI 另检查仓库无 `*.jks`/`*.keystore`/`keystore.properties`）。
+
+| 产物 | 大小 / 条目 | 包名 / 版本 | minSdk / targetSdk / compileSdk | 权限 | 签名证书 |
+|---|---|---|---|---|---|
+| Debug APK | 18,842,444 bytes / 556 entries | `com.familyvault.app` / `versionCode=1, versionName=1.0` | 26 / 37 / 37 | `INTERNET`、`MODIFY_AUDIO_SETTINGS`、`RECORD_AUDIO`、`com.familyvault.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | `C=US, O=Android, CN=Android Debug`（SHA-256 `d2a71e57…f66a656360`） |
+| Release APK | 12,380,043 bytes / 553 entries | 同上 | 同上 | 同上 | `CN=FamilyVault CI Temporary Test, OU=CI Only, O=FamilyVault CI, L=CI, ST=CI, C=CN`（SHA-256 `86df1e753123a152be31fc61e5cd04c192557e03148eb9fd4b90626e9581e57a`） |
+| Release AAB | 12,219,854 bytes / 561 entries | 同上 | 同上 | 同上 | 同上（CI 临时证书；`jarsigner` 验证通过，`keytool` 指纹一致） |
+
+- 三个产物 `capConfig` 均为生产配置：`serverUrl=https://familyvault.app.workbuddy.host/?sharecode=E62LSHXLJY`、`cleartext=false`、`androidScheme=https`；Debug/Release/AAB 均含 dex、Capacitor 配置与 PWA 产物（`hasDex=true`、`hasCapacitorConfig=true`、公开文件 80）。
+- 工具链：Capacitor Android `9.2.0`、Gradle `9.8.2`、AGP `9.4.1`、Java `21`、minSdk `26`（保持不降级）、compileSdk/targetSdk `37`。
+- **未使用生产签名密钥**：AAB/Release APK 仅用 CI 构建期生成并清理的临时测试证书；未上传 Google Play/应用商店；未验证商店上架所需的生产签名、Play App Signing、版本升级与商店政策项（未覆盖，见第 7 节）。
+
+## 4. Node.js 运行时兼容性（Node 24 / 26）
+
+- LTS 状态修正（文档与测试同步）：Node.js 24 为 **Maintenance LTS**（2025-10-28 进入 LTS，2026-10-20 进入维护期，2028-04-30 结束）；Node.js 26 为当前 **Active LTS**（2026-10-28 进入 LTS）；Node.js 20 已停止维护不再支持。已更新 `README.md`、`docs/QUICKSTART.md`、`docs/RELEASE_OPERATIONS_RUNBOOK.md`（2.1/2.2 节）并由 `node-runtime-version.test.mjs` 校验。
+- CI `node-runtime-compat` 矩阵（独立 Job，不改变生产 Docker 与主构建的 Node 24）：Node `v24.24.0` 与 `v26.15.0` 均为 success：依赖门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；服务端测试 **172/172**；客户端测试 **37/37**；前端构建 `CLIENT_BUILD_RESULT={"ok":true,"errors":0,"precacheCount":79}`；Capacitor 9 布局校验 PASS（minSdk 26 / compileSdk 37 / AGP 9.4.1 / Gradle 9.8.2 / Java 21）。
+- 本地 Node `v24.20.0`：server **172/172**、client **37/37** 通过；`scripts/android-emulator-acceptance.mjs` 语法检查通过。
+- 生产 Docker 仍为 Node 24（`docker-deploy-acceptance` 容器内 `node=v24.24.0`，13 步全 PASS，含 5b 生产依赖隔离校验）；未将生产 Docker 升级到 Node 26，Node 26 仅作运行时兼容性验证。
+
+## 5. 差异与回归审查
+
+- **`.gitattributes` LF 规则生效复核**：在 `core.autocrlf=true` 的全新克隆中检出当前分支（221 个跟踪文件），`git ls-files --eol` 结果：`162 i/lf w/lf`、`59 i/-text w/-text`（二进制），`w/crlf=0`，证明 `* text=auto eol=lf` 与二进制规则真实生效（此前观察到的 CRLF 为旧检出缓存）。
+- **差异构成**（`origin/main...` 当前 head `40127a66`，110 个文件）：
+  - 原始统计：`27417 insertions(+), 3016 deletions(-)`
+  - `--ignore-space-at-eol`：`27409 insertions(+), 3008 deletions(-)`
+  - 差异仅 8 个文件各 1 行 EOL 噪声（`client/android/settings.gradle`、`client/android/variables.gradle`、`package.json`、`server/package.json`、`server/src/app.js`、`server/src/models/database.js`、`server/src/routes/capsule.js`、`server/src/routes/graph.js`）；二进制 `gradle-wrapper.jar` 为格式替换（43764 → 48749 bytes），无逻辑变化。不存在被空白差异掩盖的逻辑改动。
+  - 第十七阶段增量（`e5c4bf52..40127a66`）：18 个文件，`3361 insertions(+), 70 deletions(-)`。
+- **回归覆盖**（最终 Run `50769265027`）：
+  - `build-and-smoke`：server **172/172**、client **37/37**、依赖门禁 ok、前端构建 + PWA 产物校验（precache 79）ok、历史媒体哈希回填专项 **8/8**、切换兼容专项 **3/3**、真实浏览器 E2E **6/6**（含家庭隔离、登录退出、媒体完整性、localStorage 异常与隔离页）、PWA 离线缓存与网络恢复 E2E **1/1**、Staging 部署验收 10 步 `ok:true`、Schema 升级验收 6 步 `ok:true`、PID safety **7/7**、API 冒烟 `✅ 全部通过`。
+  - `android-emulator-acceptance`：API 26/34/36 各 20/20，覆盖家庭切换隔离、退出/登录、媒体上传下载与完整性、录音权限/录音上传、离线 PWA 与隔离恢复、状态恢复、返回键、无崩溃。
+  - `android-build-acceptance`：Debug APK、Release APK、Release AAB 构建与 manifest/权限/签名校验全部 PASS。
+  - `docker-deploy-acceptance`：真实 Docker 镜像构建、缺密钥 fail-closed、启动/媒体/备份恢复/重建持久化/密钥泄漏检查/清理 13 步全部 PASS。
+
+## 6. 安全与权限审查
+
+- Android 权限仅 `INTERNET`、`MODIFY_AUDIO_SETTINGS`、`RECORD_AUDIO` 与应用内部 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`；无存储、定位、相机、后台、外部存储等不必要权限；`AndroidManifest.xml` 保持 `allowBackup="false"`。
+- 仓库与 CI 中无生产签名密钥、无 `*.jks/*.keystore/keystore.properties`；Release APK/AAB 仅 CI 临时测试证书且构建后清理；生产构建配置 `cleartext=false`、`androidScheme=https`。
+- 模拟器验收使用临时目录隔离服务端与临时数据库、独立端口与 `adb reverse` 本机映射；不访问生产域名、不读写真实用户数据；测试结束清理 reverse、临时目录与本地文件。
+- 未修改 `main`，未合并 PR，未部署生产，未上传应用商店。
+
+## 7. 未覆盖项与限制
+
+- **真机人工验收未执行**：本环境仅有 Android 模拟器（API 26/34/36，x86_64），未在实体 Android 8.0/14/16 设备上人工验证真实麦克风硬件录音质量、听筒/扬声器切换、来电/音频焦点打断、指纹/锁屏与后台切换、弱网/基站切换、厂商 ROM 权限弹窗差异、真实文件选择器与相册交互、存储空间不足等场景；发布前需在真实设备补验并留档。
+- **应用商店发布链路未验证**：未使用生产签名密钥、未执行 AAB 上传/审核/Play App Signing/内部测试轨道；本阶段产物仅用于验证构建与元数据，不能直接作为商店上架包。
+- **iOS/其它平台未构建验收**（不在本阶段范围）；Android 8.0 以下不受支持（minSdk 26 保持不降级，需发布侧确认设备覆盖策略）。
+- **API 26 WebView 为 Chrome 69.0.3497.100**：已通过 polyfill 与构建降级在该内核下实测通过；极老旧 WebView 的性能、硬件加速解码与未来新特性不在覆盖范围。
+- **模拟器环境脆弱性**：API 26 SystemUI 崩溃循环与 API 34 GMS 自重启属于系统镜像缺陷；验收脚本中的错误弹窗隐藏、锁屏关闭与“仅 provider 级联回收且无应用 FATAL 时重试一次”均为测试环境适配，不改变被测应用逻辑，也不掩盖应用自身崩溃或业务断言失败；重试逻辑在本次最终 Run 中未触发。
+- **Node 24/26**：Node 26 仅通过 CI 兼容矩阵验证，未在生产 Docker/生产环境部署验证；生产仍固定 Node 24。
+- 未进行真机性能/耗电/启动时长基准测试；未做第三方依赖源码级审计与 SBOM 生成。

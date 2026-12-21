@@ -483,3 +483,88 @@ CI 的 `Staging 部署验收（隔离环境）` 步骤会执行 `npm run staging
 - [ ] `GET /api/upload/integrity` 无未解决失败项；`POST /api/upload/backup` 对活跃家庭返回 `ok:true`；
 - [ ] 回滚镜像/提交与恢复步骤已确认，演练记录归档；
 - [ ] 日志与工单中无密钥、token、密码明文。
+
+## 10. 移动端发布验收与运行时兼容性（第十七阶段）
+
+### 10.1 Node.js 24 / 26 运行时兼容矩阵
+
+- 版本要求：`engines.node >= 24.0.0`（`.nvmrc` 固定 `24`）。LTS 状态以 `nodejs/Release` 为准：Node 24 为 Maintenance LTS，Node 26 为当前 Active LTS；Node 20 已停止维护。
+- 生产 Docker 镜像与主构建仍固定 **Node 24**；Node 26 仅通过 CI `node-runtime-compat (Node 26)` 矩阵验证兼容性。**未完成独立发布验收前，不得把生产 Docker 升级到 Node 26。**
+- 本地兼容性检查（在仓库根执行；切换运行时后需重新 `npm ci` 或 `npx -y node@26`）：
+
+```bash
+# Node 24（与 .nvmrc / 生产 Docker 一致）
+npm ci
+npm run security:gate
+node --test server/tests/*.test.mjs
+node --test client/tests/*.test.mjs
+npm run build && npm run verify:build
+node scripts/android-build-acceptance.mjs --sync-only
+
+# Node 26 兼容性（仅验证，不改变生产 Docker；需先完成 npm ci）
+npx -y node@26 --version
+npx -y node@26 scripts/dependency-security-gate.mjs
+npx -y node@26 --test server/tests/*.test.mjs
+npx -y node@26 --test client/tests/*.test.mjs
+# 前端构建/PWA 产物校验与 Capacitor 布局校验可使用 Node 26 环境（如 nvm use 26）后执行
+# npm run build && npm run verify:build && node scripts/android-build-acceptance.mjs --sync-only
+```
+
+CI 中两个版本均需通过：依赖门禁、server/client 测试、前端构建与 PWA 产物校验、Capacitor 9 布局校验（minSdk 26 / compileSdk 37 / AGP 9.4.1 / Gradle 9.8.2 / Java 21）。
+
+### 10.2 Android 模拟器真实安装与功能验收（API 26 / 34 / 36）
+
+前置：Android SDK Platform 37.x、Build-Tools 37.0.0、JDK 21、可用 `adb` 设备/模拟器（x86_64，KVM/硬件加速）、宿主机 `3100` 端口空闲。验收只使用临时目录隔离测试服务端与临时数据库，**不访问生产域名、不触碰真实用户数据**。
+
+```bash
+# 1) 构建验收用 APK：仅以 CAPACITOR_SERVER_URL=http://localhost:3100 临时覆盖，
+#    --build-only 自动生成/恢复 AndroidManifest.xml 与 network_security_config.xml（仓库内保持干净）
+node scripts/android-emulator-acceptance.mjs --build-only
+
+# 2) 在已启动的模拟器/设备上执行验收（脚本内部建立 adb reverse tcp:3100 tcp:3100，
+#    结束后清理 reverse；输出 result.json、截图，失败时额外保留 failure-logcat.txt/
+#    failure-screen.png/failure-focus.txt）
+node scripts/android-emulator-acceptance.mjs --run --api-level 36 --out-dir "$PWD/artifacts/android-api36"
+```
+
+- 设备侧必须通过 `http://localhost:3100` + `adb reverse` 访问宿主机测试服务：`http://10.0.2.2:3100` 是非安全上下文，WebView 不开放 `getUserMedia`（录音权限/录音）与 Service Worker（PWA 离线缓存）。
+- 每项结果在标准输出与 `result.json` 中区分为 `pass` / `fail` / `not-covered`；任何 `fail` 退出码非 0。不得以“构建成功”替代设备验收。
+- CI `android-emulator-acceptance` Job 以矩阵执行 API 26/34/36，并上传证据 artifact（保留 14 天）。测试项包括：安装/启动、注册、登录、数据读写、家庭切换隔离、媒体上传/下载/完整性、非法上传、系统文件选择器、录音权限弹窗拒绝与授权录音上传、返回键导航与退出、强停状态恢复、断网隔离恢复、PWA Service Worker 缓存、全程无应用崩溃。
+- 已知模拟器环境问题与脚本处理（属于测试环境适配，不改变应用逻辑，不掩盖应用崩溃/业务失败）：
+  - **API 26（Android 8.0，WebView 69）**：`GrantPermissionsActivity` 触发 `KeyguardViewMediator.setOccluded` 导致旧 SystemUI 反复 NPE 并弹出 “System UI has stopped” 遮挡权限弹窗；脚本启动时设置 `hide_error_dialogs=1`、关闭锁屏，权限弹窗检测采用焦点轮询 + 关闭崩溃弹窗后立即点击拒绝并多轮重试。WebView 69 兼容由 `vite build.target=['chrome69']`、内联 `globalThis`/`Object.fromEntries` polyfill 与 `sw-polyfill.js`（`Promise.allSettled`）保证。
+  - **API 34**：GMS 模块配置变更自重启会因 `FontsProvider` provider 进程死亡级联回收应用；仅当错误为进程/CDP 类、`pidof` 为空、logcat 无本应用 `FATAL EXCEPTION` 且存在 `Killing ... depends on provider` 时才重试一次。应用自身崩溃或断言失败不会重试。
+  - 模拟器偶发 CDP 调试连接断开由 `CdpConnection` 重建 + `cdpSend` 重连重试处理。
+- 真机未在 CI 覆盖：发布前需在实体设备补验麦克风硬件、音频焦点/打断、厂商 ROM 权限弹窗、弱网切换与真实文件选择器（见验收报告第十七阶段未覆盖项）。
+
+### 10.3 Release APK / AAB 评估（仅 CI 临时测试签名）
+
+```bash
+# CI android-build-acceptance Job 执行（需要 Android SDK 37.x + JDK 21）：
+node scripts/android-build-acceptance.mjs --release
+```
+
+- 输出 Debug APK、Release APK、Release AAB，校验包名/版本号、minSdk 26、targetSdk/compileSdk 37、权限清单（`INTERNET`、`MODIFY_AUDIO_SETTINGS`、`RECORD_AUDIO`、应用内部 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`）、签名证书 DN/SHA-256 与生产 `capConfig`（https，cleartext=false）。
+- 签名仅使用构建期临时生成并在构建后清理的 CI 测试证书；**严禁提交 `*.jks`、`*.keystore`、`keystore.properties` 或生产签名密钥**；当前流程**不执行**应用商店上传。正式上架需另行配置生产签名/Play App Signing 并完成商店审核流程。
+- AAB 校验使用 `jarsigner -verify`（不加 `-strict`，避免短期临时证书“即将过期”警告误判失败）+ `keytool -printcert -jarfile` 提取指纹 + bundletool 解析 manifest；APK 使用 `apksigner verify --verbose --print-certs`。
+
+### 10.4 `.gitattributes` 与差异审查
+
+```bash
+# LF 规则是否真正生效（在全新克隆、core.autocrlf=true 下检查）
+git ls-files --eol | awk '{print $1" "$2}' | sort | uniq -c
+# 期望：文本文件全部 i/lf w/lf；二进制规则 i/-text w/-text；w/crlf=0
+
+# 区分格式变化与真实逻辑变化
+git diff --stat origin/main...HEAD | tail -1
+git diff --ignore-space-at-eol --stat origin/main...HEAD | tail -1
+git diff --numstat origin/main...HEAD
+git diff --ignore-space-at-eol --numstat origin/main...HEAD
+```
+
+### 10.5 第十七阶段发布前检查清单
+
+- [ ] CI 8 个 Job 全绿：`build-and-smoke`、`node-runtime-compat`（Node 24/26）、`android-build-acceptance`、`android-emulator-acceptance`（API 26/34/36 均为 20/20）、`docker-deploy-acceptance`；
+- [ ] 已核对 Release APK/AAB 包名、versionCode/Name、minSdk 26、targetSdk 37、权限仅必需项、签名证书为 CI 临时证书且仓库无签名密钥残留；
+- [ ] 真机人工补验已完成并留档（真实麦克风录音、音频焦点/打断、厂商 ROM 权限弹窗、弱网切换、真实文件选择器）；
+- [ ] 生产 Docker 仍固定 Node 24（未因 Node 26 兼容矩阵升级）；如未来要升级 Node 26，须单独完成发布验收；
+- [ ] 未将应用商店上架包或 CI 临时签名产物当作正式发布包；未上传应用商店；未部署生产；PR 保持 open 待独立复核。

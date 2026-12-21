@@ -87,5 +87,6 @@ CI（`.github/workflows/ci.yml`）：
 ## 6. 残余风险与后续
 
 - 当前 `npm audit` 全部范围 0 项；3 处 overrides 为上游暂无修复版本时的精确锁定，均已做兼容性验证，后续上游发布修复版本后应移除 override 并恢复原生版本范围。
-- Android 真机/模拟器运行、iOS 构建与多架构镜像不在本阶段范围；Android Debug APK 构建在 CI `android-build-acceptance` Job 验证。
+- 运行时兼容：CI `node-runtime-compat` 矩阵同时验证 Node 24（Maintenance LTS，生产 Docker 与主构建固定）与 Node 26（当前 Active LTS）；未将生产 Docker 升级到 Node 26，亦未对 Node 26 做生产部署验证。
+- Android 真机人工验收与 iOS 构建、多架构镜像不在本阶段范围；Android 模拟器 API 26/34/36 真实安装与功能验收、Release APK/AAB（仅 CI 临时签名）校验见第十七阶段验收报告。
 - 依赖安全门禁依赖 `npm audit` 的在线 advisories 数据（CI 网络可用）；若 registry 不可达，门禁按失败处理（fail-closed），不跳过检查。
