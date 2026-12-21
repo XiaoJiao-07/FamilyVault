@@ -1270,6 +1270,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     let dialogDetected = false
     let systemDialogDismissed = 0
     let recordRetries = 0
+    let lastDismiss = 'none'
     for (let i = 0; i < 50; i += 1) {
       await sleep(350)
       const focus = device.focusInfo()
@@ -1280,12 +1281,24 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       const crashDialog = crashTexts.some(t => /System UI has stopped|System UI isn't responding|keeps stopping|isn't responding/i.test(t))
       if (crashDialog) {
         const closeBtn = dialogNodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
-        if (closeBtn && closeBtn.center) device.tap(closeBtn.center[0], closeBtn.center[1])
-        else device.keyevent(4)
+        if (closeBtn && closeBtn.center) {
+          device.tap(closeBtn.center[0], closeBtn.center[1])
+          lastDismiss = `tap(${closeBtn.center[0]},${closeBtn.center[1]})`
+        } else {
+          device.keyevent(4)
+          lastDismiss = 'keyevent4'
+        }
         systemDialogDismissed += 1
-        await sleep(1000)
+        await sleep(900)
         // 异常弹窗关闭后立即检查其下方是否已是权限弹窗
-        const after = device.uiDump()
+        let after = device.uiDump()
+        if (!(findDialogAction(after, 'allow') || findDialogAction(after, 'deny'))) {
+          // 关闭动作未生效时尝试系统广播关闭系统级错误弹窗，再检查权限弹窗
+          device.shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
+          await sleep(600)
+          after = device.uiDump()
+          lastDismiss += '+broadcast'
+        }
         if (findDialogAction(after, 'allow') || findDialogAction(after, 'deny')) {
           dialogNodes = after
           dialogDetected = true
@@ -1312,7 +1325,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     if (!dialogDetected) {
       const texts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 20)
       const focus = device.focusInfo().replace(/\s+/g, ' ').slice(0, 220)
-      throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}，重新点击录音 ${recordRetries} 次；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
+      throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}，最近关闭动作 ${lastDismiss}，重新点击录音 ${recordRetries} 次；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
     }
     const dialogTexts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
     const denyNode = findDialogAction(dialogNodes, 'deny')
@@ -1632,6 +1645,12 @@ async function main() {
     const res = await runDeviceChecks({ device, apiLevel: args.apiLevel, outDir: args.outDir, base, checks, shots, server })
     deviceInfo = res.deviceInfo
   } catch (e) {
+    // 失败时保留现场证据（logcat/截图/焦点窗口），随 artifact 一同上传，避免只有覆盖矩阵无法定位环境问题
+    if (device) {
+      try { fs.writeFileSync(path.join(args.outDir, 'failure-logcat.txt'), device.logcat()) } catch { /* ignore */ }
+      try { device.screenshot(path.join(args.outDir, 'failure-screen.png')) } catch { /* ignore */ }
+      try { fs.writeFileSync(path.join(args.outDir, 'failure-focus.txt'), device.focusInfo()) } catch { /* ignore */ }
+    }
     if (e instanceof StepAbort) {
       console.error(`[android-emulator] 流程中断：${e.message}`)
     } else {

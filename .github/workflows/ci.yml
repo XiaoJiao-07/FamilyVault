@@ -258,7 +258,7 @@ jobs:
       - name: 安装依赖
         run: npm ci --no-audit --no-fund
 
-      - name: 构建前端、Android 验收 APK（仅验收使用 http://10.0.2.2 隔离测试服务器，不改变默认生产配置）
+      - name: 构建前端、Android 验收 APK（仅验收使用 http://localhost:3100，经 adb reverse 映射隔离测试服务器，不改变默认生产配置）
         run: node scripts/android-emulator-acceptance.mjs --build-only
 
       - name: Android 模拟器真实安装与功能验收（API ${{ matrix.api-level }}）
