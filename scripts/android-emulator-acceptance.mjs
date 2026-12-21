@@ -1355,7 +1355,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     shot('02a-system-chooser-selected')
     await waitPage(page, `return Boolean(window.__fvNativeFile && window.__fvNativeFile.sha256);`, { timeoutMs: 15000, label: 'WebChromeClient 原生文件回调' })
     nativeFileEvidence = await pageEval(page, `return window.__fvNativeFile;`)
-    if (nativeFileEvidence.name !== CHOOSER_FIXTURE_NAME) throw new Error(`原生回调文件名不符：${nativeFileEvidence.name}`)
+    // Android 13+ PhotoPicker 经 MediaStore 返回的文件名可能是媒体 ID（如 1000000017.png），
+    // 因此不按文件名断言，而以字节数、MIME 与 SHA-256 严格校验返回 URI 指向的就是测试图片。
     if (nativeFileEvidence.size !== fixture.bytes) throw new Error(`原生回调文件大小不符：${nativeFileEvidence.size} vs ${fixture.bytes}`)
     if (!/image\/png|image\/\*/.test(nativeFileEvidence.type)) throw new Error(`原生回调 MIME 异常：${nativeFileEvidence.type}`)
     if (nativeFileEvidence.sha256 !== fixture.sha256) throw new Error(`原生回调文件 URI 读取/SHA-256 不符：${nativeFileEvidence.sha256} vs ${fixture.sha256}`)

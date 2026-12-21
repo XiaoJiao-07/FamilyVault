@@ -322,6 +322,7 @@ test('系统文件选择器真实选择：解析文件名/导航目录/确认按
   assert.match(src, /adb\(\['push'/, '必须通过 adb push 把真实图片推送到设备供系统选择器选择')
   assert.match(src, /files\[0\]/, '必须校验原生文件回调写入 input.files')
   assert.match(src, /FileReader/, 'Chrome 69 WebView 无 Blob.arrayBuffer()，必须用 FileReader 读取 URI 指向的文件')
+  assert.doesNotMatch(src, /nativeFileEvidence\.name !== CHOOSER_FIXTURE_NAME/, 'PhotoPicker 经 MediaStore 返回的文件名可能是媒体 ID，不得用文件名做硬断言；必须用 SHA-256 校验')
   assert.match(src, /content call --uri content:\/\/media --method scan_volume/, 'Android 12+ 必须显式触发 MediaStore 索引，否则 PhotoPicker 看不到推送图片')
   assert.doesNotMatch(src, /__injectFile\('input\[type="file"\]\[accept="image\/\*"\]', 'emu-test\.png'/, '真实图片上传不得再使用 JS 注入替代系统选择器')
 })
