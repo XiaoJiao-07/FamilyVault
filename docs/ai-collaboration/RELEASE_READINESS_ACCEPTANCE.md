@@ -1289,3 +1289,74 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
 
 - 验收报告文档提交 `683962076068f70aed800b00db4494134518cbcb` 的 Run [`50814378147`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50814378147)：其余 8 个 Job success + `android-api24-emulator` skipped；`android-emulator-acceptance (API 34)` 再次在同一位置出现系统 PhotoPicker 未显示测试图片（“No photo…”）的环境抖动（前置 install/launch/register/data-write/data-read 均 PASS、设备设置已恢复），与代码改动无关（本阶段未修改 Android 代码/依赖/清单）。后续文档复验 Run 结果记录在 PR #2 完成通知与交付说明中。
 
+
+# 第二十二阶段：恢复标记的崩溃持久化加固（2026-12-21）
+
+分支 `fix/family-switch-data-leak`（PR #2）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged。未部署生产、未接触真实用户数据、未删除任何备份或用户数据、未引入新依赖、未降低既有安全测试要求。等待技术负责人独立复核。
+
+## 1. 修复内容（P1：恢复待撤销标记缺少父目录 fsync）
+
+- **问题根因**：第二十一阶段 `writeRecoveryPendingMarker()` 仅对标记文件本体执行 fsync 后再原子 rename，但未对标记父目录执行 fsync。突然断电或文件系统元数据未持久化时，可能出现“正式数据库已替换为恢复库，但 `.recovery-pending` 目录项丢失”的窗口；下次启动主库已是有效库、不再触发 `.bak` 恢复，标记也不存在，备份中的旧会话被重新激活。
+- **实现**（`server/src/models/database.js`）：
+  1. **严格目录持久化 `syncDirectoryStrict()`**：对目录句柄执行真实 `fsync`，任何 open/fsync/close 失败（含平台/文件系统不支持）都抛出带 `directorySyncFailed`/`directorySyncUnsupported` 标记的错误，**不吞错、不降级为 best-effort**。POSIX 使用 `O_RDONLY | O_DIRECTORY`（若可用）打开目录；Windows 上 Node/libuv 对只读目录句柄 `fsync` 返回 `EPERM`，改用 `O_RDWR` 目录句柄执行 `fsync`（映射为 `FlushFileBuffers`）。
+  2. **标记写入固定顺序**：`writeRecoveryPendingMarker()` 按 `create`（临时文件 `wx` / `0600`）→ `write` → `file-fsync` → `close` → `rename` → `directory-fsync`（父目录）执行；任一步失败清理临时文件/标记并抛错，错误携带 `recoveryMarkerStage`。`openDatabaseForPath()` 捕获后在**隔离损坏主库与替换正式数据库之前**中止恢复，日志 `event:"database_recovery_failed"`、`result:"recovery-marker-failed"`、`markerStage`、`markerErrorCode`、`directorySyncUnsupported`；主库与 `.bak` 字节保持不变，无隔离证据、无残留临时文件/标记。
+  3. **隔离损坏主库的目录持久化**：主库 `rename` 为 `.corrupt-*` 后立即 `syncDirectoryStrict`；失败时尽量归还隔离文件、移除标记并中止（`result:"quarantine-failed"`、`quarantineStage:"directory-fsync"`），不进入替换流程。
+  4. **正式数据库替换后的目录持久化**：`recover.tmp` 写入 → fsync → `rename` 到主库路径 → `syncDirectoryStrict`。rename 前失败保持既有 `recovery-interrupted` 回滚；**rename 后目录 fsync 失败**时不记录恢复成功、`result:"recovery-replace-durability-failed"`（`directorySyncStage:"after-database-replace"`），保留 `.recovery-pending` 标记、`.corrupt-*` 证据与 `.bak` 并抛错拒绝本次启动；下次启动若主库已是恢复出的有效库，凭标记强制撤销历史会话后再提供服务。
+  5. **标记清理与撤销落盘的先后顺序**：`revokeSessionsAfterBackupRecovery()` 使用 `saveDatabase({ requireDirectorySync: true })` 落盘撤销状态（`saveSnapshotToFile` 在 rename 后严格 fsync 父目录，失败抛错），确认撤销已持久化后才尝试 `unlink` 标记。标记删除失败保留标记并继续本次安全运行（`markerCleared:false`）；下次启动检测到标记再次撤销全部活动会话（旧会话绝不复活；期间新登录会话会被一并撤销，用户重新登录即可）。普通写盘路径保持默认 best-effort 目录 fsync 语义避免内存/磁盘分裂，恢复相关路径（标记、隔离/替换顺序确认、撤销落盘）一律严格 fail-closed，代码注释与运行手册明确区分。
+  6. **审计日志**：成功 `database_recovered` 增加 `markerDirectorySynced:true`；新增上述阶段失败字段；日志仍不含 sid、会话哈希、JWT、密码、媒体 URL 或任何用户数据。
+
+## 2. 平台与文件系统对目录 fsync 的支持边界（明确披露）
+
+- **Linux（生产 Docker 主要形态）**：ext4/xfs/btrfs 等本地文件系统通过 `open(O_RDONLY|O_DIRECTORY)` + `fsync` 执行，通常支持；Docker 命名卷/绑定挂载取决于宿主机底层文件系统（overlay2 通常透传）。本次 CI Linux 运行环境下全部恢复相关测试与 Staging 恢复步骤通过。
+- **macOS**：APFS/HFS+ 对目录 `fsync` 通常支持（实现走 `O_RDONLY`）。
+- **Windows**：只读目录句柄 `fsync` 返回 `EPERM`（Node 22.23.4 实测），实现改用 `O_RDWR` 目录句柄 `fsync`（`FlushFileBuffers`）；本机 NTFS 卷上由真实文件测试与真实进程场景验证通过。ReFS/exFAT/FAT、SMB/CIFS 网络盘与部分虚拟化/过滤驱动未逐一验证，若拒绝则按失败处理。
+- **网络/共享/分布式文件系统（NFS/SMB/CIFS/部分 FUSE）**：不保证目录 fsync 语义；生产数据目录须使用支持目录 fsync 的本地卷（多实例共享卷本身已被第 14.2 节禁止）。
+- **不支持时的处理**：`EINVAL/ENOTSUP/EOPNOTSUPP/ENOSYS/EPERM/EACCES/EBADF/EISDIR/EROFS` 等错误在日志中标记 `directorySyncUnsupported:true`，恢复流程 fail-closed 中止并拒绝启动（不会隔离或替换数据库、不降级 best-effort）；运维需将数据目录迁移到支持目录 fsync 的本地文件系统后重试，或按运行手册 12.5 人工恢复并创建标记。运行手册新增第 15 节（15.1 实现与顺序、15.2 平台/文件系统边界、15.3 验收命令与检查清单），并同步 12.5、14.1、README、QUICKSTART、`server/.env.example`。
+
+## 3. 新增测试与覆盖（`server/tests/recovery-marker-durability.test.mjs`，11/11 通过）
+
+- 单元/真实文件故障注入（包装真实 fs 仅注入指定故障）：
+  - **A 标记文件写入失败**：抛错中止，`result:"recovery-marker-failed"`、`markerStage:"write"`；损坏主库与 `.bak` 字节不变、无 `.corrupt-*` 隔离证据、无标记/临时残留，未进入替换流程。
+  - **B 标记文件 fsync 失败**：同上，`markerStage:"file-fsync"`。
+  - **C 标记 rename 失败**：同上，`markerStage:"rename"`，临时文件已清理。
+  - **D 标记父目录 fsync 失败**：分别注入 `EIO`、`ENOTSUP`、`EINVAL`；均中止于替换前，`markerStage:"directory-fsync"`，`directorySyncUnsupported` 与错误码记录正确，不支持错误在错误消息中明确说明。
+  - **持久化顺序断言**：事件序列严格为 `marker-open → marker-write → marker-file-fsync → marker-rename → dir-fsync-1 → quarantine-rename → dir-fsync-2 → recover-open → recover-write → recover-file-fsync → recover-rename → dir-fsync-3`，证明只有标记取得父目录 fsync 确认后才隔离主库、替换正式数据库后再次确认父目录持久化。
+  - **隔离主库阶段父目录 fsync 失败**：`result:"quarantine-failed"`、`quarantineStage:"directory-fsync"`，已隔离主库回滚、正式库仍为损坏原文件、标记不残留。
+  - **替换后父目录 fsync 失败**：`result:"recovery-replace-durability-failed"`、`directorySyncStage:"after-database-replace"`，不记录 `database_recovered`；保留 `.recovery-pending` 标记、`.corrupt-*` 证据与 `.bak`，主库文件为恢复后内容。
+- 真实 Node 子进程（真实 `startServer` 监听 + HTTP + 真实临时数据目录）：
+  - **E 恢复过程中进程崩溃**：新增仅测试可用的恢复流程阶段钩子 `setRecoveryFlowHookForTests`，分别在 `marker-persisted`、`quarantine-persisted`、`database-replaced` 三个阶段 `process.exit(137)` 模拟崩溃；崩溃后 `.recovery-pending` 均存在、按阶段断言隔离证据/主库状态且无临时残留；重启后均成功撤销旧会话：旧 JWT 401、旧媒体 URL 401 `media-session-revoked`、重新登录 200、家庭数据完整、标记清理、磁盘旧会话 `revoked_at` 非空且 `revoke_reason='database-backup-recovery'`；前两阶段重启日志为 `trigger:"backup-recovery"`，`database-replaced` 阶段日志为 `trigger:"recovery-pending-marker"` 且不再记录 `database_recovered`。
+  - **F 恢复成功后连续重启**：首次恢复后连续 3 次正常重启，旧 JWT 与旧媒体 URL 始终 401 `media-session-revoked`，恢复后新会话保持 200、重新登录 200，不重复恢复/撤销，磁盘旧会话 `revoked_at` 不变，标记不存在。
+  - **G 正常启动**：健康数据库正常重启，现有会话 `/api/auth/me` 保持 200，`getDatabaseRecoveryState().result === "not-needed"`，不输出任何恢复/撤销事件，不产生 `.recovery-pending`、`.corrupt-*` 或临时文件，磁盘会话未被修改。
+  - **I 标记清除失败**：子进程注入 `.recovery-pending` 的 `unlinkSync` 失败；本次启动仍成功撤销旧会话（旧 JWT/旧媒体 401）、继续运行并输出 `markerCleared:false`，标记保留；下一次正常启动因此再次触发撤销（`trigger:"recovery-pending-marker"`、`markerCleared:true`），旧 JWT/旧媒体持续 401，上次启动后新登录会话也被安全撤销，标记清理；再下一次启动不再重复撤销。
+- **H 原有故障注入 A/B/C 继续通过**：`server/tests/recovery-session-revocation.test.mjs` 3/3 通过（场景 A 退出前备份恢复、场景 B 撤销写盘失败拒绝启动与遗留标记重试、场景 C 重复重启不复活旧会话）；`database-backup-recovery.test.mjs` 9/9 通过。
+
+## 4. 完整回归与 CI 结果
+
+- 服务端：本地 `node --test server/tests/*.test.mjs` **247/247 通过**（退出码 0，较第二十一阶段 236 新增 11 项）；CI `build-and-smoke` 日志确认 `tests 247 / pass 247`。
+- 客户端：`node --test client/tests/*.test.mjs` **37/37 通过**；`npm run build` 成功（PWA precache 79），`verify-client-build.mjs` `ok:true, errors:0, precacheCount:79`。
+- 浏览器 E2E：`media-cache-revocation-e2e.test.mjs` 6/6、`release-browser-e2e.test.mjs` 6/6、`pwa-offline-e2e.test.mjs` 1/1（合计 **13/13**）。
+- 真实进程验收：`scripts/staging-acceptance.mjs` **11/11 PASS**（含第 10 步真实灾备恢复 + 强制撤销；CI 日志一致）；`scripts/upgrade-acceptance.mjs` **6/6 PASS**。
+- 代码提交：`33bf854cc26defeb18daf29d2b3625c5b4c789db`（父 `5c88e216d901315a45eafcbba0c5313c471a65ed`，6 个文件：`server/src/models/database.js`、`server/tests/recovery-marker-durability.test.mjs`、`docs/RELEASE_OPERATIONS_RUNBOOK.md`、`README.md`、`docs/QUICKSTART.md`、`server/.env.example`）。
+- **GitHub Actions Run [`50819244279`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279)**（head `33bf854cc26defeb18daf29d2b3625c5b4c789db`）：`status=completed`、`conclusion=success`，**9 个 Job success + `android-api24-emulator` skipped（按设计）**：
+  - `build-and-smoke` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837170009 （日志确认服务端 247/247、Staging 11/11、升级验收通过等）
+  - `node-runtime-compat (Node 24)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837170244 ；`node-runtime-compat (Node 26)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837170107
+  - `docker-deploy-acceptance` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837169518
+  - `android-build-acceptance` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837169985
+  - `android-emulator-acceptance (API 26)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837169969 ；`(API 34)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837170113 ；`(API 36)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837170347
+  - `android-api24-feasibility` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156837170056 ；`android-api24-emulator` skipped：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279/job/156838242421
+- 本验收报告为文档追加提交（不改代码）；其触发的最终 CI Run 结果记录在 PR #2 完成通知与交付说明中。
+
+## 5. 未解决风险与待独立复核
+
+- **未解决风险**：
+  1. **目录 fsync 依赖存储栈**：在不支持目录 fsync 或语义不一致的网络/共享/FUSE 文件系统上，自动恢复会 fail-closed 拒绝启动（安全但需人工迁移数据目录到支持的本地卷或按 12.5 人工恢复）；Windows 仅实测本地 NTFS，其他 Windows 文件系统未逐一验证。
+  2. **断电/掉盘不可绝对证明**：目录 fsync 返回成功表示内核/文件系统已确认持久化，但虚拟化层、磁盘固件谎报写缓存（write cache）或硬件故障仍可能破坏持久性；生产应使用带掉电保护/正确写缓存的存储与多代离线备份。
+  3. **普通运行写盘仍为 best-effort 目录 fsync**：为保持既有落盘事务语义，`saveSnapshotToFile` 默认路径目录 fsync 失败不抛错；该路径的崩溃一致性仍依赖既有 `.bak` 轮换与恢复流程，本次仅将恢复相关路径（标记、隔离/替换、恢复后撤销）升级为严格确认。
+  4. **标记清理失败的副作用**：标记删除失败保留标记，后续启动会再次撤销全部活动会话（包括清理失败后新登录的会话），用户需重新登录；这是安全优先的预期行为，已写入手册，但可能造成一次额外全员重登。
+  5. **人工离线恢复**：绕过 `.bak` 自动恢复时仍需运维在启动前创建 `.recovery-pending` 标记；运维若漏建且同时未按新流程操作，旧会话不会自动撤销（运行手册 12.5/14.1/15 已列为强制步骤）。
+  6. **沿用边界**：单实例限制与无重复写者检测、登录限流单进程内存、`TRUST_PROXY=true` 误配、未配 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 跳过外部 ASR、旧版本回滚不识别会话撤销/标记、`.bak` 与离线备份可能保留旧会话记录需权限保护、真机/商店/iOS/缓存覆盖等既有未覆盖项；Android API 34 PhotoPicker 环境抖动本次代码提交 Run 已通过，但仍属已知模拟器环境风险。
+- **请技术负责人独立复核**：
+  1. `writeRecoveryPendingMarker()` 的创建/写入/文件 fsync/rename/父目录 fsync 顺序及 A-D 故障注入断言是否满足“标记未可靠持久化前不得隔离/替换主库”；
+  2. 隔离、替换、撤销落盘各阶段父目录 fsync 失败时的 fail-closed 状态与崩溃持久化顺序（持久化顺序断言、替换后失败保留标记/证据、下次启动撤销）是否完整；
+  3. Windows `O_RDWR` 目录句柄与 POSIX `O_RDONLY|O_DIRECTORY` 的平台边界说明、网络/共享文件系统不支持时的 fail-closed 处理及文档披露是否可接受；
+  4. 标记清理失败保留标记并继续运行、后续启动再次撤销的语义是否满足“不重新激活旧会话”；E-I 真实进程测试、全量回归与 CI Run `50819244279` 结果是否接受；本阶段不自行宣布可发布。
