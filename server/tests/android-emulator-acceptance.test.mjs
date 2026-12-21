@@ -16,7 +16,19 @@ import {
   findDialogAction,
   summarizeChecks,
   isAppProcessDeathMessage,
-  resolveAdbSerial
+  resolveAdbSerial,
+  REQUIRED_CHECK_IDS,
+  OPTIONAL_CHECK_IDS,
+  evaluateAcceptanceGate,
+  DeviceStateGuard,
+  isEmulatorSerial,
+  parseLockDisabled,
+  parseSystemUiDisabled,
+  findChooserFileNode,
+  findChooserNavNode,
+  findChooserConfirmNode,
+  PNG_SHA256,
+  CHOOSER_FIXTURE_NAME
 } from '../../scripts/android-emulator-acceptance.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -156,4 +168,156 @@ test('adb 设备序列号解析：优先使用 ANDROID_SERIAL 环境变量', () 
     if (prev === undefined) delete process.env.ANDROID_SERIAL
     else process.env.ANDROID_SERIAL = prev
   }
+})
+
+test('发布门禁：必需项全部 PASS 才通过，not-covered 必失败，可选项仅白名单豁免', () => {
+  assert.equal(REQUIRED_CHECK_IDS.length, CHECKS.length)
+  assert.deepEqual([...OPTIONAL_CHECK_IDS], [])
+  const allPass = CHECKS.map(c => ({ id: c[0], status: 'pass' }))
+  assert.equal(evaluateAcceptanceGate(allPass).ok, true)
+
+  const notCovered = allPass.map(c => c.id === 'login' ? { ...c, status: 'not-covered' } : c)
+  const gate1 = evaluateAcceptanceGate(notCovered)
+  assert.equal(gate1.ok, false)
+  assert.deepEqual(gate1.requiredNotCovered, ['login'])
+  assert.deepEqual(gate1.missingRequired, [])
+
+  const missing = allPass.filter(c => c.id !== 'no-app-crash')
+  const gate2 = evaluateAcceptanceGate(missing)
+  assert.equal(gate2.ok, false)
+  assert.deepEqual(gate2.missingRequired, ['no-app-crash'])
+
+  const unknown = [...allPass, { id: 'experimental-check', status: 'pass' }]
+  const gate3 = evaluateAcceptanceGate(unknown)
+  assert.equal(gate3.ok, false)
+  assert.deepEqual(gate3.unknownOptional, ['experimental-check'])
+
+  const whitelisted = [...allPass, { id: 'experimental-check', status: 'not-covered' }]
+  const gate4 = evaluateAcceptanceGate(whitelisted, { optionalWhitelist: ['experimental-check'] })
+  assert.equal(gate4.ok, true)
+  assert.deepEqual(gate4.optionalNotCovered, ['experimental-check'])
+
+  assert.equal(evaluateAcceptanceGate(allPass, { restoreOk: false }).ok, false)
+})
+
+function fakeDevice(initial = {}, failOn = () => false) {
+  const state = {
+    'settings get global hide_error_dialogs': 'null',
+    'locksettings get-disabled': 'false',
+    'pm list packages -d com.android.systemui': '',
+    ...initial
+  }
+  const calls = []
+  return {
+    calls,
+    state,
+    shell(command) {
+      calls.push(command)
+      if (failOn(command)) return { status: 1, stdout: '', stderr: 'injected failure' }
+      if (command in state) return { status: 0, stdout: state[command], stderr: '' }
+      if (command.startsWith('settings put global hide_error_dialogs')) {
+        state['settings get global hide_error_dialogs'] = command.split(' ').pop()
+        return { status: 0, stdout: 'ok', stderr: '' }
+      }
+      if (command === 'settings delete global hide_error_dialogs') {
+        state['settings get global hide_error_dialogs'] = 'null'
+        return { status: 0, stdout: 'ok', stderr: '' }
+      }
+      if (command === 'locksettings set-disabled true' || command === 'locksettings set-disabled false') {
+        state['locksettings get-disabled'] = command.endsWith('true') ? 'true' : 'false'
+        return { status: 0, stdout: 'ok', stderr: '' }
+      }
+      if (command.startsWith('pm disable-user --user 0 com.android.systemui')) {
+        state['pm list packages -d com.android.systemui'] = 'package:com.android.systemui'
+        return { status: 0, stdout: 'Package com.android.systemui disabled', stderr: '' }
+      }
+      if (command === 'pm enable com.android.systemui') {
+        state['pm list packages -d com.android.systemui'] = ''
+        return { status: 0, stdout: 'Package com.android.systemui enabled', stderr: '' }
+      }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+  }
+}
+
+test('设备设置保护：仅模拟器允许修改；原始值解析与真机拒绝', () => {
+  assert.equal(isEmulatorSerial('emulator-5554'), true)
+  assert.equal(isEmulatorSerial('0123456789ABCDEF'), false)
+  assert.equal(parseLockDisabled('true'), true)
+  assert.equal(parseLockDisabled('false'), false)
+  assert.equal(parseLockDisabled('not supported'), null)
+  assert.equal(parseSystemUiDisabled('package:com.android.systemui'), true)
+  assert.equal(parseSystemUiDisabled(''), false)
+  assert.equal(parseSystemUiDisabled('enabled=0'), true)
+
+  const device = fakeDevice()
+  const guard = new DeviceStateGuard(device, '0123456789ABCDEF')
+  assert.throws(() => guard.capture(), /拒绝在非 Android Emulator/)
+  assert.equal(device.calls.some(c => c.startsWith('settings put') || c.startsWith('locksettings set-disabled') || c.startsWith('pm disable-user')), false)
+})
+
+test('设备设置故障注入：成功/断言失败/超时/异常出口都恢复全部原始值，恢复失败使门禁失败', () => {
+  const initial = {
+    'settings get global hide_error_dialogs': '2',
+    'locksettings get-disabled': 'false',
+    'pm list packages -d com.android.systemui': ''
+  }
+  const restoreCommands = ['settings put global hide_error_dialogs 2', 'locksettings set-disabled false', 'pm enable com.android.systemui']
+
+  for (const exit of ['success', 'assertion-fail', 'timeout', 'exception']) {
+    const device = fakeDevice(initial)
+    const guard = new DeviceStateGuard(device, 'emulator-5554')
+    guard.capture()
+    guard.setHideErrorDialogs()
+    guard.disableLock()
+    guard.disableSystemUi()
+    let report
+    try {
+      if (exit === 'assertion-fail') throw new Error('业务断言失败')
+      if (exit === 'timeout') throw new Error('等待录音权限弹窗超时')
+      if (exit === 'exception') throw new TypeError('CDP 连接异常')
+      if (exit === 'success') { /* 正常结束也走 finally */ }
+    } catch { /* 模拟各异常出口，均由 finally 负责恢复 */ } finally {
+      report = guard.restoreAll()
+    }
+    assert.equal(report.ok, true, `${exit}：恢复应成功`)
+    for (const cmd of restoreCommands) assert.ok(device.calls.includes(cmd), `${exit}：未执行恢复命令 ${cmd}`)
+    assert.equal(device.state['settings get global hide_error_dialogs'], '2')
+    assert.equal(device.state['locksettings get-disabled'], 'false')
+    assert.equal(device.state['pm list packages -d com.android.systemui'], '')
+    assert.equal(evaluateAcceptanceGate(CHECKS.map(c => ({ id: c[0], status: 'pass' })), { restoreOk: report.ok }).ok, true)
+  }
+
+  // 分别注入每个恢复命令失败：仍尝试其余恢复项，且门禁必须失败
+  for (const failing of restoreCommands) {
+    const device = fakeDevice(initial, cmd => cmd === failing)
+    const guard = new DeviceStateGuard(device, 'emulator-5554')
+    guard.capture()
+    guard.setHideErrorDialogs()
+    guard.disableLock()
+    guard.disableSystemUi()
+    const report = guard.restoreAll()
+    assert.equal(report.ok, false, `${failing} 注入失败时恢复结果必须为失败`)
+    assert.ok(report.errors.some(e => e.includes(failing)), `恢复错误应明确记录 ${failing}`)
+    for (const cmd of restoreCommands) assert.ok(device.calls.includes(cmd), `恢复失败时仍须尝试其他命令 ${cmd}`)
+    assert.equal(evaluateAcceptanceGate(CHECKS.map(c => ({ id: c[0], status: 'pass' })), { restoreOk: report.ok }).ok, false)
+  }
+})
+
+test('系统文件选择器真实选择：解析文件名/导航目录/确认按钮，测试图片 SHA-256 固定', () => {
+  const xml = `<hierarchy><node text="Downloads" resource-id="com.android.documentsui:id/drawer" bounds="[0,100][200,160]" />
+    <node text="fv-chooser-e2e.png" resource-id="com.android.documentsui:id/file" bounds="[100,200][400,260]" />
+    <node text="OPEN" resource-id="com.android.documentsui:id/open" bounds="[800,900][1000,960]" /></hierarchy>`
+  const nodes = parseUiNodes(xml)
+  assert.equal(findChooserFileNode(nodes, CHOOSER_FIXTURE_NAME).text, CHOOSER_FIXTURE_NAME)
+  assert.equal(findChooserFileNode(nodes, CHOOSER_FIXTURE_NAME).center[0], 250)
+  assert.equal(findChooserFileNode(nodes, CHOOSER_FIXTURE_NAME.replace('.png', '')).text, CHOOSER_FIXTURE_NAME)
+  assert.equal(findChooserNavNode(nodes).text, 'Downloads')
+  assert.equal(findChooserConfirmNode(nodes).text, 'OPEN')
+  assert.equal(findChooserFileNode([{ text: 'other.png', center: [1, 1] }], CHOOSER_FIXTURE_NAME), null)
+  assert.equal(PNG_SHA256, 'c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77')
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+  assert.match(src, /adb\(\['push'/, '必须通过 adb push 把真实图片推送到设备供系统选择器选择')
+  assert.match(src, /files\[0\]/, '必须校验原生文件回调写入 input.files')
+  assert.doesNotMatch(src, /__injectFile\('input\[type="file"\]\[accept="image\/\*"\]', 'emu-test\.png'/, '真实图片上传不得再使用 JS 注入替代系统选择器')
 })

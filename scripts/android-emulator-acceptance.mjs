@@ -32,8 +32,11 @@
  *     3. 输出覆盖矩阵 result.json、截图 PNG、logcat.txt；任何 fail 退出码非 0
  *
  * 说明（诚实记录未覆盖项，不伪造通过）：
- *   - 系统文件选择器（DocumentsUI/PhotoPicker）交互仅做尽力检测（命中焦点则记为 pass，否则记为 not-covered）；
- *     图片上传走应用内真实 change 事件处理器，不依赖系统选择器。
+ *   - 系统文件选择器（DocumentsUI/PhotoPicker）为真实端到端流程：adb push 真实 PNG → 点击应用上传按钮 →
+ *     系统选择器中选中图片 → 校验 WebChromeClient 回调到 input.files 的文件名/大小/MIME/SHA-256 →
+ *     应用真实上传 → 展示/下载/SHA-256 完整性校验；不再用 JS 注入文件替代系统选择器选择流程。
+ *   - 设备设置修改（hide_error_dialogs/锁屏/SystemUI）仅允许 Android Emulator，原始状态在验收前保存，
+ *     并在 finally 中恢复；恢复或回读失败即整体验收失败。
  *   - 未在实体 Android 真机上执行（CI 仅提供模拟器）；真机结果需发布前人工补验，不在本矩阵中伪造通过。
  */
 
@@ -41,6 +44,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import http from 'node:http'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -60,6 +64,10 @@ export const TEST_USER = { username: 'emureg', displayName: 'EmuUser', password:
 export const FAMILY_B_USER = { username: 'emufam', displayName: 'EmuFamily', password: 'emu-pass-123' }
 export const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 export const PNG_BYTES = Buffer.from(PNG_BASE64, 'base64')
+export const PNG_SHA256 = createHash('sha256').update(PNG_BYTES).digest('hex')
+// 系统文件选择器真实选择流程使用的测试图片（通过 adb push 到设备，再由系统选择器选中）
+export const CHOOSER_FIXTURE_NAME = 'fv-chooser-e2e.png'
+export const CHOOSER_REMOTE_PATH = `/sdcard/Download/${CHOOSER_FIXTURE_NAME}`
 
 // 覆盖矩阵（声明顺序即报告顺序）；pending 的项在流程异常中断时统一记为 fail（前置步骤失败，未执行）
 export const CHECKS = [
@@ -70,7 +78,7 @@ export const CHECKS = [
   ['data-read', '数据读取（重载后从服务端读回）'],
   ['media-upload-image', 'UI 图片上传（真实 PNG 经应用内 file input change）'],
   ['media-download-image', '图片签名 URL 下载与媒体完整性校验'],
-  ['file-chooser', '系统文件选择器唤起（WebChromeClient.onShowFileChooser）'],
+  ['file-chooser', '系统文件选择器真实选择（WebChromeClient 回调、URI 读取与上传）'],
   ['media-upload-invalid', '非法图片上传异常处理（4xx 提示且不崩溃）'],
   ['family-switch', '家庭切换（加入另一家庭并隔离旧家庭数据）'],
   ['logout', '退出登录（会话清理与旧作用域归档）'],
@@ -82,8 +90,37 @@ export const CHECKS = [
   ['record-upload', '授权后录音、上传与音频下载校验'],
   ['webview-offline-recovery', 'WebView 断网加载失败与网络恢复'],
   ['pwa-offline-cache', 'PWA 离线缓存（Service Worker）'],
-  ['no-app-crash', '全程 logcat 无应用崩溃（FATAL EXCEPTION）']
+  ['no-app-crash', '全程 logcat 无应用崩溃（FATAL EXCEPTION）'],
+  ['device-settings-restored', '设备原始设置在 finally 中完整恢复（恢复失败即失败）']
 ]
+
+// 发布必需项：全部必须 pass；出现 not-covered 一律失败。
+// 可选项必须显式列入白名单，未列入的未知项视为门禁失败，不能默认忽略。
+export const REQUIRED_CHECK_IDS = Object.freeze(CHECKS.map(c => c[0]))
+export const OPTIONAL_CHECK_IDS = Object.freeze([])
+
+export function evaluateAcceptanceGate(checks, opts = {}) {
+  const required = opts.requiredIds || REQUIRED_CHECK_IDS
+  const optional = opts.optionalWhitelist || OPTIONAL_CHECK_IDS
+  const restoreOk = opts.restoreOk !== false
+  const byId = new Map((checks || []).map(c => [c.id, c]))
+  const missingRequired = required.filter(id => !byId.has(id))
+  const failedRequired = required.filter(id => byId.get(id) && byId.get(id).status === 'fail')
+  const requiredNotCovered = required.filter(id => byId.get(id) && byId.get(id).status === 'not-covered')
+  const unknownOptional = (checks || []).filter(c => !required.includes(c.id) && !optional.includes(c.id)).map(c => c.id)
+  const optionalNotCovered = (checks || []).filter(c => optional.includes(c.id) && c.status === 'not-covered').map(c => c.id)
+  return {
+    ok: missingRequired.length === 0 && failedRequired.length === 0 && requiredNotCovered.length === 0 && unknownOptional.length === 0 && restoreOk,
+    requiredCount: required.length,
+    optionalWhitelist: [...optional],
+    missingRequired,
+    failedRequired,
+    requiredNotCovered,
+    unknownOptional,
+    optionalNotCovered,
+    restoreOk
+  }
+}
 
 export function summarizeChecks(checks) {
   const summary = { total: checks.length, pass: 0, fail: 0, notCovered: 0 }
@@ -127,6 +164,26 @@ const DENY_RE = /^(deny|don['’]?t allow|don['’]?t allow anyway|不允许|拒
 export function findDialogAction(nodes, kind) {
   const re = kind === 'allow' ? ALLOW_RE : DENY_RE
   return (nodes || []).find(n => re.test(String(n.text || '').trim()) || re.test(String(n.desc || '').trim())) || null
+}
+
+// 系统文件选择器交互辅助（纯函数，便于单测；真实点击在 CI 模拟器内执行）
+const CHOOSER_NAV_RE = /^(downloads|下载|images|图片|photos|照片|browse|浏览|internal storage|内部存储|this device|此设备|recent|最近|open from .*|从.*打开)$/i
+const CHOOSER_CONFIRM_RE = /^(open|use|done|allow|select|打开|使用|完成|允许|选择)$/i
+
+export function findChooserFileNode(nodes, fileName) {
+  const base = String(fileName || '').replace(/\.[^.]+$/, '')
+  return (nodes || []).find(n => {
+    const text = `${n.text || ''} ${n.desc || ''}`
+    return (text.includes(fileName) || (base && text.includes(base))) && n.center
+  }) || null
+}
+
+export function findChooserNavNode(nodes) {
+  return (nodes || []).find(n => n.center && CHOOSER_NAV_RE.test(String(n.text || n.desc || '').trim())) || null
+}
+
+export function findChooserConfirmNode(nodes) {
+  return (nodes || []).find(n => n.center && CHOOSER_CONFIRM_RE.test(String(n.text || n.desc || '').trim())) || null
 }
 
 function sleep(ms) {
@@ -275,6 +332,163 @@ export function resolveAdbSerial() {
     }
   } catch { /* ignore */ }
   return 'emulator-5554'
+}
+
+// ---------------- 设备原始设置保护（仅 Android Emulator） ----------------
+
+export function isEmulatorSerial(serial) {
+  return /^emulator-\d+$/.test(String(serial || '').trim())
+}
+
+export function parseLockDisabled(output) {
+  const value = String(output || '').trim().toLowerCase()
+  if (value === 'true') return true
+  if (value === 'false') return false
+  return null
+}
+
+export function parseSystemUiDisabled(output) {
+  const text = String(output || '')
+  if (/\bcom\.android\.systemui\b/.test(text)) return true
+  const m = text.match(/\benabled\s*=\s*(\d)/i)
+  if (m) return m[1] === '0'
+  return false // pm list packages -d 无输出表示未被停用（原始状态为 enabled）
+}
+
+/**
+ * 保存并恢复验收期间修改的设备设置。
+ * 只允许 Android Emulator（serial 形如 emulator-N 或 ro.kernel.qemu/ro.boot.qemu=1）修改系统设置；
+ * 真机一律拒绝由脚本改设置，避免影响真实用户设备。
+ * 所有变更都在 finally 中调用 restoreAll() 恢复；任一恢复/回读失败都会写入 errors 并使整体验收失败。
+ */
+export class DeviceStateGuard {
+  constructor(device, serial, logger = console) {
+    this.device = device
+    this.serial = String(serial || '')
+    this.logger = logger
+    this.captured = false
+    this.snapshots = {}
+    this.changes = []
+    this.errors = []
+  }
+
+  sh(command) {
+    const r = this.device.shell(command)
+    return { status: r && r.status, stdout: String((r && r.stdout) || ''), stderr: String((r && r.stderr) || '') }
+  }
+
+  assertEmulator() {
+    if (isEmulatorSerial(this.serial)) return
+    const props = ['ro.kernel.qemu', 'ro.boot.qemu'].map(p => this.sh(`getprop ${p}`).stdout.trim())
+    if (props.includes('1')) return
+    const hardware = this.sh('getprop ro.hardware').stdout.trim()
+    if (/goldfish|ranchu|emu/i.test(hardware)) return
+    throw new Error(`拒绝在非 Android Emulator 设备上修改系统设置（serial=${this.serial}, ro.hardware=${hardware}）；真机请改用人工验收`)
+  }
+
+  capture() {
+    this.assertEmulator()
+    const hide = this.sh('settings get global hide_error_dialogs')
+    if (hide.status !== 0) throw new Error(`读取 hide_error_dialogs 原始值失败：${hide.stdout || hide.stderr}`)
+    const hideRaw = hide.stdout.trim()
+    this.snapshots.hideErrorDialogs = hideRaw === 'null' || hideRaw === '' ? null : hideRaw
+
+    const lock = this.sh('locksettings get-disabled')
+    const lockOriginal = parseLockDisabled(lock.stdout)
+    this.snapshots.lockDisabled = lockOriginal // null 表示命令不可用，跳过修改而非猜测默认值
+
+    const su = this.sh('pm list packages -d com.android.systemui')
+    let suOriginal = su.status === 0 ? parseSystemUiDisabled(su.stdout) : null
+    if (suOriginal === null) {
+      const dump = this.sh('pm dump com.android.systemui | grep -m1 enabled=')
+      suOriginal = dump.status === 0 ? parseSystemUiDisabled(dump.stdout) : null
+    }
+    this.snapshots.systemUiDisabled = suOriginal // null 表示无法可靠读取，跳过修改
+    this.captured = true
+    return this.snapshotReport()
+  }
+
+  snapshotReport() {
+    return {
+      emulator: true,
+      serial: this.serial,
+      hideErrorDialogs: this.snapshots.hideErrorDialogs,
+      lockDisabled: this.snapshots.lockDisabled,
+      systemUiDisabled: this.snapshots.systemUiDisabled
+    }
+  }
+
+  requireCaptured() {
+    if (!this.captured) throw new Error('设备原始设置尚未读取，拒绝修改系统设置')
+    this.assertEmulator()
+  }
+
+  setHideErrorDialogs() {
+    this.requireCaptured()
+    if (this.snapshots.hideErrorDialogs === '1') return false
+    const r = this.sh('settings put global hide_error_dialogs 1')
+    if (r.status !== 0) throw new Error(`设置 hide_error_dialogs=1 失败：${r.stdout || r.stderr}`)
+    this.changes.push({
+      id: 'hide_error_dialogs',
+      restore: this.snapshots.hideErrorDialogs === null ? 'settings delete global hide_error_dialogs' : `settings put global hide_error_dialogs ${this.snapshots.hideErrorDialogs}`,
+      verify: 'settings get global hide_error_dialogs',
+      expected: this.snapshots.hideErrorDialogs === null ? 'null' : this.snapshots.hideErrorDialogs
+    })
+    return true
+  }
+
+  disableLock() {
+    this.requireCaptured()
+    if (this.snapshots.lockDisabled === null) return false // 无法读取原始值时不修改
+    if (this.snapshots.lockDisabled === true) return false // 原本已禁用锁屏，无需变更
+    const r = this.sh('locksettings set-disabled true')
+    if (r.status !== 0) throw new Error(`关闭锁屏失败：${r.stdout || r.stderr}`)
+    this.changes.push({
+      id: 'lockscreen',
+      restore: 'locksettings set-disabled false',
+      verify: 'locksettings get-disabled',
+      expected: 'false'
+    })
+    return true
+  }
+
+  disableSystemUi() {
+    this.requireCaptured()
+    if (this.snapshots.systemUiDisabled === true) return false // 原本已停用，无需变更
+    if (this.snapshots.systemUiDisabled === null) return false // 无法读取原始值时不修改
+    const r = this.sh('pm disable-user --user 0 com.android.systemui')
+    if (r.status !== 0 || !/disabled/i.test(`${r.stdout}\n${r.stderr}`)) return false // 回退到崩溃弹窗处理逻辑
+    this.changes.push({
+      id: 'systemui',
+      restore: 'pm enable com.android.systemui',
+      verify: 'pm list packages -d com.android.systemui',
+      expected: ''
+    })
+    return true
+  }
+
+  restoreAll() {
+    const report = { captured: this.captured, snapshot: this.snapshotReport(), restored: [], errors: [], ok: false }
+    for (const change of this.changes) {
+      try {
+        const r = this.sh(change.restore)
+        if (r.status !== 0) throw new Error(`exit=${r.status} ${r.stdout || r.stderr}`.trim())
+        const check = this.sh(change.verify)
+        const value = check.stdout.trim()
+        const verified = change.expected === '' ? !/\bcom\.android\.systemui\b/.test(value) : value === change.expected
+        if (!verified) throw new Error(`回读不符：期望 ${JSON.stringify(change.expected)}，实际 ${JSON.stringify(value)}`)
+        report.restored.push({ id: change.id, command: change.restore, verified: true })
+        this.logger.log(`[android-emulator] 已恢复设备设置 ${change.id}：${change.restore}`)
+      } catch (e) {
+        const msg = `恢复 ${change.id} 失败（${change.restore}）：${e && e.message ? e.message : e}`
+        report.errors.push(msg)
+        this.logger.error(`[android-emulator] ${msg}`)
+      }
+    }
+    this.errors = report.errors
+    report.ok = report.errors.length === 0
+    return report
+  }
 }
 
 class Device {
@@ -783,7 +997,81 @@ async function launchFresh(device, localPort, mountTimeout = 30000) {
   return { page, startOut }
 }
 
-async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, server }) {
+// 将真实 PNG 测试夹具推送到设备 Download 目录并触发媒体扫描，供系统文件选择器真实选取
+export function pushChooserFixture(device, outDir) {
+  const localPath = path.join(outDir, CHOOSER_FIXTURE_NAME)
+  fs.writeFileSync(localPath, PNG_BYTES)
+  device.shell('mkdir -p /sdcard/Download')
+  const r = device.adb(['push', localPath, CHOOSER_REMOTE_PATH], { timeout: 60000 })
+  if (r.status !== 0) throw new Error(`推送系统选择器测试图片失败：${`${r.stdout || ''}\n${r.stderr || ''}`.slice(0, 300)}`)
+  device.shell(`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://${CHOOSER_REMOTE_PATH}`)
+  const check = device.shell(`ls -l ${CHOOSER_REMOTE_PATH}`)
+  if (check.status !== 0 || !check.stdout.includes(CHOOSER_FIXTURE_NAME)) {
+    throw new Error(`测试图片未出现在设备 Download 目录：${check.stdout || check.stderr}`)
+  }
+  return { localPath, remotePath: CHOOSER_REMOTE_PATH, bytes: PNG_BYTES.length, sha256: PNG_SHA256 }
+}
+
+// 在真实系统文件选择器中点击目标图片（必要时先浏览 Downloads/Images 目录），并点击打开/使用确认
+async function selectChooserFile(device, fileName) {
+  const focusRe = /documentsui|chooser|ResolverActivity|ChooserActivity|PhotoPicker|PickerActivity|providers\.media|PickActivity|MediaPicker/i
+  let focus = ''
+  let fileNode = null
+  const navTargets = []
+  let photoPermissionTapped = false
+  for (let attempt = 0; attempt < 40 && !fileNode; attempt += 1) {
+    focus = device.focusInfo()
+    if (!focusRe.test(focus)) { await sleep(300); continue }
+    const nodes = device.uiDump()
+    const texts = nodes.map(n => String(n.text || n.desc || ''))
+    // Android 13+ PhotoPicker 首次访问可能弹出照片访问授权，允许后才能看到图片
+    const allow = findDialogAction(nodes, 'allow')
+    if (allow && allow.center && /photo|image|相册|照片|图库|library/i.test(texts.join(' '))) {
+      device.tap(allow.center[0], allow.center[1])
+      photoPermissionTapped = true
+      await sleep(600)
+      continue
+    }
+    fileNode = findChooserFileNode(nodes, fileName)
+    if (fileNode) {
+      device.tap(fileNode.center[0], fileNode.center[1])
+      await sleep(600)
+      break
+    }
+    const nav = findChooserNavNode(nodes)
+    const navKey = nav ? String(nav.text || nav.desc || '').trim() : ''
+    if (nav && !navTargets.includes(navKey)) {
+      navTargets.push(navKey)
+      device.tap(nav.center[0], nav.center[1])
+      await sleep(700)
+      continue
+    }
+    await sleep(300)
+  }
+  if (!fileNode) {
+    throw new Error(`系统文件选择器中未找到测试图片 ${fileName}（焦点=${focus.replace(/\s+/g, ' ').slice(0, 200)}；浏览目录=${JSON.stringify(navTargets)}；UI=${JSON.stringify(device.uiDump().map(n => n.text || n.desc).filter(Boolean).slice(0, 20))}）`)
+  }
+  let confirmed = false
+  for (let i = 0; i < 8 && !confirmed; i += 1) {
+    const nodes = device.uiDump()
+    const confirm = findChooserConfirmNode(nodes)
+    if (confirm) {
+      device.tap(confirm.center[0], confirm.center[1])
+      confirmed = true
+      break
+    }
+    await sleep(300)
+  }
+  return {
+    focus: focus.replace(/\s+/g, ' ').slice(0, 200),
+    file: String(fileNode.text || fileNode.desc || fileName).slice(0, 120),
+    navTargets,
+    photoPermissionTapped,
+    confirmed
+  }
+}
+
+async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, server, guard }) {
   const localPort = 9300 + (Number(apiLevel) || 0)
   let page = null
   const closePage = () => {
@@ -978,9 +1266,12 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     return '服务端持久化 + WebView 整页重载后 UI 读回一致'
   })
 
-  // 6. 图片上传（Graph 页添加成员 → 打开详情 → 真实 PNG 注入 file input change）
+  // 6. 系统文件选择器真实选择 + 图片上传（不再用 JS 注入文件替代选择器）
   let imageInfo = null
+  let chooserEvidence = null
+  let nativeFileEvidence = null
   await step(checks, 'media-upload-image', async () => {
+    const fixture = pushChooserFixture(device, outDir)
     await navigate(page, `${TEST_SERVER_URL}/graph`)
     await waitPage(page, `return Boolean(document.querySelector('.graph-page')) && Boolean(document.querySelector('.graph-page .fab, .graph-page .empty-state'));`, { timeoutMs: 25000, label: '家族图谱页面' })
     await pageEval(page, `__click('.graph-page .fab'); return true;`)
@@ -994,19 +1285,40 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await waitPage(page, `return !document.querySelector('.add-member-form') || document.querySelector('.add-member-form').offsetParent === null;`, { timeoutMs: 8000, label: '添加成员弹窗关闭' })
     await waitPage(page, `return Boolean(document.querySelector('.graph-canvas svg'));`, { timeoutMs: 8000, label: '图谱渲染' })
     await sleep(700)
-    const clicked = await pageEval(page, `
+    await pageEval(page, `
       const nodes = __all('.graph-canvas svg g g').filter(g => Array.from(g.children || []).some(c => c.tagName && c.tagName.toLowerCase() === 'circle'));
       if (!nodes.length) throw new Error('图谱中未渲染成员节点');
       nodes[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-      return nodes.length;
-    `)
-    await waitPage(page, `return Boolean(document.querySelector('.member-detail')) && document.querySelector('.member-detail').offsetParent !== null;`, { timeoutMs: 8000, label: '成员详情弹窗' })
-    await pageEval(page, `__watchToasts(); return true;`)
-    await pageEval(page, `
-      const bytes = Uint8Array.from(atob(${js(PNG_BASE64)}), c => c.charCodeAt(0));
-      __injectFile('input[type="file"][accept="image/*"]', 'emu-test.png', 'image/png', bytes);
       return true;
     `)
+    await waitPage(page, `return Boolean(document.querySelector('.member-detail')) && document.querySelector('.member-detail').offsetParent !== null;`, { timeoutMs: 8000, label: '成员详情弹窗' })
+    // 只读监听 change 事件，记录原生选择器回调到 input.files 的文件名/大小/MIME 与 SHA-256；不注入文件
+    await pageEval(page, `
+      __watchToasts();
+      window.__fvNativeFile = null;
+      document.addEventListener('change', function (e) {
+        if (!e.target || !e.target.matches || !e.target.matches('input[type="file"][accept="image/*"]')) return;
+        var f = e.target.files && e.target.files[0];
+        if (!f) return;
+        var info = { name: f.name, size: f.size, type: f.type, sha256: '' };
+        window.__fvNativeFile = info;
+        f.arrayBuffer().then(function (buf) { return crypto.subtle.digest('SHA-256', buf); })
+          .then(function (d) { info.sha256 = Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join(''); })
+          .catch(function (err) { info.sha256 = 'error:' + err.message; });
+      }, true);
+      return true;
+    `)
+    // 点击应用内「＋ 上传」按钮 → WebChromeClient.onShowFileChooser → 真实系统文件选择器
+    await pageEval(page, `__click('.rel-add-btn'); return true;`)
+    const selection = await selectChooserFile(device, CHOOSER_FIXTURE_NAME)
+    chooserEvidence = { ...selection, fixture }
+    shot('02a-system-chooser-selected')
+    await waitPage(page, `return Boolean(window.__fvNativeFile && window.__fvNativeFile.sha256);`, { timeoutMs: 15000, label: 'WebChromeClient 原生文件回调' })
+    nativeFileEvidence = await pageEval(page, `return window.__fvNativeFile;`)
+    if (nativeFileEvidence.name !== CHOOSER_FIXTURE_NAME) throw new Error(`原生回调文件名不符：${nativeFileEvidence.name}`)
+    if (nativeFileEvidence.size !== fixture.bytes) throw new Error(`原生回调文件大小不符：${nativeFileEvidence.size} vs ${fixture.bytes}`)
+    if (!/image\/png|image\/\*/.test(nativeFileEvidence.type)) throw new Error(`原生回调 MIME 异常：${nativeFileEvidence.type}`)
+    if (nativeFileEvidence.sha256 !== fixture.sha256) throw new Error(`原生回调文件 URI 读取/SHA-256 不符：${nativeFileEvidence.sha256} vs ${fixture.sha256}`)
     await waitPage(page, `return __all('.photo-cell img').length >= 1 && Boolean(__all('.photo-cell img')[0].getAttribute('src'));`, { timeoutMs: 20000, label: '成员照片上传完成' })
     const detail = await pageEval(page, `
       const img = __all('.photo-cell img')[0];
@@ -1014,10 +1326,11 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     `)
     imageInfo = detail
     shot('02-image-uploaded')
-    return `photoCount=${detail.count} src=${String(detail.src).slice(0, 60)}… toasts=${JSON.stringify(detail.toasts)}`
+    record(checks, 'file-chooser', 'pass', `系统选择器真实选中 ${selection.file}（焦点 ${selection.focus}；浏览 ${JSON.stringify(selection.navTargets)}；确认 ${selection.confirmed}）→ WebChromeClient 回调 ${nativeFileEvidence.name}/${nativeFileEvidence.size}/${nativeFileEvidence.type}，URI 可读且 SHA-256=${nativeFileEvidence.sha256}，已上传并展示`)
+    return `photoCount=${detail.count} src=${String(detail.src).slice(0, 60)}… nativeFile=${JSON.stringify(nativeFileEvidence)} toasts=${JSON.stringify(detail.toasts)}`
   })
 
-  // 7. 图片下载 + 完整性
+  // 7. 图片下载 + SHA-256 完整性
   await step(checks, 'media-download-image', async () => {
     await pageEval(page, `
       const img = __all('.photo-cell img')[0];
@@ -1025,6 +1338,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       const res = await fetch(url);
       const buf = new Uint8Array(await res.arrayBuffer());
       const hex = Array.from(buf.slice(0, 8)).map(b => b.toString(16).padStart(2, '0')).join('');
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      const sha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
       const token = localStorage.getItem('familyvault_auth_token');
       const intRes = await fetch('/api/upload/integrity', { headers: { Authorization: 'Bearer ' + token, 'X-Auth-Token': token } });
       const intJson = await intRes.json();
@@ -1033,6 +1348,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
         contentType: res.headers.get('content-type') || '',
         bytes: buf.length,
         hex,
+        sha256,
         integrityStatus: intRes.status,
         summary: (intJson && intJson.data && intJson.data.summary) || null,
         items: ((intJson && intJson.data && intJson.data.items) || []).map(i => ({ kind: i.kind, status: i.status, size: i.size, mime: i.mimeType, name: i.originalName }))
@@ -1044,48 +1360,13 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     if (r.status !== 200) throw new Error(`签名 URL 下载状态异常：${r.status}`)
     if (r.hex !== '89504e470d0a1a0a') throw new Error(`下载内容不是 PNG：${r.hex}`)
     if (r.bytes !== PNG_BYTES.length) throw new Error(`下载字节数不符：${r.bytes} vs ${PNG_BYTES.length}`)
+    if (r.sha256 !== PNG_SHA256) throw new Error(`下载内容 SHA-256 不符：${r.sha256} vs ${PNG_SHA256}`)
     if (r.integrityStatus !== 200 || !r.summary) throw new Error(`完整性接口异常：${r.integrityStatus}`)
     const imgItem = (r.items || []).find(i => i.kind === 'image')
     if (!imgItem || imgItem.status !== 'ok') throw new Error(`完整性报告未确认图片：${JSON.stringify(r.items)}`)
-    if (r.summary.missing || r.summary.sizeMismatch) throw new Error(`完整性报告存在缺失/大小不符：${JSON.stringify(r.summary)}`)
-    return `status=${r.status} bytes=${r.bytes} hex=${r.hex} contentType=${r.contentType} integrity=${JSON.stringify(r.summary)}`
+    if (r.summary.missing || r.summary.sizeMismatch || r.summary.hashMismatch) throw new Error(`完整性报告存在缺失/大小或哈希不符：${JSON.stringify(r.summary)}`)
+    return `status=${r.status} bytes=${r.bytes} hex=${r.hex} sha256=${r.sha256} contentType=${r.contentType} integrity=${JSON.stringify(r.summary)}`
   })
-
-  // 8. 系统文件选择器唤起（尽力检测；不伪造通过）
-  const chooser = { status: 'not-covered', detail: '' }
-  try {
-    await pageEval(page, `__click('.rel-add-btn'); return true;`)
-    let detected = false
-    let focusText = ''
-    for (let i = 0; i < 16; i += 1) {
-      await sleep(500)
-      focusText = device.focusInfo()
-      if (/documentsui|chooser|ResolverActivity|ChooserActivity|PhotoPicker|PickerActivity|providers\.media|PickActivity|MediaPicker/i.test(focusText)) {
-        detected = true
-        break
-      }
-    }
-    if (detected) {
-      device.keyevent(4)
-      await sleep(900)
-      chooser.status = 'pass'
-      chooser.detail = `点击「＋ 上传」后系统文件选择器出现在前台：${focusText.replace(/\s+/g, ' ').slice(0, 200)}；返回键已关闭选择器`
-    } else {
-      chooser.status = 'not-covered'
-      chooser.detail = `点击「＋ 上传」后 8s 内未在窗口焦点中检测到 DocumentsUI（focus=${focusText.replace(/\s+/g, ' ').slice(0, 200)}），无法确认系统选择器 UI，未伪造通过`
-    }
-  } catch (e) {
-    chooser.status = 'not-covered'
-    chooser.detail = `文件选择器检测异常（未影响上传链路验证）：${e.message}`
-  }
-  record(checks, 'file-chooser', chooser.status, chooser.detail)
-  // 若选择器被打开但未检测到焦点，返回键兜底：仅在页面状态仍可访问时继续；后续上传测试会重新导航到 /graph
-  if (chooser.status === 'not-covered') {
-    // 重新加载图谱页，避免系统文件选择器停留在前台影响后续操作
-    try { device.keyevent(4); await sleep(500) } catch { /* ignore */ }
-    await navigate(page, `${TEST_SERVER_URL}/graph`)
-    await waitPage(page, `return Boolean(document.querySelector('.graph-page'));`, { timeoutMs: 25000, label: '重新进入图谱页' })
-  }
 
   // 9. 非法图片上传异常处理
   await step(checks, 'media-upload-invalid', async () => {
@@ -1316,11 +1597,10 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     // "System UI has stopped" 长期遮挡权限弹窗；若允许（google_apis 模拟器 shell 具备组件启用状态权限），
     // 在权限弹窗验证期间临时停用 SystemUI，验证结束后恢复；停用失败则回退到下方崩溃弹窗恢复逻辑。
     let systemUiDisabled = false
-    if (Number(apiLevel) === 26) {
-      const r = device.shell('pm disable-user --user 0 com.android.systemui')
-      const out = `${r.stdout || ''}\n${r.stderr || ''}`
-      systemUiDisabled = r.status === 0 && /disabled/i.test(out)
-      console.log(`[android-emulator] API 26 临时停用 SystemUI 规避权限弹窗崩溃循环：${systemUiDisabled ? 'ok' : 'failed: ' + out.replace(/\s+/g, ' ').slice(0, 160)}`)
+    if (Number(apiLevel) === 26 && guard) {
+      // 原始启用状态在验收前已由 DeviceStateGuard 保存；此处只做临时修改，恢复统一在 finally 中执行
+      systemUiDisabled = guard.disableSystemUi()
+      console.log(`[android-emulator] API 26 临时停用 SystemUI 规避权限弹窗崩溃循环：${systemUiDisabled ? 'ok（原始状态已在 finally 恢复）' : 'skipped（无法读取原始状态或停用失败，回退崩溃弹窗处理）'}`)
       if (systemUiDisabled) {
         await sleep(1200)
         const nodes = device.uiDump()
@@ -1466,11 +1746,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     `)
     if (!after.alive) throw new Error('拒绝录音权限后页面崩溃')
     if (!after.recordBtnVisible) throw new Error('拒绝录音权限后录音按钮未恢复（可能卡在录音态）')
-    if (systemUiDisabled) {
-      device.shell('pm enable com.android.systemui')
-      await sleep(800)
-    }
-    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮）→ 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃`
+    if (systemUiDisabled) await sleep(800) // SystemUI 恢复统一在 finally 的 guard.restoreAll() 中执行
+    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮）→ 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃（SystemUI 原始状态由 finally 恢复）`
   }, { retryOnSystemKill: true, device })
 
   // 17. 授权后录音 → 上传 → 音频下载与完整性
@@ -1736,6 +2013,10 @@ async function main() {
   let device = null
   let server = null
   let serverTmp = null
+  let guard = null
+  let guardCaptured = false
+  let guardSnapshot = null
+  let restoreReport = { captured: false, restored: [], errors: [], ok: false }
 
   try {
     const serial = resolveAdbSerial()
@@ -1751,13 +2032,17 @@ async function main() {
       throw new Error('Android 设备未在 120s 内完成启动（sys.boot_completed != 1）')
     }
     console.log(`[android-emulator] adb serial=${serial}`)
+    // 读取并保存设备原始设置；只允许 Android Emulator 修改系统设置，真机一律拒绝。
+    guard = new DeviceStateGuard(device, serial)
+    guardSnapshot = guard.capture()
+    guardCaptured = true
+    console.log(`[android-emulator] 设备原始设置快照：${JSON.stringify(guardSnapshot)}`)
     // 隐藏系统崩溃/ANR 错误弹窗：API 26 旧模拟器上 SystemUI 偶发崩溃会弹出
-    // “System UI has stopped”并长期遮挡其下方的运行时权限弹窗（焦点仍在 packageinstaller），
-    // 仅关闭弹窗无法恢复。隐藏错误弹窗不改变被测应用行为，仅避免系统弹窗遮挡测试目标。
-    device.shell('settings put global hide_error_dialogs 1')
+    // “System UI has stopped”并长期遮挡其下方的运行时权限弹窗（焦点仍在 packageinstaller）。
+    guard.setHideErrorDialogs()
     // 关闭锁屏：API 26 模拟器上 GrantPermissionsActivity 触发 KeyguardViewMediator.setOccluded，
     // 旧 SystemUI 会因 NavigationBarFragment 为空反复 NPE 崩溃并弹出 "System UI has stopped" 遮挡权限弹窗
-    device.shell('locksettings set-disabled true')
+    guard.disableLock()
     device.shell('wm dismiss-keyguard')
 
     // 将设备 localhost:3100 反向映射到宿主机 3100：localhost 为安全上下文，WebView 才开放
@@ -1778,7 +2063,7 @@ async function main() {
     const base = `http://127.0.0.1:${TEST_SERVER_PORT}`
     console.log(`[android-emulator] 隔离测试服务端已启动：host=${base} device=${TEST_SERVER_URL} tmp=${serverTmp}`)
 
-    const res = await runDeviceChecks({ device, apiLevel: args.apiLevel, outDir: args.outDir, base, checks, shots, server })
+    const res = await runDeviceChecks({ device, apiLevel: args.apiLevel, outDir: args.outDir, base, checks, shots, server, guard })
     deviceInfo = res.deviceInfo
   } catch (e) {
     // 失败时保留现场证据（logcat/截图/焦点窗口），随 artifact 一同上传，避免只有覆盖矩阵无法定位环境问题
@@ -1794,10 +2079,22 @@ async function main() {
       record(checks, 'launch', 'fail', `验收框架异常：${e && e.message ? e.message : e}`)
     }
   } finally {
+    // 无论成功、失败、超时还是异常，都必须尝试恢复验收前保存的设备原始设置
+    if (guard) {
+      try { restoreReport = guard.restoreAll() } catch (e) {
+        restoreReport = { captured: guardCaptured, restored: [], errors: [`恢复流程异常：${e && e.message ? e.message : e}`], ok: false }
+      }
+    }
     try { await closeServer(server) } catch { /* ignore */ }
     try { if (device) device.adb(['reverse', '--remove', `tcp:${TEST_SERVER_PORT}`]) } catch { /* ignore */ }
     try { if (serverTmp) fs.rmSync(serverTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
   }
+
+  // 设备恢复结果作为独立必需验收项：未读取原始设置、恢复命令失败或回读不符都会使整体验收失败
+  const restoreOk = guardCaptured && restoreReport.ok === true
+  record(checks, 'device-settings-restored', restoreOk ? 'pass' : 'fail', restoreOk
+    ? `原始设置快照 ${JSON.stringify(guardSnapshot)}；已恢复 ${JSON.stringify(restoreReport.restored.map(r => r.id))}`
+    : `未读取原始设置或恢复失败：${JSON.stringify(restoreReport.errors)}；快照=${JSON.stringify(guardSnapshot)}`)
 
   // 将未执行到的声明项记为 fail（前置步骤失败，未执行），避免矩阵缺项或误记为通过
   for (const [id, name] of CHECKS) {
@@ -1807,20 +2104,25 @@ async function main() {
   }
   checks.sort((a, b) => CHECKS.findIndex(c => c[0] === a.id) - CHECKS.findIndex(c => c[0] === b.id))
   const summary = summarizeChecks(checks)
+  const gate = evaluateAcceptanceGate(checks, { restoreOk })
   const result = {
-    ok: summary.fail === 0,
+    ok: gate.ok,
     apiLevel: String(args.apiLevel),
     device: deviceInfo,
     startedAt,
     finishedAt: new Date().toISOString(),
     summary,
+    gate,
+    deviceSettings: { snapshot: guardSnapshot, restore: restoreReport, ok: restoreOk },
     checks,
     screenshots: shots
   }
   fs.writeFileSync(path.join(args.outDir, 'result.json'), JSON.stringify(result, null, 2))
   printMatrix(checks, summary)
   console.log(`[android-emulator] 结果已写入：${path.join(args.outDir, 'result.json')}`)
-  console.log('EMULATOR_ACCEPTANCE_RESULT=' + JSON.stringify({ ok: result.ok, apiLevel: result.apiLevel, device: deviceInfo, summary }))
+  console.log('DEVICE_SETTINGS_RESTORE_RESULT=' + JSON.stringify({ ok: restoreOk, snapshot: guardSnapshot, restored: restoreReport.restored, errors: restoreReport.errors }))
+  console.log('ACCEPTANCE_GATE_RESULT=' + JSON.stringify(gate))
+  console.log('EMULATOR_ACCEPTANCE_RESULT=' + JSON.stringify({ ok: result.ok, apiLevel: result.apiLevel, device: deviceInfo, summary, gate: gate.ok, restoreOk }))
   if (!result.ok) process.exit(1)
 }
 

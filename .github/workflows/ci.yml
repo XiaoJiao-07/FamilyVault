@@ -210,6 +210,134 @@ jobs:
           fi
           echo "签名文件卫生检查通过：仅存在 CI 临时测试签名，未提交任何密钥"
 
+  android-api24-feasibility:
+    name: android-api24-feasibility（独立工作树真实构建）
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      feasible: ${{ steps.feasibility.outputs.feasible }}
+      evidence: ${{ steps.feasibility.outputs.evidence }}
+    steps:
+      # 独立工作树：不修改 PR 分支工作区的 minSdk 26 配置
+      - uses: actions/checkout@v6
+        with:
+          path: api24-probe
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: 验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then SDK=/usr/local/lib/android/sdk; fi
+          echo "SDK=$SDK"
+          ls -d "$SDK"/platforms/android-37* || true
+          ls -d "$SDK"/build-tools/37.* || true
+          if ! ls -d "$SDK"/platforms/android-37* >/dev/null 2>&1; then
+            echo "缺少 Android Platform 37.x（Capacitor 9 要求 compileSdk 37）"
+            exit 1
+          fi
+          if ! ls -d "$SDK"/build-tools/37.* >/dev/null 2>&1; then
+            echo "缺少 Android Build-Tools 37.x"
+            exit 1
+          fi
+
+      - name: 安装依赖并构建前端与 Android 工程（独立工作树）
+        working-directory: api24-probe
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          node scripts/android-build-acceptance.mjs --sync-only
+
+      - name: API 24 独立可行性验证（临时 minSdk 24 真实构建，finally 恢复）
+        id: feasibility
+        env:
+          FV_API24_PROBE: '1'
+        run: node api24-probe/scripts/android-api24-feasibility.mjs --root api24-probe --out-dir "${{ runner.temp }}/api24-evidence"
+
+      - name: 上传 API 24 可行性证据
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-api24-feasibility
+          path: ${{ runner.temp }}/api24-evidence
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: 上传 API 24 APK（仅构建成功时供模拟器 Job 使用）
+        if: steps.feasibility.outputs.feasible == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-api24-apk
+          path: api24-probe/client/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  android-api24-emulator:
+    name: android-api24-emulator（仅可行性验证通过时执行）
+    needs: android-api24-feasibility
+    if: needs.android-api24-feasibility.outputs.feasible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: 启用 KVM 硬件加速（Android 模拟器）
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 下载 API 24 可行性构建产物 APK
+        uses: actions/download-artifact@v7
+        with:
+          name: android-api24-apk
+          path: client/android/app/build/outputs/apk/debug
+
+      - name: API 24 模拟器真实验收（关键业务）
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 24
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 600
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -no-metrics
+          script: node scripts/android-emulator-acceptance.mjs --run --api-level 24 --out-dir "${{ runner.temp }}/android-emulator-api24"
+
+      - name: 上传 API 24 模拟器验收证据
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-emulator-api24
+          path: ${{ runner.temp }}/android-emulator-api24
+          if-no-files-found: ignore
+          retention-days: 14
+
   android-emulator-acceptance:
     name: android-emulator-acceptance (API ${{ matrix.api-level }})
     runs-on: ubuntu-latest
