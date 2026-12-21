@@ -670,7 +670,7 @@ node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-
 - **启动校验与自动恢复流程**：
   1. 主库存在时先读字节并在独立 SQLite 实例执行 `PRAGMA integrity_check`（必须为 `ok`）与必需表/列 Schema 检查（users、invitation_codes、families、family_memberships、family_data、media_files 的关键列），并检查 `user_version` 不高于当前支持版本。
   2. 主库有效：直接使用（`result: "not-needed"`），不触碰 `.bak`。
-  3. 主库无效或缺失：在独立 SQLite 实例校验同目录 `<DATABASE_PATH>.bak`（完整 `integrity_check` + 必需 Schema）；校验通过才允许恢复。若主库原本存在，先将其 `rename` 为 `<db>.corrupt-<UTC时间戳>-<6位随机hex>` 隔离保留（绝不覆盖或删除证据），并在替换主库前以临时文件 + fsync + rename 写入 `<DATABASE_PATH>.recovery-pending` 标记（仅含版本/时间/原因，不含任何用户或会话数据）；再把 `.bak` 内容写入 `<db>.recover.tmp-<随机后缀>`（权限 `0600`）+ fsync + 原子 rename 到主库路径；恢复中断会清理临时文件、尽量归还隔离主库、移除本次标记，并拒绝启动。成功时记录 `scope: "database-recovery"`、`event: "database_recovered"`，仅包含时间、`source: "backup"`、`result: "recovered"`、主库状态、备份 Schema 版本、隔离文件名与恢复字节数——不记录任何用户数据、密钥或密码。**第二十一阶段起，恢复后必须在监听端口前强制撤销全部历史会话（见 14.1），撤销落盘失败将拒绝启动且保留待撤销标记。**
+  3. 主库无效或缺失：在独立 SQLite 实例校验同目录 `<DATABASE_PATH>.bak`（完整 `integrity_check` + 必需 Schema）；校验通过才允许恢复。恢复前严格按以下持久化顺序执行：先写 `<DATABASE_PATH>.recovery-pending` 标记（仅含版本/时间/原因，不含任何用户或会话数据）：临时文件 `wx`/`0600` 创建 → 写入 → fsync 文件 → 关闭 → 原子 rename 到标记路径 → **fsync 标记父目录**（目录 fsync 失败或平台/文件系统不支持则中止恢复，绝不继续）；标记获得持久化确认后才把损坏主库 `rename` 为 `<db>.corrupt-<UTC时间戳>-<6位随机hex>` 隔离保留（绝不覆盖或删除证据）并 fsync 父目录；再把 `.bak` 内容写入 `<db>.recover.tmp-<随机后缀>`（权限 `0600`）+ fsync + 原子 rename 到主库路径 + **fsync 父目录**。恢复中断会清理临时文件、尽量归还隔离主库、移除本次标记，并拒绝启动；**正式主库已 rename 但父目录 fsync 失败时不会宣称成功，保留标记/隔离证据/`.bak` 并拒绝启动（`result:"recovery-replace-durability-failed"`），下次启动凭标记继续撤销会话**。成功时记录 `scope: "database-recovery"`、`event: "database_recovered"`，仅包含时间、`source: "backup"`、`result: "recovered"`、主库状态、备份 Schema 版本、隔离文件名、恢复字节数与 `markerDirectorySynced:true`——不记录任何用户数据、密钥或密码。**第二十一阶段起，恢复后必须在监听端口前强制撤销全部历史会话（见 14.1），撤销落盘失败将拒绝启动且保留待撤销标记；第二十二阶段起标记与撤销落盘的目录持久化均为严格 fail-closed（见第 15 节）。**
   4. **Fail-closed**：主库无效且 `.bak` 缺失/损坏/结构不完整，或主库 `user_version` 高于当前支持版本（拒绝降级，且不回退旧备份）时，记录 `database_recovery_refused` 错误日志并**拒绝启动**；不会创建空数据库冒充恢复，也不会自动改写损坏主库或删除 `.bak`。
   5. 自动恢复只在“主库不可用 + `.bak` 完整校验通过”时发生；**不自动删除**旧数据库、旧 `.bak` 或隔离证据文件，也不替代多代离线/异地备份。`.bak` 仅保留上一代成功保存的数据库，不是长期备份。
 - **人工恢复边界**（以下情况必须人工介入，禁止依赖自动恢复或直接覆盖现场）：
@@ -678,7 +678,7 @@ node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-
   - 需要恢复到更早时间点或升级前快照（自动恢复只认 `.bak`）；
   - 主库 `user_version` 过高（版本不兼容，应先用匹配版本代码或按 3.4 节快照流程处理）；
   - 人工流程：停服 → 对当前 `data/`（主库、`.bak`、`.corrupt-*` 证据、`uploads/`、`media-archive/`）做只读快照留存 → 选用已验证可读的离线快照或 `.bak`（先独立校验完整性与必需 Schema）→ 保持数据库与 `uploads/`/`media-archive/` 同一时间点一致 → 原子替换 → **人工恢复同样可能回到旧会话状态：启动前创建空标记文件 `<DATABASE_PATH>.recovery-pending`（如 `touch data/database.sqlite.recovery-pending`），使服务端在监听端口前强制撤销全部历史会话并落盘** → 启动，核对日志无 `database_recovery_refused` 且出现 `recovery_sessions_revoked`，再验证登录、`/api/family`、`/api/data`、归档与 `/api/upload/integrity`。不得删除或覆盖损坏证据。
-- 验收测试：`node --test server/tests/database-backup-recovery.test.mjs`（主库损坏 + 有效备份恢复并保留证据与 `.bak`、legacy v1 备份恢复、主备都损坏/备份缺失/结构不完整/版本过高 fail-closed、恢复中断回滚并重试成功、真实服务进程恢复后可登录读数据且再次启动为 `not-needed`、日志不含用户数据/密钥/密码）。
+- 验收测试：`node --test server/tests/database-backup-recovery.test.mjs`（主库损坏 + 有效备份恢复并保留证据与 `.bak`、legacy v1 备份恢复、主备都损坏/备份缺失/结构不完整/版本过高 fail-closed、恢复中断回滚并重试成功、真实服务进程恢复后可登录读数据且再次启动为 `not-needed`、日志不含用户数据/密钥/密码）、`node --test server/tests/recovery-marker-durability.test.mjs`（标记写入/文件 fsync/rename/父目录 fsync 失败均不得进入隔离或替换流程、持久化顺序、崩溃恢复与标记清理失败，见第 15 节）。
 
 ### 12.6 第十九阶段验收命令
 
@@ -773,10 +773,10 @@ node --test e2e/media-cache-revocation-e2e.test.mjs
 - **根因**：第二十阶段引入会话绑定媒体凭证后，媒体链接与 JWT 依赖 `auth_sessions` 表。主库损坏时服务端会从 `.bak` 恢复，而 `.bak` 是上一代保存快照，可能保存着用户退出登录之前、尚未撤销的会话状态；恢复后已撤销的 `sid` 会重新变为有效，旧 JWT 与旧媒体链接在恢复后又能访问媒体，与“退出登录即撤销”的安全承诺冲突。
 - **实现**（`server/src/models/database.js` 的 `recoveryPendingMarkerPath` / `writeRecoveryPendingMarker` / `revokeSessionsAfterBackupRecovery`、`server/src/services/authSessions.js` 的 `revokeAllActiveAuthSessions`、`server/src/app.js` 的启动顺序）：
   1. **检测实际恢复**：`openDatabaseForPath` 实际执行 `.bak` 恢复并原子替换主库后，模块记录本次进程打开来源为备份恢复（`openedFromBackupRecovery`）；`getDatabase()` 将其保留给启动流程使用。正常打开有效主库（`not-needed`）或全新库不会触发撤销。
-  2. **持久化待撤销标记（跨崩溃窗口）**：在替换主库前，先以临时文件 + fsync + rename 写入 `<DATABASE_PATH>.recovery-pending`（权限 `0600`，仅含 `version/at/reason`，不含 sid、JWT、密码、媒体 URL 或任何用户数据）。若进程在恢复后、撤销落盘前崩溃，或撤销写盘失败被拒绝启动，下次启动即使主库已是“有效数据库”而不再触发 `.bak` 恢复，也会因该标记继续执行强制撤销；只有撤销持久化成功后才会删除标记。
+  2. **持久化待撤销标记（跨崩溃窗口）**：在替换主库前，先以临时文件 + fsync + rename + **父目录 fsync** 写入 `<DATABASE_PATH>.recovery-pending`（权限 `0600`，仅含 `version/at/reason`，不含 sid、JWT、密码、媒体 URL 或任何用户数据；第二十二阶段起父目录 fsync 失败即中止恢复，见第 15 节）。若进程在恢复后、撤销落盘前崩溃，或撤销写盘失败被拒绝启动，下次启动即使主库已是“有效数据库”而不再触发 `.bak` 恢复，也会因该标记继续执行强制撤销；只有撤销持久化（含父目录 fsync）成功后才尝试删除标记。
   3. **监听前撤销**：`initDatabase()` 依次执行 `applySchema()`（旧版备份自动补齐 Schema v3 会话表）→ `revokeSessionsAfterBackupRecovery()`，全部完成并成功落盘后 `startServer()` 才调用 `app.listen()`。因此不存在“端口已对外服务但会话尚未撤销”的实例。
-  4. **可靠持久化边界**：撤销通过 `runPersistedMutation` 执行，在单次变更中 `UPDATE auth_sessions SET revoked_at=?, revoke_reason='database-backup-recovery' WHERE revoked_at IS NULL`，随后经 `saveDatabase()`（临时文件 + fsync + `.bak` 轮换 + 原子 rename）落盘。**写盘失败会回滚内存修改并抛出启动错误，`startServer()` 拒绝启动、进程非零退出，不监听端口**；绝不只修改内存 `revoked_at`。故障解除后重新启动会凭遗留标记重试撤销。
-  5. **数据不受影响**：只更新 `auth_sessions` 的撤销列，不删除用户、家庭、家庭数据、媒体记录、上传文件或已有备份；`.bak`、损坏主库 `.corrupt-*` 证据继续保留，不自动删除任何备份/证据；`.recovery-pending` 标记在撤销成功后清理。
+  4. **可靠持久化边界**：撤销通过 `runPersistedMutation` 执行，在单次变更中 `UPDATE auth_sessions SET revoked_at=?, revoke_reason='database-backup-recovery' WHERE revoked_at IS NULL`，随后经 `saveDatabase({ requireDirectorySync: true })`（临时文件 + fsync + `.bak` 轮换 + 原子 rename + **父目录 fsync**）落盘。**写盘失败（含父目录 fsync 失败）会回滚内存修改并抛出启动错误，`startServer()` 拒绝启动、进程非零退出，不监听端口**；绝不只修改内存 `revoked_at`。故障解除后重新启动会凭遗留标记重试撤销。
+  5. **数据不受影响**：只更新 `auth_sessions` 的撤销列，不删除用户、家庭、家庭数据、媒体记录、上传文件或已有备份；`.bak`、损坏主库 `.corrupt-*` 证据继续保留，不自动删除任何备份/证据；`.recovery-pending` 标记在撤销成功落盘（含目录持久化确认）后清理。**第二十二阶段补充：标记删除失败时保留标记并继续安全运行（`markerCleared:false`），下次启动会再次触发撤销（安全方向：旧会话不会重新激活），期间新登录的会话可能在下次启动时被一并撤销，用户重新登录即可。**
   6. **恢复后必须重新登录**：历史 JWT 因会话 `revoked_at` 非空在 `createAuthGuard` 返回 401；历史媒体链接因会话已撤销返回 401 `media-session-revoked`。用户使用原密码重新登录可创建新会话并正常使用；现有新会话不受影响（仅撤销恢复时已存在的历史会话）。
   7. **安全审计日志**（结构化 JSON，`console.warn`/`console.error`）：
      - 成功：`scope:"database-recovery"`、`event:"recovery_sessions_revoked"`、`at`、`trigger`（`backup-recovery` 或 `recovery-pending-marker`）、`reason:"database-backup-recovery"`、`revokedSessions`（数量）、`persisted:true`、`markerCleared`；
@@ -819,3 +819,54 @@ node --test e2e/pwa-offline-e2e.test.mjs
 - [ ] 手工用离线快照替换数据库文件时，已在启动前创建 `<DATABASE_PATH>.recovery-pending` 标记触发强制撤销；
 - [ ] 部署保持单实例/单容器（未使用 `--scale`、Kubernetes `replicas>1`、多主机共享卷或重叠滚动更新）；已知服务端不提供重复写者自动检测，由编排保证单写者；
 - [ ] 已完成服务端/客户端全量、会话撤销、媒体授权、数据库备份恢复、浏览器 E2E、Staging 真实进程恢复、Node 24/26、Docker 部署验收、Android API 26/34/36，等待技术负责人独立复核。
+
+## 15. 第二十二阶段：恢复标记的崩溃持久化加固
+
+### 15.1 实现与崩溃一致性顺序
+
+- **问题根因**：第二十一阶段的 `writeRecoveryPendingMarker()` 只对标记文件本体执行了 fsync 与原子 rename，未对标记父目录执行 fsync。在突然断电或文件系统元数据未持久化时，可能出现“正式数据库替换已落盘，但 `.recovery-pending` 目录项丢失”的窗口：下次启动主库已是恢复出的有效库、不再触发 `.bak` 恢复，也没有标记触发撤销，备份中的旧会话会重新生效。
+- **实现位置**（`server/src/models/database.js`）：
+  1. `syncDirectoryStrict(fsImpl, dirPath)`：严格目录持久化，返回成功才代表 rename 的目录项获得持久化确认；任何 open/fsync/close 失败（包括平台/文件系统不支持）都抛出带 `directorySyncFailed`、`directorySyncUnsupported` 标记的错误，**不吞错、不退化为 best-effort**。
+  2. `writeRecoveryPendingMarker()` 固定顺序：临时文件 `wx`/`0600` 创建 → 写入 → fsync 文件 → 关闭 → 原子 rename 到 `<DATABASE_PATH>.recovery-pending` → **fsync 标记父目录**。任一步失败（阶段记录在 `recoveryMarkerStage`：`create` / `write` / `file-fsync` / `close` / `rename` / `directory-fsync`）都会清理临时文件/标记并抛错，`openDatabaseForPath()` 在**隔离损坏主库和替换正式数据库之前**中止恢复（`result:"recovery-marker-failed"`），损坏主库与 `.bak` 字节保持不变。
+  3. 隔离损坏主库：`rename` 为 `<db>.corrupt-<时间戳>-<随机hex>` 后立即 **fsync 父目录**；失败时尝试归还隔离文件并中止恢复（`result:"quarantine-failed"`），不进入替换流程。
+  4. 替换正式数据库：写 `<db>.recover.tmp-<token>`（`0600`）→ fsync 文件 → 关闭 → rename 到主库路径 → **fsync 父目录**。rename 前失败按既有 `recovery-interrupted` 回滚；**rename 后父目录 fsync 失败时**恢复结果未获确认，不记录 `database_recovered`，保留恢复待撤销标记、隔离证据与 `.bak`，抛出启动错误拒绝本次启动（`result:"recovery-replace-durability-failed"`）。下次启动若主库已是恢复出的有效库，将凭遗留标记强制撤销历史会话后再提供服务。
+  5. 撤销会话落盘：`revokeSessionsAfterBackupRecovery()` 使用 `saveDatabase({ requireDirectorySync: true })`，undo 修改落盘必须在 rename 后成功 fsync 父目录，**确认撤销持久化后**才尝试删除 `.recovery-pending` 标记。删除标记失败（`markerCleared:false`）时保留标记并继续本次安全运行；后续启动检测到标记会再次撤销全部活动会话（安全方向：旧会话绝不复活，期间新登录的会话可能需重新登录）。
+  6. 普通写盘路径（`saveSnapshotToFile` 默认 `requireDirectorySync` 未开启）保持原有 best-effort 目录 fsync 语义（避免 rename 已完成却因目录 fsync 失败回滚造成内存/磁盘分裂）；**恢复流程的标记写入、隔离/替换顺序确认、恢复后撤销落盘均为严格 fail-closed**，两者边界在代码注释与本手册中明确区分，不把 best-effort 宣称为可靠保证。
+- **审计日志字段**（`scope:"database-recovery"`，仍不含任何 sid/JWT/密码/媒体 URL/用户数据）：
+  - 成功恢复：`event:"database_recovered"` 增加 `markerDirectorySynced:true`；
+  - 标记阶段失败：`event:"database_recovery_failed"`、`result:"recovery-marker-failed"`、`markerStage`、`markerErrorCode`、`directorySyncUnsupported`（仅目录阶段）；
+  - 隔离阶段失败：`result:"quarantine-failed"`、`quarantineStage`（`rename`/`directory-fsync`）、`quarantineErrorCode`；
+  - 替换后失败：`result:"recovery-replace-durability-failed"`、`directorySyncStage:"after-database-replace"`、`directorySyncErrorCode`、`directorySyncUnsupported`；
+
+### 15.2 不同部署平台与文件系统的目录 fsync 支持边界
+
+- **判定原则**：目录 fsync 必须由运行时真实执行成功才算“已持久化确认”。以下任一错误码都视为目录 fsync 失败或不受支持并触发 fail-closed：`EIO`、`ENOSPC`、`EROFS`、`EINVAL`、`ENOTSUP`、`EOPNOTSUPP`、`ENOSYS`、`EPERM`、`EACCES`、`EBADF`、`EISDIR`。其中 `EINVAL/ENOTSUP/EOPNOTSUPP/ENOSYS/EPERM/EACCES/EBADF/EISDIR/EROFS` 会在日志中标记 `directorySyncUnsupported:true`。
+- **Linux（生产 Docker 主要形态）**：本地文件系统（ext4、xfs、btrfs 等）通过 `open(dir, O_RDONLY | O_DIRECTORY)` + `fsync` 执行，通常支持；Docker 命名卷/绑定挂载是否支持取决于宿主机底层文件系统，overlay2 通常可透传到底层文件系统。若底层返回 `EINVAL/ENOTSUP` 等，恢复会在标记阶段/隔离阶段/替换阶段 fail-closed 中止并拒绝启动，不会继续替换数据库。
+- **macOS**：APFS/HFS+ 上以 `O_RDONLY`（如支持 `O_DIRECTORY`）打开目录后 `fsync` 执行，本地卷通常支持。
+- **Windows**：Node/libuv 对只读目录句柄执行 `fsync` 会返回 `EPERM`（实测 Node 22.23.4）。代码在 `win32` 上改用 `O_RDWR` 目录句柄调用 `fsync`（libuv 映射为 `FlushFileBuffers`），本机 NTFS 卷已由真实文件测试与真实进程测试验证通过。ReFS/exFAT/FAT、网络映射盘（SMB/CIFS）、部分虚拟化/过滤驱动文件系统未逐一验证；若其拒绝 `fsync` 或打开目录，恢复将按上述规则 fail-closed 中止，不会降级为 best-effort。
+- **网络/共享/分布式文件系统（NFS、SMB/CIFS、部分 FUSE/对象存储挂载）**：目录 fsync 语义可能缺失、返回 `EINVAL/ENOTSUP`，或不同客户端一致性无法保证。生产数据目录**必须使用支持目录 fsync 的本地块存储卷**；多实例共享同一数据卷本身已被 14.2 禁止。
+- **不支持目录 fsync 时的处置**：自动恢复 fail-closed 拒绝启动（不会隔离或替换数据库）；运维应将 `data/` 迁移到支持目录 fsync 的本地文件系统后重试启动，或按 12.5 人工恢复流程处理（人工替换后仍须在启动前创建 `<DATABASE_PATH>.recovery-pending` 标记）。不得为了“让启动通过”而绕过/降级目录 fsync 断言或手工删除 `.recovery-pending` 标记。
+- **验证方法**：恢复启动日志应出现 `"event":"database_recovered"` 且 `"markerDirectorySynced":true`，且无 `database_recovery_failed`（`recovery-marker-failed` / `quarantine-failed` / `recovery-replace-durability-failed`）；测试套件中 `recovery-marker-durability.test.mjs` 已用故障注入覆盖标记写入/文件 fsync/rename/父目录 fsync 失败、崩溃恢复与标记清理失败。
+
+### 15.3 第二十二阶段验收命令与检查清单
+
+```bash
+node --test server/tests/recovery-marker-durability.test.mjs
+node --test server/tests/recovery-session-revocation.test.mjs
+node --test server/tests/database-backup-recovery.test.mjs
+node --test server/tests/*.test.mjs
+node --test client/tests/*.test.mjs
+npm run staging:acceptance
+node scripts/upgrade-acceptance.mjs
+# 需先 npm run build：
+node --test e2e/media-cache-revocation-e2e.test.mjs
+node --test e2e/release-browser-e2e.test.mjs
+node --test e2e/pwa-offline-e2e.test.mjs
+```
+
+- [ ] 数据目录位于支持目录 fsync 的本地文件系统/卷；恢复日志出现 `"markerDirectorySynced":true`，无 `recovery-marker-failed`、`quarantine-failed`、`recovery-replace-durability-failed`；
+- [ ] 若启动日志出现上述目录持久化失败结果，服务已拒绝启动且未对外监听；未删除 `.corrupt-*` 证据、`.bak` 或 `.recovery-pending` 标记（替换后失败时标记保留）；
+- [ ] 异常断电/崩溃后重启：若恢复曾进入任何阶段，旧 JWT 与旧媒体 URL 均 401（`media-session-revoked`），用户重新登录后家庭数据与媒体完整；
+- [ ] 目录 `data/` 下无 `.recovery-pending.tmp-*`、`.recover.tmp-*` 残留；恢复成功后 `.recovery-pending` 被清理（删除失败则保留并已在下一次启动再次撤销、随后清理）；
+- [ ] 未在多实例/共享网络卷拓扑上启用自动恢复（单实例要求见 14.2）；
+- [ ] 已完成服务端全量、客户端全量、真实进程崩溃/写盘失败/重复重启、Staging 真实进程恢复、Node 24/26、Docker、Android API 26/34/36 验收，等待技术负责人独立复核。

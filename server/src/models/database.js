@@ -129,6 +129,8 @@ const recoveryState = { ...INITIAL_RECOVERY_STATE }
 let openedFromBackupRecovery = false
 // 仅测试使用：故障注入（模拟恢复后撤销会话写盘失败），生产环境为 null
 let recoveryRevocationSaveHookForTests = null
+// 仅测试使用：恢复流程阶段钩子（在真实恢复流程的持久化边界模拟进程崩溃），生产环境为 null
+let recoveryFlowHookForTests = null
 
 export function getDatabaseRecoveryState() {
   return { ...recoveryState }
@@ -139,6 +141,16 @@ export function resetDatabaseRecoveryStateForTests() {
   Object.assign(recoveryState, INITIAL_RECOVERY_STATE)
   openedFromBackupRecovery = false
   recoveryRevocationSaveHookForTests = null
+  recoveryFlowHookForTests = null
+}
+
+/** 仅测试使用：在恢复流程各持久化阶段边界注入钩子（用于子进程模拟崩溃） */
+export function setRecoveryFlowHookForTests(hook) {
+  recoveryFlowHookForTests = typeof hook === 'function' ? hook : null
+}
+
+function runRecoveryFlowHookForTests(stage) {
+  if (recoveryFlowHookForTests) recoveryFlowHookForTests(stage)
 }
 
 /** 仅测试使用：注入恢复后撤销会话的落盘函数（用于模拟写盘失败，必须拒绝启动） */
@@ -153,19 +165,85 @@ export function recoveryPendingMarkerPath(dbPath) {
 
 const RECOVERY_PENDING_MARKER_VERSION = 1
 
-function writeRecoveryPendingMarker(fsImpl, markerPath, payload) {
-  const tmpPath = `${markerPath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
+// 目录 fsync 不被支持或拒绝的错误码分类：这些错误在恢复流程中一律按“持久化未获确认”处理并中止恢复。
+const DIRECTORY_FSYNC_UNSUPPORTED_CODES = new Set([
+  'EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EBADF', 'EISDIR', 'EPERM', 'EACCES', 'EROFS'
+])
+
+/**
+ * 第二十二阶段：严格目录持久化（不吞错、不退化为 best-effort）。
+ *
+ * - POSIX（Linux/macOS 等）：以 O_RDONLY（如存在 O_DIRECTORY 一并使用）打开父目录并 fsync；
+ *   文件 rename 的目录项只有在父目录 fsync 成功后才算获得持久化确认。
+ * - Windows：Node/libuv 不支持对只读目录句柄执行 FlushFileBuffers（fsync 返回 EPERM），
+ *   因此以 O_RDWR 打开目录句柄后调用 fsync（libuv -> FlushFileBuffers）。
+ * - 任何平台/文件系统的 open/fsync/close 失败（包括 EINVAL/ENOTSUP/EPERM/EACCES 等
+ *   “不支持目录 fsync”的情况）都抛出带 directorySyncFailed/directorySyncUnsupported 标记的错误，
+ *   调用方必须 fail-closed 中止恢复；不得把本函数失败当作可忽略的 best-effort。
+ */
+function syncDirectoryStrict(fsImpl, dirPath, options = {}) {
+  const platform = options.platform || process.platform
+  const constants = fs.constants || {}
+  const flags = platform === 'win32'
+    ? (typeof constants.O_RDWR === 'number' ? constants.O_RDWR : 'r+')
+    : ((typeof constants.O_RDONLY === 'number' ? constants.O_RDONLY : 0) | (constants.O_DIRECTORY || 0))
   let fd = null
+  let stage = 'open'
   try {
-    fd = fsImpl.openSync(tmpPath, 'w', 0o600)
-    writeBufferFully(fsImpl, fd, Buffer.from(JSON.stringify(payload), 'utf8'))
+    fd = fsImpl.openSync(dirPath, flags)
+    stage = 'fsync'
     fsImpl.fsyncSync(fd)
+    stage = 'close'
     fsImpl.closeSync(fd)
     fd = null
+    return { ok: true, platform }
+  } catch (error) {
+    if (fd != null) { try { fsImpl.closeSync(fd) } catch { /* ignore */ } }
+    const code = error?.code || null
+    const wrapped = new Error(`directory fsync failed during ${stage}: ${error?.message || error}`)
+    wrapped.code = code || 'EDIRFSYNC'
+    wrapped.cause = error
+    wrapped.directorySyncFailed = true
+    wrapped.directorySyncUnsupported = DIRECTORY_FSYNC_UNSUPPORTED_CODES.has(code)
+    throw wrapped
+  }
+}
+
+/**
+ * 持久化“恢复待撤销会话”标记：
+ * 创建临时文件（0600）→ 写入 → fsync 文件 → 关闭 → 原子 rename → fsync 父目录。
+ * 只有父目录 fsync 成功返回，标记才算获得可靠持久化保障；任何一步失败都抛错（附 recoveryMarkerStage），
+ * 调用方不得继续隔离损坏主库或替换正式数据库。
+ */
+function writeRecoveryPendingMarker(fsImpl, markerPath, payload, options = {}) {
+  const dir = path.dirname(markerPath)
+  const tmpPath = `${markerPath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
+  let fd = null
+  let stage = 'create'
+  try {
+    fd = fsImpl.openSync(tmpPath, 'wx', 0o600)
+    stage = 'write'
+    writeBufferFully(fsImpl, fd, Buffer.from(JSON.stringify(payload), 'utf8'))
+    stage = 'file-fsync'
+    fsImpl.fsyncSync(fd)
+    stage = 'close'
+    fsImpl.closeSync(fd)
+    fd = null
+    stage = 'rename'
     fsImpl.renameSync(tmpPath, markerPath)
   } catch (error) {
     if (fd != null) { try { fsImpl.closeSync(fd) } catch { /* ignore */ } }
     try { fsImpl.unlinkSync(tmpPath) } catch { /* ignore */ }
+    error.recoveryMarkerStage = stage
+    throw error
+  }
+  try {
+    syncDirectoryStrict(fsImpl, dir, options)
+  } catch (error) {
+    // 标记文件已 rename 但目录项持久化未获确认：本流程尚未触碰主库；尽力移除标记避免下次正常启动误触发。
+    // 若移除也失败，标记残留只会使下次启动额外撤销会话（安全方向）。
+    removeRecoveryPendingMarker(fsImpl, markerPath)
+    error.recoveryMarkerStage = 'directory-fsync'
     throw error
   }
 }
@@ -389,6 +467,8 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
   // 第二十一阶段：在替换正式数据库前先持久化“恢复待撤销会话”标记。
   // 若恢复后进程在撤销/落盘前崩溃，或撤销落盘失败被拒绝启动，下次启动仍能据此强制撤销会话；
   // 撤销成功落盘后由 initDatabase 清除标记。标记只含时间/版本/来源，不含 sid/JWT/密码/媒体 URL。
+  // 第二十二阶段：标记必须经“写文件 → fsync → rename → fsync 父目录”确认持久化后才允许继续；
+  // 父目录 fsync 失败（含平台/文件系统不支持）一律中止恢复，不得隔离主库或替换正式数据库。
   const markerPath = recoveryPendingMarkerPath(dbPath)
   try {
     writeRecoveryPendingMarker(fsImpl, markerPath, {
@@ -396,7 +476,10 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
       at,
       reason: 'backup-recovery-pending-session-revocation'
     })
-  } catch {
+  } catch (error) {
+    const stage = error?.recoveryMarkerStage || 'unknown'
+    const code = error?.code || null
+    const unsupported = error?.directorySyncUnsupported === true
     recoveryState.result = 'recovery-marker-failed'
     recoveryState.mainStatus = mainStatus
     recoveryState.backupStatus = backupStatus
@@ -406,20 +489,37 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
       source: 'backup',
       result: 'recovery-marker-failed',
       mainStatus,
-      backupStatus
+      backupStatus,
+      markerStage: stage,
+      markerErrorCode: code,
+      directorySyncUnsupported: stage === 'directory-fsync' ? unsupported : undefined
     })
-    throw new Error('数据库恢复失败：无法持久化恢复待处理标记，已中止恢复且未修改主库或备份')
+    throw new Error(
+      `数据库恢复失败：无法可靠持久化恢复待处理标记（阶段：${stage}${code ? `，code：${code}` : ''}` +
+      `${unsupported ? '，当前平台或文件系统不支持目录 fsync' : ''}），已中止恢复且未修改主库或备份`,
+      { cause: error }
+    )
   }
+  runRecoveryFlowHookForTests('marker-persisted')
 
   // 只有备份通过完整性与 Schema 校验后才进入恢复流程
   let quarantinePath = null
   if (mainExists) {
     const evidenceBase = `${dbPath}.corrupt-${compactTimestamp(nowDate)}-${crypto.randomBytes(3).toString('hex')}`
+    let quarantineStage = 'rename'
     try {
       quarantinePath = uniqueEvidencePath(fsImpl, evidenceBase)
       fsImpl.renameSync(dbPath, quarantinePath)
-    } catch {
+      quarantineStage = 'directory-fsync'
+      syncDirectoryStrict(fsImpl, path.dirname(dbPath), options)
+    } catch (error) {
+      // 隔离重命名未获确认：若主库位置已空，尽力把损坏主库放回原位（保持启动前状态便于重试/取证）
+      if (quarantinePath && !fsImpl.existsSync(dbPath)) {
+        try { fsImpl.renameSync(quarantinePath, dbPath) } catch { /* 隔离文件仍保留，不覆盖证据 */ }
+      }
       removeRecoveryPendingMarker(fsImpl, markerPath)
+      const code = error?.code || null
+      const unsupported = error?.directorySyncUnsupported === true
       recoveryState.result = 'quarantine-failed'
       recoveryState.mainStatus = mainStatus
       recoveryState.backupStatus = backupStatus
@@ -429,17 +529,25 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
         source: 'backup',
         result: 'quarantine-failed',
         mainStatus,
-        backupStatus
+        backupStatus,
+        quarantineStage,
+        quarantineErrorCode: code,
+        directorySyncUnsupported: quarantineStage === 'directory-fsync' ? unsupported : undefined
       })
-      throw new Error('数据库恢复失败：无法保留损坏主库作为故障证据，已中止恢复且未覆盖主库或备份')
+      throw new Error(
+        quarantineStage === 'directory-fsync'
+          ? `数据库恢复失败：损坏主库隔离重命名的父目录 fsync 失败或不被支持（code：${code || 'unknown'}），无法确认证据持久化，已中止恢复且未替换正式数据库`
+          : '数据库恢复失败：无法保留损坏主库作为故障证据，已中止恢复且未覆盖主库或备份'
+      )
     }
   }
+  if (quarantinePath) runRecoveryFlowHookForTests('quarantine-persisted')
 
   const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
   const tmpPath = `${dbPath}.recover.tmp-${token}`
   let fd = null
   try {
-    fd = fsImpl.openSync(tmpPath, 'w', 0o600)
+    fd = fsImpl.openSync(tmpPath, 'wx', 0o600)
     writeBufferFully(fsImpl, fd, bakBuffer)
     fsImpl.fsyncSync(fd)
     fsImpl.closeSync(fd)
@@ -468,14 +576,36 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
     throw new Error('数据库恢复中断：未能原子替换正式数据库文件；原备份与故障证据已保留，修复存储问题后可重试启动')
   }
 
-  // best-effort 目录 fsync（与原子落盘协议一致）
+  // 第二十二阶段：正式数据库 rename 后必须 fsync 父目录，确认“隔离重命名 + 新主库替换”的目录项均已持久化。
+  // 失败时恢复结果未获确认：保留恢复待撤销标记、隔离证据与 .bak，拒绝本次启动；
+  // 下次启动若主库已是恢复出的有效库，将凭标记强制撤销历史会话后再提供服务。
   try {
-    const dir = path.dirname(dbPath)
-    if (typeof fsImpl.openSync === 'function' && fs.constants?.O_RDONLY != null) {
-      const dirFd = fsImpl.openSync(dir, 'r')
-      try { fsImpl.fsyncSync(dirFd) } finally { fsImpl.closeSync(dirFd) }
-    }
-  } catch { /* ignore */ }
+    syncDirectoryStrict(fsImpl, path.dirname(dbPath), options)
+  } catch (error) {
+    const code = error?.code || null
+    const unsupported = error?.directorySyncUnsupported === true
+    recoveryState.result = 'recovery-replace-durability-failed'
+    recoveryState.mainStatus = mainStatus
+    recoveryState.backupStatus = backupStatus
+    recoveryState.quarantineFile = quarantinePath ? path.basename(quarantinePath) : null
+    logRecovery('error', {
+      event: 'database_recovery_failed',
+      at,
+      source: 'backup',
+      result: 'recovery-replace-durability-failed',
+      mainStatus,
+      backupStatus,
+      quarantineFile: recoveryState.quarantineFile,
+      directorySyncStage: 'after-database-replace',
+      directorySyncErrorCode: code,
+      directorySyncUnsupported: unsupported
+    })
+    throw new Error(
+      `数据库恢复中断：正式数据库已替换但父目录 fsync 失败或不被当前平台/文件系统支持（code：${code || 'unknown'}），` +
+      '无法确认恢复已持久化；已保留恢复待处理标记、隔离证据与 .bak 并拒绝启动，修复存储后重启将重新撤销历史会话',
+      { cause: error }
+    )
+  }
 
   recoveryState.recovered = true
   recoveryState.result = 'recovered'
@@ -492,8 +622,10 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
     mainStatus,
     backupSchemaVersion: bakValidation.schemaVersion,
     quarantineFile: recoveryState.quarantineFile,
-    recoveredBytes: bakBuffer.length
+    recoveredBytes: bakBuffer.length,
+    markerDirectorySynced: true
   })
+  runRecoveryFlowHookForTests('database-replaced')
   return { raw: new SQLImpl.Database(bakBuffer), recovery: { ...recoveryState } }
 }
 
@@ -546,8 +678,10 @@ function writeBufferFully(fsImpl, fd, buffer) {
  * 2. 旧正式文件复制到同目录临时备份并 fsync，再原子替换 .bak；
  * 3. 临时新文件 rename 覆盖正式文件（同分区原子替换）。
  * 任一步在 rename 前失败，正式文件保持上一个有效版本，并清理临时文件。
- * 返回成功即表示正式文件已替换完成；rename 之后的目录 fsync 仅 best-effort，
- * 不抛错，避免出现「磁盘已新、调用方却被当成失败并回滚」的分裂状态。
+ * 返回成功即表示正式文件已替换完成；默认目录 fsync 为 best-effort（不抛错，避免出现
+ * 「磁盘已新、调用方却被当成失败并回滚」的分裂状态）。
+ * 第二十二阶段：调用方需要严格的目录持久化确认时传入 options.requireDirectorySync = true：
+ * rename 后必须成功 fsync 父目录，失败时抛错，由调用方按 fail-closed 处理（恢复后撤销会话落盘使用）。
  */
 export function saveSnapshotToFile(snapshot, targetPath = getDatabasePath(), options = {}) {
   const fsImpl = options.fsImpl || fs
@@ -593,23 +727,22 @@ export function saveSnapshotToFile(snapshot, targetPath = getDatabasePath(), opt
     throw error
   }
 
-  // best-effort 目录 fsync（部分平台不支持目录 fd，失败不影响已完成的原子替换）
   try {
-    if (typeof fsImpl.openSync === 'function' && fs.constants?.O_RDONLY != null) {
-      const dirFd = fsImpl.openSync(dir, 'r')
-      try { fsImpl.fsyncSync(dirFd) } finally { fsImpl.closeSync(dirFd) }
-    }
-  } catch { /* ignore */ }
+    syncDirectoryStrict(fsImpl, dir, options)
+  } catch (error) {
+    if (options.requireDirectorySync === true) throw error
+    /* 默认路径保持 best-effort：rename 已完成，不因目录 fsync 失败回滚导致内存/磁盘分裂 */
+  }
 
   return { path: targetPath, bytes: buffer.length }
 }
 
 // 保存数据库到文件（调用方负责在成功/失败时维护 persistenceState）
-function saveDatabase() {
+function saveDatabase(options = {}) {
   if (!db) return
   const dbPath = getDatabasePath()
   const snapshot = db.captureSnapshot()
-  saveSnapshotToFile(snapshot, dbPath)
+  saveSnapshotToFile(snapshot, dbPath, options)
 }
 
 function markPersistSuccess() {
@@ -743,6 +876,9 @@ export function runPersistedMutation(database, mutate, options = {}) {
  *
  * 可靠性：
  * - 撤销通过 runPersistedMutation 执行：写盘失败会回滚内存并返回失败，随后抛错拒绝启动；
+ * - 第二十二阶段：撤销落盘使用 requireDirectorySync=true（rename 后必须成功 fsync 父目录），
+ *   只有撤销内容获得目录级持久化确认后才允许移除恢复待处理标记；标记移除本身失败时保留标记，
+ *   本次继续运行，后续启动会再次触发撤销（安全方向：绝不重新激活旧会话）；
  * - 只有写盘成功后才移除标记并输出安全审计日志；绝不只改内存 revoked_at；
  * - 审计日志只含时间、触发来源、撤销数量与原因，不含 sid/JWT/密码/媒体 URL。
  */
@@ -753,7 +889,7 @@ function revokeSessionsAfterBackupRecovery(database, dbPath) {
 
   const at = new Date().toISOString()
   const trigger = openedFromBackupRecovery ? 'backup-recovery' : 'recovery-pending-marker'
-  const save = recoveryRevocationSaveHookForTests || (() => saveDatabase())
+  const save = recoveryRevocationSaveHookForTests || (() => saveDatabase({ requireDirectorySync: true }))
   let result
   try {
     result = runPersistedMutation(
