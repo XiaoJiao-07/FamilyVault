@@ -167,7 +167,7 @@ export function findDialogAction(nodes, kind) {
 }
 
 // 系统文件选择器交互辅助（纯函数，便于单测；真实点击在 CI 模拟器内执行）
-const CHOOSER_NAV_RE = /^(downloads|下载|images|图片|photos|照片|browse|浏览|internal storage|内部存储|this device|此设备|recent|最近|open from .*|从.*打开)$/i
+const CHOOSER_NAV_RE = /^(downloads|下载|images|图片|photos|照片|browse|浏览|browse files|浏览文件|files|文件|more options|更多选项|internal storage|内部存储|this device|此设备|recent|最近|open from .*|从.*打开)$/i
 const CHOOSER_CONFIRM_RE = /^(open|use|done|allow|select|打开|使用|完成|允许|选择)$/i
 
 export function findChooserFileNode(nodes, fileName) {
@@ -184,6 +184,11 @@ export function findChooserNavNode(nodes) {
 
 export function findChooserConfirmNode(nodes) {
   return (nodes || []).find(n => n.center && CHOOSER_CONFIRM_RE.test(String(n.text || n.desc || '').trim())) || null
+}
+
+// PhotoPicker 的缩略图通常没有文件名文本，先选缩略图候选，再由原生回调的 SHA-256 严格校验是否选中了夹具图片
+export function findChooserImageCandidate(nodes) {
+  return (nodes || []).find(n => n.center && /thumbnail|image|photo/i.test(String(n.resourceId || ''))) || null
 }
 
 function sleep(ms) {
@@ -1006,11 +1011,18 @@ export function pushChooserFixture(device, outDir) {
   const r = device.adb(['push', localPath, CHOOSER_REMOTE_PATH], { timeout: 60000 })
   if (r.status !== 0) throw new Error(`推送系统选择器测试图片失败：${`${r.stdout || ''}\n${r.stderr || ''}`.slice(0, 300)}`)
   device.shell(`chmod 644 ${CHOOSER_REMOTE_PATH}`)
-  // Android 8 仍可用广播扫描；Android 12+ 需显式 scan_volume / MediaStore insert，
+  // Android 8 可用广播扫描；Android 12+ 需显式 scan_volume / MediaStore insert，
   // 否则 PhotoPicker 会显示 “No photos or videos”（推送文件未进入媒体索引）。
-  device.shell(`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://${CHOOSER_REMOTE_PATH}`)
+  const dcimPath = `/sdcard/DCIM/${CHOOSER_FIXTURE_NAME}`
+  device.shell('mkdir -p /sdcard/DCIM')
+  const dcimPush = device.adb(['push', localPath, dcimPath], { timeout: 60000 })
+  if (dcimPush.status === 0) device.shell(`chmod 644 ${dcimPath}`)
+  for (const p of [CHOOSER_REMOTE_PATH, dcimPath]) {
+    device.shell(`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://${p}`)
+  }
   device.shell('content call --uri content://media --method scan_volume --arg volume_name=external --arg scan_always=true')
-  const insert = device.shell(`content insert --uri content://media/external/images/media --bind _display_name:s:${CHOOSER_FIXTURE_NAME} --bind mime_type:s:image/png --bind _data:s:${CHOOSER_REMOTE_PATH} --bind relative_path:s:Download/${CHOOSER_FIXTURE_NAME} --bind date_modified:l:${Date.now()}`)
+  const insertDownload = device.shell(`content insert --uri content://media/external/images/media --bind _display_name:s:${CHOOSER_FIXTURE_NAME} --bind mime_type:s:image/png --bind _data:s:${CHOOSER_REMOTE_PATH} --bind relative_path:s:Download/${CHOOSER_FIXTURE_NAME} --bind date_modified:l:${Date.now()}`)
+  const insertDcim = device.shell(`content insert --uri content://media/external/images/media --bind _display_name:s:${CHOOSER_FIXTURE_NAME} --bind mime_type:s:image/png --bind _data:s:${dcimPath} --bind relative_path:s:DCIM/${CHOOSER_FIXTURE_NAME} --bind date_modified:l:${Date.now()}`)
   const indexed = device.shell(`content query --uri content://media/external/images/media --projection _display_name:_data --where "_display_name='${CHOOSER_FIXTURE_NAME}'"`)
   const check = device.shell(`ls -l ${CHOOSER_REMOTE_PATH}`)
   if (check.status !== 0 || !check.stdout.includes(CHOOSER_FIXTURE_NAME)) {
@@ -1022,8 +1034,10 @@ export function pushChooserFixture(device, outDir) {
     bytes: PNG_BYTES.length,
     sha256: PNG_SHA256,
     mediaStore: {
-      insert: `${insert.stdout || ''}\n${insert.stderr || ''}`.trim().slice(0, 200),
-      indexed: (indexed.stdout || '').includes(CHOOSER_FIXTURE_NAME)
+      insertDownload: `${insertDownload.stdout || ''}\n${insertDownload.stderr || ''}`.trim().slice(0, 200),
+      insertDcim: `${insertDcim.stdout || ''}\n${insertDcim.stderr || ''}`.trim().slice(0, 200),
+      indexed: (indexed.stdout || '').includes(CHOOSER_FIXTURE_NAME),
+      query: (indexed.stdout || '').trim().slice(0, 300)
     }
   }
 }
@@ -1049,6 +1063,7 @@ async function selectChooserFile(device, fileName) {
       continue
     }
     fileNode = findChooserFileNode(nodes, fileName)
+    if (!fileNode) fileNode = findChooserImageCandidate(nodes)
     if (fileNode) {
       device.tap(fileNode.center[0], fileNode.center[1])
       await sleep(600)
@@ -1288,6 +1303,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   let nativeFileEvidence = null
   await step(checks, 'media-upload-image', async () => {
     const fixture = pushChooserFixture(device, outDir)
+    console.log(`[android-emulator] 系统选择器测试图片已推送并建立媒体索引：${JSON.stringify(fixture.mediaStore)}`)
     await navigate(page, `${TEST_SERVER_URL}/graph`)
     await waitPage(page, `return Boolean(document.querySelector('.graph-page')) && Boolean(document.querySelector('.graph-page .fab, .graph-page .empty-state'));`, { timeoutMs: 25000, label: '家族图谱页面' })
     await pageEval(page, `__click('.graph-page .fab'); return true;`)

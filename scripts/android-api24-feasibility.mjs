@@ -92,6 +92,31 @@ export function collectEvidence(root) {
   }
 }
 
+// 构建成功不等于官方支持：Capacitor 9 官方声明 API 26+ / WebView Chrome 60+。
+// 目标 API 24 低于该下限时，即使强制 minSdk 24 编译通过，也必须判定为不可行。
+export function evaluateFeasibility(evidence, build) {
+  const minSupportedApi = Number(evidence.officialSupport.statement.match(/API\s*(\d+)\+/)?.[1] || 26)
+  const officialSupported = 24 >= minSupportedApi
+  const feasible = build.status === 0 && officialSupported
+  return {
+    verdict: feasible ? 'feasible' : 'not-feasible',
+    feasible,
+    buildExitCode: build.status,
+    officialSupported,
+    minSupportedApi,
+    firstHardBlocker: feasible ? null : {
+      dependency: 'Capacitor Android 9.2.0（@capacitor/android）',
+      version: evidence.versions.capacitorAndroid,
+      config: `client/android/variables.gradle minSdkVersion=${evidence.sdk.configuredMinSdk}；Capacitor 9 官方 Android 支持 API ${minSupportedApi}+ / WebView Chrome 60+`,
+      evidence: [
+        evidence.officialSupport.statement,
+        `独立工作树强制 minSdkVersion=24 的 Gradle 构建 exitCode=${build.status}`,
+        build.hardError
+      ].filter(Boolean)
+    }
+  }
+}
+
 export function firstHardError(output) {
   const lines = String(output || '').split(/\r?\n/)
   const idx = lines.findIndex(l => /minSdk|uses-sdk|API 24|Android 7|Unsupported|Manifest merger failed|requires.*(SDK|API)|resource .* not found/i.test(l))
@@ -128,10 +153,13 @@ export async function main(argv = process.argv.slice(2)) {
     if (!restore.ok) throw new Error('独立工作树 minSdkVersion 未能恢复')
   }
 
-  const feasible = build.status === 0
+  const feasibility = evaluateFeasibility(evidence, build)
+  const feasible = feasibility.feasible
   const result = {
-    verdict: feasible ? 'build-succeeded-official-support-still-excludes-api24' : 'not-feasible',
+    verdict: feasibility.verdict,
     feasible,
+    officialSupported: feasibility.officialSupported,
+    minSupportedApi: feasibility.minSupportedApi,
     officialSupport: evidence.officialSupport,
     versions: evidence.versions,
     sdk: evidence.sdk,
@@ -148,12 +176,7 @@ export async function main(argv = process.argv.slice(2)) {
       hardError: build.hardError,
       tail: `${build.stdout}\n${build.stderr}`.split(/\r?\n/).slice(-60).join('\n')
     },
-    firstHardBlocker: feasible ? null : {
-      dependency: 'Capacitor Android 9.2.0（@capacitor/android）',
-      version: evidence.versions.capacitorAndroid,
-      config: 'client/android/variables.gradle minSdkVersion=26；Capacitor 9 官方 Android 支持 API 26+ / WebView Chrome 60+',
-      evidence: [evidence.officialSupport.statement, build.hardError].filter(Boolean)
-    }
+    firstHardBlocker: feasibility.firstHardBlocker
   }
   const outDir = args.outDir || path.join(root, 'api24-evidence')
   fs.mkdirSync(outDir, { recursive: true })

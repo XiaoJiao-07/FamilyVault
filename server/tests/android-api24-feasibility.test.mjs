@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { collectEvidence, firstHardError, main } from '../../scripts/android-api24-feasibility.mjs'
+import { collectEvidence, evaluateFeasibility, firstHardError, main } from '../../scripts/android-api24-feasibility.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -27,6 +27,18 @@ test('API 24 构建错误提取：保留第一条硬性依赖线索，不伪造�
   const out = '显然无关的行\nuses-sdk:minSdkVersion 24 cannot be smaller than version 26 declared in library\nother line\n'
   assert.match(firstHardError(out), /minSdkVersion 24 cannot be smaller/)
   assert.match(firstHardError('',), /^$/)
+})
+
+test('API 24 判定：强制编译通过也不能推翻 Capacitor 9 官方 API 26+ 下限', () => {
+  const e = collectEvidence(ROOT)
+  const verdict = evaluateFeasibility(e, { status: 0, stdout: 'BUILD SUCCESSFUL', stderr: '', hardError: null })
+  assert.equal(verdict.feasible, false)
+  assert.equal(verdict.verdict, 'not-feasible')
+  assert.equal(verdict.minSupportedApi, 26)
+  assert.equal(verdict.buildExitCode, 0)
+  assert.match(verdict.firstHardBlocker.dependency, /Capacitor Android 9\.2\.0/)
+  assert.match(verdict.firstHardBlocker.config, /API 26\+/)
+  assert.ok(verdict.firstHardBlocker.evidence.some(x => /exitCode=0/.test(x)))
 })
 
 test('API 24 验证必须在独立工作树执行，拒绝直接修改 PR 工作树', async () => {
