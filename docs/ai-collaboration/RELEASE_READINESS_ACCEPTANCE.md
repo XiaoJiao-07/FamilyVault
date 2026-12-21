@@ -927,3 +927,99 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 - **模拟器环境脆弱性**：API 26 SystemUI 崩溃循环与 API 34 GMS 自重启属于系统镜像缺陷；验收脚本中的错误弹窗隐藏、锁屏关闭、API 26 权限验证期间临时停用 SystemUI（验证后恢复）与“仅 provider 级联回收且无应用 FATAL 时重试一次”均为测试环境适配，不改变被测应用逻辑，也不掩盖应用自身崩溃或业务断言失败；系统级联回收重试逻辑在最终 Run 中未触发。
 - **Node 24/26**：Node 26 仅通过 CI 兼容矩阵验证，未在生产 Docker/生产环境部署验证；生产仍固定 Node 24。
 - 未进行真机性能/耗电/启动时长基准测试；未做第三方依赖源码级审计与 SBOM 生成。
+
+# 第十八阶段：验收工具安全修复、Android 7.0 可行性与发布门禁（2026-12-21）
+
+本阶段目标：修复 Android 验收脚本修改设备系统设置的安全问题、在独立工作树中验证 Android 7.0（API 24）可行性、将系统文件选择器验证升级为真实端到端流程、加强发布门禁，并完成全量回归。所有改动仅在分支 `fix/family-switch-data-leak`（PR #2），未合并 PR、未修改 `main`、未部署生产、未使用生产签名密钥。
+
+## 1. 提交与 CI 结果
+
+- 最终代码提交：`92b0aa23c4941c57a8a977bd3fa1fcbaa0d1d253`（`main` 仍为 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507`）。
+- 第十八阶段提交链：`68b207a4` → `31384a92` → `bdee5660` → `6c20b2ac` → `36811c7d` → `69962f12` → `7463fd85` → `8f48c787` → `3bf0e387` → `c8bcd2e0` → `4f78621a` → `65757fe4` → `92b0aa23`。前 9 次为功能实现与 CI 迭代修复（详见第 4 节失败与修复记录），后 4 次为诊断日志与选择器修复。
+- 最终代码提交的 Actions Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516 （conclusion=success）
+
+| Job | 结果 | Job 链接 |
+|---|---|---|
+| build-and-smoke | success | [156752732275](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752732275) |
+| node-runtime-compat (Node 24) | success | [156752732319](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752732319) |
+| node-runtime-compat (Node 26) | success | [156752732548](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752732548) |
+| android-build-acceptance | success | [156752732196](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752732196) |
+| android-api24-feasibility（独立工作树真实构建） | success | [156752732105](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752732105) |
+| android-api24-emulator（仅可行性验证通过时执行） | skipped（按设计：feasible=false） | [156753459933](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156753459933) |
+| android-emulator-acceptance (API 26) | success（21/21） | [156752732136](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752732136) |
+| android-emulator-acceptance (API 34) | success（21/21） | [156752732252](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752732252) |
+| android-emulator-acceptance (API 36) | success（21/21） | [156752732128](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752732128) |
+| docker-deploy-acceptance | success | [156752731784](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50794480516/job/156752731784) |
+
+## 2. 任务一：设备设置安全恢复与故障注入测试（P1）
+
+修改文件：`scripts/android-emulator-acceptance.mjs`、`server/tests/android-emulator-acceptance.test.mjs`。
+
+- 新增 `DeviceStateGuard`：验收开始前 `capture()` 读取并保存设备原始状态——`hide_error_dialogs`（`settings get global`，原始为 `null` 时记录为空值）、锁屏启用状态（`locksettings get-disabled`，解析失败/不可用时记为 `null` 并跳过该项修改）、SystemUI 启用状态（`pm list packages -d com.android.systemui`，回退 `pm dump com.android.systemui`）。
+- 修改入口统一经 `requireCaptured()` 校验“已读取原始值 + 仅模拟器”：`assertEmulator()` 要求序列号为 `emulator-*`，或 `ro.kernel.qemu` / `ro.boot.qemu=1`，或 `ro.hardware` 匹配 `goldfish|ranchu|emu`；否则直接拒绝修改真实设备系统设置并报错。
+- 所有修改（`setHideErrorDialogs`、`disableLock`、`disableSystemUi`）在 `finally` 中由 `guard.restoreAll()` 统一恢复：`hide_error_dialogs` 原始为 `null` 时执行 `settings delete global hide_error_dialogs`，否则写回原值；锁屏按原值 `locksettings set-disabled`；SystemUI 按原值 `pm enable/disable-user --user 0 com.android.systemui`。每条恢复命令回读校验（`verified`），任何一项失败都记入 `errors` 并使 `restoreOk=false`。
+- 权限测试中不再在步骤内恢复 SystemUI，改为 `guard.disableSystemUi()` 临时停用、统一在 `finally` 恢复；无论权限测试成功、失败、超时或抛异常，`restoreAll()` 都会执行。
+- 恢复失败使验收门禁失败：`evaluateAcceptanceGate(checks, { restoreOk })` 中 `restoreOk=false` 即为 `ok=false`，脚本以退出码 1 结束；结果 JSON 记录 `DEVICE_SETTINGS_RESTORE_RESULT`（快照、已恢复项、错误列表）与 `ACCEPTANCE_GATE_RESULT`，新增必需检查项 `device-settings-restored`。
+- 故障注入测试（`server/tests/android-emulator-acceptance.test.mjs`）：
+  - “设备设置保护：仅模拟器允许修改；原始值解析与真机拒绝”：非模拟器设备（真实序列号、`ro.hardware=qcom` 等）调用 `capture()` 被拒绝；原始值解析函数覆盖 `enabled=0/1`、空值。
+  - “设备设置故障注入：成功/断言失败/超时/异常出口都恢复全部原始值，恢复失败使门禁失败”：以 fake device 覆盖正常完成、步骤断言失败、超时、任意异常四种出口，验证 `finally` 中全部恢复命令均被调用且恢复原始值；再逐一注入每个恢复命令失败，验证仍尝试其余恢复命令、`report.ok=false`、错误信息包含失败命令，且门禁 `ok=false`。
+- 最终 Run 实测：API 26/34/36 三台模拟器均输出 `DEVICE_SETTINGS_RESTORE_RESULT ok=true`；API 26 快照 `hideErrorDialogs=null, lockDisabled=null, systemUiDisabled=false`，恢复项 `hide_error_dialogs` 与 `systemui`（`pm enable com.android.systemui` 校验通过，对应权限验证期间临时停用 SystemUI）；API 34/36 快照 `hideErrorDialogs=null, lockDisabled=true, systemUiDisabled=false`，恢复项 `hide_error_dialogs`；`errors=[]`。
+
+## 3. 任务二：Android 7.0（API 24）独立可行性验证（P1）
+
+结论：**API 24 不可行（not-feasible），保留当前 minSdkVersion 26，不改动 PR 的最低 SDK 配置。**
+
+新增文件：`scripts/android-api24-feasibility.mjs`、`server/tests/android-api24-feasibility.test.mjs`；CI 新增 `android-api24-feasibility`（在独立 checkout 路径 `api24-probe` 中执行真实构建）与条件 Job `android-api24-emulator`（仅 `feasible == 'true'` 时运行，本阶段被跳过）。
+
+- 证据采集（CI 产物 `api24-feasibility.json`）：
+  - 依赖与版本：`@capacitor/core` / `@capacitor/android` / `@capacitor/cli` `^9.2.0`、`@capacitor/assets` `^4.0.0`、`cordova-android` `15.1.0`；`@capacitor/android` 的 `build.gradle` 中 `minSdkVersion` 缺省值 `26`；无额外原生插件（仅 `capacitor-android` 一个 Gradle 模块）。
+  - 工具链：AGP `9.4.1`、Gradle `9.8.2`、Java 21（`sourceCompatibility JavaVersion.VERSION_21`）、`compileSdk/targetSdk 37`。
+  - AndroidX：`activity 1.13.0`、`appcompat 1.8.0`、`coordinatorlayout 1.3.0`、`core 1.19.1`、`fragment 1.9.1`、`webkit 1.17.1`、`window 1.5.1`。
+- 独立工作树强制验证：仅在 `api24-probe` 工作树将 `client/android/variables.gradle` 的 `minSdkVersion` 临时改为 24，执行 `./gradlew assembleDebug --no-daemon` → `exitCode=0`、`BUILD SUCCESSFUL in 39s`（62 tasks）；随后在 `finally` 中恢复 `minSdkVersion=26`（`restore.ok=true, minSdkRestored=26`）。即 Gradle/AGP 层没有硬性构建错误，但这不能推翻官方运行时支持下限。
+- 第一个明确的硬性依赖限制（firstHardBlocker）：`Capacitor Android 9.2.0（@capacitor/android，^9.2.0）` — 官方 Android 支持为 **API 26+（Android 8.0 及以上）**，并要求 Android WebView **Chrome 60+**（官方文档 https://next.capacitorjs.com/docs/next/android ）。Android 7.0（API 24）系统 WebView 内核版本低于 Chrome 60，不满足官方支持的运行时要求。
+- 因此判定 `verdict=not-feasible`、`feasible=false`、`officialSupported=false`、`minSupportedApi=26`；保留 API 26 配置，不使用 Manifest 强制覆盖、删除依赖或降低关键依赖版本来伪造兼容。CI 日志中 `API24_FEASIBILITY_RESULT={"feasible":false,"verdict":"not-feasible","firstHardBlocker":{"dependency":"Capacitor Android 9.2.0（@capacitor/android）",...}}`。
+- 若未来业务必须覆盖 Android 7.0，需降级 Capacitor 主版本至官方支持 API 24 的版本（会牵动 Capacitor 9 工具链/WebView 兼容与安全支持周期），属于独立技术决策，不在本阶段擅自变更。
+
+## 4. 任务三：系统文件选择器真实端到端验收（P2）
+
+修改文件：`scripts/android-emulator-acceptance.mjs`、`server/tests/android-emulator-acceptance.test.mjs`。
+
+- 原 `file-chooser` 仅检测选择器是否被唤起且允许记为 `not-covered`；本阶段改为**必需项**，并与真实图片上传合并为完整链路：点击应用内「＋ 上传」→ 唤起系统选择器 → 在选择器中由 UI 真实点选测试图片 → `WebChromeClient` 回调（写入 `input.files[0]`）→ 校验返回文件大小/MIME/SHA-256 并实际上传 → 验证图片展示 → 签名 URL 下载并校验 SHA-256 与完整性接口。图片上传不再使用 JavaScript 注入文件替代系统选择器选择流程。
+- 测试图片准备：通过 `adb push` 推送真实 70 字节 PNG（SHA-256 `c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77`）到 `/sdcard/Download/fv-chooser-e2e.png`，并通过 `content insert`（images/media）与 `content call --method scan_volume` 建立 MediaStore 索引，保证 PhotoPicker 可见。
+- 真实系统选择器交互（最终 Run 三 API 均第 1 次选择即成功）：
+  - API 26（Android 8.0，DocumentsUI `PickActivity`）：按文件名节点点击 `fv-chooser-e2e.png`（bounds `[66,302][142,324]`）→ 焦点回到 `com.familyvault.app/.MainActivity` → 回调 `fv-chooser-e2e.png` 70 bytes `image/png`，`FileReader` 读取 SHA-256 `c414cd0e…` 一致；
+  - API 34（Android 14，PhotoPicker `PhotoPickerGetContentActivity`）：点击真实缩略图 `Photo taken on Dec 21, 2026, 11:55:03 AM`（bounds `[0,451][105,556]`）→ 焦点回到应用 → 回调 `1000000017.png`（MediaStore 媒体 ID 文件名）70 bytes，SHA-256 `c414cd0e…` 一致；
+  - API 36（Android 16，PhotoPicker）：点击缩略图（bounds `[0,427][105,532]`）→ 回调 `16.png` 70 bytes，`FileReader` 在老内核/媒体 URI 上不可用时按既定策略回退为“原生上传后签名 URL 下载 SHA-256 校验”，下载内容 SHA-256 `c414cd0e…`、完整性报告 `ok=1, hashMismatch=0`。
+  - 三 API 的 `media-download-image` 均校验：HTTP 200、字节数 70、PNG 魔数 `89504e470d0a1a0a`、SHA-256 `c414cd0e…`、integrity `{total:1, ok:1, hashMismatch:0}`。
+- 单元测试：解析 uiautomator XML、文件名/缩略图/导航/确认节点识别、`chooserTapPoints` 合并节点补充落点、容器节点（`photo_picker_sheet_container`）不得误命中而必须命中真实缩略图、点击后以焦点回到应用确认命中、不再使用 JS 注入上传；并断言脚本包含 `adb push`、`files[0]`、`FileReader`、`scan_volume` 等真实链路要素。
+- 迭代失败与修复记录（均未放宽断言，未使用注入替代）：
+  - `50778129612`（`68b207a4`）：API 26/34 选择器点击未生效；API 24 独立工作树缓存路径错误。修复：PhotoPicker 媒体索引与 DocumentsUI 交互、CI `api24-probe` 改用自身 `package-lock.json`。
+  - `50779472947`（`31384a92`）、`50781041935`（`bdee5660`）：API 34/36 PhotoPicker 不显示缩略图/返回媒体 ID 文件名。修复：MediaStore 显式索引、按字节数+SHA-256 严格校验；Chrome 69 无 `Blob.arrayBuffer()` 改用 `FileReader`。
+  - `50782086328`（`6c20b2ac`）、`50783121818`（`36811c7d`）：媒体 URI 的 `FileReader` 失败时回退为上传后下载 SHA-256 校验；PhotoPicker 偶发不回调时最多 3 次真实重选。
+  - `50784192517`（`69962f12`）、`50785167441`（`7463fd85`）、`50786672091`（`8f48c787`）：PhotoPicker 缩略图无 resourceId/仅显示拍摄时间时按描述识别；Android 13+ 曾尝试 “More options → Browse files” 进入 DocumentsUI，但该路径会误入图片查看器，最终不再依赖。
+  - `50788042271`（`3bf0e387`）、`50789970326`（`c8bcd2e0`）、`50791480357`（`4f78621a`）：点击后未验证命中即等待回调；随后以“焦点回到应用”验证命中并记录界面结构；发现容器节点 `resourceId` 含 `photo` 被宽泛子串误命中（点到整页容器），修复为精确匹配 `thumbnail|icon_thumb` 或“Photo taken on”描述。
+  - `50792999629`（`65757fe4`）：诊断日志确认误命中容器后，完成精确匹配修复，最终 Run `50794480516`（`92b0aa23`）三 API 全部 21/21 通过。
+
+## 5. 任务四：发布门禁（P2）
+
+- `evaluateAcceptanceGate(checks, opts)`：`REQUIRED_CHECK_IDS` 为 `CHECKS` 全部 21 项（`OPTIONAL_CHECK_IDS` 为空数组白名单），门禁 `ok` 条件为：无必需项缺失、无必需项 `fail`、无必需项 `not-covered`、不存在既非必需又不在可选白名单中的未知项、且 `restoreOk !== false`。可选项豁免只能来自显式白名单，默认不忽略任何项。
+- 脚本主流程在 `finally` 完成恢复后统一评估门禁：`ok=false` 时 `process.exit(1)`，并输出 `ACCEPTANCE_GATE_RESULT`（含 `requiredCount=21`、`optionalWhitelist=[]`、`missingRequired`、`failedRequired`、`requiredNotCovered`、`unknownOptional`、`restoreOk`）。
+- 新增测试“发布门禁：必需项全部 PASS 才通过，not-covered 必失败，可选项仅白名单豁免”：覆盖全部 pass 通过、任一必需项 `not-covered` 失败、必需项 `fail`/缺失失败、未知项失败、显式白名单可选项 `not-covered` 允许、恢复失败（`restoreOk=false`）失败；证明存在必需的未覆盖项目时门禁（进而 CI）会失败。
+
+## 6. 任务五：完整回归结果（最终 Run `50794480516`）
+
+- 本地与 CI 服务端测试：182/182 通过（新增 10 项：设备设置解析/真机拒绝、故障注入多出口、发布门禁、API 24 可行性 4 项、选择器解析/补充落点/容器误命中回归等）；客户端测试 37/37 通过。
+- Node 24（`v24.24.0`）与 Node 26（`v26.15.0`）：依赖安全门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；server 182/182、client 37/37；前端构建 `CLIENT_BUILD_RESULT={"ok":true,"errors":0,"precacheCount":79}`；Capacitor 布局校验 PASS（`@capacitor/android=9.2.0 java=21 minSdk=26 compileSdk=37 agp=9.4.1 gradle=9.8.2`）。
+- 浏览器 E2E（`release-browser-e2e` 6/6、`pwa-offline-e2e` 1/1）、家庭切换兼容 3/3、历史媒体完整性 8/8、Staging 验收、升级迁移验收 6/6、进程安全 7/7、API 冒烟全部通过（build-and-smoke success）。
+- Docker 部署验收（`node=v24.24.0`）：13 步全部 PASS（环境/Compose 配置/多阶段镜像构建/缺 JWT_SECRET 与 MEDIA_SECRET fail-closed/健康检查与前端托管/生产依赖隔离/注册登录与数据读写/媒体上传下载备份完整性/重建容器持久化/重启后数据与哈希一致/密钥泄漏检查/清理无残留）。
+- Android 构建验收：Debug APK 18,842,444 bytes/556 entries；Release APK 12,380,043 bytes/553 entries；Release AAB 12,219,854 bytes/561 entries；`com.familyvault.app`、versionCode 1、versionName 1.0、minSdk 26、targetSdk 37、权限 `INTERNET`、`MODIFY_AUDIO_SETTINGS`、`RECORD_AUDIO`、内部 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`；Release 仅 CI 临时测试签名（`CN=FamilyVault CI Temporary Test, OU=CI Only, O=FamilyVault CI, L=CI, ST=CI, C=CN`，每次 Run 重新生成），构建后清理并输出“签名文件卫生检查通过：仅存在 CI 临时测试签名，未提交任何密钥”。
+- Android 模拟器验收（API 26/34/36）：**全部 21/21 pass、0 fail、0 not-covered**；`ACCEPTANCE_GATE_RESULT ok=true, requiredCount=21, optionalWhitelist=[]`。21 项包括原有 20 项（install、launch、register、data-write、data-read、media-upload-image、media-download-image、file-chooser、media-upload-invalid、family-switch、logout、login、back-exit、state-restore、back-navigation、record-permission-request、record-upload、webview-offline-recovery、pwa-offline-cache、no-app-crash）与新增 `device-settings-restored`。录音权限测试三 API 均真实弹出系统权限框并点击拒绝成功（API 26 拒绝点击 2 次/2 轮，API 34/36 各 1 次/1 轮），无应用崩溃（`Runtime.exceptionThrown=0`）。
+- API 24 可行性 Job success（verdict=not-feasible，产物 `api24-feasibility.json` 已上传），`android-api24-emulator` 按设计 skipped。
+
+## 7. 未解决风险与待独立复核
+
+- **模拟器环境适配的边界**：API 26 SystemUI 崩溃循环下的权限验证期间临时停用 SystemUI、锁屏/错误弹窗设置修改，现在均受 `DeviceStateGuard` 保护并在 `finally` 恢复、恢复失败即门禁失败；但脚本仍依赖 uiautomator dump 与坐标点击与系统选择器 UI 版本，系统镜像 UI 大变时可能需要同步维护选择器节点识别。
+- **API 24**：判定不可行依据的是 Capacitor 9.2.0 官方支持下限（API 26 + WebView Chrome 60+）；强制 minSdk 24 的 Gradle 编译可成功（探针工作树，已恢复），但未在 API 24 模拟器安装运行（面向上游不支持组合，且 Android 7.0 系统 WebView 低于 Chrome 60）。若业务必须支持 Android 7.0，需评估降级 Capacitor 主版本等方案并单独立项。
+- **选择器真实选择**：API 34/36 PhotoPicker 经 MediaStore 返回媒体 ID 文件名（`1000000017.png`、`16.png`），已用字节数+MIME+SHA-256 严格校验内容一致；API 26 使用 DocumentsUI 文件名精确选择。真实相册/云盘/第三方文档提供者交互、多选、取消流程未纳入本矩阵。
+- **未覆盖项（沿用第十七阶段并补充）**：真机人工验收（真实麦克风硬件、音频焦点/来电打断、锁屏与后台、弱网、厂商 ROM、真实相册与存储不足）、应用商店签名与上架链路（未用生产密钥、未上传 AAB）、iOS 与其它平台、Node 26 生产部署验证、真机性能/耗电基准、第三方源码级审计与 SBOM；API 24 模拟器未执行（上游不支持）。
+- 请技术负责人复核：① `DeviceStateGuard` 仅模拟器判定与恢复命令回读校验是否满足安全要求；② API 24 以 Capacitor 9 官方支持 API 26+ / WebView Chrome 60+ 作为第一硬性限制的结论是否接受；③ 选择器测试中容器节点误命中修复后以“焦点回到应用”判定命中、以及 API 36 的 SHA-256 回退校验路径是否满足“真实选择器端到端”的要求；④ 发布门禁中可选项白名单当前为空（全部 21 项必需）是否符合发布策略。

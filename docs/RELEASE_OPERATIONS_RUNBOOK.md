@@ -568,3 +568,48 @@ git diff --ignore-space-at-eol --numstat origin/main...HEAD
 - [ ] 真机人工补验已完成并留档（真实麦克风录音、音频焦点/打断、厂商 ROM 权限弹窗、弱网切换、真实文件选择器）；
 - [ ] 生产 Docker 仍固定 Node 24（未因 Node 26 兼容矩阵升级）；如未来要升级 Node 26，须单独完成发布验收；
 - [ ] 未将应用商店上架包或 CI 临时签名产物当作正式发布包；未上传应用商店；未部署生产；PR 保持 open 待独立复核。
+
+## 11. 验收工具安全、API 24 可行性与发布门禁（第十八阶段）
+
+### 11.1 验收脚本设备设置保护
+
+验收脚本（`scripts/android-emulator-acceptance.mjs`）在修改任何系统设置前通过 `DeviceStateGuard.capture()` 读取并保存原始状态，并在 `finally` 中调用 `restoreAll()` 恢复：
+
+| 设置 | 原始值读取 | 修改 | 恢复 |
+|---|---|---|---|
+| `hide_error_dialogs` | `settings get global hide_error_dialogs` | `settings put global hide_error_dialogs 1` | 原始为 `null` 时 `settings delete global hide_error_dialogs`，否则写回原值 |
+| 锁屏启用状态 | `locksettings get-disabled` | `locksettings set-disabled true` | 按原始值 `locksettings set-disabled true/false`（原始值不可读时跳过修改） |
+| SystemUI 启用状态 | `pm list packages -d com.android.systemui`（回退 `pm dump`） | API 26 权限验证期间 `pm disable-user --user 0 com.android.systemui` | 按原始值 `pm enable` / `disable-user` |
+
+- 仅允许在 Android Emulator 上修改：`assertEmulator()` 校验序列号 `emulator-*`、`ro.kernel.qemu=1`、`ro.boot.qemu=1` 或 `ro.hardware` 匹配 `goldfish|ranchu|emu`，真实设备直接拒绝执行。
+- 每条恢复命令都回读校验，任何恢复失败都会记入 `errors` 并使门禁失败（`restoreOk=false` → `ok=false` → 进程退出码 1）；日志输出 `DEVICE_SETTINGS_RESTORE_RESULT`。
+- 本地故障注入单测：`node --test server/tests/android-emulator-acceptance.test.mjs`（覆盖正常、断言失败、超时、异常四种出口及各恢复命令单独失败的 5 类注入）。
+
+### 11.2 Android 7.0（API 24）独立可行性验证
+
+```bash
+# 必须在独立工作树/独立 checkout 目录执行（脚本会拒绝直接修改 PR 工作树）
+node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-dir <证据输出目录>
+# 输出：api24-feasibility.json（含 verdict/feasible/officialSupport/versions/sdk/plugins/probe/build/firstHardBlocker）
+```
+
+- 当前结论：`feasible=false`、`verdict=not-feasible`、`minSupportedApi=26`；第一硬性限制为 `@capacitor/android 9.2.0` 官方支持 API 26+（Android 8.0+）且要求 WebView Chrome 60+。CI 中 `android-api24-feasibility` 在 `api24-probe` 独立 checkout 执行真实构建；`android-api24-emulator` 仅在 `feasible == 'true'` 时运行（当前 skipped）。
+- 探针工作树仅在验证期间临时改 `minSdkVersion=24`，`finally` 中恢复为 26；PR 工作树保持 `minSdkVersion 26` 不变。
+
+### 11.3 系统文件选择器真实端到端验收
+
+- 必需项 `file-chooser` 与 `media-upload-image` 合并为同一条真实链路：点击应用「＋ 上传」→ 系统选择器（API 26 DocumentsUI；API 34/36 PhotoPicker）→ 真实点选测试图片 → `WebChromeClient` 回调写入 `input.files[0]` → 大小/MIME/SHA-256 校验 → 上传 → 图片展示 → 签名 URL 下载与完整性校验。禁止用 JS 注入文件替代系统选择器流程。
+- 测试图片经 `adb push` 到 `/sdcard/Download/fv-chooser-e2e.png` 并用 `content insert`/`scan_volume` 建立 MediaStore 索引；PhotoPicker 返回媒体 ID 文件名（如 `1000000017.png`）时以字节数 + SHA-256 校验内容一致。
+- 选择器交互诊断：日志输出“选择器界面（第 N 轮）”“选择器点击「…」@[x,y] → 焦点：…”；容器节点（如 `photo_picker_sheet_container`）不会被误选为缩略图，点击后以焦点回到 `com.familyvault.app` 判定命中。
+
+### 11.4 发布门禁
+
+- `evaluateAcceptanceGate`：21 项全部为必需项（`OPTIONAL_CHECK_IDS=[]` 显式白名单）；必需项缺失、`fail`、`not-covered`，或出现未列入白名单的未知项，或设备设置恢复失败，均使门禁失败、CI 步骤失败（`ACCEPTANCE_GATE_RESULT` 中 `ok=false`）。
+- 本地验证：`node --test server/tests/android-emulator-acceptance.test.mjs` 中的发布门禁用例与故障注入用例。
+
+### 11.5 第十八阶段发布前检查清单
+
+- [ ] CI 9 个 Job 结果符合预期：8 个 success + `android-api24-emulator` skipped（按设计）；三 API 模拟器均为 21/21 且 `ACCEPTANCE_GATE_RESULT.ok=true`、`DEVICE_SETTINGS_RESTORE_RESULT.ok=true`；
+- [ ] 真机人工补验已完成并留档（本阶段仍仅模拟器验证）；
+- [ ] 如需支持 Android 7.0，另行评估降级 Capacitor 主版本方案并立项，不得以 Manifest 覆盖/删依赖/降关键依赖版本伪造兼容；
+- [ ] 未使用生产签名密钥、未上传应用商店、未部署生产、未合并 PR（等待独立复核）。
