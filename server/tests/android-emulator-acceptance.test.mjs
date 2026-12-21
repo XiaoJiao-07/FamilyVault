@@ -329,6 +329,7 @@ test('系统文件选择器真实选择：解析文件名/导航目录/确认按
   assert.match(src, /attempt <= 3 && !nativeFileEvidence/, 'PhotoPicker 偶发不回调时最多重试 3 次真实系统选择，断言不放宽')
   assert.match(src, /More options\|更多选项/, 'Android 13+ 必须支持从 PhotoPicker 更多选项进入系统文件树（DocumentsUI）')
   assert.match(src, /Browse files\|Browse\|Files/, '必须支持 Browse files 导航以按文件名精确选择')
+  assert.match(src, /device\.keyevent\(66\)/, 'DocumentsUI 选中后未提交时须用回车确认真实选择')
   assert.match(src, /content call --uri content:\/\/media --method scan_volume/, 'Android 12+ 必须显式触发 MediaStore 索引，否则 PhotoPicker 看不到推送图片')
   assert.doesNotMatch(src, /__injectFile\('input\[type="file"\]\[accept="image\/\*"\]', 'emu-test\.png'/, '真实图片上传不得再使用 JS 注入替代系统选择器')
 })

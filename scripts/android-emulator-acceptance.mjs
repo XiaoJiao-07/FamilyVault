@@ -1123,6 +1123,7 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
   return {
     focus: focus.replace(/\s+/g, ' ').slice(0, 200),
     file: String(fileNode.text || fileNode.desc || fileName).slice(0, 120),
+    fileCenter: fileNode.center,
     navTargets,
     photoPermissionTapped,
     moreOptionsTapped,
@@ -1390,13 +1391,29 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       chooserEvidence = { ...selection, fixture, attempt }
       console.log(`[android-emulator] 系统选择器交互证据（第 ${attempt} 次）：${JSON.stringify(chooserEvidence)}`)
       shot(`02a-system-chooser-selected-${attempt}`)
+      const callbackReady = `return Boolean(window.__fvNativeFile && window.__fvNativeFile.sha256);`
       try {
-        await waitPage(page, `return Boolean(window.__fvNativeFile && window.__fvNativeFile.sha256);`, { timeoutMs: 7000, label: 'WebChromeClient 原生文件回调' })
+        await waitPage(page, callbackReady, { timeoutMs: 4500, label: 'WebChromeClient 原生文件回调' })
         nativeFileEvidence = await pageEval(page, `return window.__fvNativeFile;`)
-      } catch (e) {
-        lastCallbackError = e && e.message ? e.message : String(e)
-        console.log(`[android-emulator] 第 ${attempt} 次系统选择器未收到原生文件回调：${lastCallbackError.slice(0, 200)}`)
+      } catch {
+        // DocumentsUI 的 Recent images 网格点击后偶发只选中不提交：先回车确认，再按缓存坐标重点击
+        try {
+          device.keyevent(66)
+          await sleep(1200)
+          await waitPage(page, callbackReady, { timeoutMs: 3500, label: '原生文件回调（回车确认）' })
+          nativeFileEvidence = await pageEval(page, `return window.__fvNativeFile;`)
+        } catch {
+          try {
+            if (selection.fileCenter) device.tap(selection.fileCenter[0], selection.fileCenter[1])
+            await sleep(1200)
+            await waitPage(page, callbackReady, { timeoutMs: 3500, label: '原生文件回调（再次点击文件）' })
+            nativeFileEvidence = await pageEval(page, `return window.__fvNativeFile;`)
+          } catch (e3) {
+            lastCallbackError = e3 && e3.message ? e3.message : String(e3)
+          }
+        }
       }
+      if (!nativeFileEvidence) console.log(`[android-emulator] 第 ${attempt} 次系统选择器未收到原生文件回调：${lastCallbackError.slice(0, 200)}`)
     }
     if (!nativeFileEvidence) {
       throw new Error(`系统选择器真实选择后 3 次均未收到 WebChromeClient 文件回调：${lastCallbackError.slice(0, 300)}；最后一次交互=${JSON.stringify(chooserEvidence)}`)
