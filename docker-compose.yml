@@ -1,3 +1,6 @@
+# 单实例部署限制（第二十一阶段）：当前 SQLite/sql.js 数据库仅支持单进程/单容器读写同一数据卷。
+# 禁止水平扩展：不要使用 `docker compose up --scale familyvault=N`（N>1）、Kubernetes replicas>1，
+# 也不要让多个容器/主机共享同一 familyvault-data 卷；服务端不提供可靠的重复写入自动检测（见运行手册第 14 节）。
 services:
   familyvault:
     build: .
@@ -31,6 +34,7 @@ services:
       - QWEN_MODEL=${QWEN_MODEL:-}
     volumes:
       # /app/data 统一覆盖 database.sqlite、uploads/、media-archive/ 三类持久化数据
+      # 仅允许单容器写者挂载；禁止多副本/多容器共享该卷（sql.js 整库内存写回不支持并发写）
       - familyvault-data:/app/data
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]

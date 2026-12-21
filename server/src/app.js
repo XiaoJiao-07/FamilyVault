@@ -131,6 +131,7 @@ export async function startServer(port = process.env.PORT || 3000) {
   assertSecurityConfig()
   // Initialize database
   await initDatabase()
+  console.log('ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节')
   return new Promise((resolve, reject) => {
     const server = app.listen(port, () => {
       console.log(`🚀 FamilyVault Server running on http://localhost:${port}`)

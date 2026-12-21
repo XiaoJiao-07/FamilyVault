@@ -135,6 +135,23 @@ export function revokeAllAuthSessions(db, userId, options = {}) {
   return typeof db.getRowsModified === 'function' ? Number(db.getRowsModified()) : 0
 }
 
+/**
+ * 撤销全部未撤销会话（第二十一阶段：数据库从 .bak 恢复后强制全端重新登录）：
+ * - 跨全部用户生效，只更新 revoked_at IS NULL 的记录（幂等）；
+ * - 调用方必须通过 runPersistedMutation 等持久化边界落盘，并只在落盘成功后继续启动；
+ * - 返回本次实际由“未撤销”变为“已撤销”的行数。
+ */
+export function revokeAllActiveAuthSessions(db, options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now()
+  const reason = String(options.reason || 'revoked').slice(0, 64)
+  db.run(
+    `UPDATE auth_sessions SET revoked_at = ?, revoke_reason = ?
+     WHERE revoked_at IS NULL`,
+    [new Date(now).toISOString(), reason]
+  )
+  return typeof db.getRowsModified === 'function' ? Number(db.getRowsModified()) : 0
+}
+
 /** 清理已过期会话（供启动/维护任务调用），返回删除数量 */
 export function pruneExpiredAuthSessions(db, now = Date.now()) {
   db.run('DELETE FROM auth_sessions WHERE expires_at <= ?', [now])

@@ -9,7 +9,9 @@
  * 4. 媒体上传、签名下载、备份、源文件丢失、恢复；
  * 5. 停止/重启后的数据库与媒体恢复；
  * 6. 发布版本升级与回滚演练（release 目录切换 + 升级后写入 + 应用回滚 + 快照回滚）；
- * 7. 清理仅删除本次创建的临时目录，并验证非 Staging 目录/生产数据目录被拒绝。
+ * 7. 灾备恢复（第二十一阶段）：主库损坏后从“退出登录之前”的备份恢复，真实进程强制撤销历史会话，
+ *    旧 JWT 与旧媒体链接 401、数据/媒体完整、审计日志不含敏感值；
+ * 8. 清理仅删除本次创建的临时目录，并验证非 Staging 目录/生产数据目录被拒绝。
  *
  * 运行：node scripts/staging-acceptance.mjs
  * 所有数据均在系统临时目录内，不访问、不修改任何生产数据库或生产媒体目录。
@@ -416,7 +418,79 @@ async function main() {
       return `数据库/uploads/media-archive 快照恢复成功，回滚后数据与媒体一致，健康检查通过`
     })
 
-    await step('10. 停止与精确清理（仅本次创建的临时目录）', async () => {
+    await step('10. 灾备恢复：主库损坏后从退出前备份恢复 → 强制撤销历史会话（真实进程）', async () => {
+      const signedOld = await request(base, 'GET', `/api/upload/sign?names=${encodeURIComponent(media.filename)}`, { token: userA.token })
+      assert.equal(signedOld.status, 200)
+      const oldMediaUrl = signedOld.body?.urls?.[media.filename]
+      assert.ok(oldMediaUrl, '恢复演练前应能签发媒体链接')
+      const oldToken = userA.token
+      const oldSid = JSON.parse(Buffer.from(oldToken.split('.')[1], 'base64url').toString('utf8')).sid
+      const dbPath = assertInside(root, state.paths.database, 'database')
+      const preLogoutBackup = assertInside(root, path.join(root, 'backup-pre-logout.sqlite'), 'pre-logout backup')
+      fs.copyFileSync(dbPath, preLogoutBackup)
+
+      const logout = await request(base, 'POST', '/api/auth/logout', { token: oldToken })
+      assert.equal(logout.status, 200, `logout -> ${logout.status} ${logout.text}`)
+      assert.equal(logout.body?.revoked, true)
+      const oldMeBefore = await request(base, 'GET', '/api/auth/me', { token: oldToken })
+      assert.equal(oldMeBefore.status, 401)
+      const oldMediaBefore = await request(base, 'GET', oldMediaUrl, { raw: true })
+      assert.equal(oldMediaBefore.status, 401)
+      const oldMediaBeforeBody = JSON.parse(oldMediaBefore.buffer.toString('utf8'))
+      assert.equal(oldMediaBeforeBody.reason, 'media-session-revoked')
+
+      await stopStaging(root)
+      running = false
+      // 模拟灾备：主库损坏；.bak 设为“退出登录之前”的备份（其中旧会话仍有效）
+      const backupBytes = fs.readFileSync(preLogoutBackup)
+      const corrupt = Buffer.from(backupBytes)
+      for (let i = 0; i < Math.min(128, corrupt.length); i += 1) corrupt[i] = 0xff
+      fs.writeFileSync(dbPath, corrupt)
+      fs.writeFileSync(`${dbPath}.bak`, backupBytes)
+
+      const recovered = await startStaging(root)
+      running = true
+      base = recovered.url
+      assert.equal(recovered.releaseId, v1Id)
+      const oldMeAfter = await request(base, 'GET', '/api/auth/me', { token: oldToken })
+      assert.equal(oldMeAfter.status, 401, '恢复后旧 JWT 必须 401')
+      const oldMediaAfter = await request(base, 'GET', oldMediaUrl, { raw: true })
+      assert.equal(oldMediaAfter.status, 401, '恢复后旧媒体 URL 必须 401')
+      const oldMediaAfterBody = JSON.parse(oldMediaAfter.buffer.toString('utf8'))
+      assert.equal(oldMediaAfterBody.reason, 'media-session-revoked')
+
+      const login = await loginUser(base, userA.username, userA.password)
+      userA.token = login.token
+      const data = await getFamilyData(base, userA.token, 'heirlooms')
+      assert.equal(JSON.stringify(data.data).includes('B 的家庭数据'), true, '恢复后家庭数据应完整')
+      const integrity = await request(base, 'GET', '/api/upload/integrity', { token: userA.token })
+      assert.equal(integrity.status, 200)
+      assert.equal(integrity.body.data.summary.integrityFailed, 0)
+      assert.ok(integrity.body.data.summary.ok >= 1, '恢复后媒体记录应完整')
+      const signedNew = await request(base, 'GET', `/api/upload/sign?names=${encodeURIComponent(media.filename)}`, { token: userA.token })
+      assert.equal(signedNew.status, 200)
+      const newUrl = signedNew.body?.urls?.[media.filename]
+      assert.ok(newUrl, '恢复后重新登录应能重新签发媒体链接')
+      const download = await request(base, 'GET', newUrl, { raw: true })
+      assert.equal(download.status, 200)
+      assert.equal(sha256(download.buffer), media.sha256)
+
+      const log = fs.readFileSync(state.logFile, 'utf8')
+      assert.ok(log.includes('"event":"database_recovered"'), '应记录数据库恢复审计事件')
+      assert.ok(log.includes('"event":"recovery_sessions_revoked"'), '应记录恢复后会话撤销审计事件')
+      assert.ok(log.includes('"reason":"database-backup-recovery"'))
+      assert.ok(log.includes('"revokedSessions":'))
+      for (const [label, secret] of [['旧 JWT', oldToken], ['旧 sid', oldSid], ['用户密码', USER_PASSWORD], ['旧媒体 URL', oldMediaUrl]]) {
+        assert.equal(log.includes(secret), false, `审计日志不得包含${label}`)
+      }
+      assert.equal(log.includes('s='), false, '审计日志不得包含媒体签名参数')
+      assert.equal(fs.existsSync(`${dbPath}.recovery-pending`), false, '撤销成功落盘后应清理恢复待处理标记')
+      assert.ok(fs.readdirSync(path.dirname(dbPath)).some(name => name.includes('.corrupt-')), '应保留损坏主库证据')
+      assert.equal(fs.existsSync(`${dbPath}.bak`), true, '已有备份不得被删除')
+      return `主库损坏 → 从退出前备份恢复：旧 JWT/旧媒体链接 401，强制撤销日志已记录，数据/媒体完整，重新登录与媒体下载可用`
+    })
+
+    await step('11. 停止与精确清理（仅本次创建的临时目录）', async () => {
       await stopStaging(root)
       running = false
       const decoy = fs.mkdtempSync(path.join(os.tmpdir(), 'not-a-staging-dir-'))

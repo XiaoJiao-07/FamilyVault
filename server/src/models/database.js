@@ -5,6 +5,7 @@ import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import bcrypt from 'bcryptjs'
 import { applySchema, getUserVersion, CURRENT_SCHEMA_VERSION } from './schema.js'
+import { revokeAllActiveAuthSessions } from '../services/authSessions.js'
 import { getDatabasePath } from '../config/paths.js'
 import { isWeakSecret } from '../config/env.js'
 
@@ -124,6 +125,11 @@ const INITIAL_RECOVERY_STATE = {
 
 const recoveryState = { ...INITIAL_RECOVERY_STATE }
 
+// 第二十一阶段：本次进程打开数据库时是否实际执行了 .bak 恢复
+let openedFromBackupRecovery = false
+// 仅测试使用：故障注入（模拟恢复后撤销会话写盘失败），生产环境为 null
+let recoveryRevocationSaveHookForTests = null
+
 export function getDatabaseRecoveryState() {
   return { ...recoveryState }
 }
@@ -131,6 +137,47 @@ export function getDatabaseRecoveryState() {
 /** 仅测试使用：重置恢复状态记录 */
 export function resetDatabaseRecoveryStateForTests() {
   Object.assign(recoveryState, INITIAL_RECOVERY_STATE)
+  openedFromBackupRecovery = false
+  recoveryRevocationSaveHookForTests = null
+}
+
+/** 仅测试使用：注入恢复后撤销会话的落盘函数（用于模拟写盘失败，必须拒绝启动） */
+export function setRecoverySessionRevocationSaveHookForTests(hook) {
+  recoveryRevocationSaveHookForTests = typeof hook === 'function' ? hook : null
+}
+
+/** 恢复后待撤销会话的持久化标记文件路径（与数据库同目录，非 .bak，不包含任何用户/会话数据） */
+export function recoveryPendingMarkerPath(dbPath) {
+  return `${dbPath}.recovery-pending`
+}
+
+const RECOVERY_PENDING_MARKER_VERSION = 1
+
+function writeRecoveryPendingMarker(fsImpl, markerPath, payload) {
+  const tmpPath = `${markerPath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
+  let fd = null
+  try {
+    fd = fsImpl.openSync(tmpPath, 'w', 0o600)
+    writeBufferFully(fsImpl, fd, Buffer.from(JSON.stringify(payload), 'utf8'))
+    fsImpl.fsyncSync(fd)
+    fsImpl.closeSync(fd)
+    fd = null
+    fsImpl.renameSync(tmpPath, markerPath)
+  } catch (error) {
+    if (fd != null) { try { fsImpl.closeSync(fd) } catch { /* ignore */ } }
+    try { fsImpl.unlinkSync(tmpPath) } catch { /* ignore */ }
+    throw error
+  }
+}
+
+function removeRecoveryPendingMarker(fsImpl, markerPath) {
+  try {
+    if (typeof fsImpl.existsSync !== 'function' || !fsImpl.existsSync(markerPath)) return true
+    fsImpl.unlinkSync(markerPath)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function logRecovery(level, payload) {
@@ -339,6 +386,31 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
     )
   }
 
+  // 第二十一阶段：在替换正式数据库前先持久化“恢复待撤销会话”标记。
+  // 若恢复后进程在撤销/落盘前崩溃，或撤销落盘失败被拒绝启动，下次启动仍能据此强制撤销会话；
+  // 撤销成功落盘后由 initDatabase 清除标记。标记只含时间/版本/来源，不含 sid/JWT/密码/媒体 URL。
+  const markerPath = recoveryPendingMarkerPath(dbPath)
+  try {
+    writeRecoveryPendingMarker(fsImpl, markerPath, {
+      version: RECOVERY_PENDING_MARKER_VERSION,
+      at,
+      reason: 'backup-recovery-pending-session-revocation'
+    })
+  } catch {
+    recoveryState.result = 'recovery-marker-failed'
+    recoveryState.mainStatus = mainStatus
+    recoveryState.backupStatus = backupStatus
+    logRecovery('error', {
+      event: 'database_recovery_failed',
+      at,
+      source: 'backup',
+      result: 'recovery-marker-failed',
+      mainStatus,
+      backupStatus
+    })
+    throw new Error('数据库恢复失败：无法持久化恢复待处理标记，已中止恢复且未修改主库或备份')
+  }
+
   // 只有备份通过完整性与 Schema 校验后才进入恢复流程
   let quarantinePath = null
   if (mainExists) {
@@ -347,6 +419,7 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
       quarantinePath = uniqueEvidencePath(fsImpl, evidenceBase)
       fsImpl.renameSync(dbPath, quarantinePath)
     } catch {
+      removeRecoveryPendingMarker(fsImpl, markerPath)
       recoveryState.result = 'quarantine-failed'
       recoveryState.mainStatus = mainStatus
       recoveryState.backupStatus = backupStatus
@@ -379,6 +452,7 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
     if (quarantinePath && !fsImpl.existsSync(dbPath)) {
       try { fsImpl.renameSync(quarantinePath, dbPath) } catch { /* 隔离文件仍保留，不覆盖证据 */ }
     }
+    removeRecoveryPendingMarker(fsImpl, markerPath)
     recoveryState.result = 'recovery-interrupted'
     recoveryState.mainStatus = mainStatus
     recoveryState.backupStatus = backupStatus
@@ -430,6 +504,7 @@ export async function getDatabase() {
     }
     const dbPath = getDatabasePath()
     const opened = openDatabaseForPath(SQL, dbPath)
+    openedFromBackupRecovery = opened.recovery?.recovered === true
     db = new DatabaseHandle(opened.raw, { isProduction: true })
 
     // 【第二阶段修复】显式启用外键约束。
@@ -658,11 +733,93 @@ export function runPersistedMutation(database, mutate, options = {}) {
   return result
 }
 
+/**
+ * 第二十一阶段 P1：数据库发生 .bak 恢复后，在监听 HTTP 端口前强制撤销全部历史会话。
+ *
+ * 触发条件（二者满足其一）：
+ * - 本次进程打开数据库时实际执行了 .bak 恢复（openedFromBackupRecovery）；
+ * - 存在上次恢复遗留的 .recovery-pending 标记（例如恢复后撤销落盘失败被拒绝启动，
+ *   或进程在恢复与撤销之间崩溃；此时主库已是恢复出的有效库，不会再次触发 .bak 恢复）。
+ *
+ * 可靠性：
+ * - 撤销通过 runPersistedMutation 执行：写盘失败会回滚内存并返回失败，随后抛错拒绝启动；
+ * - 只有写盘成功后才移除标记并输出安全审计日志；绝不只改内存 revoked_at；
+ * - 审计日志只含时间、触发来源、撤销数量与原因，不含 sid/JWT/密码/媒体 URL。
+ */
+function revokeSessionsAfterBackupRecovery(database, dbPath) {
+  const markerPath = recoveryPendingMarkerPath(dbPath)
+  const markerPresent = fs.existsSync(markerPath)
+  if (!openedFromBackupRecovery && !markerPresent) return
+
+  const at = new Date().toISOString()
+  const trigger = openedFromBackupRecovery ? 'backup-recovery' : 'recovery-pending-marker'
+  const save = recoveryRevocationSaveHookForTests || (() => saveDatabase())
+  let result
+  try {
+    result = runPersistedMutation(
+      database,
+      () => {
+        const revoked = revokeAllActiveAuthSessions(database, {
+          now: Date.now(),
+          reason: 'database-backup-recovery'
+        })
+        return { ok: true, revoked, at }
+      },
+      {
+        save,
+        shouldPersist: () => true,
+        failureResult: () => ({ ok: false, revoked: 0, at })
+      }
+    )
+  } catch (error) {
+    logRecovery('error', {
+      event: 'recovery_session_revocation_failed',
+      at,
+      trigger,
+      result: 'refused-startup',
+      stage: 'mutation'
+    })
+    throw new Error('数据库恢复后撤销历史会话失败：拒绝启动（未开始监听端口）', { cause: error })
+  }
+
+  if (!result || result.ok !== true) {
+    logRecovery('error', {
+      event: 'recovery_session_revocation_failed',
+      at,
+      trigger,
+      result: 'refused-startup',
+      stage: 'persist'
+    })
+    throw new Error('数据库恢复后撤销历史会话失败：撤销状态未能可靠落盘，拒绝启动（未开始监听端口）')
+  }
+
+  let markerCleared = false
+  try {
+    if (fs.existsSync(markerPath)) { fs.unlinkSync(markerPath); markerCleared = true }
+  } catch {
+    markerCleared = false
+  }
+  openedFromBackupRecovery = false
+  logRecovery('warn', {
+    event: 'recovery_sessions_revoked',
+    at,
+    trigger,
+    reason: 'database-backup-recovery',
+    revokedSessions: Number(result.revoked) || 0,
+    persisted: true,
+    markerCleared
+  })
+}
+
 export async function initDatabase() {
   const database = await getDatabase()
 
   // 创建表
   applySchema(database)
+
+  // 第二十一阶段：.bak 恢复后（或存在遗留恢复标记）必须在监听端口前撤销全部历史会话，
+  // 撤销写盘失败直接抛错拒绝启动（此时 startServer 尚未调用 app.listen）。
+  revokeSessionsAfterBackupRecovery(database, getDatabasePath())
 
   // 种子数据：保证全新部署也能立即注册/登录，避免「没有邀请码也没有管理员」的死锁
   await seedInitialData(database)

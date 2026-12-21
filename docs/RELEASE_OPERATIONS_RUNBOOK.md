@@ -670,14 +670,14 @@ node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-
 - **启动校验与自动恢复流程**：
   1. 主库存在时先读字节并在独立 SQLite 实例执行 `PRAGMA integrity_check`（必须为 `ok`）与必需表/列 Schema 检查（users、invitation_codes、families、family_memberships、family_data、media_files 的关键列），并检查 `user_version` 不高于当前支持版本。
   2. 主库有效：直接使用（`result: "not-needed"`），不触碰 `.bak`。
-  3. 主库无效或缺失：在独立 SQLite 实例校验同目录 `<DATABASE_PATH>.bak`（完整 `integrity_check` + 必需 Schema）；校验通过才允许恢复。若主库原本存在，先将其 `rename` 为 `<db>.corrupt-<UTC时间戳>-<6位随机hex>` 隔离保留（绝不覆盖或删除证据），再把 `.bak` 内容写入 `<db>.recover.tmp-<随机后缀>`（权限 `0600`）+ fsync + 原子 rename 到主库路径；恢复中断会清理临时文件、尽量归还隔离主库，并拒绝启动。成功时记录 `scope: "database-recovery"`、`event: "database_recovered"`，仅包含时间、`source: "backup"`、`result: "recovered"`、主库状态、备份 Schema 版本、隔离文件名与恢复字节数——不记录任何用户数据、密钥或密码。
+  3. 主库无效或缺失：在独立 SQLite 实例校验同目录 `<DATABASE_PATH>.bak`（完整 `integrity_check` + 必需 Schema）；校验通过才允许恢复。若主库原本存在，先将其 `rename` 为 `<db>.corrupt-<UTC时间戳>-<6位随机hex>` 隔离保留（绝不覆盖或删除证据），并在替换主库前以临时文件 + fsync + rename 写入 `<DATABASE_PATH>.recovery-pending` 标记（仅含版本/时间/原因，不含任何用户或会话数据）；再把 `.bak` 内容写入 `<db>.recover.tmp-<随机后缀>`（权限 `0600`）+ fsync + 原子 rename 到主库路径；恢复中断会清理临时文件、尽量归还隔离主库、移除本次标记，并拒绝启动。成功时记录 `scope: "database-recovery"`、`event: "database_recovered"`，仅包含时间、`source: "backup"`、`result: "recovered"`、主库状态、备份 Schema 版本、隔离文件名与恢复字节数——不记录任何用户数据、密钥或密码。**第二十一阶段起，恢复后必须在监听端口前强制撤销全部历史会话（见 14.1），撤销落盘失败将拒绝启动且保留待撤销标记。**
   4. **Fail-closed**：主库无效且 `.bak` 缺失/损坏/结构不完整，或主库 `user_version` 高于当前支持版本（拒绝降级，且不回退旧备份）时，记录 `database_recovery_refused` 错误日志并**拒绝启动**；不会创建空数据库冒充恢复，也不会自动改写损坏主库或删除 `.bak`。
   5. 自动恢复只在“主库不可用 + `.bak` 完整校验通过”时发生；**不自动删除**旧数据库、旧 `.bak` 或隔离证据文件，也不替代多代离线/异地备份。`.bak` 仅保留上一代成功保存的数据库，不是长期备份。
 - **人工恢复边界**（以下情况必须人工介入，禁止依赖自动恢复或直接覆盖现场）：
   - 主库与 `.bak` 都无效/缺失，或启动日志出现 `database_recovery_refused`；
   - 需要恢复到更早时间点或升级前快照（自动恢复只认 `.bak`）；
   - 主库 `user_version` 过高（版本不兼容，应先用匹配版本代码或按 3.4 节快照流程处理）；
-  - 人工流程：停服 → 对当前 `data/`（主库、`.bak`、`.corrupt-*` 证据、`uploads/`、`media-archive/`）做只读快照留存 → 选用已验证可读的离线快照或 `.bak`（先独立校验完整性与必需 Schema）→ 保持数据库与 `uploads/`/`media-archive/` 同一时间点一致 → 原子替换后启动，核对日志无 `database_recovery_refused`，再验证登录、`/api/family`、`/api/data`、归档与 `/api/upload/integrity`。不得删除或覆盖损坏证据。
+  - 人工流程：停服 → 对当前 `data/`（主库、`.bak`、`.corrupt-*` 证据、`uploads/`、`media-archive/`）做只读快照留存 → 选用已验证可读的离线快照或 `.bak`（先独立校验完整性与必需 Schema）→ 保持数据库与 `uploads/`/`media-archive/` 同一时间点一致 → 原子替换 → **人工恢复同样可能回到旧会话状态：启动前创建空标记文件 `<DATABASE_PATH>.recovery-pending`（如 `touch data/database.sqlite.recovery-pending`），使服务端在监听端口前强制撤销全部历史会话并落盘** → 启动，核对日志无 `database_recovery_refused` 且出现 `recovery_sessions_revoked`，再验证登录、`/api/family`、`/api/data`、归档与 `/api/upload/integrity`。不得删除或覆盖损坏证据。
 - 验收测试：`node --test server/tests/database-backup-recovery.test.mjs`（主库损坏 + 有效备份恢复并保留证据与 `.bak`、legacy v1 备份恢复、主备都损坏/备份缺失/结构不完整/版本过高 fail-closed、恢复中断回滚并重试成功、真实服务进程恢复后可登录读数据且再次启动为 `not-needed`、日志不含用户数据/密钥/密码）。
 
 ### 12.6 第十九阶段验收命令
@@ -698,7 +698,7 @@ node --test e2e/media-cache-revocation-e2e.test.mjs
 - [ ] 反向代理/CDN 未缓存 `/api/upload/*`；媒体响应保持 `Cache-Control: private, no-store`；
 - [ ] 若处于多实例/负载均衡部署，已在网关层对 `/api/auth/login` 配置额外限流，并正确设置 `TRUST_PROXY`（默认 `false`，禁止 `true`/`*`）；
 - [ ] 独立前端域名访问 API 时已配置 `CORS_ALLOWED_ORIGINS`（无通配符）；
-- [ ] 已完成数据库 `.bak` 自动恢复演练（主库损坏恢复、主备都损坏 fail-closed）并留存证据与恢复时间/RPO/RTO 记录；
+- [ ] 已完成数据库 `.bak` 自动恢复演练（主库损坏恢复、主备都损坏 fail-closed）并留存证据与恢复时间/RPO/RTO 记录；恢复后已确认强制撤销历史会话（见 14.1/14.4）；
 - [ ] 服务端/客户端全量测试、浏览器 E2E（含媒体缓存撤销）、Staging、升级、Docker、Node 24/26、Android API 26/34/36 回归通过，等待技术负责人独立复核。
 
 ## 13. 第二十阶段：媒体授权撤销、自有来源边界与限流饱和保护
@@ -716,7 +716,7 @@ node --test e2e/media-cache-revocation-e2e.test.mjs
   - 媒体下载 `GET /api/upload/:filename` 在验签后实时校验会话：已撤销 → **401 `media-session-revoked`**；会话不存在/过期/与 URL/user 不匹配 → **401 `media-session-invalid`**；验签失败/篡改 sid 或缺少 sid（含升级前旧式无 sid 链接）→ 403 `media-link-invalid`；之后仍校验 `media_files` 归属与 `family_memberships` 实时成员关系（切换家庭或成员被移除 → 403）。所有成功与失败响应继续返回 `Cache-Control: private, no-store` 与 `Pragma: no-cache`；
   - **撤销时机**：退出登录立即生效（旧令牌任何 API 401、旧媒体链接 401）；账号切换/重新登录不恢复旧链接（旧会话保持撤销）；会话过期/被清理 → 401；成员被移除/加入其他家庭 → 403。多设备中撤销一个会话不影响其他设备会话，需退出所有设备时逐个退出或按后续管理接口 `revokeAllAuthSessions` 撤销（当前未暴露 HTTP 管理端点）。
 - **升级与兼容影响**：Schema v3 升级后，升级前签发的无 `sid` JWT 与无 `sid` 媒体链接一律视为无效（重新登录即可，符合 fail-closed）；媒体链接 TTL 仍为 1 小时，不延长；已泄漏且未过期的旧链接在退出登录/会话过期后也不再可用。
-- **残余边界**：若退出登录时数据库写盘失败，服务端诚实返回 503 且回滚（会话暂仍有效），客户端仍会清理本地会话；此时应重试退出，或由管理员清理/重启会话。会话表随 SQLite 持久化，`.bak` 恢复会回到备份时刻的会话状态（已撤销会话若备份早于撤销，可能恢复为有效——灾备恢复后如需强制全端下线，应通知用户重新登录/删除 `auth_sessions` 中未过期会话并重启，见 12.5 人工恢复边界）。
+- **残余边界**：若退出登录时数据库写盘失败，服务端诚实返回 503 并回滚（会话暂仍有效），客户端仍会清理本地会话；此时应重试退出，或由管理员清理/重启会话。会话表随 SQLite 持久化，`.bak` 恢复会回到备份时刻的会话状态（已撤销会话若备份早于撤销，可能恢复为有效）；**第二十一阶段已自动处理：`.bak` 自动恢复或存在恢复待撤销标记时，服务端在监听端口前强制撤销全部历史会话并可靠落盘，失败则拒绝启动（见 14.1）**；人工恢复数据库文件时须按 12.5 创建 `.recovery-pending` 标记以触发同样的强制撤销。
 - **多实例撤销一致性评估**：
   - 撤销状态存储在 SQLite `auth_sessions`，同一进程内的所有请求实时查询同一数据库句柄，撤销立即一致（单实例/Docker 单容器部署成立）。
   - 本应用使用 `sql.js`（WASM SQLite）将整库载入进程内存、写回文件，**不支持多进程/多实例同时写同一 SQLite 文件**（后写覆盖、会话撤销可能丢失）。因此**当前版本不支持多实例水平扩展下的媒体撤销一致性**；即使使用粘性会话（sticky session）也不能修复（旧媒体链接可能被负载均衡到持有旧内存快照的实例）。
@@ -765,3 +765,57 @@ node --test e2e/media-cache-revocation-e2e.test.mjs
 - [ ] 生产使用外部 ASR 时已配置经校验的 `PUBLIC_BASE_URL`（或 `ALLOWED_HOSTS` + 正确 `TRUST_PROXY`）；未配置时确认仅跳过外部转写、不影响上传/播放；
 - [ ] 登录限流饱和保护与 IP 级限流测试通过；多实例部署已在网关追加登录限流，且当前版本不宣称多实例撤销一致性（需单写者或迁移共享会话存储）；
 - [ ] 已完成服务端/客户端全量、浏览器 E2E（含媒体撤销）、家庭隔离、Node 24/26、Docker、Android API 26/34/36、数据库备份恢复回归，等待技术负责人独立复核。
+
+## 14. 第二十一阶段：灾备恢复后的会话安全与单实例部署边界
+
+### 14.1 数据库恢复后强制撤销全部历史会话（P1）
+
+- **根因**：第二十阶段引入会话绑定媒体凭证后，媒体链接与 JWT 依赖 `auth_sessions` 表。主库损坏时服务端会从 `.bak` 恢复，而 `.bak` 是上一代保存快照，可能保存着用户退出登录之前、尚未撤销的会话状态；恢复后已撤销的 `sid` 会重新变为有效，旧 JWT 与旧媒体链接在恢复后又能访问媒体，与“退出登录即撤销”的安全承诺冲突。
+- **实现**（`server/src/models/database.js` 的 `recoveryPendingMarkerPath` / `writeRecoveryPendingMarker` / `revokeSessionsAfterBackupRecovery`、`server/src/services/authSessions.js` 的 `revokeAllActiveAuthSessions`、`server/src/app.js` 的启动顺序）：
+  1. **检测实际恢复**：`openDatabaseForPath` 实际执行 `.bak` 恢复并原子替换主库后，模块记录本次进程打开来源为备份恢复（`openedFromBackupRecovery`）；`getDatabase()` 将其保留给启动流程使用。正常打开有效主库（`not-needed`）或全新库不会触发撤销。
+  2. **持久化待撤销标记（跨崩溃窗口）**：在替换主库前，先以临时文件 + fsync + rename 写入 `<DATABASE_PATH>.recovery-pending`（权限 `0600`，仅含 `version/at/reason`，不含 sid、JWT、密码、媒体 URL 或任何用户数据）。若进程在恢复后、撤销落盘前崩溃，或撤销写盘失败被拒绝启动，下次启动即使主库已是“有效数据库”而不再触发 `.bak` 恢复，也会因该标记继续执行强制撤销；只有撤销持久化成功后才会删除标记。
+  3. **监听前撤销**：`initDatabase()` 依次执行 `applySchema()`（旧版备份自动补齐 Schema v3 会话表）→ `revokeSessionsAfterBackupRecovery()`，全部完成并成功落盘后 `startServer()` 才调用 `app.listen()`。因此不存在“端口已对外服务但会话尚未撤销”的实例。
+  4. **可靠持久化边界**：撤销通过 `runPersistedMutation` 执行，在单次变更中 `UPDATE auth_sessions SET revoked_at=?, revoke_reason='database-backup-recovery' WHERE revoked_at IS NULL`，随后经 `saveDatabase()`（临时文件 + fsync + `.bak` 轮换 + 原子 rename）落盘。**写盘失败会回滚内存修改并抛出启动错误，`startServer()` 拒绝启动、进程非零退出，不监听端口**；绝不只修改内存 `revoked_at`。故障解除后重新启动会凭遗留标记重试撤销。
+  5. **数据不受影响**：只更新 `auth_sessions` 的撤销列，不删除用户、家庭、家庭数据、媒体记录、上传文件或已有备份；`.bak`、损坏主库 `.corrupt-*` 证据继续保留，不自动删除任何备份/证据；`.recovery-pending` 标记在撤销成功后清理。
+  6. **恢复后必须重新登录**：历史 JWT 因会话 `revoked_at` 非空在 `createAuthGuard` 返回 401；历史媒体链接因会话已撤销返回 401 `media-session-revoked`。用户使用原密码重新登录可创建新会话并正常使用；现有新会话不受影响（仅撤销恢复时已存在的历史会话）。
+  7. **安全审计日志**（结构化 JSON，`console.warn`/`console.error`）：
+     - 成功：`scope:"database-recovery"`、`event:"recovery_sessions_revoked"`、`at`、`trigger`（`backup-recovery` 或 `recovery-pending-marker`）、`reason:"database-backup-recovery"`、`revokedSessions`（数量）、`persisted:true`、`markerCleared`；
+     - 失败：`event:"recovery_session_revocation_failed"`、`at`、`trigger`、`result:"refused-startup"`、`stage`（`persist`/`mutation`）；
+     - 日志不包含 sid、会话哈希、JWT、密码、媒体 URL 或任何用户数据。
+- **人工恢复补充**：若运维手工用离线快照替换数据库文件（不走 `.bak` 自动恢复），替换后在启动前创建空文件 `<DATABASE_PATH>.recovery-pending`，服务端启动时同样会强制撤销全部历史会话并落盘（随后删除标记）；不创建标记则人工恢复的旧库中历史会话仍保持原状态，这是人工操作必须遵守的步骤。
+- **验收测试**：`node --test server/tests/recovery-session-revocation.test.mjs`（真实子进程：场景 A 退出前备份恢复 → 旧 JWT/旧媒体 URL 401、数据/媒体完整、重新登录可用；场景 B 撤销写盘失败 → 拒绝启动且不监听、遗留标记在故障解除后触发撤销；场景 C 重复正常重启不复活已撤销会话、新登录持续可用）、`node --test server/tests/database-backup-recovery.test.mjs`、`node --test server/tests/auth-session-media-access.test.mjs`、`node --test e2e/media-cache-revocation-e2e.test.mjs`。
+
+### 14.2 多实例部署限制与重复写入检测评估（P1）
+
+- **支持范围：仅单实例（单进程 / 单容器）**。每份 `database.sqlite`（及其 `.bak`、`.recovery-pending`、`uploads/`、`media-archive/`）在任意时刻只能由一个应用进程读写。Docker 默认单容器即受支持形态；`restart: unless-stopped`、停机后重启、单容器重建（先停止旧容器再启动新容器）均受支持。
+- **明确禁止**：
+  - 禁止 `docker compose up --scale familyvault=N`（N>1）、Kubernetes `replicas > 1`、多主机共享同一数据卷（NFS/SMB/云文件共享）运行多个副本；
+  - 禁止滚动更新期间新旧进程同时读写同一数据目录（必须保证旧进程完全退出后再启动新进程）；
+  - 禁止把同一 SQLite 数据文件挂载给多个实例/工作进程做水平扩展。登录限流也是进程内存计数，多实例不共享且重启清零；媒体撤销状态同样只在单实例内即时一致。
+- **原因**：当前数据库层为 `sql.js`（WASM SQLite），启动时把整库载入进程内存，每次写操作导出整库快照写临时文件 + fsync + rename 覆盖主文件并把上一版轮换为 `.bak`。多个进程各自持有独立内存副本并发写会出现后写覆盖（丢失其他实例写入、会话撤销被覆盖、家庭/媒体记录丢失），甚至数据库损坏；文件系统层面没有跨实例的写协调。
+- **重复数据库写入进程检测评估**：**未实现可靠的启动时重复写入检测，也不宣称具备该能力。** 评估结论：PID/进程存活探测或锁文件无法在容器 PID 命名空间（各容器进程都可能是 PID 1）、跨主机共享卷、PID 复用、进程崩溃遗留锁、NFS 锁语义差异等场景下可靠区分“合法重启”与“并发重复写者”，错误判定会阻断正常重启或在真正并发时漏报；`sql.js` 也不对数据库文件持有操作系统级排他锁。启动时仅输出单实例部署提示日志（“部署模式：单实例……”），该日志不是检测机制。因此部署者必须通过编排层（Compose 单容器、Deployment 单副本/`Recreate` 策略）保证同一数据目录只有一个写者。
+- **未来迁移路径（本阶段不仓促实施）**：若需水平扩展，应先将会话/撤销状态与业务数据迁移到共享数据库（如 PostgreSQL/MySQL，`auth_sessions` 表 + 事务/行级撤销），或引入共享会话存储（如 Redis）承载 `sid` 撤销与登录限流计数，同时把媒体文件迁移到共享对象存储并加分布式锁/单写者写入；应用层所有实例每次请求实时查询共享撤销状态，负载均衡无需粘性会话。该迁移涉及数据一致性、故障降级与备份恢复方案重设计，应单独立项，不在本阶段用 Redis 或更换数据库仓促替代。
+- **验收方式**：`node --test server/tests/recovery-session-revocation.test.mjs`；`npm run docker:acceptance` 仍为单容器验证，不覆盖多实例（禁止拓扑）。
+
+### 14.4 第二十一阶段验收命令与发布前检查清单
+
+```bash
+node --test server/tests/recovery-session-revocation.test.mjs
+node --test server/tests/database-backup-recovery.test.mjs
+node --test server/tests/auth-session-media-access.test.mjs
+node --test server/tests/*.test.mjs
+node --test client/tests/*.test.mjs
+npm run staging:acceptance
+node scripts/upgrade-acceptance.mjs
+# 需先 npm run build：
+node --test e2e/media-cache-revocation-e2e.test.mjs
+node --test e2e/release-browser-e2e.test.mjs
+node --test e2e/pwa-offline-e2e.test.mjs
+```
+
+- [ ] 数据库 `.bak` 恢复后（或存在 `.recovery-pending` 标记时）启动日志出现 `database_recovered`（若发生恢复）与 `recovery_sessions_revoked`，`revokedSessions` 数量符合预期；日志不含 sid/JWT/密码/媒体 URL；
+- [ ] 恢复后旧 JWT 与旧媒体 URL 均返回 401（`media-session-revoked`），用户重新登录后可正常访问家庭数据与媒体，家庭数据/媒体记录/照片未丢失，`.bak` 与 `.corrupt-*` 证据保留；
+- [ ] 撤销会话写盘失败时服务拒绝启动（非零退出、未监听端口），磁盘不出现“撤销仅改内存未落盘却已提供服务”的状态；故障解除后重启可凭 `.recovery-pending` 标记完成撤销；
+- [ ] 手工用离线快照替换数据库文件时，已在启动前创建 `<DATABASE_PATH>.recovery-pending` 标记触发强制撤销；
+- [ ] 部署保持单实例/单容器（未使用 `--scale`、Kubernetes `replicas>1`、多主机共享卷或重叠滚动更新）；已知服务端不提供重复写者自动检测，由编排保证单写者；
+- [ ] 已完成服务端/客户端全量、会话撤销、媒体授权、数据库备份恢复、浏览器 E2E、Staging 真实进程恢复、Node 24/26、Docker 部署验收、Android API 26/34/36，等待技术负责人独立复核。

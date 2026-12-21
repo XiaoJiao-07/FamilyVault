@@ -193,9 +193,11 @@ docker compose logs familyvault
 
 > 首次初始化安全说明：数据库为空时必须配置 `ADMIN_PASSWORD`（生产至少 16 位且不得为弱/占位口令）与 `INITIAL_INVITATION_CODE`（6-64 位 `A-Z0-9_-`），服务端拒绝在缺少或弱凭证时启动，也不会把密码/邀请码输出到标准日志或错误日志。已有用户的数据库升级/重启不需要这两个变量。环境变量与首次部署流程见 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 第 1、2 节。
 
+> **单实例部署限制（重要）**：当前数据库采用 `sql.js`（SQLite 整库载入内存 + 单写者原子落盘），**仅支持单实例/单容器运行**，禁止水平扩展：不要使用 `docker compose up --scale familyvault=N`（N>1）、Kubernetes `replicas > 1`、多主机共享数据卷或滚动更新期间新旧进程并发写同一数据目录。服务端不提供可靠的重复写入进程自动检测（启动仅输出单实例提示日志，不宣称检测能力），必须由部署编排保证同一 `database.sqlite` 只有一个写进程。数据库从 `.bak` 自动恢复后，服务端会在监听端口前强制撤销全部历史会话并要求重新登录（撤销落盘失败则拒绝启动）。详见运行手册第 14 节。
+
 > 正式发布前请按 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 执行环境变量配置、数据库迁移、媒体备份/恢复、密钥轮换、回滚与灾难恢复演练。
 > 可重复的隔离 Staging 部署与验收：`node scripts/staging-acceptance.mjs`（生命周期：`node scripts/staging.mjs init|start|health|stop|status|clean`）。
-> 跨版本 Schema 升级验收（旧版本数据库 fixture → 当前 Schema v2）：`node scripts/upgrade-acceptance.mjs`（或 `npm run upgrade:acceptance`）；Schema 版本与兼容/回滚边界见运行手册第 3 节。
+> 跨版本 Schema 升级验收（旧版本数据库 fixture → 当前 Schema v3）：`node scripts/upgrade-acceptance.mjs`（或 `npm run upgrade:acceptance`）；Schema 版本与兼容/回滚边界见运行手册第 3 节。
 > Docker 真实部署验收（镜像构建、Compose 配置、缺密钥失败、注册/登录/家庭数据、媒体上传与备份、容器重建后数据/媒体持久化、唯一 project 清理）：`npm run docker:acceptance`（需要 Docker 与 Docker Compose v2，CI 的 `docker-deploy-acceptance` Job 会实际执行）；容器内 `database.sqlite`、`uploads/`、`media-archive/` 统一由命名卷 `familyvault-data` 挂载到 `/app/data`，缺少 `JWT_SECRET`/`MEDIA_SECRET` 时 `docker compose up` 直接失败。
 
 ### 本地开发
