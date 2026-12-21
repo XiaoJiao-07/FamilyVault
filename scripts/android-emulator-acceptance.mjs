@@ -1347,14 +1347,31 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       }, true);
       return true;
     `)
-    // 点击应用内「＋ 上传」按钮 → WebChromeClient.onShowFileChooser → 真实系统文件选择器
-    await pageEval(page, `__click('.rel-add-btn'); return true;`)
-    const selection = await selectChooserFile(device, CHOOSER_FIXTURE_NAME)
-    chooserEvidence = { ...selection, fixture }
-    console.log(`[android-emulator] 系统选择器交互证据：${JSON.stringify(chooserEvidence)}`)
-    shot('02a-system-chooser-selected')
-    await waitPage(page, `return Boolean(window.__fvNativeFile && window.__fvNativeFile.sha256);`, { timeoutMs: 15000, label: 'WebChromeClient 原生文件回调' })
-    nativeFileEvidence = await pageEval(page, `return window.__fvNativeFile;`)
+    // 点击应用内「＋ 上传」按钮 → WebChromeClient.onShowFileChooser → 真实系统文件选择器。
+    // PhotoPicker 偶发选中后不回调（模拟器 UI 抖动），最多重试 3 次真实选择；断言不变。
+    let selection = null
+    let lastCallbackError = ''
+    for (let attempt = 1; attempt <= 3 && !nativeFileEvidence; attempt += 1) {
+      if (attempt > 1) {
+        try { device.keyevent(4); await sleep(500) } catch { /* ignore */ }
+      }
+      await pageEval(page, `window.__fvNativeFile = null; return true;`)
+      await pageEval(page, `__click('.rel-add-btn'); return true;`)
+      selection = await selectChooserFile(device, CHOOSER_FIXTURE_NAME)
+      chooserEvidence = { ...selection, fixture, attempt }
+      console.log(`[android-emulator] 系统选择器交互证据（第 ${attempt} 次）：${JSON.stringify(chooserEvidence)}`)
+      shot(`02a-system-chooser-selected-${attempt}`)
+      try {
+        await waitPage(page, `return Boolean(window.__fvNativeFile && window.__fvNativeFile.sha256);`, { timeoutMs: 7000, label: 'WebChromeClient 原生文件回调' })
+        nativeFileEvidence = await pageEval(page, `return window.__fvNativeFile;`)
+      } catch (e) {
+        lastCallbackError = e && e.message ? e.message : String(e)
+        console.log(`[android-emulator] 第 ${attempt} 次系统选择器未收到原生文件回调：${lastCallbackError.slice(0, 200)}`)
+      }
+    }
+    if (!nativeFileEvidence) {
+      throw new Error(`系统选择器真实选择后 3 次均未收到 WebChromeClient 文件回调：${lastCallbackError.slice(0, 300)}；最后一次交互=${JSON.stringify(chooserEvidence)}`)
+    }
     // Android 13+ PhotoPicker 经 MediaStore 返回的文件名可能是媒体 ID（如 1000000017.png），
     // 因此不按文件名断言，而以字节数、MIME 与 SHA-256 严格校验返回 URI 指向的就是测试图片。
     if (nativeFileEvidence.size !== fixture.bytes) throw new Error(`原生回调文件大小不符：${nativeFileEvidence.size} vs ${fixture.bytes}`)

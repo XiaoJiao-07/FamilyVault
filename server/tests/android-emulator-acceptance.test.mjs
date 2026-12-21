@@ -324,6 +324,7 @@ test('系统文件选择器真实选择：解析文件名/导航目录/确认按
   assert.match(src, /FileReader/, 'Chrome 69 WebView 无 Blob.arrayBuffer()，必须用 FileReader 读取 URI 指向的文件')
   assert.doesNotMatch(src, /nativeFileEvidence\.name !== CHOOSER_FIXTURE_NAME/, 'PhotoPicker 经 MediaStore 返回的文件名可能是媒体 ID，不得用文件名做硬断言；必须用 SHA-256 校验')
   assert.match(src, /nativeFileEvidence\.sha256\.startsWith\('error:'\)/, 'FileReader 读取失败时应回退到上传后下载 SHA-256 校验，而不是伪造通过')
+  assert.match(src, /attempt <= 3 && !nativeFileEvidence/, 'PhotoPicker 偶发不回调时最多重试 3 次真实系统选择，断言不放宽')
   assert.match(src, /content call --uri content:\/\/media --method scan_volume/, 'Android 12+ 必须显式触发 MediaStore 索引，否则 PhotoPicker 看不到推送图片')
   assert.doesNotMatch(src, /__injectFile\('input\[type="file"\]\[accept="image\/\*"\]', 'emu-test\.png'/, '真实图片上传不得再使用 JS 注入替代系统选择器')
 })
