@@ -20,15 +20,21 @@ import geoRoutes from './routes/geo.js'
 // Import database
 import { initDatabase } from './models/database.js'
 import { assertSecurityConfig } from './config/env.js'
+import { resolveTrustProxy, buildCorsOptions } from './config/httpPolicy.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-export function createApp() {
+export function createApp(options = {}) {
   const app = express()
+  const env = options.env || process.env
+  const trustProxy = options.trustProxy !== undefined
+    ? options.trustProxy
+    : resolveTrustProxy(env.TRUST_PROXY)
 
-  // Middleware
-  app.use(cors())
+  // 第十九阶段 P1/P2：只信任显式配置的反向代理；CORS 改为明确来源白名单（不使用默认通配）
+  app.set('trust proxy', trustProxy)
+  app.use(cors(options.corsOptions || buildCorsOptions(env, options.corsExtraOrigins ? { extraOrigins: options.corsExtraOrigins } : {})))
   app.use(express.json())
   app.use(express.urlencoded({ extended: true }))
 

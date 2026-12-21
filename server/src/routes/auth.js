@@ -18,8 +18,145 @@ const MIN_PASSWORD_LENGTH = 6
 const MAX_PASSWORD_LENGTH = 72 // bcrypt 输入上限
 
 // 登录失败限流：同一 IP + 用户名，10 分钟内最多 5 次失败
+// 内存记录必须有界（第十九阶段 P1）：Map 上限 + 过期清理 + 可预测淘汰，避免高基数用户名耗尽内存
 const WINDOW_MS = 10 * 60 * 1000
 const MAX_FAILS = 5
+export const LOGIN_FAILURE_MAX_ENTRIES = 10000
+export const LOGIN_FAILURE_WINDOW_MS = WINDOW_MS
+export const LOGIN_MAX_FAILS = MAX_FAILS
+const LOGIN_FAILURE_SWEEP_EVERY = 256
+const MAX_FAIL_KEY_USERNAME_LENGTH = 64
+
+/**
+ * 有界登录失败记录存储。
+ * - 键为 `${ip}|${username 前 64 字符小写}`，单条记录仅包含次数与时间戳；
+ * - 访问时按阈值批量清理过期记录，记录达到上限时先全量清理过期项；
+ * - 仍满时按可预测策略淘汰：失败次数最少者优先，其次最久未尝试者（count 相同按 last 最旧），
+ *   因此高基数攻击者的单次失败记录会先被淘汰，已有用户/攻击目标的阻断记录保持有效；
+ * - 所有记录（含已阻断）仍受 maxEntries 硬上限约束，内存不会无限增长。
+ */
+export class LoginFailureLimiter {
+  constructor(options = {}) {
+    this.maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries > 0
+      ? options.maxEntries
+      : LOGIN_FAILURE_MAX_ENTRIES
+    this.windowMs = Number.isFinite(options.windowMs) && options.windowMs > 0
+      ? options.windowMs
+      : WINDOW_MS
+    this.maxFails = Number.isInteger(options.maxFails) && options.maxFails > 0
+      ? options.maxFails
+      : MAX_FAILS
+    this.now = typeof options.now === 'function' ? options.now : () => Date.now()
+    this.sweepEvery = Number.isInteger(options.sweepEvery) && options.sweepEvery > 0
+      ? options.sweepEvery
+      : LOGIN_FAILURE_SWEEP_EVERY
+    this.entries = new Map()
+    this.operations = 0
+    this.expiredRemovals = 0
+    this.evictions = 0
+    this.lastSweepAt = 0
+  }
+
+  get size() {
+    return this.entries.size
+  }
+
+  stats() {
+    return {
+      size: this.entries.size,
+      maxEntries: this.maxEntries,
+      windowMs: this.windowMs,
+      maxFails: this.maxFails,
+      expiredRemovals: this.expiredRemovals,
+      evictions: this.evictions,
+      lastSweepAt: this.lastSweepAt
+    }
+  }
+
+  isExpired(entry, now) {
+    return now - entry.first > this.windowMs
+  }
+
+  sweep(now = this.now()) {
+    let removed = 0
+    for (const [key, entry] of this.entries) {
+      if (this.isExpired(entry, now)) {
+        this.entries.delete(key)
+        removed += 1
+      }
+    }
+    this.expiredRemovals += removed
+    this.operations = 0
+    this.lastSweepAt = now
+    return removed
+  }
+
+  maybeSweep(now) {
+    this.operations += 1
+    if (this.operations >= this.sweepEvery) this.sweep(now)
+  }
+
+  isBlocked(key, now = this.now()) {
+    this.maybeSweep(now)
+    const entry = this.entries.get(key)
+    if (!entry) return false
+    if (this.isExpired(entry, now)) {
+      this.entries.delete(key)
+      this.expiredRemovals += 1
+      return false
+    }
+    return entry.count >= this.maxFails
+  }
+
+  recordFailure(key, now = this.now()) {
+    this.maybeSweep(now)
+    let entry = this.entries.get(key)
+    if (entry && this.isExpired(entry, now)) {
+      this.entries.delete(key)
+      this.expiredRemovals += 1
+      entry = undefined
+    }
+    if (entry) {
+      entry.count = Math.min(entry.count + 1, this.maxFails)
+      entry.last = now
+      return entry.count
+    }
+    if (this.entries.size >= this.maxEntries) {
+      this.sweep(now)
+      if (this.entries.size >= this.maxEntries) this.evictOne()
+    }
+    this.entries.set(key, { count: 1, first: now, last: now })
+    return 1
+  }
+
+  /** 可预测淘汰：失败次数最少优先，其次最久未尝试（last 最小）优先 */
+  evictOne() {
+    let victimKey = null
+    let victim = null
+    for (const [key, entry] of this.entries) {
+      if (!victim || entry.count < victim.count || (entry.count === victim.count && entry.last < victim.last)) {
+        victimKey = key
+        victim = entry
+      }
+    }
+    if (victimKey === null) return false
+    this.entries.delete(victimKey)
+    this.evictions += 1
+    return true
+  }
+
+  clear(key) {
+    return this.entries.delete(key)
+  }
+
+  reset() {
+    this.entries.clear()
+    this.operations = 0
+    this.expiredRemovals = 0
+    this.evictions = 0
+    this.lastSweepAt = 0
+  }
+}
 
 // sql.js 查询辅助
 function queryOne(db, sql, params = []) {
@@ -138,33 +275,24 @@ export function createAuthRouter(deps = {}) {
   const resolveDb = deps.getDatabase || getDatabase
   const persistenceOptions = deps.persistenceOptions || {}
   const router = express.Router()
-  const failures = new Map()
+  const failures = deps.failureLimiter || new LoginFailureLimiter(deps.limiterOptions)
 
   function failKey(req, username) {
-    return `${req.ip}|${String(username || '').toLowerCase()}`
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown')
+    const normalized = String(username || '').toLowerCase().slice(0, MAX_FAIL_KEY_USERNAME_LENGTH)
+    return `${ip}|${normalized}`
   }
 
   function isBlocked(key) {
-    const entry = failures.get(key)
-    if (!entry) return false
-    if (Date.now() - entry.first > WINDOW_MS) {
-      failures.delete(key)
-      return false
-    }
-    return entry.count >= MAX_FAILS
+    return failures.isBlocked(key)
   }
 
   function recordFailure(key) {
-    const entry = failures.get(key)
-    if (!entry || Date.now() - entry.first > WINDOW_MS) {
-      failures.set(key, { count: 1, first: Date.now() })
-      return
-    }
-    entry.count += 1
+    failures.recordFailure(key)
   }
 
   function clearFailures(key) {
-    failures.delete(key)
+    failures.clear(key)
   }
 
   // 注册（需要邀请码）：用户、邀请码消耗、默认家庭在同一个 SQLite 事务内创建，

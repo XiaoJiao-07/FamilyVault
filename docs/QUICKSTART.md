@@ -36,10 +36,23 @@ cd server
 cp .env.example .env
 ```
 
-编辑 `.env` 文件，填入你的 API Key：
+编辑 `.env` 文件。除了可选的 AI Key，**首次初始化（数据库还没有任何用户）必须显式配置管理员密码与初始邀请码**：
 
 ```env
-# AI 服务（二选一或都配）
+# 首次初始化必填（已有用户的数据库重启/升级不需要这两个变量）
+ADMIN_USERNAME=admin
+# 强密码：生产环境至少 16 位且不得为弱/占位口令，缺失或过弱时服务拒绝启动
+# 可用 openssl rand -base64 24 生成
+ADMIN_PASSWORD=你的强密码
+# 6-64 位大写字母、数字、下划线或连字符，用于第一个注册邀请码
+INITIAL_INVITATION_CODE=YOURCODE2026
+
+# 可选：反向代理跳数/IP（默认不信任 X-Forwarded-For，不要设为 true）
+# TRUST_PROXY=1
+# 可选：额外允许跨域访问的前端来源（逗号分隔完整 origin，不支持 *）
+# CORS_ALLOWED_ORIGINS=https://vault.example.com
+
+# AI 服务（二选一或都配，可选）
 DOUBAO_API_KEY=你的豆包API密钥
 DOUBAO_MODEL=你的模型名称
 
@@ -49,6 +62,8 @@ QWEN_MODEL=qwen-turbo
 # Whisper 语音转文字（可选）
 WHISPER_API_URL=http://localhost:8080/inference
 ```
+
+> 安全说明：首次启动日志只提示初始化完成，**不会打印管理员密码或初始邀请码**；请从 `.env`/密钥管理妥善保存。数据库已有用户时，缺少这两个变量也可正常启动与升级（不会创建新管理员，也不会生成匿名邀请码；无可用邀请码时会提示管理员登录后生成）。
 
 **如何获取 API Key：**
 - 豆包：https://console.volcengine.com/ark/
@@ -132,6 +147,9 @@ A: 检查后端是否启动成功，终端应显示 `🚀 FamilyVault Server run
 
 ### Q: AI 采访没有回复？
 A: 检查 `.env` 文件中是否正确配置了 API Key。未配置时会使用模拟数据。
+
+### Q: 启动时报错提示缺少 ADMIN_PASSWORD 或 INITIAL_INVITATION_CODE？
+A: 说明数据库里还没有任何用户（首次部署）。请在 `server/.env` 或进程环境中显式设置强 `ADMIN_PASSWORD`（生产至少 16 位）与 6-64 位 `INITIAL_INVITATION_CODE` 后重启。服务端不会把密码/邀请码打印到日志，也不会随机生成默认凭证。若数据库已有用户，删掉这两个变量也能正常启动。
 
 ### Q: 手机无法访问？
 A: 确保手机和电脑在同一网络，或者使用内网穿透工具。

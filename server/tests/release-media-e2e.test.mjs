@@ -141,6 +141,8 @@ test('上传/下载/SHA-256/真实备份/缺失恢复/损坏检测与不覆盖�
   assert.equal(download.headers.get('x-media-sha256'), digest)
   assert.equal(download.headers.get('x-media-integrity'), 'verified')
   assert.equal(download.headers.get('content-type'), 'image/png')
+  assert.equal(download.headers.get('cache-control'), 'private, no-store', '家庭媒体响应必须禁止浏览器缓存复用')
+  assert.equal(download.headers.get('pragma'), 'no-cache')
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG)
 
   // 3) 完整性检查

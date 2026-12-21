@@ -179,13 +179,19 @@ git clone https://github.com/XiaoJiao-07/FamilyVault.git
 cd FamilyVault
 export JWT_SECRET=$(openssl rand -hex 32)
 export MEDIA_SECRET=$(openssl rand -hex 32)
+# 首次部署（数据库还没有任何用户）必须显式提供以下两项凭证，缺失/过弱将拒绝启动：
+export ADMIN_PASSWORD='<至少 16 位强密码，建议 openssl rand -base64 24 生成>'
+export INITIAL_INVITATION_CODE='<6-64 位大写字母/数字/下划线/连字符，用于首个注册邀请码>'
 docker compose up -d
 
-# 首次启动会创建管理员并打印账号信息（初始邀请码也会随机生成并打印在日志）
-docker logs familyvault
+# 首次启动只提示初始化完成，不会把管理员密码或初始邀请码写入日志；
+# 请从密钥管理/受控环境变量中妥善保存上述凭证。
+docker compose logs familyvault
 ```
 
 访问 `http://localhost:3000`（生产模式，单端口同时提供前端与 API）。
+
+> 首次初始化安全说明：数据库为空时必须配置 `ADMIN_PASSWORD`（生产至少 16 位且不得为弱/占位口令）与 `INITIAL_INVITATION_CODE`（6-64 位 `A-Z0-9_-`），服务端拒绝在缺少或弱凭证时启动，也不会把密码/邀请码输出到标准日志或错误日志。已有用户的数据库升级/重启不需要这两个变量。环境变量与首次部署流程见 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 第 1、2 节。
 
 > 正式发布前请按 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 执行环境变量配置、数据库迁移、媒体备份/恢复、密钥轮换、回滚与灾难恢复演练。
 > 可重复的隔离 Staging 部署与验收：`node scripts/staging-acceptance.mjs`（生命周期：`node scripts/staging.mjs init|start|health|stop|status|clean`）。
@@ -207,7 +213,8 @@ npm install
 # 3. 配置环境变量
 cd server
 cp .env.example .env
-# 编辑 .env 文件，填入你的 API Key（可选）
+# 编辑 .env：填入 ADMIN_PASSWORD 与 INITIAL_INVITATION_CODE（首次初始化必填），
+# API Key 可选；详见 docs/QUICKSTART.md 与 docs/RELEASE_OPERATIONS_RUNBOOK.md
 
 # 4. 启动开发环境（前后端同时启动）
 cd ..

@@ -40,8 +40,10 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
 | `JWT_SECRET` | 生产必填 | 开发模式进程内随机 | 至少 16 位强随机，缺失/弱值/占位值拒绝启动；生成 `openssl rand -hex 32` |
 | `MEDIA_SECRET` | 生产必填 | 开发模式由 JWT 域分离派生 | 媒体签名独立密钥，不得与 `JWT_SECRET` 相同；生成 `openssl rand -hex 32` |
 | `ADMIN_USERNAME` | 否 | `admin` | 首次启动创建的管理员用户名 |
-| `ADMIN_PASSWORD` | 建议必填 | 随机生成并打印日志 | 首次启动管理员密码；未配置时随机生成，仅首次日志可见 |
-| `INITIAL_INVITATION_CODE` | 否 | 随机生成并打印日志 | 首次启动的初始邀请码（不再使用公开固定值）；仅首次/无可用邀请码时生效 |
+| `ADMIN_PASSWORD` | 首次部署必填 | 无（缺失拒绝启动） | 数据库无用户时必须显式配置；生产至少 16 位且不得为弱/占位口令，缺失/过弱拒绝启动且不创建空库；不写入启动/错误日志，不随机生成打印；已有用户的数据库升级/重启可省略 |
+| `INITIAL_INVITATION_CODE` | 首次部署必填 | 无（缺失拒绝启动） | 数据库无用户时必须显式配置 6-64 位 `[A-Z0-9_-]`（自动转大写）；不写入日志，不随机生成打印；已有用户但无可用邀请码且未配置时仅告警并提示管理员登录后生成；已有用户数据库升级/重启可省略 |
+| `TRUST_PROXY` | 否 | `false` | Express `trust proxy` 配置。默认不信任 `X-Forwarded-For`（防伪造 IP 绕过登录限流）；仅当部署在明确反向代理后设置代理跳数（1-10）或逗号分隔 IP/CIDR；`true`/`*`/`on` 等全信任值及非法格式会被拒绝并导致启动失败（fail-closed，不会静默降级为全信任） |
+| `CORS_ALLOWED_ORIGINS` | 否 | 空 | 额外允许的跨域前端来源，逗号分隔完整 origin（如 `https://vault.example.com`）；不支持 `*`/通配主机/带路径或凭据的 URL；默认允许同源、Capacitor 来源（`https://localhost`、`http://localhost`、`capacitor://localhost`）及非生产环境 Vite 本地端口；`PUBLIC_BASE_URL` 的 origin 自动加入白名单 |
 | `DOUBAO_API_KEY` / `DOUBAO_MODEL` | 否 | 空 / `doubao-pro-32k` | 豆包 AI 采访（可选） |
 | `QWEN_API_KEY` / `QWEN_MODEL` | 否 | 空 / `qwen-turbo` | 通义千问 AI 采访/ASR 复用（可选） |
 | `DASHSCOPE_API_KEY` | 否 | 空 | 通义 ASR 独立 Key（未填时可复用 `QWEN_API_KEY`） |
@@ -70,15 +72,16 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
    - **方式 A（推荐，Compose 默认）**：项目根目录 `.env`
      ```bash
      cp server/.env.example .env
-     # 编辑 .env：将 JWT_SECRET、MEDIA_SECRET 改为 openssl rand -hex 32 生成的独立强随机值，
-     # 设置 ADMIN_PASSWORD 等；NODE_ENV 由 compose 固定为 production
+     # 编辑 .env：将 JWT_SECRET、MEDIA_SECRET 改为 openssl rand -hex 32 生成的独立强随机值；
+     # 首次部署还必须设置 ADMIN_PASSWORD（>=16 位强密码）与 INITIAL_INVITATION_CODE（6-64 位 A-Z0-9_-）；
+     # NODE_ENV 由 compose 固定为 production
      chmod 600 .env
      ```
      注意：`server/.env.example` 中的相对路径（`../data/...`）只对本地 Node 启动有意义；compose 容器内固定使用 `/app/data/...` 与命名卷，除非在 `docker-compose.yml` 中显式增加对应 `environment`/`volumes`。
    - **方式 B**：使用 `server/.env` 并通过 `--env-file` 显式指定：
      ```bash
      cp server/.env.example server/.env
-     # 编辑 server/.env 填入独立强随机 JWT_SECRET / MEDIA_SECRET / ADMIN_PASSWORD 等
+     # 编辑 server/.env：填入独立强随机 JWT_SECRET / MEDIA_SECRET，以及首次部署必需的 ADMIN_PASSWORD / INITIAL_INVITATION_CODE
      chmod 600 server/.env
      ```
      之后所有 compose 命令都带 `--env-file server/.env`：
@@ -101,7 +104,7 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
    # docker compose --env-file server/.env ps
    # docker compose --env-file server/.env logs --tail=200 familyvault
    ```
-5. 记录首次日志中的管理员账号/密码/邀请码（仅首次启动打印；若漏记，删除数据卷会丢失数据，不可取，应改用已有管理员重置流程或离线检查数据库）。
+5. **安全交付首次凭证**：首次启动（数据库无任何用户）要求显式提供 `ADMIN_PASSWORD` 与 `INITIAL_INVITATION_CODE`；缺失、格式错误或生产弱口令时服务直接拒绝启动且不会创建空数据库。凭证请通过受控 `.env`（`chmod 600`）、Compose 环境或密钥管理注入并妥善保存；**启动日志与错误日志不会打印管理员密码或初始邀请码**（只输出「首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）」）。若忘记密码，不要删除数据卷（会丢失全部数据），应停服后按密钥轮换/管理员重置流程处理或离线校验重置。
 6. 验证：
    ```bash
    curl -sf http://127.0.0.1:3000/api/health
@@ -153,7 +156,8 @@ npm run build
 export NODE_ENV=production
 export JWT_SECRET=$(openssl rand -hex 32)
 export MEDIA_SECRET=$(openssl rand -hex 32)
-export ADMIN_PASSWORD='<强密码>'
+export ADMIN_PASSWORD='<强密码：至少16位，非弱口令>'
+export INITIAL_INVITATION_CODE='<6-64位 A-Z0-9_->'
 node server/src/app.js
 ```
 
@@ -210,7 +214,7 @@ node server/src/app.js
    预检必须同时复制 `uploads` 与 `media-archive`，并将三个路径都指向副本；不得把 `DATABASE_PATH`/`UPLOAD_DIR`/`MEDIA_BACKUP_DIR` 指向生产目录运行维护脚本。退出码：`0` 全部成功或无需回填；`2` 存在无法回填的记录（如源文件缺失、大小不一致、路径不安全/符号链接/非普通文件、文件在检查或读取期间变化）；`3` 持久化或 IO 失败；`1` 脚本异常。
 3. **正式迁移步骤**：
    - 先对 `data/` 做完整只读快照（数据库 + `uploads/` + `media-archive/`）；
-   - 按第 2 节步骤发布新版本并观察启动日志：历史媒体回填成功/失败数量、管理员/邀请码仅首次打印；
+   - 按第 2 节步骤发布新版本并观察启动日志：历史媒体回填成功/失败数量、数据库恢复结果（如触发自动恢复会输出 `database_recovered` 结构化日志）；启动日志不打印管理员密码或初始邀请码；
    - 若日志提示回填未全部完成，记录失败文件名与原因（多为源文件缺失/大小不一致/检查期间变化），修复源文件后重跑显式维护任务（在仓库根目录执行，显式使用绝对路径避免相对路径解析歧义）：
      ```bash
      NODE_ENV=production \
@@ -429,7 +433,7 @@ node scripts/staging.mjs stop --root "$ROOT"
 node scripts/staging.mjs clean --root "$ROOT"
 ```
 
-说明：`init/start/health/stop/clean/status` 均接受 `--root <dir>`（或 `STAGING_ROOT` 环境变量）；`start` 输出 `STAGING_URL`、`STAGING_PID`、`RELEASE_ID`、`LOG_FILE`，不打印密钥。首次初始化日志位于临时 root 的 `logs/server.log`（可能包含 staging 专用随机管理员密码，权限 0600，随 `clean` 删除；不要复制到仓库或聊天）。`clean` 对缺少创建标记、位于系统临时目录之外或目录名前缀不匹配的路径一律拒绝，不会触碰生产目录。
+说明：`init/start/health/stop/clean/status` 均接受 `--root <dir>`（或 `STAGING_ROOT` 环境变量）；`start` 输出 `STAGING_URL`、`STAGING_PID`、`RELEASE_ID`、`LOG_FILE`，不打印密钥。首次初始化日志位于临时 root 的 `logs/server.log`（权限 0600，随 `clean` 删除；staging 脚本通过独立环境变量注入管理员密码与初始邀请码，日志只记录初始化完成，不包含密码/邀请码；不要复制到仓库或聊天）。`clean` 对缺少创建标记、位于系统临时目录之外或目录名前缀不匹配的路径一律拒绝，不会触碰生产目录。
 
 ### 7.2 一键全流程验收（实际执行项）
 
@@ -460,9 +464,9 @@ CI 的 `Staging 部署验收（隔离环境）` 步骤会执行 `npm run staging
 1. **环境隔离**：在独立临时目录或独立主机/容器网络中进行；使用 `DATABASE_PATH`、`UPLOAD_DIR`、`MEDIA_BACKUP_DIR` 指向演练副本；严禁指向生产目录；演练用密钥单独生成。
 2. **搭建演练副本**：从生产只读复制 `database.sqlite`（及 `.bak`）、`uploads/`、`media-archive/`；记录复制时间与 SHA-256 校验值。
 3. **场景 A：数据库损坏/丢失**：
-   - 停止演练服务，保存损坏副本作为证据；
-   - 用 `database.sqlite.bak` 或离线数据库快照替换演练库；
-   - 启动演练服务，验证登录、`/api/family`、`/api/data`、家庭归档与 `/api/upload/integrity`；
+   - 停止演练服务，保存损坏副本作为证据（不要删除或覆盖唯一证据）；
+   - **自动恢复路径**（仅主库损坏且同目录 `database.sqlite.bak` 通过独立 SQLite 实例完整性与必需 Schema 校验时）：直接启动服务，服务端会把损坏主库重命名为 `database.sqlite.corrupt-<时间戳>-<随机后缀>` 隔离保留，用 `.bak` 经临时文件 + fsync + 原子替换恢复主库，并输出 `database_recovered` 结构化日志（只含时间、来源、结果、备份 Schema 版本、隔离文件名与字节数，不含用户数据/密钥/密码）。启动后验证登录、`/api/family`、`/api/data`、家庭归档与 `/api/upload/integrity`；
+   - **人工恢复路径**（自动恢复拒绝启动时：主备都损坏、备份缺失、备份结构不完整、主库 `user_version` 高于当前支持版本，或需要恢复到更早的离线快照）：不要创建空库冒充恢复，也不要用新库覆盖现场。先停服并完整快照当前 `data/`（含损坏主库、`.bak` 与所有 `.corrupt-*` 证据），从已验证的离线同时间点快照（`database.sqlite` + `uploads/` + `media-archive/`）恢复，或在独立 SQLite 实例中校验 `.bak`/离线副本的 `PRAGMA integrity_check` 与必需 Schema 后手工原子替换；重新启动并确认日志不再报 `database_recovery_refused`，再验证登录、`/api/family`、`/api/data`、归档与 `/api/upload/integrity`；
    - 若启动回填提示历史媒体失败，按第 3 节修复/补齐后重跑，确认 `/integrity` 无 `integrityFailed`。
 4. **场景 B：媒体缺失/损坏**：
    - 删除或篡改演练 `uploads/` 中某文件，确认 `/integrity` 报告 `missing`/`hash-mismatch`、下载返回 404/409；
@@ -475,7 +479,7 @@ CI 的 `Staging 部署验收（隔离环境）` 步骤会执行 `npm run staging
 ## 9. 发布前检查清单
 
 - [ ] `main` 未被修改；发布变更在发布分支并通过审查；
-- [ ] `NODE_ENV=production`，`JWT_SECRET`/`MEDIA_SECRET` 为独立强随机值，管理员密码已设置或已记录随机值；
+- [ ] `NODE_ENV=production`，`JWT_SECRET`/`MEDIA_SECRET` 为独立强随机值；首次部署已通过受控环境变量/密钥管理显式配置 `ADMIN_PASSWORD`（>=16 位）与 `INITIAL_INVITATION_CODE`，且日志/工单中无密码与邀请码明文；
 - [ ] `npm ci && npm run build` 成功；服务端测试（含 Staging 进程身份安全测试）、客户端测试、浏览器 E2E、`npm run staging:acceptance`、`npm run upgrade:acceptance`、`npm run docker:acceptance`（真实镜像构建 + 容器启动/重启持久化/缺密钥失败/唯一 project 清理）全部通过；
 - [ ] 跨版本升级验收覆盖旧版本 fixture → 当前 Schema 版本（v2）升级、重复启动幂等与迁移失败无半完成库；已确认数据库 `PRAGMA user_version`、`schema_migrations` 与升级前完整快照（database + uploads + media-archive）；不支持直接 Schema 降级，回滚按 3.4 节快照流程执行；
 - [ ] 迁移预检/正式迁移命令只作用于副本或已备份数据；Docker Compose 使用根目录 `.env` 或 `--env-file server/.env` 已确认一致；
@@ -613,3 +617,81 @@ node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-
 - [ ] 真机人工补验已完成并留档（本阶段仍仅模拟器验证）；
 - [ ] 如需支持 Android 7.0，另行评估降级 Capacitor 主版本方案并立项，不得以 Manifest 覆盖/删依赖/降关键依赖版本伪造兼容；
 - [ ] 未使用生产签名密钥、未上传应用商店、未部署生产、未合并 PR（等待独立复核）。
+
+## 12. 第十九阶段：核心安全边界与灾备可靠性
+
+本阶段收紧五项发布前安全边界：管理员首次初始化凭证、家庭媒体缓存撤销、登录失败限流资源保护与代理信任、数据库 `.bak` 自动恢复边界、CORS 来源白名单。以下为运维必须遵守的配置与边界说明。
+
+### 12.1 首次初始化凭证安全
+
+- **根因**：旧实现在数据库无用户时用 `Math.random` 生成管理员密码/邀请码并通过 `console.log` 输出，凭证长期留在容器/CI/集中日志中。
+- **现行策略**：
+  - 数据库没有任何用户时，必须显式配置 `ADMIN_PASSWORD` 与 `INITIAL_INVITATION_CODE`；缺失、邀请码格式错误、`ADMIN_PASSWORD` 超过 bcrypt 72 字节上限、生产环境密码不足 16 位或命中已知弱值/占位口令时，启动直接**失败退出（非零）**且不会创建空数据库或半初始化状态。
+  - 首次初始化只输出「首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）」；错误信息只说明缺失/不合规的变量名与配置指引，不回显密码/邀请码值。
+  - 数据库已有用户时，`ADMIN_PASSWORD`/`INITIAL_INVITATION_CODE` 均可省略，升级与正常重启不受影响。若已有用户但没有任何可用邀请码且未配置 `INITIAL_INVITATION_CODE`，仅输出告警并提示管理员登录后通过 `POST /api/auth/invitation-codes` 生成，不生成匿名邀请码。
+  - 安全交付流程：通过受控 `.env`（`chmod 600`）、Compose 环境变量或密钥管理注入凭证，由部署者离线保存；不要依赖启动日志抄录，也不要把凭证写入脚本/工单/聊天记录。凭证丢失时应按第 5.2 节重置管理员密码，不得删除数据卷。
+- 验收测试：`node --test server/tests/seed-credential-security.test.mjs`（日志/错误输出不含密码与邀请码、首次初始化成功、缺少/弱密码/缺邀请码拒绝且不创建数据库、已有库重启、旧版 fixture 升级启动）。
+
+### 12.2 家庭媒体缓存与撤销机制
+
+- **根因**：媒体响应旧值 `Cache-Control: private, max-age=3600` 会让浏览器在 1 小时内直接用新鲜缓存渲染图片/音频/视频，即使签名过期、退出登录、切换账号或切换家庭，也绕过服务端实时鉴权。
+- **现行策略**：所有媒体读取响应（成功与失败）统一返回 `Cache-Control: private, no-store` 与 `Pragma: no-cache`；保留签名绑定 `filename + familyId + userId + expires` 与下载时实时 `media_files` 归属 + `family_memberships` 校验，不延长签名 TTL、不关闭 membership 检查。
+- **运维含义**：反向代理/CDN 也不得缓存 `/api/upload/<filename>`；不要为了性能把 `no-store` 改回 `max-age`。前端每次展示/播放/下载都会回源鉴权；如果出现大量媒体请求，应优化签名获取与前端展示，而不是恢复浏览器缓存。
+- 验收测试：`node --test server/tests/media-cache-headers.test.mjs`（响应头/字节/签名篡改/跨家庭/过期/membership 切换）、`node --test e2e/media-cache-revocation-e2e.test.mjs`（真实 Chromium：同账号重复加载回源、跨账号、家庭切换 403、退出登录、签名过期；断言不允许浏览器磁盘/内存/Service Worker 缓存直接返回）。
+
+### 12.3 登录失败限流资源保护与代理信任
+
+- **根因**：旧登录失败限流使用无容量上限的 `Map`，攻击者用高基数用户名/IP 可无限占用内存；同时未显式配置 `trust proxy`，默认可能盲信 `X-Forwarded-For` 伪造 IP。
+- **现行策略**：
+  - `LoginFailureLimiter` 有界存储：最大 `10000` 条记录（`LOGIN_FAILURE_MAX_ENTRIES`）；键为 `IP|小写用户名（截断 64 字符）`；窗口 10 分钟、同一键最多 5 次失败；计数封顶避免无限增长。
+  - 访问时清理：每累计 256 次访问触发一次过期记录批量清理；达到容量上限时先清理过期项，再按“失败次数最少优先、同次数最久未使用优先”淘汰一条；不会清空或削弱其他仍在保护中的用户记录。
+  - `TRUST_PROXY` 默认为 `false`：不信任 `X-Forwarded-For`，按直连 socket 地址计数，伪造请求头无法绕过限流。只有部署在明确的反向代理之后时，才配置代理跳数（1-10）或逗号分隔的受信代理 IP/CIDR；`true`/`on`/`*` 等全信任值及非法配置会被解析器拒绝并导致启动失败（fail-closed）。
+  - **单实例/多实例边界**：登录失败计数保存在当前 Node 进程内存中，仅对单实例部署生效；进程重启计数清零。**多实例、多副本、Serverless 或共享负载均衡部署时，各实例计数不共享**——当前版本未提供共享限流存储，生产环境必须在反向代理/网关层对 `/api/auth/login` 追加独立限流（例如 Nginx `limit_req` 按真实客户端 IP 限制、WAF/云网关频率控制），并确保代理正确设置可信的 `X-Forwarded-For` 且与 `TRUST_PROXY` 配置一致；不得删除或绕过应用层登录限流。
+- 验收测试：`node --test server/tests/login-rate-limit.test.mjs`（有界与淘汰、过期清理、阻断与窗口恢复、高基数用户名洪泛、并发登录、伪造 `X-Forwarded-For`、`TRUST_PROXY` 跳数解析）。
+
+### 12.4 CORS 来源白名单
+
+- **根因**：旧实现直接 `app.use(cors())`，默认反射任意请求 `Origin`，任意网站可用受害者浏览器读取 API 响应。
+- **现行策略**（`server/src/config/httpPolicy.js`）：
+  - 默认允许同源（单端口托管前端）与 Capacitor 移动端来源：`https://localhost`、`http://localhost`、`capacitor://localhost`。
+  - 非生产环境额外允许 Vite 本地开发端口（`http://localhost:5173`、`http://127.0.0.1:5173`、`http://localhost:4173`、`http://127.0.0.1:4173`）；生产环境不包含这些开发来源。
+  - 显式配置 `CORS_ALLOWED_ORIGINS`（逗号分隔完整 origin）可追加部署来源；`PUBLIC_BASE_URL` 的 origin 自动加入。拒绝 `*`、通配主机名、非 `http/https` 协议、带路径/查询/凭据的 URL。
+  - 只回显命中白名单的精确 `Origin`；预检 `OPTIONS` 返回 204，允许方法 `GET/POST/PUT/DELETE/OPTIONS`，允许请求头 `Content-Type/Authorization/X-Auth-Token`，暴露 `X-Media-SHA256/X-Media-Integrity`；不启用 `credentials`。
+- 运维含义：若通过独立前端域名/反向代理域名访问 API，请将该前端 origin 配置到 `CORS_ALLOWED_ORIGINS`（不要配置通配符）；移动 App 无需额外配置，已默认包含 Capacitor 来源。
+- 验收测试：`node --test server/tests/cors-policy.test.mjs`（合法/非法来源、预检请求、移动端来源、开发与生产来源差异、配置解析拒绝通配符）。
+
+### 12.5 数据库 `.bak` 自动恢复与人工恢复边界
+
+- **启动校验与自动恢复流程**：
+  1. 主库存在时先读字节并在独立 SQLite 实例执行 `PRAGMA integrity_check`（必须为 `ok`）与必需表/列 Schema 检查（users、invitation_codes、families、family_memberships、family_data、media_files 的关键列），并检查 `user_version` 不高于当前支持版本。
+  2. 主库有效：直接使用（`result: "not-needed"`），不触碰 `.bak`。
+  3. 主库无效或缺失：在独立 SQLite 实例校验同目录 `<DATABASE_PATH>.bak`（完整 `integrity_check` + 必需 Schema）；校验通过才允许恢复。若主库原本存在，先将其 `rename` 为 `<db>.corrupt-<UTC时间戳>-<6位随机hex>` 隔离保留（绝不覆盖或删除证据），再把 `.bak` 内容写入 `<db>.recover.tmp-<随机后缀>`（权限 `0600`）+ fsync + 原子 rename 到主库路径；恢复中断会清理临时文件、尽量归还隔离主库，并拒绝启动。成功时记录 `scope: "database-recovery"`、`event: "database_recovered"`，仅包含时间、`source: "backup"`、`result: "recovered"`、主库状态、备份 Schema 版本、隔离文件名与恢复字节数——不记录任何用户数据、密钥或密码。
+  4. **Fail-closed**：主库无效且 `.bak` 缺失/损坏/结构不完整，或主库 `user_version` 高于当前支持版本（拒绝降级，且不回退旧备份）时，记录 `database_recovery_refused` 错误日志并**拒绝启动**；不会创建空数据库冒充恢复，也不会自动改写损坏主库或删除 `.bak`。
+  5. 自动恢复只在“主库不可用 + `.bak` 完整校验通过”时发生；**不自动删除**旧数据库、旧 `.bak` 或隔离证据文件，也不替代多代离线/异地备份。`.bak` 仅保留上一代成功保存的数据库，不是长期备份。
+- **人工恢复边界**（以下情况必须人工介入，禁止依赖自动恢复或直接覆盖现场）：
+  - 主库与 `.bak` 都无效/缺失，或启动日志出现 `database_recovery_refused`；
+  - 需要恢复到更早时间点或升级前快照（自动恢复只认 `.bak`）；
+  - 主库 `user_version` 过高（版本不兼容，应先用匹配版本代码或按 3.4 节快照流程处理）；
+  - 人工流程：停服 → 对当前 `data/`（主库、`.bak`、`.corrupt-*` 证据、`uploads/`、`media-archive/`）做只读快照留存 → 选用已验证可读的离线快照或 `.bak`（先独立校验完整性与必需 Schema）→ 保持数据库与 `uploads/`/`media-archive/` 同一时间点一致 → 原子替换后启动，核对日志无 `database_recovery_refused`，再验证登录、`/api/family`、`/api/data`、归档与 `/api/upload/integrity`。不得删除或覆盖损坏证据。
+- 验收测试：`node --test server/tests/database-backup-recovery.test.mjs`（主库损坏 + 有效备份恢复并保留证据与 `.bak`、legacy v1 备份恢复、主备都损坏/备份缺失/结构不完整/版本过高 fail-closed、恢复中断回滚并重试成功、真实服务进程恢复后可登录读数据且再次启动为 `not-needed`、日志不含用户数据/密钥/密码）。
+
+### 12.6 第十九阶段验收命令
+
+```bash
+node --test server/tests/seed-credential-security.test.mjs
+node --test server/tests/media-cache-headers.test.mjs
+node --test server/tests/login-rate-limit.test.mjs
+node --test server/tests/database-backup-recovery.test.mjs
+node --test server/tests/cors-policy.test.mjs
+# 需先 npm run build：
+node --test e2e/media-cache-revocation-e2e.test.mjs
+```
+
+### 12.7 第十九阶段发布前检查清单
+
+- [ ] 首次部署通过受控环境变量/密钥管理配置了 `ADMIN_PASSWORD`（>=16 位强密码）与 `INITIAL_INVITATION_CODE`；启动与错误日志中无密码/邀请码明文；
+- [ ] 反向代理/CDN 未缓存 `/api/upload/*`；媒体响应保持 `Cache-Control: private, no-store`；
+- [ ] 若处于多实例/负载均衡部署，已在网关层对 `/api/auth/login` 配置额外限流，并正确设置 `TRUST_PROXY`（默认 `false`，禁止 `true`/`*`）；
+- [ ] 独立前端域名访问 API 时已配置 `CORS_ALLOWED_ORIGINS`（无通配符）；
+- [ ] 已完成数据库 `.bak` 自动恢复演练（主库损坏恢复、主备都损坏 fail-closed）并留存证据与恢复时间/RPO/RTO 记录；
+- [ ] 服务端/客户端全量测试、浏览器 E2E（含媒体缓存撤销）、Staging、升级、Docker、Node 24/26、Android API 26/34/36 回归通过，等待技术负责人独立复核。

@@ -50,6 +50,9 @@ jobs:
       - name: PWA 离线缓存与网络恢复端到端验收（第十七阶段）
         run: node --test e2e/pwa-offline-e2e.test.mjs
 
+      - name: 媒体缓存撤销端到端验收（第十九阶段：跨账号/家庭切换/退出/签名过期）
+        run: node --test e2e/media-cache-revocation-e2e.test.mjs
+
       - name: Staging 部署验收（隔离环境）
         run: npm run staging:acceptance
 
@@ -65,6 +68,7 @@ jobs:
           export JWT_SECRET=ci-only-jwt-secret-0123456789abcdef
           export MEDIA_SECRET=ci-only-media-secret-0123456789abcdef
           export ADMIN_PASSWORD=ci-test-password
+          export INITIAL_INVITATION_CODE=CIBOOT2026
           node server/src/app.js &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:3000/api/health && break

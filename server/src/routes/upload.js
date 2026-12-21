@@ -45,6 +45,11 @@ export { signMediaPath }
  */
 const SIGN_TTL = DEFAULT_SIGN_TTL
 
+// 第十九阶段 P1：家庭媒体响应禁止任何浏览器/中间缓存复用。
+// 旧实现允许浏览器新鲜缓存 1 小时，会让签名失效、退出登录、切换账号或切换家庭后的旧图片/音频/视频
+// 直接从缓存渲染，绕过服务端实时 membership 校验；no-store 强制每次重新鉴权。
+const MEDIA_CACHE_CONTROL = 'private, no-store'
+
 // 语音识别单次上限：qwen3-asr-flash 为 5 分钟 / 10MB，超出的整段会失败，
 // 这里留一点余量提前判定，避免白等一次长请求
 const ASR_MAX_SECONDS = 285
@@ -483,6 +488,9 @@ export function createUploadRouter(deps = {}) {
 
   /** 读取文件：签名有效 + 当前家庭归属匹配 + 文件存在且哈希完整才返回 */
   router.get('/:filename', async (req, res) => {
+    // 所有媒体响应（含失败响应）均不缓存，确保撤销/过期/切换账号后必须回到服务端重新授权
+    res.setHeader('Cache-Control', MEDIA_CACHE_CONTROL)
+    res.setHeader('Pragma', 'no-cache')
     try {
       const filename = String(req.params.filename || '')
       if (!isSafeMediaFilename(filename)) {
@@ -523,7 +531,8 @@ export function createUploadRouter(deps = {}) {
       }
 
       res.setHeader('Content-Type', auth.row.mime_type || 'application/octet-stream')
-      res.setHeader('Cache-Control', 'private, max-age=3600')
+      res.setHeader('Cache-Control', MEDIA_CACHE_CONTROL)
+      res.setHeader('Pragma', 'no-cache')
       res.setHeader('X-Content-Type-Options', 'nosniff')
       res.setHeader('X-Media-SHA256', integrity.actualSha256 || '')
       res.setHeader('X-Media-Integrity', integrity.status === 'ok' ? 'verified' : 'unverified')

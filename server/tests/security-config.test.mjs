@@ -252,15 +252,21 @@ test('部署配置：docker-compose 生产必填强密钥且无弱默认值；.e
   assert.ok(readme.includes('openssl rand -hex 32'))
 })
 
-test('随机数：邀请码/验证码/初始管理员密码使用 crypto 安全随机，不再使用 Math.random 或固定 FAMILY2026', () => {
+test('随机数：邀请码使用 crypto 安全随机；初始管理员密码/初始邀请码不得随机生成后打印日志（第十九阶段）', () => {
   const authSrc = fs.readFileSync(path.join(__dirname, '../src/routes/auth.js'), 'utf8')
   const dbSrc = fs.readFileSync(path.join(__dirname, '../src/models/database.js'), 'utf8')
   assert.ok(authSrc.includes('crypto.randomInt'))
   assert.equal(authSrc.includes('Math.random'), false)
   assert.ok(dbSrc.includes('crypto.randomInt'))
-  assert.ok(dbSrc.includes('crypto.randomBytes'))
+  assert.ok(dbSrc.includes('crypto.randomBytes'), '数据库恢复证据文件名等仍需 crypto 随机数')
   assert.equal(dbSrc.includes('Math.random'), false)
   assert.equal(/['"]FAMILY2026['"]/.test(dbSrc), false, '不得把 FAMILY2026 作为固定邀请码')
-  assert.ok(dbSrc.includes('randomInviteCode(10)'), '未配置初始邀请码时必须随机生成')
-  assert.ok(dbSrc.includes('ADMIN_PASSWORD') && dbSrc.includes('crypto.randomBytes(12)'))
+  // 旧实现：未配置 ADMIN_PASSWORD 时随机生成并 console.log 密码/邀请码；新实现必须显式配置且不得打印凭证
+  assert.equal(dbSrc.includes('crypto.randomBytes(12)'), false, '不得保留随机生成管理员密码的旧路径')
+  assert.equal(/console\.(log|warn|error)\([^\n]*adminPassword/.test(dbSrc), false, '日志不得输出管理员密码')
+  assert.equal(/console\.(log|warn|error)\([^\n]*(inviteCode|\$\{code\}|限制[^\n]*code)/.test(dbSrc), false, '日志不得输出初始邀请码')
+  assert.ok(dbSrc.includes('resolveInitialAdminCredentials'), '首次初始化必须走显式凭证校验')
+  assert.ok(dbSrc.includes('resolveInitialInvitationCode'), '首次初始化必须走显式初始邀请码校验')
+  assert.ok(dbSrc.includes('ADMIN_PASSWORD') && dbSrc.includes('INITIAL_INVITATION_CODE'))
+  assert.ok(dbSrc.includes('randomInviteCode'), '家庭邀请码仍使用 crypto 安全随机')
 })
