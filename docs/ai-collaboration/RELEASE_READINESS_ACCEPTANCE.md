@@ -1284,3 +1284,8 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
   2. 三个真实进程故障注入场景（A/B/C）的断言强度与日志无敏感信息结论；
   3. 单实例限制文档、启动重复写者检测“不可靠故不实现”的披露及未来迁移路径是否满足任务三 6 条要求；
   4. Staging 11 步（含恢复后强制撤销）、全量测试、CI 各 Job 结果（含 API 34 抖动的说明/复验）及上述风险是否接受；本阶段不自行宣布可发布。
+
+## 附：第二十一阶段 CI 复验记录
+
+- 验收报告文档提交 `683962076068f70aed800b00db4494134518cbcb` 的 Run [`50814378147`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50814378147)：其余 8 个 Job success + `android-api24-emulator` skipped；`android-emulator-acceptance (API 34)` 再次在同一位置出现系统 PhotoPicker 未显示测试图片（“No photo…”）的环境抖动（前置 install/launch/register/data-write/data-read 均 PASS、设备设置已恢复），与代码改动无关（本阶段未修改 Android 代码/依赖/清单）。后续文档复验 Run 结果记录在 PR #2 完成通知与交付说明中。
+
