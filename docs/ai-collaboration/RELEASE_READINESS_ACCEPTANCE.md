@@ -1023,3 +1023,117 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 - **选择器真实选择**：API 34/36 PhotoPicker 经 MediaStore 返回媒体 ID 文件名（`1000000017.png`、`16.png`），已用字节数+MIME+SHA-256 严格校验内容一致；API 26 使用 DocumentsUI 文件名精确选择。真实相册/云盘/第三方文档提供者交互、多选、取消流程未纳入本矩阵。
 - **未覆盖项（沿用第十七阶段并补充）**：真机人工验收（真实麦克风硬件、音频焦点/来电打断、锁屏与后台、弱网、厂商 ROM、真实相册与存储不足）、应用商店签名与上架链路（未用生产密钥、未上传 AAB）、iOS 与其它平台、Node 26 生产部署验证、真机性能/耗电基准、第三方源码级审计与 SBOM；API 24 模拟器未执行（上游不支持）。
 - 请技术负责人复核：① `DeviceStateGuard` 仅模拟器判定与恢复命令回读校验是否满足安全要求；② API 24 以 Capacitor 9 官方支持 API 26+ / WebView Chrome 60+ 作为第一硬性限制的结论是否接受；③ 选择器测试中容器节点误命中修复后以“焦点回到应用”判定命中、以及 API 36 的 SHA-256 回退校验路径是否满足“真实选择器端到端”的要求；④ 发布门禁中可选项白名单当前为空（全部 21 项必需）是否符合发布策略。
+
+# 第十九阶段：核心安全边界与灾备可靠性整改（2026-12-21）
+
+本阶段整改技术负责人审查发现的五项问题：首次部署管理员初始化凭证安全（P1）、家庭媒体缓存与撤销机制（P1）、登录失败限流资源保护与代理信任（P1）、数据库 `.bak` 灾备恢复边界（P1）、CORS 来源白名单（P2），并完成服务端/客户端全量、浏览器 E2E、Staging、跨版本升级、Docker、Node 24/26 与 Android API 26/34/36 回归。所有改动仅在分支 `fix/family-switch-data-leak`（PR #2），未修改 `main`、未合并 PR、未部署生产、未使用生产签名密钥、未操作用户真实数据。
+
+## 1. 提交与 CI 结果
+
+- 代码提交：`e8dbc7f89feb6b2ddacce991cd7c0adbefa6a8d2`（父提交 `e0b090a2e56d35f71ca944722d2356aca60358bf`；`main` 仍为 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507`；PR #2 保持 open/unmerged）。
+- 提交内容：19 个文件（修改 12 + 新增 7），未包含任何构建产物、临时文件或本地脚本。
+- Actions Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595 （conclusion=**success**，head_sha=`e8dbc7f8…`）
+
+| Job | 结果 | Job 链接 |
+|---|---|---|
+| build-and-smoke | success | [156775605490](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605490) |
+| node-runtime-compat (Node 24) | success | [156775605056](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605056) |
+| node-runtime-compat (Node 26) | success | [156775605700](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605700) |
+| android-build-acceptance | success | [156775605633](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605633) |
+| android-api24-feasibility（独立工作树真实构建） | success（结论仍为 not-feasible） | [156775605653](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605653) |
+| android-api24-emulator（仅可行性验证通过时执行） | skipped（按设计：feasible=false） | [156776272700](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156776272700) |
+| android-emulator-acceptance (API 26) | success（21/21） | [156775605928](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605928) |
+| android-emulator-acceptance (API 34) | success（21/21） | [156775605570](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605570) |
+| android-emulator-acceptance (API 36) | success（21/21） | [156775605691](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605691) |
+| docker-deploy-acceptance | success（13 步全 PASS） | [156775605491](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595/job/156775605491) |
+
+build-and-smoke 关键输出：依赖门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；server **215/215**、client **37/37**；历史媒体哈希回填专项 **8/8**、切换兼容 **3/3**；前端构建 `precacheCount=79`；浏览器 E2E：release-browser **6/6**、pwa-offline **1/1**、新增媒体缓存撤销 **5/5**；Staging 验收 10 步 `ok:true`；Schema 升级验收 6 步 `ok:true`；PID safety **7/7**；API 冒烟 `✅ 全部通过`（服务端启动日志仅输出「首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）」）。
+
+Node 24（`v24.24.0`）与 Node 26（`v26.15.0`）：依赖门禁 ok、server 215/215、client 37/37、前端构建与 PWA 产物校验 ok（precache 79）、Capacitor 布局校验 PASS（`@capacitor/android=9.2.0 java=21 minSdk=26 compileSdk=37 agp=9.4.1 gradle=9.8.2`）。
+
+Docker 验收（`node=v24.24.0`）：镜像 91MB / 构建 27.6s；缺少 `JWT_SECRET`/`MEDIA_SECRET` 均 fail-closed 且不创建容器；容器内生产依赖隔离（105 包）与 `sql.js` WASM/bcryptjs/jsonwebtoken 运行正常；媒体上传/签名下载/备份/恢复/非法类型 415 无残留；重建容器（保留命名卷）后数据/媒体哈希一致；容器日志与状态文件不含密钥；本次 project 清理无残留。
+
+Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release APK 12,380,043 bytes、Release AAB 12,219,851 bytes，manifest 与权限校验一致，仅 CI 临时测试签名且签名文件卫生检查通过；API 26/34/36 模拟器均 **21/21 PASS、0 fail、0 not-covered**，`ACCEPTANCE_GATE_RESULT ok=true, requiredCount=21`、`DEVICE_SETTINGS_RESTORE_RESULT ok=true`。
+
+## 2. 任务一：管理员初始化凭证安全（P1）
+
+修改文件：`server/src/models/database.js`、`server/tests/security-config.test.mjs`、`server/tests/seed-credential-security.test.mjs`（新增）、`server/.env.example`、`docker-compose.yml`、`README.md`、`docs/QUICKSTART.md`、`docs/RELEASE_OPERATIONS_RUNBOOK.md`、`.github/workflows/ci.yml`。
+
+- **根因**：数据库无用户时旧实现用 `Math.random` 生成管理员密码/初始邀请码并 `console.log` 输出，凭证长期留在容器日志、CI 日志与集中日志中；且使用非密码学随机数。
+- **设计**：
+  - 新增 `resolveInitialAdminCredentials(env)`：只接受显式 `ADMIN_PASSWORD`；缺失、超过 bcrypt 72 字节上限、生产环境不足 16 位或 `isWeakSecret` 判定为弱/占位口令、非生产不足 6 位时抛错并给出配置指引；错误信息不回显密码值。
+  - 新增 `resolveInitialInvitationCode(env)`：只接受显式 `INITIAL_INVITATION_CODE`，自动转大写，要求 6-64 位 `[A-Z0-9_-]`；缺失/格式错误抛错且不回显值。
+  - `seedInitialData`：已有用户（`users>0`）不要求上述变量，正常升级/重启；只在完全无可用邀请码且显式配置了合法 `INITIAL_INVITATION_CODE` 时补种（日志仅提示「值不写入日志」），否则仅告警提示管理员登录后经 `POST /api/auth/invitation-codes` 生成；无用户时先完成两项凭证校验（失败不写入任何用户/家庭，避免半初始化），再 bcrypt（rounds 10）创建管理员并写入初始邀请码（`max_uses=50`），成功日志仅输出「首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）」。
+  - `ensureFamilies` 日志不再打印邀请码；全流程未把密码/邀请码写入临时文件或在日志暴露路径/内容。
+  - 安全交付流程与缺口说明写入 README、QUICKSTART 与运行手册（受控 `.env`/Compose 环境/密钥管理注入；Compose 不设默认密码；缺失/过弱拒绝启动且不创建空库；已有库升级无需设置）。
+  - CI `build-and-smoke` 启动服务端补充 `export INITIAL_INVITATION_CODE=CIBOOT2026`；既有 staging/docker/upgrade/android/E2E 脚本均已显式注入独立随机凭证。
+- **测试与结果**：`seed-credential-security.test.mjs` **7/7 通过**：凭证解析拒绝/接受；首次初始化成功且 stdout/stderr 不含 `ADMIN_PASSWORD` 值、邀请码值、无「密码：/邀请码：」输出，DB 中管理员密码哈希与邀请码正确；缺少 `ADMIN_PASSWORD` 拒绝启动且不创建数据库文件；弱/占位密码与缺邀请码拒绝且不回显；已有库重启（无两变量）可启动并登录 200；旧版 v1 fixture 升级启动旧管理员可登录；已有用户无可用邀请码且未配置时只告警不生成匿名邀请码。`security-config.test.mjs` 全量通过（原断言按新策略收紧：禁止保留随机生成密码旧路径与日志输出凭证，保留 crypto 随机要求）。
+
+## 3. 任务二：家庭媒体缓存与撤销机制（P1）
+
+修改文件：`server/src/routes/upload.js`、`server/tests/release-media-e2e.test.mjs`、`server/tests/media-cache-headers.test.mjs`（新增）、`e2e/media-cache-revocation-e2e.test.mjs`（新增）、`.github/workflows/ci.yml`。
+
+- **根因**：媒体响应 `Cache-Control: private, max-age=3600` 使浏览器在 1 小时内直接复用新鲜缓存，签名过期、退出登录、切换账号或切换家庭后仍可显示旧图片/音频/视频，绕过服务端实时鉴权。
+- **设计**：`upload.js` 定义 `MEDIA_CACHE_CONTROL = 'private, no-store'`，在 `/:filename` 路由入口对**所有响应（含 400/403/404/409）**设置 `Cache-Control: private, no-store` 与 `Pragma: no-cache`，成功响应再次显式设置并保留 `X-Content-Type-Options: nosniff`、`X-Media-SHA256`、`X-Media-Integrity`；正常展示/播放/下载逻辑与字节不变；签名绑定 `filename + familyId + userId + expires`（HMAC-SHA256）与 `authorizeMediaAccess` 的 `media_files` 归属 + `family_memberships` 实时校验、`DEFAULT_SIGN_TTL=1h` 均未改动（未延长签名、未关闭 membership 检查）。
+- **服务端测试**：`media-cache-headers.test.mjs` **3/3 通过**：png/wav/mp4 成功响应头为 `private, no-store` + `pragma: no-cache` + `nosniff` + 正确 Content-Type/完整性头且字节一致、签名含 f/u/e/s 可验证；篡改 f/u/e/s、缺签名、跨家庭、过期均 403/404 且失败响应同样 no-store；membership 切换后 403 `media-family-membership-required`、恢复后 200；源码回归确认无 `max-age=3600`、存在 `MEDIA_CACHE_CONTROL` 与四字段签名/membership 校验。`release-media-e2e.test.mjs` 2/2 通过并新增断言下载响应 `cache-control: private, no-store` 与 `pragma: no-cache`。
+- **浏览器端缓存撤销测试**：`e2e/media-cache-revocation-e2e.test.mjs` **5/5 通过**（Playwright 真实 Chromium + 真实服务端 + 构建后的 `client/dist`；通过 CDP `Network.responseReceived/requestServedFromCache` 断言无磁盘缓存、预取缓存、内存缓存与 Service Worker 缓存命中，并用 `fetch(url,{cache:'only-if-cached'})` 直查浏览器 HTTP 缓存中不存在该响应）：
+  1. 同账号正常展示：图片 `<img>` 成功解码、音频两次取流字节完整（WAV 108 bytes）；两次加载同一签名 URL 均产生新的 200 网络响应；响应头 `private, no-store`、`pragma: no-cache`、完整性 verified；`only-if-cached` 未命中缓存；页面无未捕获错误。
+  2. 跨账号：A 加载后真实 UI 退出并登录 B（同一浏览器上下文/缓存分区）；浏览器缓存直查未命中；B 用自己 token 调 `/api/upload/sign` 无法获得 A 家庭媒体链接且 B 的 `/api/data` 不引用 A 媒体；复用旧链接时不再从缓存返回而必须回源，响应 no-store、无任何缓存来源命中。
+  3. 家庭切换：A 加载照片后通过真实 `POST /api/family/join` 加入 B 家庭；刷新页面后加载旧家庭链接，图片加载失败、服务端返回 403 `media-family-membership-required`，且浏览器未从缓存返回旧图/旧响应、缓存直查无条目。
+  4. 退出登录：A 真实 UI 退出到 `/login` 后，浏览器缓存中无旧媒体；再次加载产生新的网络请求（200），无缓存命中。
+  5. 签名过期：短 TTL（1500ms）同算法签名链接在过期前正常显示（200），过期后同链接重新加载失败并返回 403 `media-link-invalid`、响应 no-store，浏览器未用缓存继续显示旧图片。
+- CI 已将该 E2E 接入 `build-and-smoke`。
+
+## 4. 任务三：登录失败限流资源保护与代理信任（P1）
+
+修改文件：`server/src/routes/auth.js`、`server/src/config/httpPolicy.js`（新增）、`server/src/app.js`、`server/tests/login-rate-limit.test.mjs`（新增）、`docs/RELEASE_OPERATIONS_RUNBOOK.md`、`server/.env.example`、`docker-compose.yml`。
+
+- **根因**：登录失败记录使用无容量上限的 `Map`，高基数用户名/IP 可持续占用内存；Express 未显式配置 `trust proxy`，默认可能盲信 `X-Forwarded-For` 伪造客户端 IP 绕过限流。
+- **设计**：`auth.js` 新增并导出 `LoginFailureLimiter`（及 `LOGIN_FAILURE_MAX_ENTRIES=10000`、`LOGIN_FAILURE_WINDOW_MS=10min`、`LOGIN_MAX_FAILS=5`）：键为 `${req.ip || socket.remoteAddress || 'unknown'}|${username.toLowerCase().slice(0,64)}`，单条仅存 count/first/last，count 封顶 `maxFails`；每 256 次访问触发一次过期批量清理；达到上限先 sweep，再按“失败次数最少优先、同次数 `last` 最旧优先”淘汰一条（高基数攻击者的单次失败记录先被淘汰，已阻断目标保持有效）；`stats()` 暴露 size/maxEntries/expiredRemovals/evictions/lastSweepAt；原 5 次/10 分钟阻断、成功登录清除记录、429 语义保持不变，未删除限流。`httpPolicy.js` 的 `resolveTrustProxy(raw)`：空/false/0/off/no → `false`；1-10 整数 → 代理跳数；逗号分隔 IP/CIDR 或 `loopback|linklocal|uniquelocal` → 白名单；`true/on/yes/*`、越界跳数、非法 IP/CIDR 抛错（fail-closed 拒绝启动，不静默全信任）。`app.js` 的 `createApp(options)` 支持注入 env/trustProxy/corsOptions，设置 `app.set('trust proxy', …)`。
+- **文档边界**：运行手册第 1 节/第 12.3 节与 `.env.example` 明确说明：限流为单实例进程内存，重启清零，多实例/Serverless/负载均衡下不共享，生产必须由网关层对 `/api/auth/login` 追加限流（按真实客户端 IP），并正确设置 `TRUST_PROXY` 与代理配置一致，不得设为 `true`/`*`。
+- **测试与结果**：`login-rate-limit.test.mjs` **8/8 通过**：有界/淘汰保留阻断、过期清理、5 次失败后 429（正确密码也 429）及窗口后恢复与成功清除、高基数用户名洪泛（30 条上限下 victim 仍 429、超长用户名键被截断 <128）、并发 5 成功/8 失败、`trust proxy=false` 忽略伪造 XFF、`trust proxy=1` 按 XFF 区分真实代理、`resolveTrustProxy` 与 `createApp` 取值。CI 实测通过。
+
+## 5. 任务四：数据库 `.bak` 灾备恢复（P1）
+
+修改文件：`server/src/models/database.js`、`server/tests/database-backup-recovery.test.mjs`（新增）、`docs/RELEASE_OPERATIONS_RUNBOOK.md`、`server/.env.example`。
+
+- **根因**：旧启动流程直接读取主库，主库损坏时缺少可验证的 `.bak` 自动恢复路径与 fail-closed 约束，也未在恢复前保留损坏现场证据。
+- **设计**：`database.js` 新增 `inspectDatabaseBuffer`、`openDatabaseForPath`、`getDatabaseRecoveryState`、`resetDatabaseRecoveryStateForTests` 与结构化 `logRecovery`：
+  - 主库存在时读字节并在独立 SQLite 实例校验 `PRAGMA integrity_check` 必须为单行 `ok`、`user_version <= CURRENT_SCHEMA_VERSION`、六张核心表关键列齐全（users/invitation_codes/families/family_memberships/family_data/media_files）；主库有效直接使用（`not-needed`）。
+  - 主库无效/缺失时用独立实例校验 `.bak` 同样的完整性与 Schema（含 legacy v1 可接受）；校验通过才恢复，否则 `refused` / `refused-incompatible`（主库版本过高拒绝降级且不回退旧备份），记录 `database_recovery_refused` 错误日志并抛错 fail-closed，不创建空库、不修改或删除主库/`.bak`。
+  - 恢复前将损坏主库 `renameSync` 为 `<db>.corrupt-<UTC时间戳>-<6位随机hex>` 唯一证据文件（不覆盖/不删除）；写入 `<db>.recover.tmp-<token>`（权限 `0600`）+ 完整写入 + fsync + 原子 `rename` 到主库；失败清理临时文件并 best-effort 将隔离主库放回原位，记录 `recovery-interrupted` 并抛错；成功记录 `database_recovered`（仅含时间、`source:"backup"`、`result:"recovered"`、`mainStatus`、`backupSchemaVersion`、`quarantineFile`、`recoveredBytes`，不含任何用户数据/密钥/密码）。不自动删除旧数据库、旧 `.bak` 或证据；新鲜部署（两者均不存在）才创建新库（`fresh`）。
+  - 运行手册第 8 节/第 12.5 节明确自动恢复与人工恢复边界：自动恢复仅限主库不可用且 `.bak` 完整校验通过；主备均损坏/缺失、结构不完整、版本过高或需恢复到更早快照时拒绝启动并转人工（停服快照现场 → 校验离线副本 → 保持 DB/uploads/media-archive 同时间点 → 原子替换 → 验证），禁止创建空库冒充恢复或覆盖证据。
+- **故障注入测试**：`database-backup-recovery.test.mjs` **9/9 通过**：`inspectDatabaseBuffer` 全状态分类；主库损坏 + 有效 `.bak` 恢复（证据字节不变、`.bak` 不变、无 tmp、日志事件正确且不含用户 marker/用户名）；legacy v1 `.bak` 恢复；主备都损坏与备份缺失 fail-closed（字节不变、无新增/移动文件、`result:'refused', source:'none'`、日志 `database_recovery_refused`）；结构不完整主库 + 有效备份恢复（`mainStatus:'schema-incomplete'`）；高版本主库拒绝且不回退旧 `.bak`；恢复中断（注入 `rename` 失败）后主库/备份原位、无 tmp/证据残留、`recovery-interrupted`，重试成功；全新部署 `fresh` 与主库缺失由 `.bak` 恢复；真实服务进程启动恢复后可登录/读回业务数据、再次启动为 `not-needed`（不重复恢复）、证据与 `.bak` 保留。
+- **真实演练结果**（本地 Node 进程 + 独立临时目录，`work/r19-drill.cjs` 输出 `r19-drill-result.json`，2026-12-21T12:32:24Z）：
+  - 初始状态：首次部署初始化耗时 565ms，主库 163,840 bytes，`.bak` 存在。
+  - 场景 A 主库写入损坏字节后重启：启动恢复 **425ms**，日志 `database_recovered`（`mainStatus:"unreadable"`, `backupSchemaVersion:2`, `recoveredBytes:163840`, `quarantineFile:"database.sqlite.corrupt-20261221T123224Z-522d1e"`）；证据文件字节与写入的损坏字节哈希一致、`.bak` 哈希保持不变、无 `.recover.tmp-*` 残留；普通用户与管理员登录均 200，业务数据 marker 读回一致；启动日志不含 marker 与管理员密码。
+  - 恢复后再次启动：430ms，无恢复事件，登录 200，证据文件保留（目录含 main + .bak + 1 个隔离证据）。
+  - 场景 B 主备同时写入损坏字节后重启：进程退出码 **1**（312ms 内拒绝启动），日志 `database_recovery_refused`（`source:"none"`, `mainStatus:"unreadable"`, `backupStatus:"unreadable"`）；主库与 `.bak` 字节均未改动，未创建空库/临时文件，证据文件保留。
+
+## 6. 任务五：CORS 来源白名单（P2）
+
+修改文件：`server/src/config/httpPolicy.js`（新增）、`server/src/app.js`、`server/tests/cors-policy.test.mjs`（新增）、`server/.env.example`、`docker-compose.yml`、`docs/RELEASE_OPERATIONS_RUNBOOK.md`。
+
+- **根因**：旧实现 `app.use(cors())` 使用默认反射任意 `Origin`，任意第三方站点可携带受害者浏览器凭据（Authorization/X-Auth-Token 由前端显式附带时）读取 API 响应。
+- **设计**：`httpPolicy.js` 导出 `DEFAULT_MOBILE_ORIGINS=['https://localhost','http://localhost','capacitor://localhost']`、`DEV_ORIGINS`（仅非生产：`http://localhost:5173`、`http://127.0.0.1:5173`、`http://localhost:4173`、`http://127.0.0.1:4173`）、`parseOriginList`、`resolveCorsPolicy`、`buildCorsOptions`。默认允许同源与 Capacitor 移动端来源（生产不包含开发端口）；`CORS_ALLOWED_ORIGINS` 显式追加完整 http/https origin，拒绝 `*`、通配主机名、非 http/https、带路径/查询/片段/凭据的 URL；`PUBLIC_BASE_URL` 的 origin 自动加入；仅对命中白名单的精确 `Origin` 回显，非法来源不回显 CORS 头（服务端仍可处理无 Origin 的同源/原生请求）；预检 `OPTIONS` 204、方法 `GET/POST/PUT/DELETE/OPTIONS`、允许头 `Content-Type/Authorization/X-Auth-Token`、暴露 `X-Media-SHA256/X-Media-Integrity`、`maxAge=600`；不启用 credentials。
+- **测试与结果**：`cors-policy.test.mjs` **6/6 通过**：来源解析/拒绝；生产/开发策略与 `PUBLIC_BASE_URL`；合法来源回显精确 Origin、非法来源无 CORS 头；预检合法 204 + 头正确、移动端三种来源 204、非法来源非 204 且无头、生产下开发来源无头；开发环境本地来源允许；源码回归确认无 `app.use(cors())`、已接入 `buildCorsOptions(env` 与 `resolveTrustProxy(env.TRUST_PROXY)`、设置 `app.set('trust proxy'`。CI 实测通过。
+
+## 7. 任务六：完整回归结果
+
+- 服务端：本地 `node --test server/tests/*.test.mjs` **215/215**；CI build-and-smoke 与 Node 24/26 均 **215/215**（新增 33 项：seed 凭证 7、database backup recovery 9、login rate limit 8、media cache headers 3、cors policy 6；原 182 项全部保留通过，其中 media/release 与 security-config 按新安全策略更新断言，未降低安全断言）。
+- 客户端：`node --test client/tests/*.test.mjs` **37/37**（本地与 CI Node 24/26 均通过）。
+- 浏览器 E2E（真实 Chromium + 构建产物 + 真实服务端）：release-browser **6/6**、pwa-offline **1/1**、media-cache-revocation **5/5**（含跨账号、家庭切换、退出登录、签名过期、缓存来源 CDP 断言）。
+- Staging 部署验收 **10/10 PASS**（`STAGING_ACCEPTANCE_RESULT ok=true`）；跨版本 Schema 升级验收 **6/6 PASS**（`UPGRADE_ACCEPTANCE_RESULT ok=true`，旧库升级/幂等/高版本拒绝字节不变）；Staging 进程身份安全 **7/7**；API 冒烟全部通过（登录/家庭/带 expectedFamilyId 写入/缺字段 409/读回）。
+- Docker 部署验收：**13 步全 PASS**（见第 1 节）。
+- Android：构建验收 PASS（Debug/Release APK + Release AAB）；API 26 / 34 / 36 模拟器 **各 21/21 PASS**、`ACCEPTANCE_GATE_RESULT ok=true`；API 24 可行性仍为 not-feasible，条件 Job 按设计 skipped。
+- Node 24/26：见第 1 节，均通过；生产 Docker 仍固定 Node 24。
+
+## 8. 未解决风险与待独立复核
+
+- **登录限流多实例边界**：当前为单进程内存限流（有界、可预测淘汰），多实例/负载均衡/Serverless 下不共享计数、重启清零；本阶段按任务要求未引入共享存储，已在运行手册与 `.env.example` 明确要求生产网关额外限流并正确配置 `TRUST_PROXY`。若需应用层跨实例统一限流，应单独立项引入 Redis 等共享存储与降级策略。
+- **媒体签名能力凭证边界**：签名链接仍是短 TTL（1h）的 bearer 能力凭证（`<img>`/音频无法带 Authorization 头）。`no-store` 保证浏览器/中间缓存不再复用旧响应，服务端每次回源执行实时 membership 校验；家庭切换/成员移除/签名过期立即 403。但退出登录或切换账号后，旧链接在 TTL 内仍按签名中的 `userId` 校验其 membership——跨账号只能保证“不能再通过浏览器缓存显示”且 B 无法为 A 家庭媒体换取新签名/数据，无法做到“旧链接在登出瞬间全局失效”；如需该能力需引入会话/撤销存储并重新设计签名载荷（超出本阶段“保留 filename+familyId+userId+expires 绑定与 membership 检查”的约束）。已在浏览器 E2E 与报告明确记录。
+- **CORS 来源范围**：默认白名单信任 Capacitor 本地来源（`https://localhost`、`http://localhost`、`capacitor://localhost`）——移动 WebView 本身即本地 origin；如浏览器端被诱导向这两个本地源发起请求，仍取决于本机是否有恶意监听服务（移动端平台安全模型既有假设）。独立前端域名部署需运维显式配置 `CORS_ALLOWED_ORIGINS`，否则跨域请求无 CORS 头。未启用 credentials（token 通过 Authorization/X-Auth-Token 显式发送），降低 CSRF 面。
+- **数据库自动恢复边界**：`.bak` 是上一代保存快照（非多代/异地备份）；仅当主库不可用且 `.bak` 通过完整 `integrity_check` 与核心 Schema 校验时自动恢复；主库 `user_version` 过高拒绝降级且不回退旧备份；自动恢复不删除任何旧库/备份/证据。主备均损坏时 fail-closed 拒绝启动，必须按运行手册人工恢复（本阶段未实现自动多代选择或异地拉取）。
+- **浏览器覆盖**：缓存撤销 E2E 仅在 Playwright Chromium 无头模式验证；服务端强制 `Cache-Control: private, no-store` 与 `Pragma: no-cache` 为跨浏览器一致的协议约束，但 Safari/Firefox 与移动 WebView 的真实缓存行为未逐一实机验证，建议发布前抽验。
+- **既有未覆盖项（沿用第十七/十八阶段）**：真机人工验收（麦克风硬件、音频焦点、锁屏/后台、弱网、厂商 ROM）、应用商店签名与上架链路、iOS 平台、Node 26 生产部署、真机性能基准、第三方源码级审计与 SBOM；API 24 仍不可行（Capacitor 9 官方支持 API 26+ / WebView Chrome 60+）。
+- 请技术负责人独立复核：① 首次初始化凭证策略（显式 `ADMIN_PASSWORD`/`INITIAL_INVITATION_CODE`、缺失/弱拒绝启动、不打印日志）及运维交付说明是否满足要求；② 媒体 `private, no-store` + 保留签名与 membership 校验方案，以及浏览器端缓存撤销测试（CDP 缓存来源 + `only-if-cached`）是否充分；③ 登录限流有界/淘汰策略、`TRUST_PROXY` fail-closed 解析与单实例/网关限流文档边界是否接受；④ 数据库 `.bak` 自动恢复流程、证据保留、fail-closed 与人工恢复边界及演练结果是否满足灾备要求；⑤ CORS 白名单默认集合与配置方式是否兼容现网部署。
