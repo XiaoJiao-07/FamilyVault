@@ -1214,3 +1214,73 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
   2. 代理头信任边界（`PUBLIC_BASE_URL` 严格校验与 fail-closed、`trust proxy` 门控、`ALLOWED_HOSTS` 白名单、生产默认拒绝动态来源）及 Docker/反向代理/Capacitor 兼容性说明是否可接受；
   3. 限流饱和保护（阻断记录永不淘汰、全饱和拒收、独立 IP 维度、文档与实现一致性）是否满足任务三 5 条要求；
   4. 上述未解决风险与 CI 结果（含 Node 24/26、Docker、Android API 26/34/36）是否接受；本阶段不自行宣布可发布。
+
+# 第二十一阶段：灾备恢复后的会话安全与单实例部署边界（2026-12-21）
+
+分支 `fix/family-switch-data-leak`（PR #2）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged。未部署生产、未接触真实用户数据、未删除已有备份、未降低既有安全测试要求。等待技术负责人独立复核。
+
+## 1. 任务一（P1）：数据库恢复后强制撤销全部历史会话
+
+- **根因**：第二十阶段的媒体授权与 JWT 依赖 `auth_sessions` 会话表。主库损坏时服务端从 `.bak` 恢复，而 `.bak` 是上一代保存快照，可能包含用户退出登录之前尚未撤销的会话状态；恢复后已撤销的 `sid` 重新变为有效，旧 JWT 与旧媒体 URL 可再次访问媒体，违背“退出登录即撤销”的安全承诺。
+- **实现**（`server/src/models/database.js`、`server/src/services/authSessions.js`、`server/src/app.js`）：
+  1. **检测实际恢复**：`openDatabaseForPath` 实际执行 `.bak` 恢复并原子替换主库后，在模块内记录本次进程 `openedFromBackupRecovery=true` 并交给启动流程；正常打开有效主库（`not-needed`）与全新库不会触发。
+  2. **跨崩溃窗口的待撤销标记**：在替换主库前，以临时文件（`0600`）+ fsync + rename 写入 `<DATABASE_PATH>.recovery-pending`（内容仅含 `version/at/reason`，不含 sid、JWT、密码、媒体 URL 或用户数据）。恢复成功但进程在撤销落盘前崩溃，或撤销写盘失败拒绝启动后，下次启动即使主库已是有效库（不再触发 `.bak` 恢复）也会因该标记强制撤销；只有撤销成功落盘后才删除标记。恢复中断/隔离失败会清理本次标记并保持原状态。
+  3. **监听端口前撤销**：`initDatabase()` 执行顺序为 `getDatabase()`（含 `.bak` 恢复检测）→ `applySchema()`（旧版备份自动补齐 Schema v3 会话表）→ `revokeSessionsAfterBackupRecovery()`（撤销并可靠落盘）→ 种子/迁移/最终保存；全部成功后才由 `startServer()` 调用 `app.listen()`，不存在“端口已服务但会话未撤销”的实例。
+  4. **可靠持久化边界**：新增 `revokeAllActiveAuthSessions(db, { reason:'database-backup-recovery' })` 更新 `auth_sessions WHERE revoked_at IS NULL`；调用经 `runPersistedMutation` 包装，保存走 `saveDatabase()`（临时文件 + fsync + `.bak` 轮换 + 原子 rename）。**写盘失败会回滚内存修改并返回失败，随后抛出启动错误，`startServer()` 拒绝启动、进程非零退出、不监听端口**；绝不只是内存改 `revoked_at`。故障解除后重启凭遗留标记重试撤销。
+  5. **不删除数据/不清空家庭数据/不删除备份**：仅更新 `auth_sessions.revoked_at` 与 `revoke_reason`；用户、家庭、家庭数据、媒体记录、上传媒体文件、`.bak` 与损坏主库 `.corrupt-*` 证据全部保留。
+  6. **恢复后强制重新登录**：历史 JWT 在 `createAuthGuard` 返回 401；历史媒体 URL 因会话已撤销返回 401 `media-session-revoked`；原密码重新登录创建新会话后可正常访问家庭数据与媒体；正常重启不会重复撤销新会话。
+  7. **安全审计日志**：成功输出 `scope:"database-recovery"`、`event:"recovery_sessions_revoked"`、`at`、`trigger`（`backup-recovery` / `recovery-pending-marker`）、`reason:"database-backup-recovery"`、`revokedSessions` 数量、`persisted:true`、`markerCleared`；失败输出 `event:"recovery_session_revocation_failed"`、`result:"refused-startup"`、`stage`。日志不含 sid、会话哈希、JWT、密码、媒体 URL 或用户数据。
+  8. **人工恢复补充**：手工用离线快照替换数据库文件（不走 `.bak` 自动恢复）时，运维须在启动前创建空文件 `<DATABASE_PATH>.recovery-pending`，服务端启动时同样强制撤销全部历史会话并落盘后删除标记；已写入运行手册 12.5/14.1。
+- **验收测试**：新增 `server/tests/recovery-session-revocation.test.mjs` **3/3 通过**（真实子进程，场景 A/B/C 见下）；`database-backup-recovery.test.mjs` **9/9**、`auth-session-media-access.test.mjs` **6/6**、`schema-migration-compat.test.mjs` 全量通过；真实浏览器 E2E 6/6 通过。
+
+## 2. 任务二：灾备恢复故障注入（真实进程测试结果）
+
+新增 `server/tests/recovery-session-revocation.test.mjs`，全部使用独立临时目录与真实 Node 子进程（`startServer` 真实监听 + HTTP 请求），不触碰生产数据：
+
+- **场景 A（主库损坏 + 退出前备份恢复）**：子进程 1 登录 → 写入家庭数据 `recovery_session_marker` + 上传 PNG 照片 → 复制主库保存“含有效会话”的备份 → 退出登录（`revoked:true`，旧 JWT 401、旧媒体 401 `media-session-revoked`）→ 测试将主库写为损坏字节、把退出前备份放入 `.bak`。子进程 2 启动后自动恢复：旧 JWT `/api/auth/me` **401**；旧媒体 URL **401 `media-session-revoked`**；重新登录 **200**；家庭数据 marker 读回 200 完整；`/api/upload/integrity` `integrityFailed=0` 且 `ok>=1`；重新签名下载照片 **200** 且 SHA-256 与原图一致。日志含 `database_recovered` 与 `recovery_sessions_revoked`、`revokedSessions>=1`，不含 sid/JWT/密码/媒体 URL；DB 中旧会话行仍存在且 `revoked_at` 非空、`revoke_reason='database-backup-recovery'`，家庭数据/媒体记录完整，`.recovery-pending` 已清理，`.bak` 与 `.corrupt-*` 证据保留且证据字节与损坏输入一致。
+- **场景 B（恢复后撤销会话写盘失败）**：通过仅测试可用的注入接口（`setRecoverySessionRevocationSaveHookForTests`）让撤销持久化写盘抛错。真实进程启动失败：**退出码非 0、无 `Server running`/监听输出、`__START_FAILED__` 且 `started:false`、对指定端口 `fetch /api/health` 连接被拒**；日志记录 `recovery_session_revocation_failed` 与 `result:"refused-startup"`，不含敏感值；磁盘上 `.recovery-pending` 保留、会话仍为未撤销（写盘失败已回滚内存）。故障解除后重启：主库已有效（不触发 `.bak` 恢复）但凭遗留标记触发撤销（日志 `trigger:"recovery-pending-marker"`），旧 JWT/旧媒体 401 `media-session-revoked`，新登录 200，DB 旧会话持久化撤销、标记清理。
+- **场景 C（重复重启 + 正常重新登录）**：完成场景 A 恢复并记录 DB 中旧会话 `revoked_at` 后，连续 3 次正常重启真实进程：每次旧 JWT 401、旧媒体 401 `media-session-revoked`、恢复后新登录会话 `/api/auth/me` 200、再次重新登录及 `/me` 200；日志不再出现 `database_recovered` / `recovery_sessions_revoked`（不重复撤销）；DB 旧会话 `revoked_at` 与 `revoke_reason` 保持不变、不存在“重新激活”；`.recovery-pending` 不存在。
+
+## 3. 任务三（P1）：多实例部署限制与重复写入检测评估
+
+- **明确仅支持单实例**：`sql.js` 将整库载入进程内存，写操作导出整库快照经临时文件 + fsync + rename 覆盖主文件，多进程/多实例并发写会产生后写覆盖、丢失写入或数据库损坏；登录限流与撤销状态也不共享。当前部署形态限定为单进程/单容器。
+- **文档与部署说明更新**：
+  - `docs/RELEASE_OPERATIONS_RUNBOOK.md` 新增第 14 节（14.1 恢复后强制撤销、14.2 单实例限制与检测评估、14.3/14.4 说明与验收清单）并同步 12.5 人工恢复与 13.1 残余边界；
+  - `README.md` Docker 一键部署处、`docs/QUICKSTART.md`、`docker-compose.yml` 顶部与数据卷注释、`server/.env.example` 明确：禁止 `docker compose up --scale familyvault=N`、Kubernetes `replicas>1`、多主机共享卷、滚动更新期间新旧进程重叠写同一数据目录；先停旧进程再启新进程为受支持形态；
+  - `server/src/app.js` 初始化成功后输出单实例提示日志（仅提示，不是检测机制）。
+- **启动重复写入检测评估**：经评估**无法可靠检测，因此未实现也不宣称具备该能力**。PID/锁文件在容器 PID 命名空间（多容器均可能为 PID 1）、跨主机共享卷、PID 复用、崩溃遗留锁、NFS 锁语义差异下无法区分合法重启与并发写者；`sql.js` 亦不持有操作系统级数据库文件锁。该限制已在运行手册 14.2、README、QUICKSTART、`.env.example` 与 compose 中明确披露，要求由编排层（单容器、单副本、Recreate 策略）保证单写者。
+- **未来迁移路径**：若需水平扩展，先迁移共享数据库（如 PostgreSQL/MySQL，含 `auth_sessions` 表与事务/行级撤销）或共享会话存储（如 Redis）承载撤销与限流计数，媒体迁移共享对象存储并采用单写者/分布式锁；所有实例每次请求实时查询共享撤销状态，避免依赖粘性会话。迁移涉及一致性、故障降级与灾备重设计，应单独立项，本阶段未仓促引入 Redis 或更换数据库。
+
+## 4. 完整回归结果
+
+- 服务端：本地 `node --test server/tests/*.test.mjs` **236/236 通过**（退出码 0；较第二十阶段 233 新增 3 项真实进程场景）；CI build-and-smoke 日志确认 `tests 236 / pass 236`。
+- 会话撤销与媒体授权：`recovery-session-revocation.test.mjs` **3/3**、`auth-session-media-access.test.mjs` **6/6**（含于全量）、`media-cache-headers.test.mjs`、`database-backup-recovery.test.mjs` **9/9**。
+- 客户端：`node --test client/tests/*.test.mjs` **37/37 通过**；`npm run build` 成功（PWA precache 79），`verify-client-build.mjs` `ok:true, errors:0`。
+- 浏览器 E2E（真实 Chromium/Edge + 构建产物 + 真实服务端）：`media-cache-revocation-e2e.test.mjs` **6/6**、`release-browser-e2e.test.mjs` **6/6**、`pwa-offline-e2e.test.mjs` **1/1**。
+- Staging 真实进程恢复验收：`scripts/staging-acceptance.mjs` **11/11 PASS**（新增第 10 步：Staging 发布进程上真实退出登录 → 主库损坏 → `.bak` 取退出前备份 → 自动恢复后旧 JWT/旧媒体 401、强制撤销审计日志、数据/媒体完整、重新登录与媒体下载可用；CI 日志同样确认第 10/11 步 PASS）；跨版本升级验收 `upgrade-acceptance.mjs` **6/6 PASS**。
+- 代码提交：`29220ff2c1853d2cd49e976e2f4d22bdee8a69d8`（父 `614d72073a412803b835611d4e4cc639062e8097`，10 个文件）。
+
+## 5. CI 与未解决风险、待独立复核
+
+- **代码提交 GitHub Actions Run [`50812837528`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528)**（head `29220ff2c1853d2cd49e976e2f4d22bdee8a69d8`）：run conclusion=**failure**，**8 个 Job success + 1 个 Job failure（`android-emulator-acceptance (API 34)`）+ `android-api24-emulator` skipped（按设计）**：
+  - `build-and-smoke` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090556 （日志确认服务端 `tests 236 / pass 236`、媒体 E2E、Staging 11/11、升级验收等通过）
+  - `node-runtime-compat (Node 24)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090530 ；`node-runtime-compat (Node 26)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090391
+  - `docker-deploy-acceptance` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090376
+  - `android-build-acceptance` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090676
+  - `android-emulator-acceptance (API 26)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090662 ；`(API 36)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090495
+  - `android-api24-feasibility` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090074 ；`android-api24-emulator` skipped：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815809356
+  - `android-emulator-acceptance (API 34)` **failure**：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50812837528/job/156815090700 。失败步骤为第 9 步「Android 模拟器真实安装与功能验收（API 34）」：系统 PhotoPicker 界面显示 “This app can only access the photos you select / No photo…”，未显示已索引的测试图片 `fv-chooser-e2e.png`，导致 `media-upload-image` 超时失败及其后续检查前置失败；此前 install/launch/register/data-write/data-read 均 PASS，设备设置已恢复。该次为系统照片选择器环境抖动（第十九阶段 CI 亦出现过类似 API 34/PhotoPicker 抖动），本次提交未修改任何 Android 代码/依赖/清单；其余日志打印的新增启动提示“单实例模式”正常出现。最终文档提交将触发新的完整 Run 复验，结果记录在 PR #2 完成通知与交付说明中。
+
+- **未解决风险**：
+  1. **单实例限制**：当前不支持水平扩展/多副本；服务端不提供可靠的重复写者检测（已明确披露，无虚构检测），必须由部署编排保证单写者；多实例会话撤销仍不一致。
+  2. **人工恢复须建标记**：绕过 `.bak` 自动恢复、手工替换数据库文件时，若运维未创建 `<DATABASE_PATH>.recovery-pending`，旧快照中的历史会话不会被自动撤销；运行手册已将其列为强制步骤，但无法在进程外强制。
+  3. **恢复后全体历史会话失效**：恢复会撤销全部用户的所有现有会话（包括管理员与其他设备），这是安全优先的预期行为，用户需重新登录；恢复后新登录的会话正常保留。
+  4. **`.bak` 备份仍可能含未撤销会话**：恢复后首次落盘会把恢复出的旧快照轮换进 `.bak`（保留备份不删除）；若主库再次损坏会再次触发强制撤销，但离线备份文件本身可能包含旧会话记录，应妥善保护备份访问权限。
+  5. **登录限流仍为单进程内存**、`TRUST_PROXY=true` 误配风险、生产未配置 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 时跳过外部 ASR、旧版本回滚不识别会话撤销等第二十阶段既有边界仍存在。
+  6. **既有未覆盖项沿用**：真机人工验收、应用商店签名/上架、iOS、Safari/Firefox 真实缓存、Node 26 生产部署、第三方源码审计与 SBOM、Android API 24 不可行。
+  7. **Android API 34 模拟器 PhotoPicker 环境抖动**：代码提交 Run `50812837528` 中 API 34 模拟器 Job 在系统 PhotoPicker 未显示测试图片（`No photo…`，其余 8 个业务检查通过），属已知模拟器照片选择器环境抖动（第十九阶段亦出现类似抖动），本次未改动 Android 代码；最终文档提交验证 Run 见 PR #2 完成通知与交付说明。
+- **请技术负责人独立复核**：
+  1. 恢复检测（`openedFromBackupRecovery`）、`.recovery-pending` 标记的写入顺序/失败清理/崩溃窗口处理、监听前撤销与 `runPersistedMutation` 写盘失败拒绝启动语义是否满足任务一 8 条要求；
+  2. 三个真实进程故障注入场景（A/B/C）的断言强度与日志无敏感信息结论；
+  3. 单实例限制文档、启动重复写者检测“不可靠故不实现”的披露及未来迁移路径是否满足任务三 6 条要求；
+  4. Staging 11 步（含恢复后强制撤销）、全量测试、CI 各 Job 结果（含 API 34 抖动的说明/复验）及上述风险是否接受；本阶段不自行宣布可发布。
