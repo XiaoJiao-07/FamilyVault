@@ -1048,12 +1048,14 @@ export function pushChooserFixture(device, outDir) {
 }
 
 // 在真实系统文件选择器中点击目标图片（必要时先浏览 Downloads/Images 目录），并点击打开/使用确认
-async function selectChooserFile(device, fileName) {
+async function selectChooserFile(device, fileName, apiLevel = 0) {
   const focusRe = /documentsui|chooser|ResolverActivity|ChooserActivity|PhotoPicker|PickerActivity|providers\.media|PickActivity|MediaPicker/i
   let focus = ''
   let fileNode = null
   const navTargets = []
   let photoPermissionTapped = false
+  let moreOptionsTapped = false
+  let browseFilesTapped = false
   for (let attempt = 0; attempt < 40 && !fileNode; attempt += 1) {
     focus = device.focusInfo()
     if (!focusRe.test(focus)) { await sleep(300); continue }
@@ -1067,8 +1069,28 @@ async function selectChooserFile(device, fileName) {
       await sleep(600)
       continue
     }
+    // Android 13+ PhotoPicker 的缩略图点击偶发不回调，优先从「More options → Browse files」
+    // 进入系统 DocumentsUI 文件树，按文件名精确选择；不可用时再回退到缩略图选择。
+    if (Number(apiLevel) >= 33 && !browseFilesTapped) {
+      const more = nodes.find(n => n.center && /^(More options|更多选项)$/i.test(String(n.text || n.desc || '').trim()))
+      if (more && !moreOptionsTapped) {
+        device.tap(more.center[0], more.center[1])
+        moreOptionsTapped = true
+        navTargets.push('More options')
+        await sleep(700)
+        continue
+      }
+      const browse = nodes.find(n => n.center && /^(Browse files|Browse|Files|Internal storage|This device|浏览文件|文件|内部存储|此设备)$/i.test(String(n.text || n.desc || '').trim()))
+      if (browse) {
+        device.tap(browse.center[0], browse.center[1])
+        browseFilesTapped = true
+        navTargets.push(String(browse.text || browse.desc || '').trim())
+        await sleep(800)
+        continue
+      }
+    }
     fileNode = findChooserFileNode(nodes, fileName)
-    if (!fileNode) fileNode = findChooserImageCandidate(nodes)
+    if (!fileNode && (Number(apiLevel) < 33 || moreOptionsTapped || attempt > 10)) fileNode = findChooserImageCandidate(nodes)
     if (fileNode) {
       device.tap(fileNode.center[0], fileNode.center[1])
       await sleep(600)
@@ -1103,6 +1125,8 @@ async function selectChooserFile(device, fileName) {
     file: String(fileNode.text || fileNode.desc || fileName).slice(0, 120),
     navTargets,
     photoPermissionTapped,
+    moreOptionsTapped,
+    browseFilesTapped,
     confirmed
   }
 }
@@ -1362,7 +1386,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       }
       await pageEval(page, `window.__fvNativeFile = null; return true;`)
       await pageEval(page, `__click('.rel-add-btn'); return true;`)
-      selection = await selectChooserFile(device, CHOOSER_FIXTURE_NAME)
+      selection = await selectChooserFile(device, CHOOSER_FIXTURE_NAME, apiLevel)
       chooserEvidence = { ...selection, fixture, attempt }
       console.log(`[android-emulator] 系统选择器交互证据（第 ${attempt} 次）：${JSON.stringify(chooserEvidence)}`)
       shot(`02a-system-chooser-selected-${attempt}`)
