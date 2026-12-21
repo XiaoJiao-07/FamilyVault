@@ -188,7 +188,12 @@ export function findChooserConfirmNode(nodes) {
 
 // PhotoPicker 的缩略图通常没有文件名文本，先选缩略图候选，再由原生回调的 SHA-256 严格校验是否选中了夹具图片
 export function findChooserImageCandidate(nodes) {
-  return (nodes || []).find(n => n.center && /thumbnail|image|photo/i.test(String(n.resourceId || ''))) || null
+  return (nodes || []).find(n => {
+    if (!n.center) return false
+    const label = String(n.text || n.desc || '').trim()
+    if (CHOOSER_NAV_RE.test(label) || CHOOSER_CONFIRM_RE.test(label)) return false
+    return /thumbnail|thumb|image|photo|media/i.test(String(n.resourceId || '')) || /photo taken on|照片拍摄于/i.test(label)
+  }) || null
 }
 
 function sleep(ms) {

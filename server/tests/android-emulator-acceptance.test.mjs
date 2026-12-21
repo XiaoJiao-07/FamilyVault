@@ -316,6 +316,8 @@ test('系统文件选择器真实选择：解析文件名/导航目录/确认按
   assert.equal(findChooserNavNode(nodes).text, 'Downloads')
   assert.equal(findChooserConfirmNode(nodes).text, 'OPEN')
   assert.equal(findChooserImageCandidate([{ resourceId: 'com.google.android.providers.media.module:id/thumbnail', center: [10, 10] }]).center[0], 10)
+  assert.equal(findChooserImageCandidate([{ text: 'Photo taken on Dec 21, 2026 10:53 AM', center: [20, 20] }]).center[1], 20)
+  assert.equal(findChooserImageCandidate([{ text: 'Photos', center: [1, 1] }]), null)
   assert.equal(findChooserFileNode([{ text: 'other.png', center: [1, 1] }], CHOOSER_FIXTURE_NAME), null)
   assert.equal(PNG_SHA256, 'c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77')
   const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
