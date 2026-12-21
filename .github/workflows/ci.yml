@@ -227,6 +227,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: api24-probe/package-lock.json
 
       - uses: actions/setup-java@v6
         with:

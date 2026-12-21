@@ -410,7 +410,8 @@ export class DeviceStateGuard {
 
   snapshotReport() {
     return {
-      emulator: true,
+      captured: this.captured,
+      emulator: isEmulatorSerial(this.serial),
       serial: this.serial,
       hideErrorDialogs: this.snapshots.hideErrorDialogs,
       lockDisabled: this.snapshots.lockDisabled,
@@ -1004,12 +1005,27 @@ export function pushChooserFixture(device, outDir) {
   device.shell('mkdir -p /sdcard/Download')
   const r = device.adb(['push', localPath, CHOOSER_REMOTE_PATH], { timeout: 60000 })
   if (r.status !== 0) throw new Error(`推送系统选择器测试图片失败：${`${r.stdout || ''}\n${r.stderr || ''}`.slice(0, 300)}`)
+  device.shell(`chmod 644 ${CHOOSER_REMOTE_PATH}`)
+  // Android 8 仍可用广播扫描；Android 12+ 需显式 scan_volume / MediaStore insert，
+  // 否则 PhotoPicker 会显示 “No photos or videos”（推送文件未进入媒体索引）。
   device.shell(`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://${CHOOSER_REMOTE_PATH}`)
+  device.shell('content call --uri content://media --method scan_volume --arg volume_name=external --arg scan_always=true')
+  const insert = device.shell(`content insert --uri content://media/external/images/media --bind _display_name:s:${CHOOSER_FIXTURE_NAME} --bind mime_type:s:image/png --bind _data:s:${CHOOSER_REMOTE_PATH} --bind relative_path:s:Download/${CHOOSER_FIXTURE_NAME} --bind date_modified:l:${Date.now()}`)
+  const indexed = device.shell(`content query --uri content://media/external/images/media --projection _display_name:_data --where "_display_name='${CHOOSER_FIXTURE_NAME}'"`)
   const check = device.shell(`ls -l ${CHOOSER_REMOTE_PATH}`)
   if (check.status !== 0 || !check.stdout.includes(CHOOSER_FIXTURE_NAME)) {
     throw new Error(`测试图片未出现在设备 Download 目录：${check.stdout || check.stderr}`)
   }
-  return { localPath, remotePath: CHOOSER_REMOTE_PATH, bytes: PNG_BYTES.length, sha256: PNG_SHA256 }
+  return {
+    localPath,
+    remotePath: CHOOSER_REMOTE_PATH,
+    bytes: PNG_BYTES.length,
+    sha256: PNG_SHA256,
+    mediaStore: {
+      insert: `${insert.stdout || ''}\n${insert.stderr || ''}`.trim().slice(0, 200),
+      indexed: (indexed.stdout || '').includes(CHOOSER_FIXTURE_NAME)
+    }
+  }
 }
 
 // 在真实系统文件选择器中点击目标图片（必要时先浏览 Downloads/Images 目录），并点击打开/使用确认
@@ -1300,11 +1316,18 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
         if (!e.target || !e.target.matches || !e.target.matches('input[type="file"][accept="image/*"]')) return;
         var f = e.target.files && e.target.files[0];
         if (!f) return;
-        var info = { name: f.name, size: f.size, type: f.type, sha256: '' };
+        var info = { name: f.name, size: f.size, type: f.type, sha256: '', read: 'pending' };
         window.__fvNativeFile = info;
-        f.arrayBuffer().then(function (buf) { return crypto.subtle.digest('SHA-256', buf); })
-          .then(function (d) { info.sha256 = Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join(''); })
-          .catch(function (err) { info.sha256 = 'error:' + err.message; });
+        // Chrome 69 的 WebView 没有 Blob.arrayBuffer()，用 FileReader 读取 URI 指向的真实文件
+        var reader = new FileReader();
+        reader.onload = function () {
+          info.read = 'ok';
+          crypto.subtle.digest('SHA-256', reader.result)
+            .then(function (d) { info.sha256 = Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join(''); })
+            .catch(function (err) { info.sha256 = 'error:' + err.message; });
+        };
+        reader.onerror = function () { info.read = 'error'; info.sha256 = 'error:FileReader'; };
+        reader.readAsArrayBuffer(f);
       }, true);
       return true;
     `)
@@ -1312,6 +1335,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await pageEval(page, `__click('.rel-add-btn'); return true;`)
     const selection = await selectChooserFile(device, CHOOSER_FIXTURE_NAME)
     chooserEvidence = { ...selection, fixture }
+    console.log(`[android-emulator] 系统选择器交互证据：${JSON.stringify(chooserEvidence)}`)
     shot('02a-system-chooser-selected')
     await waitPage(page, `return Boolean(window.__fvNativeFile && window.__fvNativeFile.sha256);`, { timeoutMs: 15000, label: 'WebChromeClient 原生文件回调' })
     nativeFileEvidence = await pageEval(page, `return window.__fvNativeFile;`)
