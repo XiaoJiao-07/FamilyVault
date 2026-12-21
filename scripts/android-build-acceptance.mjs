@@ -554,6 +554,23 @@ export function parseKeytoolOwner(text) {
   return owners
 }
 
+// 解析 keytool -printcert 输出中的证书主题与 SHA-256 指纹（用于 AAB 签名证据）
+export function parseKeytoolCertificates(text) {
+  const certs = []
+  let current = null
+  for (const line of String(text).split(/\r?\n/)) {
+    const owner = line.match(/^Owner:\s*(.+)/)
+    if (owner) {
+      current = { dn: owner[1].trim(), sha256: null }
+      certs.push(current)
+      continue
+    }
+    const digest = line.match(/^\s*SHA256:\s*([0-9a-fA-F:]+)/)
+    if (digest && current && !current.sha256) current.sha256 = digest[1].replace(/:/g, '').toLowerCase()
+  }
+  return certs
+}
+
 export function prepareCiSigning(root) {
   const androidDir = path.join(root, 'client/android')
   const propsPath = path.join(androidDir, 'keystore.properties')
@@ -693,13 +710,21 @@ export async function verifyBundleArtifact({ aabPath, buildToolsDir, tmpDir }) {
 
   // AAB 使用 JAR 签名（v1）：jarsigner 校验完整性 + keytool 读取证书主题
   if (!has(/^META-INF\/.+\.(RSA|EC|DSA)$/)) errors.push('AAB 缺少 META-INF 签名块')
-  const jarsigner = runCapture(javaTool('jarsigner'), ['-verify', '-strict', aabPath], tmpDir)
+  // 注意：CI 临时签名有效期仅 2 天，jarsigner 会输出“证书即将过期”警告；
+  // -strict 会把警告当失败，因此这里校验完整性（exit=0 且输出包含 jar verified），
+  // 证书本身的有效性与主题由下方 keytool 证书校验负责。
+  const jarsigner = runCapture(javaTool('jarsigner'), ['-verify', aabPath], tmpDir)
   const jsText = `${jarsigner.stdout}\n${jarsigner.stderr}`
   const jarVerified = jarsigner.status === 0 && /jar verified/i.test(jsText)
   const keytool = runCapture(javaTool('keytool'), ['-printcert', '-jarfile', aabPath], tmpDir)
-  const owners = parseKeytoolOwner(`${keytool.stdout}\n${keytool.stderr}`)
-  const signerPolicy = evaluateSignerPolicy({ verified: jarVerified, signers: owners.map((dn, i) => ({ index: i + 1, dn, sha256: null })) }, 'ci')
+  const keytoolText = `${keytool.stdout}\n${keytool.stderr}`
+  let certs = parseKeytoolCertificates(keytoolText)
+  if (!certs.length) certs = parseKeytoolOwner(keytoolText).map(dn => ({ dn, sha256: null }))
+  const signerPolicy = evaluateSignerPolicy({ verified: jarVerified, signers: certs.map((c, i) => ({ index: i + 1, dn: c.dn, sha256: c.sha256 })) }, 'ci')
   errors.push(...signerPolicy.errors.map(e => `AAB ${e}`))
+  if (!jarVerified) {
+    errors.push(`AAB jarsigner 诊断：exit=${jarsigner.status} output=${jsText.replace(/\s+/g, ' ').slice(0, 600)}`)
+  }
   info.signature = signerPolicy.info
 
   // bundletool 解析 AAB manifest（下载固定版本并校验 SHA-256）

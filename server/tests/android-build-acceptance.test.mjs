@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { listZipEntries, verifyApk, verifyAndroidLayout, readZipEntry, parseAaptBadging, parseBundletoolManifest, evaluateManifestPolicy, evaluateManifestHardening, parseApksignerOutput, evaluateSignerPolicy, verifyProductionCapConfig, parseKeytoolOwner, EXPECTED_MANIFEST, PRODUCTION_CAP_CONFIG } from '../../scripts/android-build-acceptance.mjs'
+import { listZipEntries, verifyApk, verifyAndroidLayout, readZipEntry, parseAaptBadging, parseBundletoolManifest, evaluateManifestPolicy, evaluateManifestHardening, parseApksignerOutput, evaluateSignerPolicy, verifyProductionCapConfig, parseKeytoolOwner, parseKeytoolCertificates, EXPECTED_MANIFEST, PRODUCTION_CAP_CONFIG } from '../../scripts/android-build-acceptance.mjs'
 
 function makeStoredZip(entries) {
   const localParts = []
@@ -404,6 +404,13 @@ test('APK/AAB 签名策略：Release 必须为 CI 临时证书，Debug 必须为
   const owners = parseKeytoolOwner('Owner: CN=FamilyVault CI Temporary Test, OU=CI Only, O=FamilyVault CI, L=CI, ST=CI, C=CN\nIssuer: CN=FamilyVault CI Temporary Test')
   assert.deepEqual(owners, ['CN=FamilyVault CI Temporary Test, OU=CI Only, O=FamilyVault CI, L=CI, ST=CI, C=CN'])
   assert.equal(evaluateSignerPolicy({ verified: true, signers: owners.map((dn, i) => ({ index: i + 1, dn })) }, 'ci').ok, true)
+
+  // AAB：keytool -printcert 证书主题 + SHA-256 指纹
+  const certs = parseKeytoolCertificates('Owner: CN=FamilyVault CI Temporary Test, OU=CI Only\nIssuer: CN=FamilyVault CI Temporary Test\nCertificate fingerprints:\n\t SHA1: 11:22\n\t SHA256: AB:CD:EF:01\nOwner: CN=Second\n\t SHA256: 02:03')
+  assert.deepEqual(certs, [
+    { dn: 'CN=FamilyVault CI Temporary Test, OU=CI Only', sha256: 'abcdef01' },
+    { dn: 'CN=Second', sha256: '0203' }
+  ])
 })
 
 test('产物内 capacitor.config.json 必须指向生产地址且不得开启 cleartext / 混合内容', () => {

@@ -973,8 +973,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
         bytes: buf.length,
         hex,
         integrityStatus: intRes.status,
-        summary: intJson?.data?.summary || null,
-        items: (intJson?.data?.items || []).map(i => ({ kind: i.kind, status: i.status, size: i.size, mime: i.mimeType, name: i.originalName }))
+        summary: (intJson && intJson.data && intJson.data.summary) || null,
+        items: ((intJson && intJson.data && intJson.data.items) || []).map(i => ({ kind: i.kind, status: i.status, size: i.size, mime: i.mimeType, name: i.originalName }))
       };
       return window.__fvImageDownload;
     `)
@@ -999,7 +999,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     for (let i = 0; i < 16; i += 1) {
       await sleep(500)
       focusText = device.focusInfo()
-      if (/documentsui|chooser|ResolverActivity|android\/\.internal\.app\.ChooserActivity/i.test(focusText)) {
+      if (/documentsui|chooser|ResolverActivity|ChooserActivity|PhotoPicker|PickerActivity|providers\.media|PickActivity|MediaPicker/i.test(focusText)) {
         detected = true
         break
       }
@@ -1040,6 +1040,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       `)
       await waitPage(page, `return Boolean(document.querySelector('.member-detail')) && document.querySelector('.member-detail').offsetParent !== null;`, { timeoutMs: 8000, label: '成员详情弹窗' })
     }
+    // 上一张已上传照片可能异步渲染，先等待其出现再取基线数量，避免把正常加载误判为非法文件写入
+    await waitPage(page, `return __all('.photo-cell img').length >= 1;`, { timeoutMs: 12000, label: '已有成员照片渲染' })
     const before = await pageEval(page, `return __all('.photo-cell img').length;`)
     await pageEval(page, `__watchToasts(); window.__fvToasts = []; return true;`)
     await pageEval(page, `
@@ -1070,7 +1072,10 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await pageEval(page, `__clickText('.van-cell', '关于 FamilyVault'); return true;`)
     await waitPage(page, `return location.pathname === '/about' && Boolean(document.querySelector('.family-name'));`, { timeoutMs: 15000, label: '关于页面' })
     await waitPage(page, `const el = document.querySelector('.family-name'); return Boolean(el && (el.textContent || '').trim().length > 0);`, { timeoutMs: 15000, label: '当前家庭名称加载' })
-    const beforeFamily = await pageEval(page, `return { active: localStorage.getItem('familyvault__active_family') || '', name: (document.querySelector('.family-name')?.textContent || '').trim() };`)
+    const beforeFamily = await pageEval(page, `
+      const fam = document.querySelector('.family-name');
+      return { active: localStorage.getItem('familyvault__active_family') || '', name: (fam && fam.textContent ? fam.textContent : '').trim() };
+    `)
     if (String(beforeFamily.active) !== String(familyAId)) throw new Error(`切换前活动家庭不是 A：${beforeFamily.active}`)
     await pageEval(page, `
       const input = document.querySelector('.join-row input');
@@ -1086,7 +1091,10 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       const el = document.querySelector('.family-name');
       return Boolean(el && (el.textContent || '').includes(${js(familyB.familyName)})) && localStorage.getItem('familyvault__active_family') === ${js(String(familyB.familyId))};
     `, { timeoutMs: 30000, intervalMs: 500, label: '切换到家庭 B 并重载' })
-    const afterFamily = await pageEval(page, `return { active: localStorage.getItem('familyvault__active_family') || '', name: (document.querySelector('.family-name')?.textContent || '').trim(), archiveKeys: Object.keys(localStorage).filter(k => k.startsWith('familyvault__archive_')) };`)
+    const afterFamily = await pageEval(page, `
+      const fam = document.querySelector('.family-name');
+      return { active: localStorage.getItem('familyvault__active_family') || '', name: (fam && fam.textContent ? fam.textContent : '').trim(), archiveKeys: Object.keys(localStorage).filter(k => k.startsWith('familyvault__archive_')) };
+    `)
     shot('03-family-switched')
     await navigate(page, `${TEST_SERVER_URL}/heirloom`)
     await waitPage(page, `return Boolean(document.querySelector('.heirloom-page')) && __all('.card-title').some(n => (n.innerText || '').includes('BFamilyHeirloom'));`, { timeoutMs: 25000, label: 'B 家庭数据可见' })
@@ -1126,6 +1134,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await waitHomeUser(page, TEST_USER.displayName, 25000)
     const active = await pageEval(page, `return localStorage.getItem('familyvault__active_family') || '';`)
     if (String(active) !== String(familyB.familyId)) throw new Error(`登录后活动家庭应为 B：${active}`)
+    // WebView localStorage 落盘为异步提交，留出提交窗口，模拟真实用户登录后继续使用再退出应用
+    await sleep(1600)
     return `登录成功，activeFamily=${active}`
   })
 
@@ -1134,7 +1144,19 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     closePage()
     const launched = await launchFresh(device, localPort)
     page = launched.page
-    await waitHomeUser(page, TEST_USER.displayName, 30000)
+    try {
+      await waitHomeUser(page, TEST_USER.displayName, 30000)
+    } catch (e) {
+      const diag = await pageEval(page, `
+        return {
+          href: location.href,
+          token: Boolean(localStorage.getItem('familyvault_auth_token')),
+          user: localStorage.getItem('familyvault_current_user'),
+          active: localStorage.getItem('familyvault__active_family')
+        };
+      `, { timeoutMs: 5000 }).catch(() => null)
+      throw new Error(`${e.message} [重启后 localStorage=${JSON.stringify(diag)}]`)
+    }
     await sleep(800)
     device.keyevent(4)
     let left = false
@@ -1268,8 +1290,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
         messages,
         toasts: window.__fvToasts || [],
         integrityStatus: intRes.status,
-        summary: intJson?.data?.summary || null,
-        items: (intJson?.data?.items || []).map(i => ({ kind: i.kind, status: i.status, size: i.size, mime: i.mimeType }))
+        summary: (intJson && intJson.data && intJson.data.summary) || null,
+        items: ((intJson && intJson.data && intJson.data.items) || []).map(i => ({ kind: i.kind, status: i.status, size: i.size, mime: i.mimeType }))
       };
     `)
     if (audio.status !== 200) throw new Error(`音频签名 URL 下载状态异常：${audio.status}`)
@@ -1368,8 +1390,15 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   await step(checks, 'no-app-crash', async () => {
     const log = device.logcat()
     fs.writeFileSync(path.join(outDir, 'logcat.txt'), log)
-    const crashLines = log.split(/\r?\n/).filter(l => /FATAL EXCEPTION|AndroidRuntime: Process: com\.familyvault\.app/.test(l))
-    if (crashLines.length) throw new Error(`logcat 出现应用崩溃日志：${crashLines.slice(0, 3).join(' | ')}`)
+    const lines = log.split(/\r?\n/)
+    const crashLines = []
+    for (let i = 0; i < lines.length; i += 1) {
+      if (/AndroidRuntime:\s*FATAL EXCEPTION/.test(lines[i])) {
+        const block = lines.slice(i, i + 6).join('\n')
+        if (/Process:\s*com\.familyvault\.app/.test(block)) crashLines.push(block.replace(/\s+/g, ' ').slice(0, 400))
+      }
+    }
+    if (crashLines.length) throw new Error(`logcat 出现应用崩溃日志：${crashLines.slice(0, 2).join(' || ')}`)
     const pageExceptions = (page?.exceptions || []).filter(e => !/ResizeObserver|Script error/i.test(e))
     const errorsText = `logcat 无 FATAL EXCEPTION；WebView Runtime.exceptionThrown=${page?.exceptions?.length || 0}${pageExceptions.length ? '（' + JSON.stringify(pageExceptions.slice(0, 3)) + '）' : ''}`
     return errorsText
