@@ -1033,6 +1033,7 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 - 代码提交：`e8dbc7f89feb6b2ddacce991cd7c0adbefa6a8d2`（父提交 `e0b090a2e56d35f71ca944722d2356aca60358bf`；`main` 仍为 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507`；PR #2 保持 open/unmerged）。
 - 提交内容：19 个文件（修改 12 + 新增 7），未包含任何构建产物、临时文件或本地脚本。
 - Actions Run：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50801239595 （conclusion=**success**，head_sha=`e8dbc7f8…`）
+- 文档同步提交 `d1716e38…` 首次触发的 Run `50802545872`：9 个 Job success，API 34 模拟器 Job 在系统 PhotoPicker 返回后出现应用进程被模拟器系统回收（`连接 WebView DevTools 失败：应用进程尚未启动`），属既有模拟器环境脆弱性，该次提交仅修改 Markdown 报告、未改动任何可执行代码；已通过后续提交重新执行完整 CI 验证，最终结果见交付说明与 PR 评论。
 
 | Job | 结果 | Job 链接 |
 |---|---|---|
