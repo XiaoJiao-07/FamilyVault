@@ -5,13 +5,16 @@
  * 两个阶段：
  *   --build-only
  *     1. npm run build 生成 Web 产物
- *     2. 以 CAPACITOR_SERVER_URL=http://10.0.2.2:3100 运行 cap sync android（仅验收构建覆盖：
+ *     2. 以 CAPACITOR_SERVER_URL=http://localhost:3100 运行 cap sync android（仅验收构建覆盖：
  *        生成 network_security_config.xml 并临时修改 AndroidManifest.xml；正式构建不得设置该变量）
  *     3. ./gradlew assembleDebug 生成真实可安装 APK
  *     4. finally 恢复 AndroidManifest.xml 并删除临时 network_security_config.xml（测试覆盖不外泄）
  *
  *   --run --api-level <N> --out-dir <dir>（需在已启动的 Android 模拟器/真机上执行，adb 可用）
  *     1. 在宿主机启动隔离的临时服务端（临时数据库/上传目录/媒体归档目录，端口 3100；不触碰真实数据）
+ *        并通过 adb reverse tcp:3100 tcp:3100 把设备 localhost:3100 映射到宿主机端口；
+ *        localhost 属于安全上下文，Android WebView 才会开放 navigator.mediaDevices.getUserMedia
+ *        与 Service Worker（PWA 离线缓存），从而能在模拟器内真实验证录音权限与离线行为。
  *     2. adb install 安装 APK；启动应用；通过 WebView DevTools（adb forward + CDP WebSocket）
  *        在真实 WebView 页面内执行应用 UI 操作：
  *        - UI 注册、登录、退出；UI 新增传家宝（数据写入）；重载读回（数据读取）
@@ -23,14 +26,15 @@
  *        - 授权后录音 1.8 秒 → 停止 → 上传 → 页面出现语音消息 → 音频签名 URL 下载 + 完整性校验
  *        - 系统返回键：无 WebView 历史时退出 Activity；有历史时回退 WebView 页面
  *        - force-stop 后重新进入：自动恢复登录态、家庭作用域与数据
- *        - 断网（飞行模式）后 WebView 加载失败页，恢复网络后重新加载并保持登录与数据
+ *        - 宿主机服务端停止（设备侧连接被拒绝）后重新加载：由 Service Worker 离线外壳进入隔离恢复页
+ *          （不展示旧家庭数据、不丢登录态/家庭作用域），服务恢复后重试回到首页
+ *        - PWA Service Worker 注册与预缓存检查（安全上下文下真实验证）
  *     3. 输出覆盖矩阵 result.json、截图 PNG、logcat.txt；任何 fail 退出码非 0
  *
  * 说明（诚实记录未覆盖项，不伪造通过）：
- *   - PWA 离线缓存（Service Worker）在模拟器中使用 http://10.0.2.2 测试源（非安全上下文，SW 不可注册），
- *     因此模拟器矩阵记为 not-covered；真实 Service Worker 离线缓存/恢复由 build-and-smoke Job 的
- *     e2e/pwa-offline-e2e.test.mjs（Chromium + 真实预缓存）覆盖。
- *   - 系统文件选择器（DocumentsUI）交互仅做尽力检测；图片上传走应用内真实 change 事件处理器，不依赖系统选择器。
+ *   - 系统文件选择器（DocumentsUI/PhotoPicker）交互仅做尽力检测（命中焦点则记为 pass，否则记为 not-covered）；
+ *     图片上传走应用内真实 change 事件处理器，不依赖系统选择器。
+ *   - 未在实体 Android 真机上执行（CI 仅提供模拟器）；真机结果需发布前人工补验，不在本矩阵中伪造通过。
  */
 
 import fs from 'node:fs'
@@ -46,7 +50,9 @@ const DEFAULT_ROOT = path.resolve(__dirname, '..')
 
 export const PKG = 'com.familyvault.app'
 export const TEST_SERVER_PORT = 3100
-export const TEST_SERVER_URL = `http://10.0.2.2:${TEST_SERVER_PORT}`
+// 设备侧通过 adb reverse tcp:3100 tcp:3100 访问宿主机隔离测试服务端；
+// localhost 为安全上下文（isSecureContext=true），WebView 才开放 getUserMedia（录音）与 Service Worker（PWA 离线）
+export const TEST_SERVER_URL = `http://localhost:${TEST_SERVER_PORT}`
 export const APK_REL = 'client/android/app/build/outputs/apk/debug/app-debug.apk'
 export const INVITE_CODE = 'EMUINV01'
 
@@ -320,6 +326,8 @@ class Device {
 
   uiDump() {
     try {
+      // 先删除旧 dump，避免 dump 失败时读取到过期界面
+      this.shell('rm -f /sdcard/fv-window.xml')
       this.shell('uiautomator dump /sdcard/fv-window.xml', { timeout: 30000 })
       const res = this.adb(['exec-out', 'cat', '/sdcard/fv-window.xml'], { timeout: 30000 })
       return parseUiNodes(res.stdout || '')
@@ -1245,7 +1253,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     }
     if (!dialogDetected) {
       const texts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 20)
-      throw new Error(`点击录音后未检测到系统权限申请弹窗（当前 UI 文本：${JSON.stringify(texts)}）`)
+      const focus = device.focusInfo().replace(/\s+/g, ' ').slice(0, 220)
+      throw new Error(`点击录音后未检测到系统权限申请弹窗（当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
     }
     const dialogTexts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
     const denyNode = findDialogAction(dialogNodes, 'deny')
@@ -1305,60 +1314,113 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     return `录音上传成功：bytes=${audio.bytes} hex=${audio.hex} contentType=${audio.contentType} messages=${JSON.stringify(audio.messages)} integrity=${JSON.stringify(audio.summary)}`
   })
 
-  // 18. WebView 断网加载失败与网络恢复（真实切断：关闭宿主机隔离测试服务端并断开已有连接，设备侧请求连接被拒绝）
+  // 18. 网络不可达与恢复：真实关闭宿主机隔离测试服务端并断开已有连接（设备侧连接被拒绝）。
+  //     安全上下文（localhost）下 Service Worker 会用预缓存外壳启动应用，应用必须进入隔离恢复页而不是渲染旧数据；
+  //     服务端恢复后点击「重试归档并继续」重新 hydrate 回到首页并保持登录态/家庭作用域。
   await step(checks, 'webview-offline-recovery', async () => {
+    let hadController = false
+    try {
+      hadController = await pageEval(page, `return Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);`, { timeoutMs: 5000 })
+    } catch { /* ignore */ }
     await closeServer(server)
     await sleep(600)
     await navigate(page, `${TEST_SERVER_URL}/`)
-    await sleep(3000)
+    await sleep(2500)
     let offline = null
-    for (let i = 0; i < 8; i += 1) {
+    let swOffline = false
+    let errorPage = false
+    for (let i = 0; i < 14; i += 1) {
       try {
         offline = await pageEval(page, `
+          const text = document.body ? document.body.innerText : '';
           return {
             href: location.href,
+            path: location.pathname,
             protocol: location.protocol,
             title: document.title || '',
-            text: (document.body ? document.body.innerText : '').slice(0, 300),
-            hasAppRoot: Boolean(document.querySelector('#app') && document.querySelector('#app').children.length > 0)
+            text: text.slice(0, 400),
+            hasAppRoot: Boolean(document.querySelector('#app') && document.querySelector('#app').children.length > 0),
+            hasStaleData: /BFamilyHeirloom|EmuHeirloomA/.test(text)
           };
         `, { timeoutMs: 8000 })
-        if (offline.protocol === 'chrome-error:' || offline.hasAppRoot === false) break
+        const isolation = offline.hasAppRoot && offline.path === '/isolation-failure' &&
+          /数据同步未成功|检查网络后重试|家庭数据隔离未完成/.test(offline.text || '')
+        const errPage = offline.protocol === 'chrome-error:' || offline.hasAppRoot === false ||
+          /ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED|ERR_NAME_NOT_RESOLVED|ERR_ADDRESS_UNREACHABLE|not available|无法访问|无法打开|网页无法打开/i.test(`${offline.title} ${offline.text}`)
+        if (isolation) { swOffline = true; errorPage = false; break }
+        if (errPage) { errorPage = true; swOffline = false; break }
       } catch {
         offline = null
       }
       await sleep(700)
     }
-    if (!offline) offline = { href: '', protocol: '', title: '', text: '', hasAppRoot: false }
-    const offlineLooksFailed = offline.protocol === 'chrome-error:' ||
-      /ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED|ERR_NAME_NOT_RESOLVED|ERR_ADDRESS_UNREACHABLE|not available|无法访问|无法打开|网页无法打开/i.test(`${offline.title} ${offline.text}`) ||
-      offline.hasAppRoot === false
-    if (!offlineLooksFailed) throw new Error(`断网后 WebView 仍呈现应用内容（可能读到缓存）：${JSON.stringify(offline)}`)
+    if (!offline) offline = { href: '', path: '', protocol: '', title: '', text: '', hasAppRoot: false, hasStaleData: false }
+    if (!swOffline && !errorPage) throw new Error(`断网后 WebView 未进入隔离态或错误页（可能仍渲染旧内容）：${JSON.stringify(offline)}`)
+    if (swOffline && offline.hasStaleData) throw new Error(`Service Worker 离线外壳泄漏旧家庭数据：${offline.text}`)
+
+    // 离线隔离态不得丢失本地会话 token 与家庭作用域（不自动清空旧数据）
+    if (swOffline) {
+      const offlineState = await pageEval(page, `
+        return {
+          token: Boolean(localStorage.getItem('familyvault_auth_token')),
+          active: localStorage.getItem('familyvault__active_family') || ''
+        };
+      `)
+      if (!offlineState.token) throw new Error('离线隔离页丢失登录 token')
+      if (String(offlineState.active) !== String(familyB.familyId)) throw new Error(`离线隔离页丢失活动家庭作用域：${offlineState.active}`)
+    }
     shot('08-webview-offline')
 
-    // 恢复网络：同一隔离服务端重新监听端口（保持临时数据库与上传目录不变）
+    // 恢复网络：同一隔离服务端重新监听端口（临时数据库与上传目录保持不变）
     await listenServer(server, TEST_SERVER_PORT)
     await sleep(1200)
     let recovered = false
     let lastErr = ''
-    for (let i = 0; i < 6 && !recovered; i += 1) {
+    let recoveryMode = ''
+    if (swOffline) {
+      // 真实离线恢复交互：点击隔离恢复页的「重试归档并继续」重新 hydrate
       try {
-        await navigate(page, `${TEST_SERVER_URL}/`)
-        await waitPage(page, `return location.pathname === '/' && __hasText(${js(`当前用户：${TEST_USER.displayName}`)});`, { timeoutMs: 15000, label: '网络恢复后首页' })
+        await waitPage(page, `
+          const btns = __all('button');
+          return btns.some(b => /重试归档并继续/.test((b.innerText || b.textContent || '').trim()));
+        `, { timeoutMs: 8000, label: '隔离恢复页重试按钮' })
+        await pageEval(page, `
+          const btns = __all('button');
+          const b = btns.find(x => /重试归档并继续/.test((x.innerText || x.textContent || '').trim()));
+          if (b) b.click();
+          return Boolean(b);
+        `)
+        await waitHomeUser(page, TEST_USER.displayName, 20000)
         recovered = true
+        recoveryMode = '重试按钮'
       } catch (e) {
         lastErr = e.message
-        await sleep(2000)
+      }
+    }
+    if (!recovered) {
+      for (let i = 0; i < 6 && !recovered; i += 1) {
+        try {
+          await navigate(page, `${TEST_SERVER_URL}/`)
+          await waitPage(page, `return location.pathname === '/' && __hasText(${js(`当前用户：${TEST_USER.displayName}`)});`, { timeoutMs: 15000, label: '网络恢复后首页' })
+          recovered = true
+          recoveryMode = '重新加载'
+        } catch (e) {
+          lastErr = e.message
+          await sleep(2000)
+        }
       }
     }
     if (!recovered) throw new Error(`网络恢复后应用未能恢复加载：${lastErr}`)
     const state = await pageEval(page, `return { active: localStorage.getItem('familyvault__active_family') || '', token: Boolean(localStorage.getItem('familyvault_auth_token')) };`)
     if (!state.token || String(state.active) !== String(familyB.familyId)) throw new Error(`网络恢复后登录态或家庭作用域丢失：${JSON.stringify(state)}`)
     shot('09-network-recovered')
-    return `服务端不可达时 WebView 加载失败：protocol=${offline.protocol || 'unknown'} text="${(offline.text || offline.title).replace(/\s+/g, ' ').slice(0, 80)}" hasAppRoot=${offline.hasAppRoot}；服务恢复后自动登录 ${TEST_USER.displayName} 且 activeFamily 保持`
+    const offlineDesc = swOffline
+      ? `Service Worker 离线外壳进入隔离页 /isolation-failure（controller=${hadController}），未渲染旧家庭数据，token/activeFamily 保留`
+      : `WebView 错误页 protocol=${offline.protocol || 'unknown'} text="${(offline.title || offline.text || '').replace(/\s+/g, ' ').slice(0, 80)}" hasAppRoot=${offline.hasAppRoot}`
+    return `服务端不可达时：${offlineDesc}；服务恢复后通过${recoveryMode}回到首页（${TEST_USER.displayName}），activeFamily 保持`
   })
 
-  // 19. PWA 离线缓存（Service Worker）：在 http 测试源下不可用，如实记为未覆盖
+  // 19. PWA 离线缓存（Service Worker）：测试源为 localhost 安全上下文，实际检查 SW 激活、接管与预缓存
   let swProbe = { supported: false, secure: false }
   try {
     swProbe = await pageEval(page, `
@@ -1370,20 +1432,39 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     `, { timeoutMs: 8000 })
   } catch { /* ignore */ }
   if (swProbe.supported && swProbe.secure) {
-    // 理论上不会发生：若测试源为安全上下文则实际检查 SW 缓存
     const swState = await pageEval(page, `
-      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 4000))]);
-      return { registered: Boolean(reg && reg.active), caches: (await caches.keys()).length };
-    `).catch(() => null)
-    if (swState && swState.registered && swState.caches > 0) {
-      record(checks, 'pwa-offline-cache', 'pass', `Service Worker 已注册，缓存 ${swState.caches} 个`)
+      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 20000))]);
+      const keys = await caches.keys();
+      let hasIndex = false;
+      let cachedUrls = 0;
+      for (let i = 0; i < keys.length; i += 1) {
+        const c = await caches.open(keys[i]);
+        const reqs = await c.keys();
+        cachedUrls += reqs.length;
+        for (let j = 0; j < reqs.length; j += 1) {
+          const pathname = new URL(reqs[j].url).pathname;
+          if (pathname.slice(-11) === '/index.html') hasIndex = true;
+        }
+      }
+      return {
+        registered: Boolean(reg && reg.active),
+        controller: Boolean(navigator.serviceWorker.controller),
+        caches: keys.length,
+        cacheNames: keys,
+        cachedUrls,
+        hasIndex
+      };
+    `, { timeoutMs: 30000 }).catch(() => null)
+    if (swState && swState.registered && swState.caches > 0 && swState.hasIndex) {
+      record(checks, 'pwa-offline-cache', 'pass',
+        `Service Worker 已激活并接管（controller=${swState.controller}），${swState.caches} 个缓存共缓存 ${swState.cachedUrls} 个资源，预缓存包含 index.html`)
     } else {
-      record(checks, 'pwa-offline-cache', 'fail', `安全上下文下 Service Worker 未注册或未缓存：${JSON.stringify(swState)}`)
+      record(checks, 'pwa-offline-cache', 'fail', `安全上下文下 Service Worker 未注册/未接管或未预缓存应用外壳：${JSON.stringify(swState)}`)
     }
   } else {
     record(checks, 'pwa-offline-cache', 'not-covered',
-      `验收测试源 ${TEST_SERVER_URL} 是非安全上下文（isSecureContext=${swProbe.secure}, serviceWorker in navigator=${swProbe.supported}），Android WebView 不会注册 Service Worker，无法在模拟器内验证 PWA 离线缓存；` +
-      '真实 PWA 预缓存/断网加载由 build-and-smoke Job 的 e2e/pwa-offline-e2e.test.mjs（Chromium + 真实 Service Worker）覆盖；正式发布使用 https 源具备 SW 条件但未在模拟器/真机验证。')
+      `验收测试源 ${TEST_SERVER_URL} 是非安全上下文（isSecureContext=${swProbe.secure}, serviceWorker in navigator=${swProbe.supported}），无法在模拟器内验证 PWA 离线缓存；` +
+      '由 build-and-smoke Job 的 e2e/pwa-offline-e2e.test.mjs 覆盖。')
   }
 
   // 20. 全程无崩溃检查（logcat）
@@ -1449,12 +1530,13 @@ async function main() {
   const shots = []
   const startedAt = new Date().toISOString()
   let deviceInfo = {}
+  let device = null
   let server = null
   let serverTmp = null
 
   try {
     const serial = resolveAdbSerial()
-    const device = new Device(serial)
+    device = new Device(serial)
     // 等待设备启动完成（模拟器 Action 已启动，这里再做一次就绪确认）
     const bootDeadline = Date.now() + 120000
     while (Date.now() < bootDeadline) {
@@ -1466,6 +1548,18 @@ async function main() {
       throw new Error('Android 设备未在 120s 内完成启动（sys.boot_completed != 1）')
     }
     console.log(`[android-emulator] adb serial=${serial}`)
+
+    // 将设备 localhost:3100 反向映射到宿主机 3100：localhost 为安全上下文，WebView 才开放
+    // getUserMedia（录音权限/录音）与 Service Worker（PWA 离线缓存）
+    const rev = device.adb(['reverse', `tcp:${TEST_SERVER_PORT}`, `tcp:${TEST_SERVER_PORT}`])
+    if (rev.status !== 0) {
+      throw new Error(`adb reverse tcp:${TEST_SERVER_PORT} 失败：${`${rev.stdout || ''}\n${rev.stderr || ''}`.trim().slice(0, 300)}`)
+    }
+    const revList = device.adb(['reverse', '--list'])
+    if (!new RegExp(`tcp:${TEST_SERVER_PORT}\\s+tcp:${TEST_SERVER_PORT}`).test(revList.stdout || '')) {
+      throw new Error(`adb reverse 端口映射未生效：${(revList.stdout || '').replace(/\s+/g, ' ').slice(0, 300)}`)
+    }
+    console.log(`[android-emulator] adb reverse 已建立：device tcp:${TEST_SERVER_PORT} -> host tcp:${TEST_SERVER_PORT}`)
 
     const started = await startTestServer(args.root)
     server = started.server
@@ -1484,6 +1578,7 @@ async function main() {
     }
   } finally {
     try { await closeServer(server) } catch { /* ignore */ }
+    try { if (device) device.adb(['reverse', '--remove', `tcp:${TEST_SERVER_PORT}`]) } catch { /* ignore */ }
     try { if (serverTmp) fs.rmSync(serverTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
   }
 

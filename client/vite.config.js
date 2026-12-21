@@ -25,6 +25,8 @@ export default defineConfig({
       // 以便给 start_url / icons 路径统一带上 sharecode（否则托管网关会 403 拦截，导致 PWA 安装失败）
       manifest: false,
       workbox: {
+        // Chromium 69（Android 8.0 WebView）缺少 Promise.allSettled，Workbox 运行时依赖：在 SW 顶层先补齐
+        importScripts: ['sw-polyfill.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         runtimeCaching: [
           {

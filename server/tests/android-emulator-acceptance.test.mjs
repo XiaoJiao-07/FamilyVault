@@ -22,10 +22,13 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const ROOT = path.resolve(__dirname, '../..')
 
-test('模拟器验收脚本配置：仅指向 10.0.2.2 隔离测试服务端，不触碰生产地址/真实数据', () => {
+test('模拟器验收脚本配置：仅通过 adb reverse 映射 localhost 安全上下文隔离测试源，不触碰生产地址/真实数据', () => {
   assert.equal(TEST_SERVER_PORT, 3100)
-  assert.equal(TEST_SERVER_URL, 'http://10.0.2.2:3100')
+  assert.equal(TEST_SERVER_URL, 'http://localhost:3100')
   const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+  assert.doesNotMatch(src, /10\.0\.2\.2/, '设备侧必须经 adb reverse 使用 localhost 安全上下文（getUserMedia/Service Worker 需要），不得回退为非安全 http 源')
+  assert.match(src, /\.adb\(\['reverse',\s*`tcp:\$\{TEST_SERVER_PORT\}`/, '必须在运行验收前建立 adb reverse 端口映射')
+  assert.match(src, /reverse', '--remove'/, '验收结束必须清理 adb reverse 映射')
   assert.match(src, /CAPACITOR_SERVER_URL: TEST_SERVER_URL/, '构建验收 APK 必须通过 CAPACITOR_SERVER_URL 覆盖测试服务地址')
   assert.doesNotMatch(src, /familyvault\.app\.workbuddy\.host/, '模拟器验收脚本不得指向生产域名')
   assert.match(src, /mkdtempSync\(path\.join\(os\.tmpdir\(\), 'fv-emu-server-'\)\)/, '验收服务端必须使用临时目录（临时数据库/上传目录）')
@@ -119,6 +122,10 @@ test('WebView 语法兼容：Vite 构建目标显式降级到 chrome69（Android
   assert.match(head, /typeof globalThis === 'undefined'[\s\S]*window\.globalThis = window/, 'Chromium 69 无 globalThis（Chrome 71+），必须在模块脚本前补齐')
   assert.match(head, /typeof Object\.fromEntries !== 'function'/, 'Chromium 69 无 Object.fromEntries（Chrome 73+），必须在模块脚本前补齐')
   assert.ok(head.indexOf('globalThis') >= 0 && html.indexOf('globalThis') < html.indexOf('<script type="module"'), 'polyfill 位于 head 且必须先于入口模块执行')
+  // Service Worker 也运行在 Chromium 69：Workbox 使用 Promise.allSettled（Chrome 76+），必须在 SW 顶层补齐
+  assert.match(cfg, /importScripts:\s*\[\s*['"]sw-polyfill\.js['"]\s*\]/, 'Workbox 必须在 SW 顶层 importScripts 补齐 polyfill')
+  const swPoly = fs.readFileSync(path.join(ROOT, 'client/public/sw-polyfill.js'), 'utf8')
+  assert.match(swPoly, /typeof Promise\.allSettled !== 'function'/, 'sw-polyfill.js 必须在缺失时补齐 Promise.allSettled')
 })
 
 test('adb 设备序列号解析：优先使用 ANDROID_SERIAL 环境变量', () => {
