@@ -1094,6 +1094,10 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
     const fileCand = findChooserFileNode(nodes, fileName)
     const imgCand = findChooserImageCandidate(nodes)
     const candidates = isPhotoPicker(focus) ? [imgCand, fileCand] : [fileCand, imgCand]
+    if (attempt === 0 || attempt % 8 === 0) {
+      const dump = nodes.filter(n => n.center).map(n => ({ t: String(n.text || n.desc || '').slice(0, 48), r: String(n.resourceId || '').split('/').pop(), b: n.bounds }))
+      console.log(`[android-emulator] 选择器界面（第 ${attempt} 轮，${isPhotoPicker(focus) ? 'PhotoPicker' : 'DocumentsUI'}）：${JSON.stringify(dump.slice(0, 30))}`)
+    }
     let tapped = null
     for (const cand of candidates) {
       if (!cand) continue
@@ -1101,8 +1105,10 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
         if (triedTap.some(p => Math.abs(p[0] - pt[0]) <= 4 && Math.abs(p[1] - pt[1]) <= 4)) continue
         triedTap.push(pt)
         device.tap(pt[0], pt[1])
-        await sleep(900)
+        await sleep(1200)
         const afterFocus = device.focusInfo()
+        const afterTag = afterFocus.replace(/\s+/g, ' ').slice(0, 180)
+        console.log(`[android-emulator] 选择器点击「${String(cand.text || cand.desc || '').slice(0, 40)}」@[${pt[0]},${pt[1]}]（bounds=${JSON.stringify(cand.bounds)}）→ 焦点：${afterTag}`)
         if (!focusRe.test(afterFocus)) {
           if (appRe.test(afterFocus) || !afterFocus.trim()) { tapped = cand; break }
           // 进入了查看器等其它界面（非应用）：返回选择器后继续，不视为选中
