@@ -51,6 +51,10 @@ INITIAL_INVITATION_CODE=YOURCODE2026
 # TRUST_PROXY=1
 # 可选：额外允许跨域访问的前端来源（逗号分隔完整 origin，不支持 *）
 # CORS_ALLOWED_ORIGINS=https://vault.example.com
+# 可选：媒体链接对外基地址（仅 http/https，不接受路径/查询/通配；生产环境优先且严格校验）
+# PUBLIC_BASE_URL=https://vault.example.com
+# 可选：动态解析媒体来源时允许的 Host 白名单（逗号分隔 host[:port]；生产环境不配置白名单将拒绝动态来源）
+# ALLOWED_HOSTS=vault.example.com
 
 # AI 服务（二选一或都配，可选）
 DOUBAO_API_KEY=你的豆包API密钥

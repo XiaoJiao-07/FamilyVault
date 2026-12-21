@@ -2,6 +2,26 @@
  * 数据库表结构（单一来源）
  * 生产初始化与内存测试共用，避免测试用「简化 schema」掩盖真实外键问题。
  */
+/**
+ * 登录会话表（第二十阶段）：媒体签名链接绑定会话，支持退出登录/会话失效后立即撤销。
+ * - id 为会话令牌（sid）的 SHA-256 摘要，数据库泄露也无法直接还原 URL 中的 sid；
+ * - expires_at 为毫秒时间戳；revoked_at 非空表示会话已被主动撤销（如退出登录）；
+ * - 会话行随登录/注册在同一持久化事务内写入，确保重启后仍可校验与撤销。
+ */
+export const AUTH_SESSIONS_SQL = `
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      created_at DATETIME NOT NULL,
+      expires_at INTEGER NOT NULL,
+      revoked_at DATETIME,
+      revoke_reason TEXT,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+  `
+
 export const SCHEMA_SQL = `
     -- 采访对象表
     CREATE TABLE IF NOT EXISTS interviewees (
@@ -219,20 +239,21 @@ export const SCHEMA_SQL = `
     CREATE INDEX IF NOT EXISTS idx_memberships_user ON family_memberships(user_id);
     CREATE INDEX IF NOT EXISTS idx_family_data_family ON family_data(family_id);
     CREATE INDEX IF NOT EXISTS idx_media_family ON media_files(family_id);
-  `
+  ` + AUTH_SESSIONS_SQL
 
 /**
  * 数据库 Schema 版本与迁移机制（第十一阶段）：
  * - 版本号存放在 SQLite 文件头 `PRAGMA user_version`，当前版本见 CURRENT_SCHEMA_VERSION；
  * - 版本 1 是引入版本控制前的基线（旧生产库 user_version = 0，按旧基线处理）；
  * - 版本 2：补全 media_files.sha256 列与 family_join_archives 表（纯增量、可重复执行）；
+ * - 版本 3（第二十阶段）：新增 auth_sessions 表与索引，支持会话绑定的媒体授权撤销（纯增量、可重复执行）；
  * - 所有建表 + 迁移 + 版本号更新在同一 SQLite 事务内完成，任一步失败整体 ROLLBACK，
  *   内存数据库回到迁移前状态；启动流程在 applySchema 成功前不会保存数据库文件，
  *   因此不会产生「半完成数据库」覆盖原文件；
  * - 已处于目标版本时不重复执行迁移；若数据库版本高于当前代码支持版本（降级场景）
  *   直接拒绝启动，要求使用快照/升级后的版本恢复，避免旧代码误写新结构。
  */
-export const CURRENT_SCHEMA_VERSION = 2
+export const CURRENT_SCHEMA_VERSION = 3
 export const BASELINE_SCHEMA_VERSION = 1
 
 const SCHEMA_MIGRATIONS_TABLE_SQL = `
@@ -294,12 +315,27 @@ export function applySchemaMigrations(database) {
   `)
 }
 
+/**
+ * 版本 3 增量迁移（幂等）：新增 auth_sessions 表与索引，不删除/改写任何既有表或数据。
+ * 注意：该函数本身不做事务控制；正式启动迁移由 applySchema() 在事务中调用。
+ */
+export function applySessionTableMigration(database) {
+  database.run(AUTH_SESSIONS_SQL)
+}
+
 export const SCHEMA_MIGRATIONS = [
   {
     version: 2,
     description: '补充 media_files.sha256 列与 family_join_archives 表（纯增量、幂等）',
     up(database) {
       applySchemaMigrations(database)
+    }
+  },
+  {
+    version: 3,
+    description: '新增 auth_sessions 会话表与索引（会话绑定媒体授权撤销，纯增量、幂等）',
+    up(database) {
+      applySessionTableMigration(database)
     }
   }
 ]

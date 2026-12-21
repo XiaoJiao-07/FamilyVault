@@ -150,3 +150,130 @@ export function buildCorsOptions(env = process.env, options = {}) {
     optionsSuccessStatus: 204
   }
 }
+
+/**
+ * 严格校验 PUBLIC_BASE_URL（第二十阶段 P2）：
+ * - 仅接受 http/https，禁止凭据、路径（根路径除外）、查询串、片段与通配主机；
+ * - 返回规范化 origin（无尾部斜杠），供第三方 ASR 拉取媒体 URL 使用。
+ */
+export function parsePublicBaseUrl(raw) {
+  const text = String(raw ?? '').trim()
+  if (!text) return { ok: false, reason: 'unset' }
+  let url
+  try {
+    url = new URL(text)
+  } catch {
+    return { ok: false, reason: 'invalid-public-base-url' }
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { ok: false, reason: 'invalid-public-base-url' }
+  }
+  if (url.username || url.password) return { ok: false, reason: 'invalid-public-base-url' }
+  if (url.pathname && url.pathname !== '/') return { ok: false, reason: 'invalid-public-base-url' }
+  if (url.search || url.hash) return { ok: false, reason: 'invalid-public-base-url' }
+  if (!url.hostname || url.hostname.includes('*')) return { ok: false, reason: 'invalid-public-base-url' }
+  return { ok: true, base: url.origin }
+}
+
+/**
+ * 严格校验单个 Host 头：仅允许 主机名/IPv4/[IPv6] 加可选端口；
+ * 拒绝空白、用户信息（@）、路径、查询、通配符、逗号、反斜杠与非法端口。
+ */
+export function normalizeHostHeader(raw) {
+  const host = String(raw ?? '').trim().toLowerCase()
+  if (!host || host.length > 255) return null
+  if (/[\s/\\@?#,*"']/.test(host)) return null
+  if (!/^(?:\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::\d{1,5})?$/.test(host)) return null
+  const portMatch = host.match(/:(\d{1,5})$/)
+  if (portMatch) {
+    const port = Number(portMatch[1])
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  }
+  let url
+  try {
+    url = new URL(`http://${host}/`)
+  } catch {
+    return null
+  }
+  if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null
+  if (!url.host || url.host.includes('*')) return null
+  return url.host.toLowerCase()
+}
+
+/** 解析动态 Host 白名单 ALLOWED_HOSTS（逗号分隔 host[:port]），拒绝通配与非法项 */
+export function parseAllowedHosts(raw) {
+  const text = String(raw ?? '').trim()
+  if (!text) return { ok: true, hosts: [] }
+  const hosts = []
+  for (const part of text.split(',')) {
+    const token = part.trim()
+    if (!token) continue
+    const normalized = normalizeHostHeader(token)
+    if (!normalized) return { ok: false, hosts: [], reason: 'invalid-allowed-hosts' }
+    hosts.push(normalized)
+  }
+  return { ok: true, hosts: [...new Set(hosts)] }
+}
+
+function isLoopbackHost(normalizedHost) {
+  const hostname = normalizedHost.startsWith('[')
+    ? normalizedHost.slice(0, normalizedHost.indexOf(']') + 1)
+    : normalizedHost.split(':')[0]
+  if (hostname === 'localhost' || hostname === '[::1]') return true
+  return /^127(?:\.\d{1,3}){3}$/.test(hostname)
+}
+
+/**
+ * 解析服务端自有的公网来源（用于拼接第三方 ASR 媒体下载 URL，第二十阶段 P2）：
+ *
+ * 旧实现直接读取 X-Forwarded-Host / X-Forwarded-Proto，绕过 Express trust proxy，
+ * 客户端可伪造请求头让服务端把媒体 URL 指向任意第三方域名。
+ *
+ * 新规则（fail-closed，绝不回退到未校验的请求头）：
+ * 1. 若配置 PUBLIC_BASE_URL：必须通过 parsePublicBaseUrl 严格校验后使用；配置非法则拒绝；
+ * 2. 未配置 PUBLIC_BASE_URL 时动态解析：
+ *    - 协议使用 req.protocol（仅当 Express trust proxy 允许时才采信 X-Forwarded-Proto），
+ *      且必须为 http/https；
+ *    - Host 仅在 trust proxy 为真时采信 X-Forwarded-Host 的首个值，否则只读 Host 头，
+ *      并做严格语法校验；
+ *    - 配置 ALLOWED_HOSTS 时必须精确命中白名单；
+ *    - 生产环境未配置 ALLOWED_HOSTS 时拒绝动态来源（必须显式配置 PUBLIC_BASE_URL 或 ALLOWED_HOSTS）；
+ *    - 非生产环境仅允许回环地址（localhost/127.0.0.0/8/[::1]）动态来源。
+ */
+export function resolveMediaPublicOrigin(req, env = process.env) {
+  const rawBase = String(env.PUBLIC_BASE_URL ?? '').trim()
+  if (rawBase) {
+    const parsed = parsePublicBaseUrl(rawBase)
+    if (!parsed.ok) return { ok: false, reason: 'invalid-public-base-url' }
+    return { ok: true, base: parsed.base, source: 'public-base-url' }
+  }
+
+  const production = isProductionEnv(env)
+  const allowed = parseAllowedHosts(env.ALLOWED_HOSTS)
+  if (!allowed.ok) return { ok: false, reason: allowed.reason }
+
+  const proto = String(req?.protocol || '').toLowerCase()
+  if (proto !== 'http' && proto !== 'https') {
+    return { ok: false, reason: 'invalid-protocol' }
+  }
+
+  const trustProxy = Boolean(req?.app && typeof req.app.get === 'function' && req.app.get('trust proxy'))
+  const hostHeader = String(req?.headers?.host || '').trim()
+  let rawHost = hostHeader
+  if (trustProxy) {
+    const forwardedHost = String(req?.headers?.['x-forwarded-host'] || '').split(',')[0].trim()
+    if (forwardedHost) rawHost = forwardedHost
+  }
+  const host = normalizeHostHeader(rawHost)
+  if (!host) return { ok: false, reason: 'invalid-host' }
+
+  if (allowed.hosts.length > 0) {
+    if (!allowed.hosts.includes(host)) return { ok: false, reason: 'host-not-allowed' }
+  } else if (production) {
+    return { ok: false, reason: 'host-allowlist-required' }
+  } else if (!isLoopbackHost(host)) {
+    return { ok: false, reason: 'host-not-allowed' }
+  }
+
+  return { ok: true, base: `${proto}://${host}`, source: 'request' }
+}

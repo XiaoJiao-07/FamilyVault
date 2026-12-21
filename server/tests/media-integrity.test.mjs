@@ -46,10 +46,15 @@ import {
   registerMediaFilePersisted,
   deleteMediaFilePersisted
 } from '../src/services/mediaFiles.js'
+import { createAuthSession } from '../src/services/authSessions.js'
 import { createUploadRouter } from '../src/routes/upload.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const JPEG_PREFIX = Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+
+function sidFor(userId) {
+  return Number(userId).toString(16).padStart(64, '0')
+}
 
 function jpegBytes(text) {
   return Buffer.concat([JPEG_PREFIX, Buffer.from(String(text))])
@@ -82,11 +87,18 @@ async function seed(db) {
   db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (2, 'B 家', 'BBBB2222', 2)")
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (2, 2, 'owner')")
+  // 第二十阶段：认证与媒体签名绑定服务端会话
+  createAuthSession(db, 1, { sid: sidFor(1) })
+  createAuthSession(db, 2, { sid: sidFor(2) })
   return db
 }
 
 function tokenFor(userId = 1) {
-  return jwt.sign({ sub: String(userId), username: `u${userId}`, role: 'member' }, getJwtSecret(), { expiresIn: '1h' })
+  return jwt.sign(
+    { sub: String(userId), username: `u${userId}`, role: 'member', sid: sidFor(userId) },
+    getJwtSecret(),
+    { expiresIn: '1h' }
+  )
 }
 
 async function withServer(app, fn) {
@@ -225,16 +237,18 @@ test('签名链接：绑定 filename+familyId+userId+expires，篡改任一字�
   const db = await seed()
   const dir = tempDir()
   try {
-    assert.throws(() => signMediaPath('a.jpg'), /requires filename, familyId and userId/)
-    assert.throws(() => signMediaPath('a.jpg', { familyId: 1 }), /requires filename, familyId and userId/)
+    assert.throws(() => signMediaPath('a.jpg'), /requires filename, familyId, userId and sessionId/)
+    assert.throws(() => signMediaPath('a.jpg', { familyId: 1 }), /requires filename, familyId, userId and sessionId/)
+    assert.throws(() => signMediaPath('a.jpg', { familyId: 1, userId: 1 }), /requires filename, familyId, userId and sessionId/)
 
-    const url = signMediaPath('a.jpg', { familyId: 1, userId: 1, ttl: 60000 })
+    const url = signMediaPath('a.jpg', { familyId: 1, userId: 1, sessionId: sidFor(1), ttl: 60000 })
     const parsed = new URL(url, 'http://localhost')
     const q = parsed.searchParams
     const params = {
       filename: 'a.jpg',
       familyId: q.get('f'),
       userId: q.get('u'),
+      sessionId: q.get('sid'),
       expires: q.get('e'),
       signature: q.get('s')
     }
@@ -242,6 +256,7 @@ test('签名链接：绑定 filename+familyId+userId+expires，篡改任一字�
     assert.equal(verifyMediaSignature({ ...params, filename: 'b.jpg' }), false)
     assert.equal(verifyMediaSignature({ ...params, familyId: '2' }), false)
     assert.equal(verifyMediaSignature({ ...params, userId: '2' }), false)
+    assert.equal(verifyMediaSignature({ ...params, sessionId: 'f'.repeat(64) }), false)
     assert.equal(verifyMediaSignature({ ...params, expires: String(Number(params.expires) + 1000) }), false)
     assert.equal(verifyMediaSignature({ ...params, signature: params.signature.slice(0, -1) + 'x' }), false)
     assert.equal(verifyMediaSignature({ ...params, expires: String(Date.now() - 1000) }), false)
@@ -254,11 +269,12 @@ test('签名链接：绑定 filename+familyId+userId+expires，篡改任一字�
     assert.equal(ok.row.filename, 'a.jpg')
 
     // 记录不存在（签名本身有效，但 media_files 无对应记录）→ 404
-    const otherUrl = new URL(signMediaPath('other.jpg', { familyId: 1, userId: 1 }), 'http://localhost')
+    const otherUrl = new URL(signMediaPath('other.jpg', { familyId: 1, userId: 1, sessionId: sidFor(1) }), 'http://localhost')
     const absent = authorizeMediaAccess(db, {
       filename: 'other.jpg',
       familyId: otherUrl.searchParams.get('f'),
       userId: otherUrl.searchParams.get('u'),
+      sessionId: otherUrl.searchParams.get('sid'),
       expires: otherUrl.searchParams.get('e'),
       signature: otherUrl.searchParams.get('s')
     })
@@ -378,7 +394,7 @@ test('上传→读取→完整性→清单→删除 全链路：SHA-256 落库�
       const uploaded = (await res.json()).data
       assert.equal(uploaded.sha256, digest)
       assert.equal(uploaded.familyId, 1)
-      assert.match(uploaded.url, /^\/api\/upload\/.+\?f=1&u=1&e=\d+&s=/)
+      assert.match(uploaded.url, /^\/api\/upload\/.+\?f=1&u=1&sid=[a-f0-9]{64}&e=\d+&s=/)
       assert.equal(fs.existsSync(path.join(dir, uploaded.filename)), true)
       assert.equal(all(db, 'SELECT sha256, size FROM media_files WHERE filename = ?', [uploaded.filename])[0].sha256, digest)
 

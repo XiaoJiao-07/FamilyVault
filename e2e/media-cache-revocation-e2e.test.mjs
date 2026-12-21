@@ -8,13 +8,15 @@
 // 覆盖（全部通过真实 Chromium 的 HTTP 缓存与图片/音频加载链路）：
 // 1. 同账号正常展示：图片/音频签名响应 Cache-Control: private, no-store，
 //    同一链接重复加载每次都回源，浏览器缓存（only-if-cached）中没有该响应；
-// 2. 跨账号：A 加载媒体后退出登录、登录 B；旧媒体链接无法命中浏览器缓存，
-//    必须回源；B 无法通过签名接口为 A 家庭媒体换取新链接；
+// 2. 跨账号/账号切换：A 加载媒体后退出登录、登录 B；A 的会话已被撤销，
+//    旧媒体链接回源必须返回 401（media-session-revoked），无法命中浏览器缓存；
+//    B 无法通过签名接口为 A 家庭媒体换取新链接；
 // 3. 家庭切换：A 加入 B 家庭后，旧家庭媒体链接立即 403（membership 实时校验），
 //    即使浏览器此前显示过该图片，也不能从缓存继续展示；
-// 4. 退出登录：A 退出后浏览器缓存中不保留旧媒体，旧链接重新加载必须回源；
+// 4. 退出登录（第二十阶段）：A 退出后旧媒体链接回源必须返回 401（不再只依赖 no-store）；
 // 5. 签名过期：短 TTL 签名链接过期前可展示、过期后重新加载返回 403，
-//    浏览器不得用缓存继续显示旧图片。
+//    浏览器不得用缓存继续显示旧图片；
+// 6. 成员被移除：有效会话下旧媒体链接回源必须返回 403 membership-required。
 //
 // 所有数据在系统临时目录与临时数据库中创建；不触碰生产数据/媒体。
 
@@ -79,10 +81,12 @@ let server
 let base
 let browser
 let mediaAccess
+let databaseModule
 
 test.before(async () => {
   const appModule = await import('../server/src/app.js')
   mediaAccess = await import('../server/src/services/mediaAccess.js')
+  databaseModule = await import('../server/src/models/database.js')
   server = await appModule.startServer(0)
   base = `http://127.0.0.1:${server.address().port}`
   const executablePath = process.env.E2E_BROWSER_PATH ||
@@ -100,6 +104,17 @@ test.after(async () => {
 
 function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function sidFromToken(token) {
+  const payload = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'))
+  return payload.sid
+}
+
+async function browserToken(page) {
+  const token = await page.evaluate(() => localStorage.getItem('familyvault_auth_token'))
+  assert.ok(token, '浏览器登录后应存在本地登录令牌')
+  return token
 }
 
 let userSeq = 0
@@ -339,11 +354,13 @@ test('1. 同账号正常展示：图片/音频响应 no-store，重复加载同�
 test('2. 跨账号：A 加载后退出并登录 B，旧家庭媒体不能由浏览器缓存提供，B 也无法换取该媒体签名', async () => {
   const userA = await registerUser('mc_acc_a')
   const userB = await registerUser('mc_acc_b')
-  const photo = await uploadAs(userA, PNG_BYTES, { kind: 'image', name: 'account-a.png' })
 
   const tracked = await openTrackedPage()
   try {
     await loginUI(tracked.page, userA)
+    // 媒体必须由当前浏览器登录会话上传/签发（真实用户路径），否则退出登录撤销的将是另一个会话
+    const activeUserA = { ...userA, token: await browserToken(tracked.page) }
+    const photo = await uploadAs(activeUserA, PNG_BYTES, { kind: 'image', name: 'account-a.png' })
     const shown = await loadImageInPage(tracked.page, photo.url)
     assert.equal(shown.ok, true)
     await delay(100)
@@ -379,18 +396,17 @@ test('2. 跨账号：A 加载后退出并登录 B，旧家庭媒体不能由浏�
     assert.equal(signAsB.familyId, userB.familyId)
     assert.equal(signAsB.dataMentionsMedia, false, 'B 的家庭数据不应引用 A 家庭媒体')
 
-    // B 若在页面中重新请求该旧链接，浏览器必须回源（不得用 A 会话缓存直接展示），且响应仍为 no-store
+    // B 在页面中重新请求 A 的旧链接：必须回源，且因 A 的登录会话已随退出撤销，服务端返回 401
     const reused = await loadImageInPage(tracked.page, photo.url)
-    await delay(100)
+    assert.equal(reused.ok, false, '账号切换后旧会话的媒体链接不得继续显示')
+    await delay(150)
     const responses = tracked.responsesFor(photo.filename)
     assert.equal(responses.length, 2, '旧链接必须再次回源，而非从缓存直接返回')
-    if (!reused.ok) {
-      assert.ok([403, 404].includes(responses[1].status))
-    } else {
-      // 旧链接在短 TTL 内属于签名能力凭证：即便回源成功也必须是服务端实时判定且不可缓存
-      assert.equal(responses[1].status, 200)
-      assert.equal(responses[1].cacheControl, 'private, no-store')
-    }
+    assert.equal(responses[1].status, 401, '退出登录后旧媒体链接必须返回 401')
+    assert.equal(responses[1].cacheControl, 'private, no-store')
+    const oldLinkRejection = await fetch(`${base}${photo.url}`)
+    assert.equal(oldLinkRejection.status, 401)
+    assert.equal((await oldLinkRejection.json()).reason, 'media-session-revoked')
     assertNoBrowserCacheServed(tracked, photo.filename, '跨账号')
     assert.deepEqual(tracked.pageErrors, [], `页面出现未捕获错误: ${tracked.pageErrors.join('; ')}`)
   } finally {
@@ -401,11 +417,12 @@ test('2. 跨账号：A 加载后退出并登录 B，旧家庭媒体不能由浏�
 test('3. 家庭切换：A 加入 B 家庭后旧家庭媒体立即 403，浏览器不得从缓存继续展示旧图片', async () => {
   const userA = await registerUser('mc_sw_a')
   const userB = await registerUser('mc_sw_b')
-  const photo = await uploadAs(userA, PNG_BYTES, { kind: 'image', name: 'family-a.png' })
 
   const tracked = await openTrackedPage()
   try {
     await loginUI(tracked.page, userA)
+    const activeUserA = { ...userA, token: await browserToken(tracked.page) }
+    const photo = await uploadAs(activeUserA, PNG_BYTES, { kind: 'image', name: 'family-a.png' })
     const before = await loadImageInPage(tracked.page, photo.url)
     assert.equal(before.ok, true, '切换前 A 应能正常看到本家庭媒体')
     await delay(100)
@@ -416,8 +433,8 @@ test('3. 家庭切换：A 加入 B 家庭后旧家庭媒体立即 403，浏览�
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${userA.token}`,
-        'X-Auth-Token': userA.token
+        Authorization: `Bearer ${activeUserA.token}`,
+        'X-Auth-Token': activeUserA.token
       },
       body: JSON.stringify({ code: userB.family.inviteCode, confirmArchive: true })
     })
@@ -446,13 +463,14 @@ test('3. 家庭切换：A 加入 B 家庭后旧家庭媒体立即 403，浏览�
   }
 })
 
-test('4. 退出登录：旧媒体不保留在浏览器缓存中，再加载必须回源', async () => {
+test('4. 退出登录：旧媒体链接立即 401（会话撤销），浏览器不得从缓存继续展示', async () => {
   const userA = await registerUser('mc_out')
-  const photo = await uploadAs(userA, PNG_BYTES, { kind: 'image', name: 'logout.png' })
 
   const tracked = await openTrackedPage()
   try {
     await loginUI(tracked.page, userA)
+    const activeUserA = { ...userA, token: await browserToken(tracked.page) }
+    const photo = await uploadAs(activeUserA, PNG_BYTES, { kind: 'image', name: 'logout.png' })
     assert.equal((await loadImageInPage(tracked.page, photo.url)).ok, true)
     await delay(100)
     assert.equal(tracked.responsesFor(photo.filename).length, 1)
@@ -460,14 +478,20 @@ test('4. 退出登录：旧媒体不保留在浏览器缓存中，再加载必�
     await logoutUI(tracked.page)
     assert.equal(new URL(tracked.page.url()).pathname, '/login')
 
-    // 退出后的浏览器缓存中不应存在旧媒体；再次加载必须发起真实网络请求
+    // 退出后的浏览器缓存中不应存在旧媒体；再次加载必须发起真实网络请求并得到 401
     const cacheProbe = await probeBrowserCacheOnly(tracked.page, photo.url)
     assert.equal(cacheProbe.servedFromBrowserCache, false, '退出登录后浏览器缓存不得保留旧媒体')
     const reload = await loadImageInPage(tracked.page, photo.url)
+    assert.equal(reload.ok, false, '退出登录后旧媒体链接不得再显示')
     await delay(150)
-    assert.equal(reload.ok, true, '签名链接在有效期内作为能力凭证仍可回源读取')
     const responses = tracked.responsesFor(photo.filename)
     assert.equal(responses.length, 2, '退出后再次加载必须回源')
+    assert.equal(responses[1].status, 401, '退出登录后旧媒体链接必须返回 401')
+    assert.equal(responses[1].cacheControl, 'private, no-store')
+    const rejection = await fetch(`${base}${photo.url}`)
+    assert.equal(rejection.status, 401)
+    const rejectionBody = await rejection.json()
+    assert.equal(rejectionBody.reason, 'media-session-revoked')
     assertNoBrowserCacheServed(tracked, photo.filename, '退出登录')
     assert.deepEqual(tracked.pageErrors, [], `页面出现未捕获错误: ${tracked.pageErrors.join('; ')}`)
   } finally {
@@ -477,16 +501,18 @@ test('4. 退出登录：旧媒体不保留在浏览器缓存中，再加载必�
 
 test('5. 签名过期：过期前正常显示、过期后 403，浏览器不得用缓存继续显示旧图片', async () => {
   const userA = await registerUser('mc_exp')
-  const photo = await uploadAs(userA, PNG_BYTES, { kind: 'image', name: 'expire.png' })
 
   const tracked = await openTrackedPage()
   try {
     await loginUI(tracked.page, userA)
+    const activeUserA = { ...userA, token: await browserToken(tracked.page) }
+    const photo = await uploadAs(activeUserA, PNG_BYTES, { kind: 'image', name: 'expire.png' })
 
     // 短 TTL 签名链接（与正式链接同算法，仅缩短有效期，不延长签名）；登录完成后再签发，避免被登录耗时耗尽
     const shortLivedUrl = mediaAccess.signMediaPath(photo.filename, {
       familyId: userA.familyId,
       userId: userA.userId,
+      sessionId: sidFromToken(activeUserA.token),
       ttl: 1500
     })
     const before = await loadImageInPage(tracked.page, shortLivedUrl)
@@ -510,6 +536,44 @@ test('5. 签名过期：过期前正常显示、过期后 403，浏览器不得�
     const body = await fetch(`${base}${shortLivedUrl}`).then(r => r.json())
     assert.equal(body.reason, 'media-link-invalid')
     assertNoBrowserCacheServed(tracked, photo.filename, '签名过期')
+    assert.deepEqual(tracked.pageErrors, [], `页面出现未捕获错误: ${tracked.pageErrors.join('; ')}`)
+  } finally {
+    await tracked.context.close()
+  }
+})
+
+
+test('6. 成员被移除：有效会话下旧媒体链接回源返回 403（membership 实时校验），浏览器不得缓存展示', async () => {
+  const userA = await registerUser('mc_rm')
+
+  const tracked = await openTrackedPage()
+  try {
+    await loginUI(tracked.page, userA)
+    const activeUserA = { ...userA, token: await browserToken(tracked.page) }
+    const photo = await uploadAs(activeUserA, PNG_BYTES, { kind: 'image', name: 'removed.png' })
+    const before = await loadImageInPage(tracked.page, photo.url)
+    assert.equal(before.ok, true, '移除成员前应能正常显示')
+    await delay(100)
+    assert.equal(tracked.responsesFor(photo.filename).length, 1)
+
+    // 真实数据库移除成员关系（模拟管理员/owner 移除成员），会话本身仍有效
+    const db = await databaseModule.getDatabase()
+    db.run('DELETE FROM family_memberships WHERE user_id = ?', [userA.userId])
+
+    const cacheProbe = await probeBrowserCacheOnly(tracked.page, photo.url)
+    assert.equal(cacheProbe.servedFromBrowserCache, false, '旧媒体不得留在浏览器缓存')
+    const after = await loadImageInPage(tracked.page, photo.url)
+    assert.equal(after.ok, false, '成员被移除后旧家庭媒体不得继续显示')
+    await delay(150)
+
+    const responses = tracked.responsesFor(photo.filename)
+    assert.equal(responses.length, 2, '成员移除后必须回源')
+    assert.equal(responses[1].status, 403, '成员被移除后旧媒体链接应返回 403')
+    assert.equal(responses[1].cacheControl, 'private, no-store')
+    const rejection = await fetch(`${base}${photo.url}`)
+    assert.equal(rejection.status, 403)
+    assert.equal((await rejection.json()).reason, 'media-family-membership-required')
+    assertNoBrowserCacheServed(tracked, photo.filename, '成员移除')
     assert.deepEqual(tracked.pageErrors, [], `页面出现未捕获错误: ${tracked.pageErrors.join('; ')}`)
   } finally {
     await tracked.context.close()

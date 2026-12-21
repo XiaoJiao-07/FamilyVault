@@ -22,8 +22,11 @@ import { fileURLToPath } from 'node:url'
 import { createMemoryDatabase, resetPersistenceStateForTests } from '../src/models/database.js'
 import { createUploadRouter } from '../src/routes/upload.js'
 import { signMediaPath, verifyMediaSignature } from '../src/services/mediaAccess.js'
+import { createAuthSession, revokeAuthSession } from '../src/services/authSessions.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const SID_A = 'a'.repeat(64)
+const SID_B = 'b'.repeat(64)
 
 const FIXTURES = [
   {
@@ -84,6 +87,9 @@ async function setup() {
   db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (2, 'B 家', 'BBBB2222', 2)")
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (2, 2, 'owner')")
+  // 第二十阶段：媒体签名绑定登录会话，先为用户 1 / 2 创建有效会话
+  createAuthSession(db, 1, { sid: SID_A })
+  createAuthSession(db, 2, { sid: SID_B })
 
   for (const fixture of FIXTURES) {
     fs.writeFileSync(path.join(uploadDir, fixture.filename), fixture.bytes)
@@ -115,7 +121,7 @@ test('图片/音频/视频响应头：Cache-Control 固定 private, no-store、P
   try {
     await withServer(app, async base => {
       for (const fixture of FIXTURES) {
-        const url = signMediaPath(fixture.filename, { familyId: 1, userId: 1, ttl: 60_000 })
+        const url = signMediaPath(fixture.filename, { familyId: 1, userId: 1, sessionId: SID_A, ttl: 60_000 })
         const res = await fetch(`${base}${url}`)
         assert.equal(res.status, 200, `${fixture.kind} 应可正常读取`)
         assert.equal(res.headers.get('cache-control'), 'private, no-store', `${fixture.kind} 必须禁止缓存`)
@@ -128,16 +134,18 @@ test('图片/音频/视频响应头：Cache-Control 固定 private, no-store、P
         const body = Buffer.from(await res.arrayBuffer())
         assert.deepEqual(body, fixture.bytes, `${fixture.kind} 内容必须完好`)
 
-        // 签名同时绑定 filename + familyId + userId + expires
+        // 签名同时绑定 filename + familyId + userId + sessionId + expires
         const parsed = new URL(`${base}${url}`)
         assert.ok(parsed.searchParams.get('f'))
         assert.ok(parsed.searchParams.get('u'))
+        assert.ok(parsed.searchParams.get('sid'))
         assert.ok(parsed.searchParams.get('e'))
         assert.ok(parsed.searchParams.get('s'))
         assert.equal(verifyMediaSignature({
           filename: fixture.filename,
           familyId: parsed.searchParams.get('f'),
           userId: parsed.searchParams.get('u'),
+          sessionId: parsed.searchParams.get('sid'),
           expires: parsed.searchParams.get('e'),
           signature: parsed.searchParams.get('s')
         }), true)
@@ -153,13 +161,14 @@ test('签名参数篡改/缺失、过期、跨家庭与成员退出：全部拒�
   try {
     await withServer(app, async base => {
       const fixture = FIXTURES[0]
-      const url = signMediaPath(fixture.filename, { familyId: 1, userId: 1, ttl: 60_000 })
+      const url = signMediaPath(fixture.filename, { familyId: 1, userId: 1, sessionId: SID_A, ttl: 60_000 })
       const parsed = new URL(`${base}${url}`)
 
-      // 篡改 f / u / e / s 任一字段
+      // 篡改 f / u / sid / e / s 任一字段
       const mutations = [
         ['f', '2'],
         ['u', '2'],
+        ['sid', 'c'.repeat(64)],
         ['e', String(Number(parsed.searchParams.get('e')) + 60_000)],
         ['s', `${parsed.searchParams.get('s').slice(0, -1)}x`]
       ]
@@ -176,14 +185,14 @@ test('签名参数篡改/缺失、过期、跨家庭与成员退出：全部拒�
       assert.equal(missingSig.headers.get('cache-control'), 'private, no-store')
 
       // 跨家庭：用 B 家庭/用户签发访问 A 家庭文件 -> 签名有效但记录归属不匹配
-      const cross = signMediaPath(fixture.filename, { familyId: 2, userId: 2, ttl: 60_000 })
+      const cross = signMediaPath(fixture.filename, { familyId: 2, userId: 2, sessionId: SID_B, ttl: 60_000 })
       const crossRes = await fetch(`${base}${cross}`)
       assert.equal(crossRes.status, 404)
       assert.equal(crossRes.headers.get('cache-control'), 'private, no-store')
       assert.equal((await crossRes.json()).reason, 'media-not-found')
 
       // 过期签名
-      const shortLived = signMediaPath(fixture.filename, { familyId: 1, userId: 1, ttl: 25 })
+      const shortLived = signMediaPath(fixture.filename, { familyId: 1, userId: 1, sessionId: SID_A, ttl: 25 })
       await new Promise(resolve => setTimeout(resolve, 60))
       const expiredRes = await fetch(`${base}${shortLived}`)
       assert.equal(expiredRes.status, 403)
@@ -191,7 +200,7 @@ test('签名参数篡改/缺失、过期、跨家庭与成员退出：全部拒�
       assert.equal((await expiredRes.json()).reason, 'media-link-invalid')
 
       // membership 实时检查：用户 1 退出/切换家庭后，原本有效的签名链接立即 403
-      const liveUrl = signMediaPath(fixture.filename, { familyId: 1, userId: 1, ttl: 60_000 })
+      const liveUrl = signMediaPath(fixture.filename, { familyId: 1, userId: 1, sessionId: SID_A, ttl: 60_000 })
       const before = await fetch(`${base}${liveUrl}`)
       assert.equal(before.status, 200)
       assert.equal(before.headers.get('cache-control'), 'private, no-store')
@@ -207,6 +216,13 @@ test('签名参数篡改/缺失、过期、跨家庭与成员退出：全部拒�
       const afterReturn = await fetch(`${base}${liveUrl}`)
       assert.equal(afterReturn.status, 200)
       assert.equal(afterReturn.headers.get('cache-control'), 'private, no-store')
+
+      // 第二十阶段：撤销登录会话后，旧签名链接立即 401，失败响应仍为 no-store
+      assert.equal(revokeAuthSession(db, SID_A, { userId: 1, reason: 'logout' }), true)
+      const afterRevoke = await fetch(`${base}${liveUrl}`)
+      assert.equal(afterRevoke.status, 401, '退出登录/会话撤销后旧媒体链接必须立即失效')
+      assert.equal(afterRevoke.headers.get('cache-control'), 'private, no-store')
+      assert.equal((await afterRevoke.json()).reason, 'media-session-revoked')
     })
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
@@ -219,7 +235,7 @@ test('源码回归：媒体路由不再使用 max-age 缓存，且仍通过 auth
   assert.equal(uploadSrc.includes('max-age=3600'), false, '必须移除旧的 private, max-age=3600')
   assert.ok(uploadSrc.includes("MEDIA_CACHE_CONTROL = 'private, no-store'"))
   assert.ok(uploadSrc.includes('authorizeMediaAccess(db, {'))
-  assert.ok(mediaAccessSrc.includes('filename}:${familyId}:${userId}:${expires}'), '签名输入绑定四字段')
+  assert.ok(mediaAccessSrc.includes('filename}:${familyId}:${userId}:${sessionId}:${expires}'), '签名输入绑定五字段（含会话）')
   assert.ok(mediaAccessSrc.includes('family_memberships WHERE user_id = ? AND family_id = ?'), 'membership 实时检查必须保留')
   assert.ok(uploadSrc.includes('DEFAULT_SIGN_TTL'), '签名 TTL 机制保持原样，不通过延长有效期规避问题')
 })

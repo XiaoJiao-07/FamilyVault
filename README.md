@@ -357,7 +357,13 @@ MEDIA_SECRET=replace_with_openssl_rand_hex_32
 # 媒体上传与二进制备份目录（可选，默认 data/uploads 与 data/media-archive）
 UPLOAD_DIR=../data/uploads
 MEDIA_BACKUP_DIR=../data/media-archive
+
+# 媒体链接公网基地址与代理 Host 白名单（可选；生产使用外部 ASR 转写时推荐显式配置 PUBLIC_BASE_URL）
+# PUBLIC_BASE_URL=https://vault.example.com
+# ALLOWED_HOSTS=vault.example.com
 ```
+
+> 说明：媒体访问链接与会话绑定（不含 JWT），退出登录、会话过期/撤销或成员被移除后旧链接立即失效；反向代理部署请按 `docs/RELEASE_OPERATIONS_RUNBOOK.md` 第 13 节配置 `PUBLIC_BASE_URL` / `ALLOWED_HOSTS` 与 `TRUST_PROXY`。
 
 ### 如何获取 API Key
 

@@ -31,12 +31,14 @@ import {
   resetPersistenceStateForTests
 } from '../src/models/database.js'
 import { getJwtSecret } from '../src/config/env.js'
+import { createAuthSession } from '../src/services/authSessions.js'
 import { createUploadRouter } from '../src/routes/upload.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const REPO_ROOT = path.resolve(__dirname, '../..')
 const require = createRequire(import.meta.url)
+const SID_U1 = '1'.repeat(64)
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const PNG = Buffer.concat([
@@ -67,11 +69,16 @@ async function seed() {
   db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (1, 'u1', '用户一', 'x', 'member')")
   db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (1, 'A 家', 'AAAA1111', 1)")
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
+  createAuthSession(db, 1, { sid: SID_U1 })
   return db
 }
 
 function tokenFor(userId = 1) {
-  return jwt.sign({ sub: String(userId), username: `u${userId}`, role: 'member' }, getJwtSecret(), { expiresIn: '1h' })
+  return jwt.sign(
+    { sub: String(userId), username: `u${userId}`, role: 'member', sid: SID_U1 },
+    getJwtSecret(),
+    { expiresIn: '1h' }
+  )
 }
 
 function all(db, sql, params = []) {

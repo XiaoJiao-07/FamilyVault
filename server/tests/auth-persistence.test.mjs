@@ -23,6 +23,7 @@ import {
   getPersistenceState
 } from '../src/models/database.js'
 import { getJwtSecret } from '../src/config/env.js'
+import { createAuthSession } from '../src/services/authSessions.js'
 import { createAuthRouter } from '../src/routes/auth.js'
 
 test.beforeEach(() => resetPersistenceStateForTests())
@@ -304,7 +305,9 @@ test('登录更新 last_login_at 写盘失败：503 persistence-failed 且时间
 test('生成邀请码写盘失败：回滚不留下未落盘记录；重试成功后仅保留一条', async () => {
   const db = await createMemoryDatabase()
   const user = await seedUser(db, { username: 'alice', password: 'secret123' })
-  const token = jwt.sign({ sub: String(user.id), username: 'alice', role: 'member' }, getJwtSecret(), { expiresIn: '1h' })
+  const sid = 'a'.repeat(64)
+  createAuthSession(db, user.id, { sid })
+  const token = jwt.sign({ sub: String(user.id), username: 'alice', role: 'member', sid }, getJwtSecret(), { expiresIn: '1h' })
   let failSave = true
   let saveCalls = 0
 

@@ -31,11 +31,12 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
 |---|---|---|---|
 | `PORT` | 否 | `3000` | HTTP 监听端口（`startServer()` 参数可覆盖） |
 | `NODE_ENV` | 生产必填 | `development` | 生产必须为 `production`：启用强密钥门禁并托管 `client/dist` |
-| `DATABASE_PATH` | 否 | `<repo>/data/database.sqlite` | SQLite 数据库路径；写入采用临时文件 + fsync + `.bak` 轮换 + 原子 rename |
+| `DATABASE_PATH` | 否 | `<repo>/data/database.sqlite` | SQLite 数据库路径；写入采用临时文件 + fsync + `.bak` 轮换 + 原子 rename；当前 Schema v3（含 `auth_sessions` 登录会话表） |
 | `UPLOAD_DIR` | 否 | `<repo>/data/uploads` | 媒体源文件目录（只存媒体二进制，不再公开静态访问） |
 | `MEDIA_BACKUP_DIR` | 否 | `<repo>/data/media-archive` | 媒体不可变备份目录，布局 `<familyId>/<sha256>/<filename>` |
 | `MAX_FILE_SIZE` | 否 | `104857600`（100MB） | 上传单文件最大字节数；超出返回 413 `file-too-large` |
-| `PUBLIC_BASE_URL` | 否 | 从请求推导 | 拼接外部可访问媒体绝对 URL（供第三方 ASR 拉取）时使用，如 `https://vault.example.com` |
+| `PUBLIC_BASE_URL` | 否（生产使用外部 ASR 时推荐） | 空 | 服务端自有公网地址（如 `https://vault.example.com`），用于拼接供第三方 ASR 拉取的媒体绝对 URL。**第二十阶段起严格校验**：仅允许 `http/https`、不得含凭据/路径/查询/片段/通配主机；配置非法时拒绝外部 ASR 转写（fail-closed，不回退请求头）。未配置时的动态来源仅受 trust proxy 控制并受 `ALLOWED_HOSTS` 约束；生产环境未配置 `PUBLIC_BASE_URL` 且未配置 `ALLOWED_HOSTS` 时跳过外部 ASR 转写（上传/播放/备份不受影响） |
+| `ALLOWED_HOSTS` | 否 | 空 | 动态解析自有来源时允许的 Host 白名单（逗号分隔 `host[:port]`，如 `vault.example.com,vault.internal:8080`）。不允许通配符、路径、凭据；仅在未配置 `PUBLIC_BASE_URL` 时使用，且 `trust proxy` 为假时忽略 `X-Forwarded-Host`，为真时仅采信首个 `X-Forwarded-Host` 并仍须命中白名单 |
 | `SHARE_CODE` | 否 | 空 | 仅当托管网关要求 `sharecode` 时配置，不提交真实值 |
 | `JWT_SECRET` | 生产必填 | 开发模式进程内随机 | 至少 16 位强随机，缺失/弱值/占位值拒绝启动；生成 `openssl rand -hex 32` |
 | `MEDIA_SECRET` | 生产必填 | 开发模式由 JWT 域分离派生 | 媒体签名独立密钥，不得与 `JWT_SECRET` 相同；生成 `openssl rand -hex 32` |
@@ -169,13 +170,14 @@ node server/src/app.js
 
 ### 3.1 Schema 版本与迁移机制
 
-- **当前 Schema 版本：`CURRENT_SCHEMA_VERSION = 2`**（定义于 `server/src/models/schema.js`）。
+- **当前 Schema 版本：`CURRENT_SCHEMA_VERSION = 3`**（定义于 `server/src/models/schema.js`）。
 - **版本记录**：SQLite 文件头 `PRAGMA user_version` 保存当前版本；`schema_migrations(version, description, applied_at)` 审计表记录已应用迁移。
 - **版本定义**：
   - 版本 1（基线）：引入版本控制前的旧库（`user_version = 0`）按基线 v1 处理；
-  - 版本 2：纯增量迁移——为旧库 `media_files` 增加 nullable 的 `sha256 TEXT` 列、补建 `family_join_archives` 表与索引；缺失的基线表由 `CREATE TABLE IF NOT EXISTS` 补齐。
+  - 版本 2：纯增量迁移——为旧库 `media_files` 增加 nullable 的 `sha256 TEXT` 列、补建 `family_join_archives` 表与索引；缺失的基线表由 `CREATE TABLE IF NOT EXISTS` 补齐；
+  - 版本 3：纯增量迁移——新增 `auth_sessions` 表（会话绑定媒体授权的可撤销凭证，仅存 `sha256(sid)`）与索引；v1/v2 旧库启动时自动补齐，不改写既有业务数据。
 - **事务与失败语义**：启动时 `applySchema()` 在 `BEGIN IMMEDIATE ... COMMIT` 单个 SQLite 事务内执行建表、按版本顺序执行未应用迁移、写入 `schema_migrations` 并更新 `user_version`。任一步失败立即 `ROLLBACK` 并中止启动；由于启动流程在 `applySchema()` 成功前不会调用数据库保存，磁盘上的原数据库文件保持不变，**不会产生半完成数据库**。失败后修复原因即可重试。
-- **幂等**：数据库已处于目标版本时跳过迁移函数（版本 2 迁移本身也逐列/逐表检查），重复启动不会重复执行迁移、不会重复写入审计记录，既有数据不变。
+- **幂等**：数据库已处于目标版本时跳过迁移函数（版本 2/3 迁移本身也逐列/逐表检查），重复启动不会重复执行迁移、不会重复写入审计记录，既有数据不变。
 - **拒绝降级**：若数据库 `user_version` 高于当前代码支持的 `CURRENT_SCHEMA_VERSION`（例如用旧代码启动新库），`applySchema()` 直接抛错拒绝启动，不修改数据库；需改用匹配版本或按 3.4 节恢复升级前快照。
 - **历史媒体 SHA-256 回填**（数据级迁移）：Schema 迁移本身只补列，历史媒体记录的 `sha256` 仍为 NULL；启动时 `backfillHistoricalMediaHashes()` 读取真实文件校验后回填，失败不阻断启动、不伪造哈希、已有非空 SHA-256 绝不覆盖（详见本节下方与第 4 节）。
 
@@ -184,6 +186,7 @@ node server/src/app.js
 1. `applySchema()` 在单事务内完成建表、版本迁移与 `user_version` 更新（见 3.1）；
    - `SCHEMA_SQL` 只执行 `CREATE TABLE IF NOT EXISTS` 与索引创建，不删除/覆盖既有表；
    - `applySchemaMigrations()`（版本 2）检测 `media_files.sha256` 缺失时执行 `ALTER TABLE media_files ADD COLUMN sha256 TEXT`，并 `CREATE TABLE IF NOT EXISTS family_join_archives`（均由事务保护、幂等）；
+   - 版本 3 迁移执行 `CREATE TABLE IF NOT EXISTS auth_sessions` 及索引（同样由事务保护、幂等）；数据库校验（`inspectDatabaseBuffer`）对 `user_version>=3` 额外要求 `auth_sessions` 表与关键列存在；旧版登录令牌因缺少会话 `sid` 声明在升级后失效，用户需重新登录一次；
    - `seedInitialData()` 仅在无用户时创建管理员/邀请码；已有用户但无可用邀请码时补一个有效邀请码；
    - `ensureFamilies()` 为早期无家庭账号补建家庭；
    - 启动时调用 `backfillHistoricalMediaHashes()` 为 `sha256 IS NULL/空` 的历史媒体记录回填真实内容哈希（失败不阻断启动、不伪造哈希）；
@@ -230,21 +233,22 @@ node server/src/app.js
 
 **支持向前兼容（已由自动化测试与真实进程验收覆盖）**：
 
-- 旧版本数据库 fixture（Schema v1：`user_version=0`、`media_files` 无 `sha256` 列、无 `family_join_archives` 表、旧用户/家庭/家庭数据/历史媒体记录）→ 新版本代码启动后自动在事务内升级到 v2；旧用户可登录、旧家庭与家庭数据完整、媒体记录保留并由真实文件回填 SHA-256；
+- 旧版本数据库 fixture（Schema v1：`user_version=0`、`media_files` 无 `sha256` 列、无 `family_join_archives` 表、无 `auth_sessions` 表、旧用户/家庭/家庭数据/历史媒体记录）→ 新版本代码启动后自动在事务内升级到 v3；旧用户可登录、旧家庭与家庭数据完整、媒体记录保留并由真实文件回填 SHA-256，登录会话写入 `auth_sessions`；
+- v2 旧库（`user_version=2`、无 `auth_sessions` 表）→ 自动补齐会话表与索引，旧数据完整保留（`server/tests/schema-migration-compat.test.mjs` 覆盖）；
 - 重复启动幂等：不重复执行迁移函数、`schema_migrations` 不增加记录、旧数据与新写入数据保持一致；
 - 迁移失败/不兼容版本（`user_version` 高于当前支持版本）拒绝启动且磁盘原文件字节不变，不产生半完成数据库；
-- 新代码在 v2 结构上继续读写旧数据与升级后数据。
+- 新代码在 v3 结构上继续读写旧数据与升级后数据。
 
 **不支持直接回滚 / 需要停机快照**：
 
 - **不支持降级 Schema**：不得手工删除列/表或把 `user_version` 改小来“退回”旧结构；新代码遇到 `user_version > CURRENT_SCHEMA_VERSION` 会拒绝启动。
-- **应用回滚与 Schema 回滚区分**：当前 v1→v2 为纯增量（新增 nullable 列与独立表），v1 二进制读取 v2 数据库时忽略新增列/表，通常可作为应用回滚的临时措施；但这**不是** Schema 可逆承诺，回滚期间应避免依赖新列/新表的写入并尽快验证，下一版迁移不得假定可逆。
+- **应用回滚与 Schema 回滚区分**：当前 v1→v2→v3 均为纯增量（新增 nullable 列与独立表），旧二进制读取 v3 数据库时忽略新增列/表，通常可作为应用回滚的临时措施；但需注意旧代码不识别会话撤销，回滚期间已撤销会话的媒体链接可能重新可用，且这**不是** Schema 可逆承诺，回滚期间应避免依赖新列/新表的写入并尽快验证，下一版迁移不得假定可逆。
 - **未来任何破坏性/重写数据的迁移**：必须按以下流程执行，不满足则不得发布——
   1. 停机并完整快照 `database.sqlite`（含 `.bak`）+ `uploads/` + `media-archive/`（同时间点、离线校验可读）；
   2. 仅以新版本前滚执行迁移并验证；
   3. 回滚只能从升级前同时间点快照同时恢复数据库、`uploads/` 与 `media-archive/`（不能只回滚代码或只恢复数据库）；
   4. 在迁移发布说明中明确列出不兼容旧版本的行为与恢复步骤，禁止假设迁移可逆。
-- 当前阶段明确：`v1 → v2` 为向前兼容的增量迁移，支持自动升级与重复启动幂等；**不支持直接 Schema 降级/手工回退**，跨大版本破坏性迁移（如未来 v3+）尚未覆盖，发布前必须补齐对应快照/回滚演练。
+- 当前阶段明确：`v1 → v2 → v3` 均为向前兼容的增量迁移，支持自动升级与重复启动幂等；**不支持直接 Schema 降级/手工回退**，跨大版本破坏性迁移（如未来 v4+）尚未覆盖，发布前必须补齐对应快照/回滚演练。
 
 ### 3.5 跨版本升级验收命令
 
@@ -635,7 +639,7 @@ node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-
 ### 12.2 家庭媒体缓存与撤销机制
 
 - **根因**：媒体响应旧值 `Cache-Control: private, max-age=3600` 会让浏览器在 1 小时内直接用新鲜缓存渲染图片/音频/视频，即使签名过期、退出登录、切换账号或切换家庭，也绕过服务端实时鉴权。
-- **现行策略**：所有媒体读取响应（成功与失败）统一返回 `Cache-Control: private, no-store` 与 `Pragma: no-cache`；保留签名绑定 `filename + familyId + userId + expires` 与下载时实时 `media_files` 归属 + `family_memberships` 校验，不延长签名 TTL、不关闭 membership 检查。
+- **现行策略**：所有媒体读取响应（成功与失败）统一返回 `Cache-Control: private, no-store` 与 `Pragma: no-cache`；保留签名绑定 `filename + familyId + userId + expires` 与下载时实时 `media_files` 归属 + `family_memberships` 校验，不延长签名 TTL、不关闭 membership 检查。**第二十阶段进一步改为会话绑定（见第 13.1 节）**：签名额外绑定登录会话 `sid`，退出登录/会话失效后旧链接立即 401，不再只依赖 `no-store`。
 - **运维含义**：反向代理/CDN 也不得缓存 `/api/upload/<filename>`；不要为了性能把 `no-store` 改回 `max-age`。前端每次展示/播放/下载都会回源鉴权；如果出现大量媒体请求，应优化签名获取与前端展示，而不是恢复浏览器缓存。
 - 验收测试：`node --test server/tests/media-cache-headers.test.mjs`（响应头/字节/签名篡改/跨家庭/过期/membership 切换）、`node --test e2e/media-cache-revocation-e2e.test.mjs`（真实 Chromium：同账号重复加载回源、跨账号、家庭切换 403、退出登录、签名过期；断言不允许浏览器磁盘/内存/Service Worker 缓存直接返回）。
 
@@ -643,11 +647,12 @@ node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-
 
 - **根因**：旧登录失败限流使用无容量上限的 `Map`，攻击者用高基数用户名/IP 可无限占用内存；同时未显式配置 `trust proxy`，默认可能盲信 `X-Forwarded-For` 伪造 IP。
 - **现行策略**：
-  - `LoginFailureLimiter` 有界存储：最大 `10000` 条记录（`LOGIN_FAILURE_MAX_ENTRIES`）；键为 `IP|小写用户名（截断 64 字符）`；窗口 10 分钟、同一键最多 5 次失败；计数封顶避免无限增长。
-  - 访问时清理：每累计 256 次访问触发一次过期记录批量清理；达到容量上限时先清理过期项，再按“失败次数最少优先、同次数最久未使用优先”淘汰一条；不会清空或削弱其他仍在保护中的用户记录。
+  - `LoginFailureLimiter` 有界存储：最大 `10000` 条账号键记录（`LOGIN_FAILURE_MAX_ENTRIES`，键为 `IP|小写用户名（截断 64 字符）`，窗口 10 分钟、同一键最多 5 次失败），另有独立 IP 级限流（最大 `2000` 条 IP 记录 `LOGIN_IP_MAX_ENTRIES`、同一 IP 10 分钟累计 50 次失败 `LOGIN_IP_MAX_FAILS` 即阻断该 IP）。
+  - 访问时清理：每累计 256 次访问触发一次过期记录批量清理；达到容量上限时先清理过期项；**只有未阻断记录（count < maxFails）才参与淘汰**（失败次数最少优先、同次数最久未使用优先），**已达到 maxFails 的阻断记录永不淘汰**；当所有槽位均为阻断记录（完全饱和）时，新失败键不写入并计入 `saturatedDrops`，目标账号的阻断记录保持不变（第二十阶段修正：修复了“全部记录都达到 maxFails 时按最旧淘汰会顶掉目标阻断记录”的饱和缺陷）。成功登录只清除该账号键记录，不清除 IP 级累计失败计数（防止用已知正确账号重置 IP 限流）。
+  - 独立 IP 级限流阈值默认 50 次失败/10 分钟/IP（跨用户名累计），用于覆盖账号键存储饱和期间的洪泛；两者均为进程内内存结构。
   - `TRUST_PROXY` 默认为 `false`：不信任 `X-Forwarded-For`，按直连 socket 地址计数，伪造请求头无法绕过限流。只有部署在明确的反向代理之后时，才配置代理跳数（1-10）或逗号分隔的受信代理 IP/CIDR；`true`/`on`/`*` 等全信任值及非法配置会被解析器拒绝并导致启动失败（fail-closed）。
   - **单实例/多实例边界**：登录失败计数保存在当前 Node 进程内存中，仅对单实例部署生效；进程重启计数清零。**多实例、多副本、Serverless 或共享负载均衡部署时，各实例计数不共享**——当前版本未提供共享限流存储，生产环境必须在反向代理/网关层对 `/api/auth/login` 追加独立限流（例如 Nginx `limit_req` 按真实客户端 IP 限制、WAF/云网关频率控制），并确保代理正确设置可信的 `X-Forwarded-For` 且与 `TRUST_PROXY` 配置一致；不得删除或绕过应用层登录限流。
-- 验收测试：`node --test server/tests/login-rate-limit.test.mjs`（有界与淘汰、过期清理、阻断与窗口恢复、高基数用户名洪泛、并发登录、伪造 `X-Forwarded-For`、`TRUST_PROXY` 跳数解析）。
+- 验收测试：`node --test server/tests/login-rate-limit.test.mjs`（有界与淘汰、过期清理、阻断与窗口恢复、全阻断饱和测试、高基数用户名洪泛无法解除目标阻断、独立 IP 级限流、并发登录、伪造 `X-Forwarded-For`、`TRUST_PROXY` 跳数解析）。
 
 ### 12.4 CORS 来源白名单
 
@@ -695,3 +700,68 @@ node --test e2e/media-cache-revocation-e2e.test.mjs
 - [ ] 独立前端域名访问 API 时已配置 `CORS_ALLOWED_ORIGINS`（无通配符）；
 - [ ] 已完成数据库 `.bak` 自动恢复演练（主库损坏恢复、主备都损坏 fail-closed）并留存证据与恢复时间/RPO/RTO 记录；
 - [ ] 服务端/客户端全量测试、浏览器 E2E（含媒体缓存撤销）、Staging、升级、Docker、Node 24/26、Android API 26/34/36 回归通过，等待技术负责人独立复核。
+
+## 13. 第二十阶段：媒体授权撤销、自有来源边界与限流饱和保护
+
+本阶段针对复核发现的三个安全缺口整改：媒体签名链接退出登录后仍可用（无状态 JWT 未撤销）、媒体公网来源解析盲信转发头、登录限流在全部记录被阻断饱和时可能淘汰目标阻断记录。
+
+### 13.1 会话绑定媒体凭证与撤销机制
+
+- **根因**：旧媒体签名仅绑定 `filename + familyId + userId + expires`（HMAC）并校验实时 membership；但 JWT 为无状态令牌，`POST /api/auth/logout` 只返回成功、客户端丢弃 token，服务端没有任何会话撤销状态。只要 membership 还在，已泄漏的媒体 URL 在 1 小时 TTL 内仍可直接回源下载；`Cache-Control: no-store` 只能防浏览器缓存复用，无法阻止持有链接的客户端/第三方。
+- **现行设计**（`server/src/services/authSessions.js`、`server/src/routes/auth.js`、`server/src/services/mediaAccess.js`、`server/src/routes/upload.js`、`server/src/models/schema.js`）：
+  - 数据库 Schema **v3** 新增 `auth_sessions` 表（`id`=sha256(sid) 主键、`user_id`、`created_at`、`expires_at` 毫秒时间戳、`revoked_at`、`revoke_reason` + 索引）；旧 v1/v2 库启动时事务内自动补齐（纯增量迁移），旧数据保留；
+  - 注册/登录在原有持久化事务内创建随机会话（`sid` 为 32 字节随机数、64 位小写十六进制），JWT 仅新增 `sid` 声明（有效期仍 7 天）；数据库只保存 `sha256(sid)`，不保存 `sid` 明文；每次登录创建独立会话（多设备互不影响）；登录/注册时顺手清理已过期会话行；
+  - 媒体签名改为 HMAC(`filename:familyId:userId:sessionId:expires`)；媒体 URL query 仅包含 `f/u/sid/e/s`，**绝不包含完整 JWT 或其载荷/签名**，缺少 `sessionId` 时 `signMediaPath` 直接抛错（fail-closed）；
+  - `authRequired`（`createAuthGuard`）除 JWT 验签外，实时查 `auth_sessions` 校验会话存在、未撤销、未过期、属于同一 `user_id`；退出登录 `POST /api/auth/logout` 将当前 `sid` 的 `revoked_at`/`revoke_reason='logout'` 落入 SQLite（经 `runPersistedMutation`，写盘失败返回 503 并回滚，不假装成功）；
+  - 媒体下载 `GET /api/upload/:filename` 在验签后实时校验会话：已撤销 → **401 `media-session-revoked`**；会话不存在/过期/与 URL/user 不匹配 → **401 `media-session-invalid`**；验签失败/篡改 sid 或缺少 sid（含升级前旧式无 sid 链接）→ 403 `media-link-invalid`；之后仍校验 `media_files` 归属与 `family_memberships` 实时成员关系（切换家庭或成员被移除 → 403）。所有成功与失败响应继续返回 `Cache-Control: private, no-store` 与 `Pragma: no-cache`；
+  - **撤销时机**：退出登录立即生效（旧令牌任何 API 401、旧媒体链接 401）；账号切换/重新登录不恢复旧链接（旧会话保持撤销）；会话过期/被清理 → 401；成员被移除/加入其他家庭 → 403。多设备中撤销一个会话不影响其他设备会话，需退出所有设备时逐个退出或按后续管理接口 `revokeAllAuthSessions` 撤销（当前未暴露 HTTP 管理端点）。
+- **升级与兼容影响**：Schema v3 升级后，升级前签发的无 `sid` JWT 与无 `sid` 媒体链接一律视为无效（重新登录即可，符合 fail-closed）；媒体链接 TTL 仍为 1 小时，不延长；已泄漏且未过期的旧链接在退出登录/会话过期后也不再可用。
+- **残余边界**：若退出登录时数据库写盘失败，服务端诚实返回 503 且回滚（会话暂仍有效），客户端仍会清理本地会话；此时应重试退出，或由管理员清理/重启会话。会话表随 SQLite 持久化，`.bak` 恢复会回到备份时刻的会话状态（已撤销会话若备份早于撤销，可能恢复为有效——灾备恢复后如需强制全端下线，应通知用户重新登录/删除 `auth_sessions` 中未过期会话并重启，见 12.5 人工恢复边界）。
+- **多实例撤销一致性评估**：
+  - 撤销状态存储在 SQLite `auth_sessions`，同一进程内的所有请求实时查询同一数据库句柄，撤销立即一致（单实例/Docker 单容器部署成立）。
+  - 本应用使用 `sql.js`（WASM SQLite）将整库载入进程内存、写回文件，**不支持多进程/多实例同时写同一 SQLite 文件**（后写覆盖、会话撤销可能丢失）。因此**当前版本不支持多实例水平扩展下的媒体撤销一致性**；即使使用粘性会话（sticky session）也不能修复（旧媒体链接可能被负载均衡到持有旧内存快照的实例）。
+  - 若未来必须多实例部署，必须将会话/撤销状态迁移到共享权威存储（如 PostgreSQL/Redis 会话表）或将媒体鉴权收口到单一权威服务，并确保所有实例每次媒体请求都查询共享撤销状态；在此之前生产环境应保持单实例（Docker 单容器/单写者）。
+- 验收测试：`node --test server/tests/auth-session-media-access.test.mjs`（注册/登录签发会话、URL 不含 JWT、退出登录 401、多设备独立、会话过期/不存在/用户不匹配 401、成员移除 403、持久化故障回滚）、`node --test server/tests/media-cache-headers.test.mjs`（响应头/签名篡改/跨家庭/撤销后 401）、`node --test e2e/media-cache-revocation-e2e.test.mjs`（真实 Chromium：正常播放、跨账号退出后 401、家庭切换 403、退出登录 401、签名过期 403、成员移除 403，并验证浏览器无缓存命中）、`node --test server/tests/schema-migration-compat.test.mjs`（v1/v2 → v3 迁移）。
+
+### 13.2 媒体公网来源与代理头信任边界
+
+- **根因**：`server/src/routes/upload.js` 的 `origin(req)` 直接读取 `X-Forwarded-Host` 与 `X-Forwarded-Proto`（未受 Express `trust proxy` 约束），并把 `PUBLIC_BASE_URL` 直接字符串拼接（未校验合法性）；客户端伪造这些头可让服务端在调用第三方 ASR 时把媒体下载 URL 指向任意第三方域名（SSRF/数据外泄面），非法 `PUBLIC_BASE_URL` 也会被直接使用。
+- **现行设计**（`server/src/config/httpPolicy.js` 的 `parsePublicBaseUrl` / `normalizeHostHeader` / `parseAllowedHosts` / `resolveMediaPublicOrigin`，`server/src/routes/upload.js` 的 `publicMediaUrl`）：
+  - 配置了 `PUBLIC_BASE_URL` 时：先严格校验（仅 `http/https`，拒绝凭据、路径、查询、片段、通配主机），通过后作为唯一来源；校验失败直接跳过外部 ASR（**不回退到请求头**）；
+  - 未配置 `PUBLIC_BASE_URL` 时动态解析：
+    - 协议使用 Express `req.protocol`（仅当 `trust proxy` 为真时才采信 `X-Forwarded-Proto`），且必须是 `http`/`https`；
+    - Host 仅在 `trust proxy` 为真时采信 `X-Forwarded-Host` 首个值，否则只读 `Host` 头；并做严格语法校验（主机名/IPv4/IPv6 + 可选端口，拒绝 `@`、`/`、`\`、空白、逗号、通配符、非法端口）；
+    - 配置 `ALLOWED_HOSTS` 时 Host 必须精确命中白名单；生产环境未配置 `ALLOWED_HOSTS` 时拒绝动态来源（跳过外部 ASR）；非生产环境仅允许回环地址（`localhost`、`127.0.0.0/8`、`[::1]`）用于本地开发/移动端调试；
+  - 外部 ASR 转写只是可选增强：来源解析失败时上传/保存/播放/备份/恢复仍正常，仅跳过第三方转写（不向不可信域名发送媒体 URL）。
+- **部署兼容**：Docker/反向代理部署使用外部 ASR 时，推荐显式配置 `PUBLIC_BASE_URL=https://<对外域名>`（最稳妥）；或配置 `ALLOWED_HOSTS` + 正确 `TRUST_PROXY`（仅信任明确代理）。Capacitor 移动端与本地开发无需额外配置（同源/回环）。不会破坏既有 Docker、反向代理或单端口托管。
+- 验收测试：`node --test server/tests/public-media-origin.test.mjs`（合法/非法 `PUBLIC_BASE_URL`、伪造 `Host`/`X-Forwarded-Host`/`X-Forwarded-Proto`、trust proxy 关/开、`ALLOWED_HOSTS` 白名单、生产/非生产动态来源限制、非法配置解析）。
+
+### 13.3 登录限流饱和保护与独立 IP 级限流
+
+- **根因**：第十九阶段淘汰策略按“失败次数最少优先、同次数最久未尝试优先”在全部 `entries` 中选淘汰对象。当攻击者用大量用户名把容量填满且**每一条都达到 `maxFails`（全部为阻断记录）**时，目标账号的阻断记录若 `last` 最早会被淘汰，目标账号随即重新获得登录机会；旧注释“已阻断记录保持有效”只在存在未阻断记录时成立，与实际饱和行为不一致。
+- **现行设计**（`server/src/routes/auth.js` 的 `LoginFailureLimiter` / `FailureMap`）：
+  - 淘汰只遍历 `count < maxFails` 的未阻断记录；已达到 `maxFails` 的阻断记录**永不参与淘汰**；当容量已满且全部为阻断记录时，`evictOne()` 返回 false，新失败键不写入（`stats().saturatedDrops` 计数），现有阻断记录集合保持不变；
+  - 新增独立 IP 级限流映射（默认 `LOGIN_IP_MAX_ENTRIES=2000`、`LOGIN_IP_MAX_FAILS=50` 次失败/10 分钟/IP，跨用户名累计），同样有界、同样保护已阻断 IP 记录；同一 IP 累计失败达到阈值后该 IP 的所有登录请求（即使新用户名或密码正确）均返回 429；成功登录只清除 `IP|用户名` 键，**不清除** IP 级累计失败，避免用已知正确账号重置 IP 限流；
+  - 单实例/多实例边界不变：均为进程内存计数（见 12.3）；多实例仍必须在网关层追加登录限流。
+- **残余边界**：账号键存储完全饱和时新用户名失败不再写入账号键（仍受 IP 级限流约束）；分布式多 IP 机器人仍可能分散攻击，需依赖网关/WAF 与强密码策略。窗口过期后可正常清理恢复。
+- 验收测试：`node --test server/tests/login-rate-limit.test.mjs`（新增：全阻断饱和单元测试与 HTTP 饱和攻击测试——洪泛后目标账号仍 429、阻断记录集合不变；独立 IP 级限流阈值与跨 IP 隔离）。
+
+### 13.4 第二十阶段验收命令
+
+```bash
+node --test server/tests/*.test.mjs
+node --test client/tests/*.test.mjs
+node --test server/tests/media-hash-migration.test.mjs
+node --test server/tests/media-switch-compat.test.mjs
+# 需先 npm run build：
+node --test e2e/release-browser-e2e.test.mjs
+node --test e2e/pwa-offline-e2e.test.mjs
+node --test e2e/media-cache-revocation-e2e.test.mjs
+```
+
+### 13.5 第二十阶段发布前检查清单
+
+- [ ] 媒体 URL 仅含随机 `sid`，不含 JWT；退出登录/成员移除/切换家庭/签名过期后旧链接分别 401/403；反向代理/CDN 仍不缓存 `/api/upload/*`；
+- [ ] 生产使用外部 ASR 时已配置经校验的 `PUBLIC_BASE_URL`（或 `ALLOWED_HOSTS` + 正确 `TRUST_PROXY`）；未配置时确认仅跳过外部转写、不影响上传/播放；
+- [ ] 登录限流饱和保护与 IP 级限流测试通过；多实例部署已在网关追加登录限流，且当前版本不宣称多实例撤销一致性（需单写者或迁移共享会话存储）；
+- [ ] 已完成服务端/客户端全量、浏览器 E2E（含媒体撤销）、家庭隔离、Node 24/26、Docker、Android API 26/34/36、数据库备份恢复回归，等待技术负责人独立复核。

@@ -9,6 +9,11 @@ import {
   createFamilyForUser,
   runPersistedMutation
 } from '../models/database.js'
+import {
+  createAuthSession,
+  getAuthSession,
+  revokeAuthSession
+} from '../services/authSessions.js'
 
 const TOKEN_TTL = '7d'
 const BCRYPT_ROUNDS = 10
@@ -18,59 +23,42 @@ const MIN_PASSWORD_LENGTH = 6
 const MAX_PASSWORD_LENGTH = 72 // bcrypt 输入上限
 
 // 登录失败限流：同一 IP + 用户名，10 分钟内最多 5 次失败
-// 内存记录必须有界（第十九阶段 P1）：Map 上限 + 过期清理 + 可预测淘汰，避免高基数用户名耗尽内存
+// 同时维护独立的 IP 级失败限流（同一 IP 10 分钟内累计失败 50 次即阻断该 IP 所有用户名尝试），
+// 用于在账号键存储饱和时仍能限制高基数用户名洪泛。
 const WINDOW_MS = 10 * 60 * 1000
 const MAX_FAILS = 5
 export const LOGIN_FAILURE_MAX_ENTRIES = 10000
 export const LOGIN_FAILURE_WINDOW_MS = WINDOW_MS
 export const LOGIN_MAX_FAILS = MAX_FAILS
+export const LOGIN_IP_MAX_ENTRIES = 2000
+export const LOGIN_IP_MAX_FAILS = 50
 const LOGIN_FAILURE_SWEEP_EVERY = 256
 const MAX_FAIL_KEY_USERNAME_LENGTH = 64
 
 /**
- * 有界登录失败记录存储。
- * - 键为 `${ip}|${username 前 64 字符小写}`，单条记录仅包含次数与时间戳；
- * - 访问时按阈值批量清理过期记录，记录达到上限时先全量清理过期项；
- * - 仍满时按可预测策略淘汰：失败次数最少者优先，其次最久未尝试者（count 相同按 last 最旧），
- *   因此高基数攻击者的单次失败记录会先被淘汰，已有用户/攻击目标的阻断记录保持有效；
- * - 所有记录（含已阻断）仍受 maxEntries 硬上限约束，内存不会无限增长。
+ * 有界失败记录存储（第二十阶段修正）：
+ * - 每条记录仅包含次数与时间戳，Map 严格受 maxEntries 硬上限约束；
+ * - 访问时按阈值批量清理过期记录，达到容量上限时先清理过期项；
+ * - 淘汰保护：**已达到 maxFails 的阻断记录永不参与淘汰**，只有未阻断记录（count < maxFails）
+ *   才可能按“失败次数最少优先、同次数最久未尝试优先”被淘汰；
+ * - 当所有记录都已达到 maxFails（完全饱和）时，不再淘汰任何阻断记录，新的失败键不写入
+ *   （计入 saturatedDrops），已有目标账号的阻断记录保持有效，攻击者无法通过高基数用户名
+ *   让被阻断账号重新获得尝试机会；
+ * - 饱和期间的新增失败由独立的 IP 级限流继续约束（见 LoginFailureLimiter.ipEntries）。
  */
-export class LoginFailureLimiter {
-  constructor(options = {}) {
-    this.maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries > 0
-      ? options.maxEntries
-      : LOGIN_FAILURE_MAX_ENTRIES
-    this.windowMs = Number.isFinite(options.windowMs) && options.windowMs > 0
-      ? options.windowMs
-      : WINDOW_MS
-    this.maxFails = Number.isInteger(options.maxFails) && options.maxFails > 0
-      ? options.maxFails
-      : MAX_FAILS
-    this.now = typeof options.now === 'function' ? options.now : () => Date.now()
-    this.sweepEvery = Number.isInteger(options.sweepEvery) && options.sweepEvery > 0
-      ? options.sweepEvery
-      : LOGIN_FAILURE_SWEEP_EVERY
+class FailureMap {
+  constructor({ maxEntries, windowMs, maxFails, now, sweepEvery }) {
+    this.maxEntries = maxEntries
+    this.windowMs = windowMs
+    this.maxFails = maxFails
+    this.now = now
+    this.sweepEvery = sweepEvery
     this.entries = new Map()
     this.operations = 0
     this.expiredRemovals = 0
     this.evictions = 0
+    this.saturatedDrops = 0
     this.lastSweepAt = 0
-  }
-
-  get size() {
-    return this.entries.size
-  }
-
-  stats() {
-    return {
-      size: this.entries.size,
-      maxEntries: this.maxEntries,
-      windowMs: this.windowMs,
-      maxFails: this.maxFails,
-      expiredRemovals: this.expiredRemovals,
-      evictions: this.evictions,
-      lastSweepAt: this.lastSweepAt
-    }
   }
 
   isExpired(entry, now) {
@@ -119,21 +107,31 @@ export class LoginFailureLimiter {
     if (entry) {
       entry.count = Math.min(entry.count + 1, this.maxFails)
       entry.last = now
-      return entry.count
+      return { count: entry.count, stored: true, saturated: false }
     }
     if (this.entries.size >= this.maxEntries) {
       this.sweep(now)
-      if (this.entries.size >= this.maxEntries) this.evictOne()
+      if (this.entries.size >= this.maxEntries) {
+        if (!this.evictOne()) {
+          // 所有槽位都是有效阻断记录：绝不淘汰，拒收新键（fail-closed 于已有阻断记录）
+          this.saturatedDrops += 1
+          return { count: 0, stored: false, saturated: true }
+        }
+      }
     }
     this.entries.set(key, { count: 1, first: now, last: now })
-    return 1
+    return { count: 1, stored: true, saturated: false }
   }
 
-  /** 可预测淘汰：失败次数最少优先，其次最久未尝试（last 最小）优先 */
+  /**
+   * 可预测淘汰（仅未阻断记录）：失败次数最少优先，其次最久未尝试（last 最小）优先。
+   * 已阻断记录（count >= maxFails）被跳过；无未阻断记录时返回 false，不淘汰任何阻断记录。
+   */
   evictOne() {
     let victimKey = null
     let victim = null
     for (const [key, entry] of this.entries) {
+      if (entry.count >= this.maxFails) continue
       if (!victim || entry.count < victim.count || (entry.count === victim.count && entry.last < victim.last)) {
         victimKey = key
         victim = entry
@@ -154,7 +152,112 @@ export class LoginFailureLimiter {
     this.operations = 0
     this.expiredRemovals = 0
     this.evictions = 0
+    this.saturatedDrops = 0
     this.lastSweepAt = 0
+  }
+}
+
+function ipFromKey(key) {
+  const text = String(key || '')
+  const idx = text.indexOf('|')
+  return idx > 0 ? text.slice(0, idx) : null
+}
+
+export class LoginFailureLimiter {
+  constructor(options = {}) {
+    this.maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries > 0
+      ? options.maxEntries
+      : LOGIN_FAILURE_MAX_ENTRIES
+    this.windowMs = Number.isFinite(options.windowMs) && options.windowMs > 0
+      ? options.windowMs
+      : WINDOW_MS
+    this.maxFails = Number.isInteger(options.maxFails) && options.maxFails > 0
+      ? options.maxFails
+      : MAX_FAILS
+    this.ipMaxEntries = Number.isInteger(options.ipMaxEntries) && options.ipMaxEntries > 0
+      ? options.ipMaxEntries
+      : LOGIN_IP_MAX_ENTRIES
+    this.ipMaxFails = Number.isInteger(options.ipMaxFails) && options.ipMaxFails > 0
+      ? options.ipMaxFails
+      : LOGIN_IP_MAX_FAILS
+    this.now = typeof options.now === 'function' ? options.now : () => Date.now()
+    this.sweepEvery = Number.isInteger(options.sweepEvery) && options.sweepEvery > 0
+      ? options.sweepEvery
+      : LOGIN_FAILURE_SWEEP_EVERY
+
+    const shared = {
+      windowMs: this.windowMs,
+      now: this.now,
+      sweepEvery: this.sweepEvery
+    }
+    this.userMap = new FailureMap({
+      ...shared,
+      maxEntries: this.maxEntries,
+      maxFails: this.maxFails
+    })
+    // 独立 IP 级限流：同一 IP 跨用户名累计失败受限；同样有界且保护已阻断 IP 记录
+    this.ipMap = new FailureMap({
+      ...shared,
+      maxEntries: this.ipMaxEntries,
+      maxFails: this.ipMaxFails
+    })
+    // 兼容既有访问方式：entries 始终指向「IP|用户名」键的有界 Map
+    this.entries = this.userMap.entries
+    this.ipEntries = this.ipMap.entries
+  }
+
+  get size() {
+    return this.userMap.entries.size
+  }
+
+  stats() {
+    return {
+      size: this.userMap.entries.size,
+      maxEntries: this.maxEntries,
+      windowMs: this.windowMs,
+      maxFails: this.maxFails,
+      expiredRemovals: this.userMap.expiredRemovals,
+      evictions: this.userMap.evictions,
+      saturatedDrops: this.userMap.saturatedDrops,
+      lastSweepAt: this.userMap.lastSweepAt,
+      ipSize: this.ipMap.entries.size,
+      ipMaxEntries: this.ipMaxEntries,
+      ipMaxFails: this.ipMaxFails,
+      ipExpiredRemovals: this.ipMap.expiredRemovals,
+      ipEvictions: this.ipMap.evictions,
+      ipSaturatedDrops: this.ipMap.saturatedDrops,
+      ipLastSweepAt: this.ipMap.lastSweepAt
+    }
+  }
+
+  sweep(now = this.now()) {
+    const userRemoved = this.userMap.sweep(now)
+    const ipRemoved = this.ipMap.sweep(now)
+    return userRemoved + ipRemoved
+  }
+
+  isBlocked(key, now = this.now()) {
+    if (this.userMap.isBlocked(key, now)) return true
+    const ip = ipFromKey(key)
+    if (!ip) return false
+    return this.ipMap.isBlocked(ip, now)
+  }
+
+  recordFailure(key, now = this.now()) {
+    const result = this.userMap.recordFailure(key, now)
+    const ip = ipFromKey(key)
+    if (ip) this.ipMap.recordFailure(ip, now)
+    return result.count
+  }
+
+  clear(key) {
+    // 成功登录只清除该「IP + 用户名」失败记录；不清除 IP 级累计失败，防止用已知正确账号重置 IP 限流
+    return this.userMap.clear(key)
+  }
+
+  reset() {
+    this.userMap.reset()
+    this.ipMap.reset()
   }
 }
 
@@ -170,9 +273,12 @@ function queryOne(db, sql, params = []) {
   }
 }
 
-function signToken(user) {
+function signToken(user, sessionId) {
+  // 第二十阶段：JWT 仅携带随机会话 id（sid）声明，用于服务端会话撤销与媒体链接绑定；
+  // 完整 JWT 永不写入媒体 URL。缺少 sid 直接拒绝签发，避免产生不可撤销的无状态令牌。
+  if (!sessionId) throw new Error('signToken requires a session id')
   return jwt.sign(
-    { sub: String(user.id), username: user.username, role: user.role || 'member' },
+    { sub: String(user.id), username: user.username, role: user.role || 'member', sid: sessionId },
     getJwtSecret(),
     { expiresIn: TOKEN_TTL }
   )
@@ -202,24 +308,57 @@ function familyOf(db, userId) {
   }
 }
 
-export function authRequired(req, res, next) {
-  // 优先读自定义头：部分托管网关会改写 Authorization，X-Auth-Token 可绕开
+/** 从请求头提取登录令牌：优先 X-Auth-Token（部分网关会改写 Authorization），其次 Authorization: Bearer */
+export function extractAuthToken(req) {
   let token = req.headers['x-auth-token'] || ''
   if (!token) {
     const header = req.headers.authorization || ''
     token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   }
-  token = String(token).trim()
-  if (!token) {
-    return res.status(401).json({ success: false, message: '请先登录' })
-  }
-  try {
-    req.user = jwt.verify(token, getJwtSecret())
-    next()
-  } catch {
-    return res.status(401).json({ success: false, message: '登录已过期，请重新登录' })
+  return String(token).trim()
+}
+
+/**
+ * 认证中间件工厂（第二十阶段）：
+ * 除 JWT 验签外，必须校验 JWT 中 sid 对应的服务端会话仍存在、未撤销、未过期且属于同一用户。
+ * 退出登录/会话失效后，旧令牌与旧媒体链接立即失效。
+ * 路由工厂可注入自己的 getDatabase（测试/内存库），确保会话校验使用同一数据库句柄。
+ */
+export function createAuthGuard(resolveDb = getDatabase) {
+  return async function authRequired(req, res, next) {
+    const token = extractAuthToken(req)
+    if (!token) {
+      return res.status(401).json({ success: false, message: '请先登录' })
+    }
+    let payload
+    try {
+      payload = jwt.verify(token, getJwtSecret())
+    } catch {
+      return res.status(401).json({ success: false, message: '登录已过期，请重新登录' })
+    }
+    try {
+      const sid = typeof payload?.sid === 'string' ? payload.sid : ''
+      if (!sid) {
+        return res.status(401).json({ success: false, message: '登录已失效，请重新登录' })
+      }
+      const db = await resolveDb()
+      const session = getAuthSession(db, sid, { userId: Number(payload.sub) })
+      if (!session.ok) {
+        return res.status(401).json({
+          success: false,
+          message: session.reason === 'revoked' ? '登录会话已退出，请重新登录' : '登录已失效，请重新登录'
+        })
+      }
+      req.user = payload
+      req.authSessionId = sid
+      return next()
+    } catch (error) {
+      return next(error)
+    }
   }
 }
+
+export const authRequired = createAuthGuard()
 
 function invitationCodeError(code) {
   if (!code || !code.is_active) return '邀请码无效或已失效'
@@ -276,6 +415,7 @@ export function createAuthRouter(deps = {}) {
   const persistenceOptions = deps.persistenceOptions || {}
   const router = express.Router()
   const failures = deps.failureLimiter || new LoginFailureLimiter(deps.limiterOptions)
+  const requireAuth = createAuthGuard(resolveDb)
 
   function failKey(req, username) {
     const ip = String(req.ip || req.socket?.remoteAddress || 'unknown')
@@ -359,8 +499,10 @@ export function createAuthRouter(deps = {}) {
 
           // 每个新账号自动拥有一个家庭，后续可用家庭邀请码加入别人的家
           const family = createFamilyForUser(db, user)
+          // 第二十阶段：注册即签发登录会话（与用户/家庭/邀请码消耗同一事务落盘）
+          const authSession = createAuthSession(db, user.id)
           db.run('COMMIT')
-          return { ok: true, status: 200, user, family }
+          return { ok: true, status: 200, user, family, authSession }
         } catch (error) {
           try { db.run('ROLLBACK') } catch { /* 回滚失败不覆盖原始错误，外层快照仍会兜底 */ }
           throw error
@@ -377,10 +519,10 @@ export function createAuthRouter(deps = {}) {
         )
       }
 
-      const { user, family } = result
+      const { user, family, authSession } = result
       return res.json({
         success: true,
-        token: signToken(user),
+        token: signToken(user, authSession.sid),
         user: { ...publicUser(user), ...familyOf(db, user.id) },
         family
       })
@@ -419,8 +561,10 @@ export function createAuthRouter(deps = {}) {
       if (!matched) return invalid()
 
       const saved = runPersistedMutation(db, () => {
+        // 第二十阶段：每次登录创建独立会话（多设备互不影响），与 last_login_at 同一事务落盘
+        const authSession = createAuthSession(db, user.id)
         db.run('UPDATE users SET last_login_at = datetime(\'now\') WHERE id = ?', [user.id])
-        return { ok: true }
+        return { ok: true, authSession }
       }, {
         ...persistenceOptions,
         shouldPersist: outcome => Boolean(outcome && outcome.ok === true),
@@ -435,7 +579,7 @@ export function createAuthRouter(deps = {}) {
       clearFailures(key)
       return res.json({
         success: true,
-        token: signToken(user),
+        token: signToken(user, saved.authSession.sid),
         user: { ...publicUser(user), ...familyOf(db, user.id) }
       })
     } catch (error) {
@@ -444,13 +588,47 @@ export function createAuthRouter(deps = {}) {
     }
   })
 
-  // 退出登录（JWT 无状态，客户端丢弃 token 即可）
-  router.post('/logout', (req, res) => {
-    res.json({ success: true })
+  // 退出登录（第二十阶段）：撤销当前会话并持久化，旧媒体签名链接与旧令牌立即失效。
+  // 幂等：无令牌、令牌无效或会话已撤销时直接返回成功（revoked=false），不泄露任何信息。
+  router.post('/logout', async (req, res) => {
+    try {
+      const token = extractAuthToken(req)
+      if (!token) return res.json({ success: true, revoked: false })
+      let payload
+      try {
+        payload = jwt.verify(token, getJwtSecret())
+      } catch {
+        return res.json({ success: true, revoked: false })
+      }
+      const sid = typeof payload?.sid === 'string' ? payload.sid : ''
+      if (!sid) return res.json({ success: true, revoked: false })
+
+      const db = await resolveDb()
+      const result = runPersistedMutation(db, () => {
+        const revoked = revokeAuthSession(db, sid, {
+          userId: Number(payload.sub),
+          reason: 'logout'
+        })
+        return { ok: true, revoked }
+      }, {
+        ...persistenceOptions,
+        shouldPersist: outcome => Boolean(outcome && outcome.ok === true && outcome.revoked === true),
+        failureResult: authPersistenceFailure('退出登录状态未能安全落盘，请稍后重试')
+      })
+      if (!result.ok) {
+        return res.status(result.status || 503).json(
+          result.body || { success: false, message: result.message || '退出登录失败，请稍后重试' }
+        )
+      }
+      return res.json({ success: true, revoked: result.revoked === true })
+    } catch (error) {
+      console.error('logout failed:', error)
+      return res.status(500).json({ success: false, message: '退出登录失败，请稍后重试' })
+    }
   })
 
   // 当前登录用户
-  router.get('/me', authRequired, async (req, res) => {
+  router.get('/me', requireAuth, async (req, res) => {
     try {
       const db = await resolveDb()
       const user = queryOne(db, 'SELECT * FROM users WHERE id = ?', [Number(req.user.sub)])
@@ -465,7 +643,7 @@ export function createAuthRouter(deps = {}) {
   })
 
   // 生成邀请码（已登录用户可用）：同样经持久化边界，失败回滚不留下未落盘邀请码
-  router.post('/invitation-codes', authRequired, async (req, res) => {
+  router.post('/invitation-codes', requireAuth, async (req, res) => {
     try {
       const maxUses = Math.min(Math.max(Number(req.body.maxUses) || 1, 1), 100)
       const expiresDays = Math.min(Math.max(Number(req.body.expiresDays) || 7, 0), 365)

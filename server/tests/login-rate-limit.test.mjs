@@ -3,8 +3,11 @@
 // 运行：node --test server/tests/login-rate-limit.test.mjs
 //
 // 覆盖：
-// - LoginFailureLimiter 有界存储：最大记录数、可预测淘汰（失败次数少优先/最久未尝试优先）、
+// - LoginFailureLimiter 有界存储：最大记录数、可预测淘汰（仅淘汰未阻断记录：失败次数少优先/最久未尝试优先）、
 //   过期清理不破坏已有用户阻断保护；
+// - 饱和保护（第二十阶段）：所有记录都达到 maxFails 时不再淘汰任何阻断记录，高基数用户名洪泛
+//   无法让目标账号重新获得登录机会；
+// - 独立 IP 级限流：同一 IP 跨用户名累计失败超阈值后整体 429，其他 IP 不受影响；
 // - 高基数用户名洪泛：记录数不超过上限、已有被阻断用户保持 429、内存键长度受限；
 // - 过期清理：窗口过后重新允许尝试，清理后新记录可正常进入；
 // - 并发登录：并发失败全部纳入计数并最终阻断，并发成功不产生失败记录；
@@ -194,6 +197,129 @@ test('登录限流边界：5 次失败后第 6 次（即使密码正确）返回
       assert.equal((await login(base, 'alice', 'wrong-password')).status, 401)
     }
     assert.equal((await login(base, 'alice', 'secret123')).status, 200)
+  })
+})
+
+test('LoginFailureLimiter 饱和保护：所有记录都达到 maxFails 时不淘汰任何阻断记录，目标账号保持阻断', () => {
+  let now = 2_000_000
+  const limiter = new LoginFailureLimiter({
+    maxEntries: 4,
+    maxFails: 3,
+    ipMaxEntries: 100,
+    ipMaxFails: 1000,
+    windowMs: 10 * 60 * 1000,
+    now: () => now,
+    sweepEvery: 100000
+  })
+
+  const victim = '203.0.113.50|victim'
+  for (let i = 0; i < 3; i += 1) limiter.recordFailure(victim, now)
+  assert.equal(limiter.isBlocked(victim, now), true)
+
+  // 填满剩余 3 个槽位，且每条记录都达到 maxFails（完全饱和）
+  for (let i = 1; i <= 3; i += 1) {
+    const key = `198.51.100.${i}|blocked_${i}`
+    for (let n = 0; n < 3; n += 1) limiter.recordFailure(key, (now += 1))
+  }
+  assert.equal(limiter.size, 4)
+  assert.equal(limiter.ipEntries.size, 4)
+  const blockedKeys = [...limiter.entries.keys()].sort()
+  assert.equal(blockedKeys.includes(victim), true)
+  assert.ok([...limiter.entries.values()].every(entry => entry.count === 3))
+  assert.equal(limiter.stats().evictions, 0, '填满过程不应淘汰阻断记录')
+
+  // 攻击者用大量新用户名/IP（高基数）继续尝试：所有槽位均为阻断记录，不得淘汰任何一条
+  for (let i = 0; i < 200; i += 1) {
+    now += 1
+    limiter.recordFailure(`192.0.2.${i % 250}|spray_${i}`, now)
+    assert.equal(limiter.size, 4, '饱和状态下记录数必须保持不变')
+  }
+  assert.deepEqual([...limiter.entries.keys()].sort(), blockedKeys, '已有阻断记录集合不得改变')
+  assert.equal(limiter.isBlocked(victim, now), true, '饱和洪泛后目标账号必须仍处于阻断状态')
+  assert.equal(limiter.entries.get(victim).count, 3)
+  assert.equal(limiter.stats().evictions, 0, '阻断记录永不参与淘汰')
+  assert.ok(limiter.stats().saturatedDrops >= 200, '饱和期间新失败键应被拒收并计数')
+})
+
+test('HTTP 饱和攻击：所有槽位均为阻断记录时，高基数用户名洪泛无法让目标账号重新获得登录机会', async () => {
+  const db = await createMemoryDatabase()
+  await seedUser(db, { username: 'victim', password: 'victim-pass-123' })
+  const limiter = new LoginFailureLimiter({
+    maxEntries: 4,
+    maxFails: 2,
+    ipMaxEntries: 1000,
+    ipMaxFails: 1000,
+    windowMs: 10 * 60 * 1000,
+    sweepEvery: 100000
+  })
+
+  const failTwiceThenBlocked = async (base, ip, username) => {
+    for (let i = 0; i < 2; i += 1) {
+      const res = await login(base, username, 'wrong-pass', { 'X-Forwarded-For': ip })
+      assert.equal(res.status, 401, `${username} 第 ${i + 1} 次失败应为 401`)
+    }
+    const blocked = await login(base, username, 'wrong-pass', { 'X-Forwarded-For': ip })
+    assert.equal(blocked.status, 429, `${username} 达到 maxFails 后应被阻断`)
+  }
+
+  await withServer(mountAuth(db, { limiter, trustProxy: 1 }), async base => {
+    // 目标账号被阻断（来源 IP 固定）
+    await failTwiceThenBlocked(base, '203.0.113.50', 'victim')
+    // 攻击者填满其余 3 个槽位，且每条都达到 maxFails（全部为阻断记录）
+    await failTwiceThenBlocked(base, '198.51.100.1', 'spray_1')
+    await failTwiceThenBlocked(base, '198.51.100.2', 'spray_2')
+    await failTwiceThenBlocked(base, '198.51.100.3', 'spray_3')
+    assert.equal(limiter.size, 4)
+    assert.equal(limiter.stats().evictions, 0)
+    const keysBefore = [...limiter.entries.keys()].sort()
+
+    // 饱和洪泛：攻击者用不同用户名（同一攻击 IP）继续错误登录
+    for (let i = 0; i < 80; i += 1) {
+      const res = await login(base, `ghost_${i}`, 'bad-pass', { 'X-Forwarded-For': '203.0.113.99' })
+      assert.equal(res.status, 401, `饱和期间新用户名的错误尝试仍应返回 401（不误伤全局登录）`)
+    }
+    assert.deepEqual([...limiter.entries.keys()].sort(), keysBefore, '饱和洪泛不得淘汰任何已有阻断记录')
+    assert.ok(limiter.stats().saturatedDrops >= 80)
+    assert.equal(limiter.stats().evictions, 0)
+
+    // 目标账号即使使用正确密码，来自原 IP 仍必须 429（未重新获得登录机会）
+    const targetRetry = await login(base, 'victim', 'victim-pass-123', { 'X-Forwarded-For': '203.0.113.50' })
+    assert.equal(targetRetry.status, 429, '攻击者通过高基数用户名饱和不得让目标账号重新获得登录机会')
+    const victimEntry = limiter.entries.get('203.0.113.50|victim')
+    assert.ok(victimEntry)
+    assert.equal(victimEntry.count, 2)
+  })
+})
+
+test('独立 IP 级限流：同一 IP 跨高基数用户名累计失败达到阈值后整体 429，其他 IP 用户不受影响', async () => {
+  const db = await createMemoryDatabase()
+  await seedUser(db, { username: 'alice', password: 'alice-pass-123' })
+  const limiter = new LoginFailureLimiter({
+    maxEntries: 1000,
+    maxFails: 5,
+    ipMaxEntries: 100,
+    ipMaxFails: 6,
+    windowMs: 10 * 60 * 1000,
+    sweepEvery: 100000
+  })
+
+  await withServer(mountAuth(db, { limiter, trustProxy: 1 }), async base => {
+    // 同一攻击 IP 用 6 个不同用户名各失败 1 次：单个用户名计数很低，但 IP 级累计达到阈值
+    for (let i = 0; i < 6; i += 1) {
+      const res = await login(base, `spray_ip_${i}`, 'bad-pass', { 'X-Forwarded-For': '203.0.113.77' })
+      assert.equal(res.status, 401)
+    }
+    assert.equal(limiter.isBlocked('203.0.113.77|anything'), true, 'IP 级累计失败达到阈值后应阻断该 IP 的新用户名')
+    const blockedNew = await login(base, 'spray_ip_fresh', 'bad-pass', { 'X-Forwarded-For': '203.0.113.77' })
+    assert.equal(blockedNew.status, 429)
+    const blockedCorrect = await login(base, 'alice', 'alice-pass-123', { 'X-Forwarded-For': '203.0.113.77' })
+    assert.equal(blockedCorrect.status, 429, '被 IP 级阻断的 IP 即使密码正确也不得登录')
+
+    // 另一真实 IP 的正常用户不受影响
+    const ok = await login(base, 'alice', 'alice-pass-123', { 'X-Forwarded-For': '203.0.113.88' })
+    assert.equal(ok.status, 200, JSON.stringify(ok.body))
+    assert.ok(ok.body.token)
+    assert.ok([...limiter.ipEntries.keys()].includes('203.0.113.77'))
   })
 })
 

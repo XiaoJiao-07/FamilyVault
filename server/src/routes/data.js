@@ -1,6 +1,6 @@
 import express from 'express'
 import { getDatabase } from '../models/database.js'
-import { authRequired } from './auth.js'
+import { createAuthGuard } from './auth.js'
 import { writeFamilyDataPersisted } from '../services/familyData.js'
 
 /**
@@ -48,8 +48,9 @@ export function createDataRouter(deps = {}) {
   const resolveDb = deps.getDatabase || getDatabase
   const persistenceOptions = deps.persistenceOptions || {}
   const router = express.Router()
+  const requireAuth = createAuthGuard(resolveDb)
 
-  router.use(authRequired)
+  router.use(requireAuth)
 
   /** 中间件：解析当前用户的家庭，未归属家庭则明确报错 */
   function requireFamily(req, res, next) {

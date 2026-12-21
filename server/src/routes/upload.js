@@ -4,9 +4,10 @@ import path from 'path'
 import fs from 'fs'
 import crypto from 'crypto'
 import { getDatabase } from '../models/database.js'
-import { authRequired } from './auth.js'
+import { createAuthGuard } from './auth.js'
 import { transcribeAudio } from '../services/whisperService.js'
 import { getUploadDir, getMediaBackupDir } from '../config/paths.js'
+import { resolveMediaPublicOrigin } from '../config/httpPolicy.js'
 import {
   sha256File,
   inspectMediaFile,
@@ -162,6 +163,10 @@ export function createUploadRouter(deps = {}) {
   const resolveUploadDir = deps.getUploadDir || getUploadDir
   const resolveBackupDir = deps.getBackupDir || getMediaBackupDir
   const persistenceOptions = deps.persistenceOptions || {}
+  const env = deps.env || process.env
+  const transcribe = deps.transcribeAudio || transcribeAudio
+  // 第二十阶段：认证中间件与上传路由共享同一数据库解析器（会话校验必须查同一库）
+  const requireAuth = createAuthGuard(resolveDb)
 
   const router = express.Router()
 
@@ -228,6 +233,8 @@ export function createUploadRouter(deps = {}) {
     return signMediaPath(filename, {
       familyId: req.familyId,
       userId: Number(req.user.sub),
+      // 第二十阶段：媒体链接绑定会话 sid（不是 JWT 本身），退出登录后随会话撤销
+      sessionId: req.user.sid,
       ttl: SIGN_TTL
     })
   }
@@ -311,7 +318,7 @@ export function createUploadRouter(deps = {}) {
   }
 
   /** 上传图片 */
-  router.post('/image', authRequired, withFamily, upload.single('image'), async (req, res) => {
+  router.post('/image', requireAuth, withFamily, upload.single('image'), async (req, res) => {
     let persisted = false
     try {
       if (!req.file) return res.status(400).json({ success: false, message: '请上传图片' })
@@ -330,7 +337,7 @@ export function createUploadRouter(deps = {}) {
   })
 
   /** 上传音频并转文字 */
-  router.post('/audio', authRequired, withFamily, upload.single('audio'), async (req, res) => {
+  router.post('/audio', requireAuth, withFamily, upload.single('audio'), async (req, res) => {
     let persisted = false
     try {
       if (!req.file) return res.status(400).json({ success: false, message: '请上传音频' })
@@ -351,13 +358,13 @@ export function createUploadRouter(deps = {}) {
       // 太短的录音（<0.8s）多半是误触；过长（>5min / >10MB）超出识别上限，都跳过
       const tooShort = duration > 0 && duration < 0.8
       const tooLong = duration > ASR_MAX_SECONDS || req.file.size > ASR_MAX_BYTES
-      const publicUrl = tooShort || tooLong ? null : publicMediaUrl(req, media.url)
+      const publicUrl = tooShort || tooLong ? null : publicMediaUrl(req, media.url, env)
 
       if (tooLong) skipped = 'too_long'
 
       if (publicUrl) {
         try {
-          const transcribeResult = await transcribeAudio({ audioPath: req.file.path, publicUrl })
+          const transcribeResult = await transcribe({ audioPath: req.file.path, publicUrl })
           transcription = transcribeResult.text || ''
           demo = Boolean(transcribeResult.demo)
           asr = transcribeResult.provider || null
@@ -383,7 +390,7 @@ export function createUploadRouter(deps = {}) {
   })
 
   /** 媒体完整性检查（存在性 + SHA-256 校验；只读，不修改文件） */
-  router.get('/integrity', authRequired, withFamily, async (req, res) => {
+  router.get('/integrity', requireAuth, withFamily, async (req, res) => {
     try {
       const report = await verifyFamilyMedia(req.db, req.familyId, {
         uploadDir: resolveUploadDir()
@@ -396,7 +403,7 @@ export function createUploadRouter(deps = {}) {
   })
 
   /** 媒体备份/归档清单（只读设计输出，不复制/移动/删除文件） */
-  router.get('/manifest', authRequired, withFamily, async (req, res) => {
+  router.get('/manifest', requireAuth, withFamily, async (req, res) => {
     try {
       const manifest = await buildFamilyMediaManifest(req.db, req.familyId, {
         uploadDir: resolveUploadDir()
@@ -412,7 +419,7 @@ export function createUploadRouter(deps = {}) {
    * 真实媒体二进制备份：只读取上传目录，按 <familyId>/<sha256>/<filename> 写入不可变备份目录。
    * 备份前校验源文件 SHA-256，失败明确返回失败；已有备份绝不覆盖；不移动/删除源文件。
    */
-  router.post('/backup', authRequired, withFamily, async (req, res) => {
+  router.post('/backup', requireAuth, withFamily, async (req, res) => {
     try {
       const result = backupFamilyMediaSync(req.db, req.familyId, {
         uploadDir: resolveUploadDir(),
@@ -438,7 +445,7 @@ export function createUploadRouter(deps = {}) {
    * 从备份恢复缺失媒体：先校验备份 SHA-256，再临时文件+校验+不覆盖落位。
    * 仅恢复当前登录家庭自己的媒体，已有不同内容的文件绝不覆盖。
    */
-  router.post('/restore', authRequired, withFamily, async (req, res) => {
+  router.post('/restore', requireAuth, withFamily, async (req, res) => {
     try {
       const result = restoreFamilyMediaSync(req.db, req.familyId, {
         uploadDir: resolveUploadDir(),
@@ -461,7 +468,7 @@ export function createUploadRouter(deps = {}) {
   })
 
   /** 为已存在的文件批量换取新的签名链接（链接过期后用） */
-  router.get('/sign', authRequired, withFamily, async (req, res) => {
+  router.get('/sign', requireAuth, withFamily, async (req, res) => {
     try {
       const names = String(req.query.names || '')
         .split(',')
@@ -502,6 +509,7 @@ export function createUploadRouter(deps = {}) {
         filename,
         familyId: req.query.f,
         userId: req.query.u,
+        sessionId: req.query.sid,
         expires: req.query.e,
         signature: req.query.s
       })
@@ -544,7 +552,7 @@ export function createUploadRouter(deps = {}) {
   })
 
   /** 删除自己家庭的媒体：先持久化删除记录，成功后才清理物理文件 */
-  router.delete('/:filename', authRequired, withFamily, async (req, res) => {
+  router.delete('/:filename', requireAuth, withFamily, async (req, res) => {
     try {
       const filename = String(req.params.filename || '')
       if (!isSafeMediaFilename(filename)) {
@@ -634,26 +642,21 @@ export function createUploadRouter(deps = {}) {
 /**
  * 拼出媒体文件的公网绝对地址（供第三方语音识别服务下载）
  * 托管网关对 /api 有 sharecode 保护，链接上必须带上它才能被外部拉取。
+ *
+ * 第二十阶段 P2：来源必须通过 httpPolicy.resolveMediaPublicOrigin 严格解析：
+ * - 优先使用校验通过的 PUBLIC_BASE_URL；
+ * - 动态来源受 Express trust proxy 控制、Host 严格校验并受 ALLOWED_HOSTS 白名单约束；
+ * - 解析失败返回 null（跳过外部 ASR 拉取），绝不回退到客户端可伪造的 X-Forwarded-Host/Proto。
  */
-function publicMediaUrl(req, signedPath) {
+function publicMediaUrl(req, signedPath, env = process.env) {
   if (!signedPath) return null
-  const base = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '') || origin(req)
-  if (!base) return null
+  const origin = resolveMediaPublicOrigin(req, env)
+  if (!origin.ok) return null
+  const base = origin.base
 
   const sharecode = resolveSharecode(req)
   const tail = sharecode ? `&sharecode=${encodeURIComponent(sharecode)}` : ''
   return `${base}${signedPath}${tail}`
-}
-
-function origin(req) {
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
-    .split(',')[0]
-    .trim()
-  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '')
-    .split(',')[0]
-    .trim()
-  if (!host) return null
-  return `${proto}://${host}`
 }
 
 function resolveSharecode(req) {

@@ -102,6 +102,14 @@ const REQUIRED_SCHEMA_COLUMNS = {
   media_files: ['id', 'filename', 'family_id', 'kind']
 }
 
+// 第二十阶段：Schema v3 新增 auth_sessions。旧版本（v1/v2）数据库允许启动后由迁移补齐该表，
+// 只有声明为 v3 及以上的数据库才要求该表/列已存在（防止 v3 库缺失会话表时被误判为完整）。
+const VERSIONED_REQUIRED_SCHEMA_COLUMNS = {
+  3: {
+    auth_sessions: ['id', 'user_id', 'expires_at', 'revoked_at']
+  }
+}
+
 const INITIAL_RECOVERY_STATE = {
   checked: false,
   recovered: false,
@@ -188,6 +196,28 @@ export function inspectDatabaseBuffer(SQLImpl, buffer, options = {}) {
             reason: 'schema-incomplete',
             detail: `missing-column:${table}.${column}`,
             recoveryAllowed: true
+          }
+        }
+      }
+    }
+
+    for (const [minVersion, tables] of Object.entries(VERSIONED_REQUIRED_SCHEMA_COLUMNS)) {
+      if (version < Number(minVersion)) continue
+      for (const [table, requiredColumns] of Object.entries(tables)) {
+        const info = probe.exec(`PRAGMA table_info("${table}")`)
+        if (!info.length || !info[0].values.length) {
+          return { ok: false, reason: 'schema-incomplete', detail: `missing-table:${table}`, recoveryAllowed: true }
+        }
+        const nameIndex = info[0].columns.indexOf('name')
+        const names = new Set(info[0].values.map(row => row[nameIndex]))
+        for (const column of requiredColumns) {
+          if (!names.has(column)) {
+            return {
+              ok: false,
+              reason: 'schema-incomplete',
+              detail: `missing-column:${table}.${column}`,
+              recoveryAllowed: true
+            }
           }
         }
       }

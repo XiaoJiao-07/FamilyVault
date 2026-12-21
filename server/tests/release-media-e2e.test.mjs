@@ -111,6 +111,12 @@ function sha256(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex')
 }
 
+// 第二十阶段：媒体 URL 绑定登录会话，签名 URL 仅携带随机 sid（不暴露完整 JWT）
+function sessionIdFromToken(token) {
+  const payload = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'))
+  return payload.sid
+}
+
 function backupPathFor(familyId, digest, filename) {
   return path.join(backupDir, String(familyId), digest, filename)
 }
@@ -270,6 +276,7 @@ test('签名 URL 过期/篡改拒绝、跨家庭访问拒绝、切换家庭后�
   const shortLived = signMediaPath(media.filename, {
     familyId: userA.familyId,
     userId: userA.userId,
+    sessionId: sessionIdFromToken(userA.token),
     ttl: 30
   })
   await new Promise(resolve => setTimeout(resolve, 60))

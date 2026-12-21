@@ -3,8 +3,9 @@
 // 运行：node --test server/tests/schema-migration-compat.test.mjs
 //
 // 覆盖：
-// - 明确当前 Schema 版本（CURRENT_SCHEMA_VERSION=2）、user_version 与 schema_migrations 审计表；
-// - 旧版本数据库 fixture（schema v1：无 sha256 列、无 family_join_archives、user_version=0）升级到当前版本；
+// - 明确当前 Schema 版本（CURRENT_SCHEMA_VERSION=3）、user_version 与 schema_migrations 审计表；
+// - 旧版本数据库 fixture（schema v1：无 sha256 列、无 family_join_archives、无 auth_sessions、user_version=0）升级到当前版本；
+// - v2 旧库（无 auth_sessions 表）升级到 v3 自动补齐会话表；
 // - 旧用户/家庭/家庭数据/历史媒体记录完整保留；
 // - 重复启动（多次 applySchema）不重复执行迁移、数据不变；
 // - 迁移失败整体回滚，不产生半完成数据库（内存与磁盘原文件均不变）；
@@ -25,6 +26,7 @@ import {
   CURRENT_SCHEMA_VERSION,
   BASELINE_SCHEMA_VERSION,
   SCHEMA_MIGRATIONS,
+  SCHEMA_SQL,
   applySchema,
   getUserVersion
 } from '../src/models/schema.js'
@@ -61,9 +63,9 @@ async function loadLegacyFixture() {
 }
 
 test('Schema 版本机制：全新库创建后记录当前版本、审计表与重复启动幂等', async () => {
-  assert.equal(CURRENT_SCHEMA_VERSION, 2)
+  assert.equal(CURRENT_SCHEMA_VERSION, 3)
   assert.equal(BASELINE_SCHEMA_VERSION, 1)
-  assert.deepEqual(SCHEMA_MIGRATIONS.map(m => m.version), [2])
+  assert.deepEqual(SCHEMA_MIGRATIONS.map(m => m.version), [2, 3])
 
   const SQL = await initSqlJs()
   const db = new SQL.Database()
@@ -73,20 +75,21 @@ test('Schema 版本机制：全新库创建后记录当前版本、审计表与�
   const first = applySchema(db)
   assert.equal(first.fromVersion, 0)
   assert.equal(first.toVersion, CURRENT_SCHEMA_VERSION)
-  assert.equal(first.applied, 1)
+  assert.equal(first.applied, 2)
   assert.equal(getUserVersion(db), CURRENT_SCHEMA_VERSION)
   assert.ok(columns(db, 'media_files').includes('sha256'))
   assert.equal(tableExists(db, 'family_join_archives'), true)
+  assert.equal(tableExists(db, 'auth_sessions'), true)
   assert.equal(tableExists(db, 'schema_migrations'), true)
   const appliedRows = query(db, 'SELECT version, description FROM schema_migrations ORDER BY version')
-  assert.equal(appliedRows.length, 1)
-  assert.equal(appliedRows[0].version, 2)
+  assert.equal(appliedRows.length, 2)
+  assert.deepEqual(appliedRows.map(r => r.version), [2, 3])
 
   // 重复启动：版本已达标，不再执行迁移、不重复插入审计记录
   const second = applySchema(db)
   assert.equal(second.fromVersion, CURRENT_SCHEMA_VERSION)
   assert.equal(second.applied, 0)
-  assert.equal(query(db, 'SELECT COUNT(*) AS c FROM schema_migrations')[0].c, 1)
+  assert.equal(query(db, 'SELECT COUNT(*) AS c FROM schema_migrations')[0].c, 2)
   assert.equal(getUserVersion(db), CURRENT_SCHEMA_VERSION)
   db.close()
 })
@@ -98,6 +101,7 @@ test('旧版本 fixture（v1，user_version=0）升级到当前版本：旧用�
     assert.equal(tableExists(db, 'users'), true)
     assert.equal(columns(db, 'media_files').includes('sha256'), false)
     assert.equal(tableExists(db, 'family_join_archives'), false)
+    assert.equal(tableExists(db, 'auth_sessions'), false)
     assert.equal(tableExists(db, 'schema_migrations'), false)
     assert.equal(getUserVersion(db), 0)
 
@@ -110,14 +114,16 @@ test('旧版本 fixture（v1，user_version=0）升级到当前版本：旧用�
     const result = applySchema(db)
     assert.equal(result.fromVersion, 0)
     assert.equal(result.toVersion, CURRENT_SCHEMA_VERSION)
-    assert.equal(result.applied, 1)
+    assert.equal(result.applied, 2)
     assert.equal(getUserVersion(db), CURRENT_SCHEMA_VERSION)
 
     // 迁移新增的结构
     assert.ok(columns(db, 'media_files').includes('sha256'))
     assert.equal(tableExists(db, 'family_join_archives'), true)
+    assert.equal(tableExists(db, 'auth_sessions'), true)
     assert.equal(tableExists(db, 'interviewees'), true, '缺失的基线表应由 SCHEMA_SQL 补齐')
     assert.equal(query(db, 'SELECT COUNT(*) AS c FROM schema_migrations WHERE version = 2')[0].c, 1)
+    assert.equal(query(db, 'SELECT COUNT(*) AS c FROM schema_migrations WHERE version = 3')[0].c, 1)
 
     // 旧数据完整保留，字段不丢失
     assert.deepEqual(query(db, 'SELECT id, username, display_name, password_hash, role FROM users ORDER BY id'), beforeUsers)
@@ -135,7 +141,7 @@ test('旧版本 fixture（v1，user_version=0）升级到当前版本：旧用�
     const again = applySchema(db)
     assert.equal(again.fromVersion, CURRENT_SCHEMA_VERSION)
     assert.equal(again.applied, 0)
-    assert.equal(query(db, 'SELECT COUNT(*) AS c FROM schema_migrations')[0].c, 1)
+    assert.equal(query(db, 'SELECT COUNT(*) AS c FROM schema_migrations')[0].c, 2)
     assert.deepEqual(query(db, 'SELECT family_id, data_key, value, version, updated_by FROM family_data ORDER BY id'), beforeData)
     assert.deepEqual(
       query(db, 'SELECT id, filename, size, sha256 FROM media_files ORDER BY id'),
@@ -217,13 +223,43 @@ test('迁移失败整体回滚：不产生半完成数据库，磁盘原文件�
     // 重新从磁盘原文件恢复并执行正式迁移仍可成功，证明失败未污染原库
     const db2 = new SQL.Database(fs.readFileSync(dbFile))
     const applied = applySchema(db2)
-    assert.equal(applied.applied, 1)
+    assert.equal(applied.applied, 2)
     assert.equal(getUserVersion(db2), CURRENT_SCHEMA_VERSION)
     assert.ok(columns(db2, 'media_files').includes('sha256'))
+    assert.equal(tableExists(db2, 'auth_sessions'), true)
     assert.equal(query(db2, 'SELECT COUNT(*) AS c FROM users')[0].c, 2)
     db2.close()
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('v2 旧库（user_version=2、无 auth_sessions 表）升级到 v3：自动补齐会话表且旧数据完整保留', async () => {
+  const SQL = await initSqlJs()
+  const db = new SQL.Database()
+  db.run('PRAGMA foreign_keys = ON')
+  db.run(SCHEMA_SQL)
+  db.run('DROP TABLE auth_sessions')
+  db.run('PRAGMA user_version = 2')
+  db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (1, 'legacy', '旧用户', 'x', 'admin')")
+  db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (1, '旧家庭', 'LEGACY01', 1)")
+  db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
+  const beforeUsers = query(db, 'SELECT id, username, display_name, password_hash, role FROM users')
+  const beforeFamilies = query(db, 'SELECT id, name, invite_code, created_by FROM families')
+  try {
+    assert.equal(tableExists(db, 'auth_sessions'), false)
+    const result = applySchema(db)
+    assert.equal(result.fromVersion, 2)
+    assert.equal(result.toVersion, 3)
+    assert.equal(result.applied, 1)
+    assert.equal(getUserVersion(db), 3)
+    assert.equal(tableExists(db, 'auth_sessions'), true)
+    assert.ok(columns(db, 'auth_sessions').includes('revoked_at'))
+    assert.equal(query(db, 'SELECT COUNT(*) AS c FROM schema_migrations WHERE version = 3')[0].c, 1)
+    assert.deepEqual(query(db, 'SELECT id, username, display_name, password_hash, role FROM users'), beforeUsers)
+    assert.deepEqual(query(db, 'SELECT id, name, invite_code, created_by FROM families'), beforeFamilies)
+  } finally {
+    db.close()
   }
 })
 

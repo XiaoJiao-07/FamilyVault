@@ -34,6 +34,7 @@ import {
   sha256FileSync
 } from '../src/services/mediaIntegrity.js'
 import { joinFamily, restoreMembershipArchive, listMembershipArchives } from '../src/services/familyJoin.js'
+import { createAuthSession } from '../src/services/authSessions.js'
 import { createUploadRouter } from '../src/routes/upload.js'
 
 test.beforeEach(() => resetPersistenceStateForTests())
@@ -499,6 +500,8 @@ test('HTTP 媒体备份/恢复接口：必须登录；成功返回摘要；源�
     const content = Buffer.from('http-backup-media-content')
     const { filePath, sha256: digest, size } = writeMedia(uploadDir, 'a-photo.jpg', content)
     const db = await createMemoryDatabaseWithMedia(digest, size, { filename: 'a-photo.jpg' })
+    const sid = '1'.repeat(64)
+    createAuthSession(db, 1, { sid })
 
     const app = express()
     app.use(express.json())
@@ -517,7 +520,7 @@ test('HTTP 媒体备份/恢复接口：必须登录；成功返回摘要；源�
     const { port } = server.address()
     const base = `http://127.0.0.1:${port}`
     try {
-      const token = jwt.sign({ sub: '1', username: 'u1', role: 'member' }, getJwtSecret(), { expiresIn: '1h' })
+      const token = jwt.sign({ sub: '1', username: 'u1', role: 'member', sid }, getJwtSecret(), { expiresIn: '1h' })
 
       const anon = await fetch(`${base}/api/upload/backup`, { method: 'POST' })
       assert.equal(anon.status, 401)

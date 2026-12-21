@@ -18,9 +18,12 @@ services:
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       # 首次部署必须显式设置 6-64 位初始邀请码（A-Z0-9_-）；缺失时拒绝启动，不写入日志。
       - INITIAL_INVITATION_CODE=${INITIAL_INVITATION_CODE:-}
-      # 可选：明确反向代理信任（默认不信任 X-Forwarded-For）与额外跨域来源白名单
+      # 可选：明确反向代理信任（默认不信任 X-Forwarded-For）、额外跨域来源白名单、
+      # 服务端自有公网地址（外部 ASR 用，严格校验）与动态来源 Host 白名单
       - TRUST_PROXY=${TRUST_PROXY:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
       # AI 采访（可选）：配置后走真实大模型，否则使用内置演示话题
       - DOUBAO_API_KEY=${DOUBAO_API_KEY:-}
       - DOUBAO_MODEL=${DOUBAO_MODEL:-}

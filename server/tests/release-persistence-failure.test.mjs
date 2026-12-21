@@ -28,6 +28,7 @@ import {
 } from '../src/models/database.js'
 import { getJwtSecret } from '../src/config/env.js'
 import { writeFamilyDataPersisted } from '../src/services/familyData.js'
+import { createAuthSession } from '../src/services/authSessions.js'
 import { createDataRouter } from '../src/routes/data.js'
 
 test.beforeEach(() => resetPersistenceStateForTests())
@@ -119,7 +120,9 @@ async function withHttpDataRoute(db, save, fn) {
     s.on('error', reject)
   })
   const base = `http://127.0.0.1:${server.address().port}`
-  const token = jwt.sign({ sub: '1', username: 'u1', role: 'member' }, getJwtSecret(), { expiresIn: '1h' })
+  const sid = '1'.repeat(64)
+  createAuthSession(db, 1, { sid })
+  const token = jwt.sign({ sub: '1', username: 'u1', role: 'member', sid }, getJwtSecret(), { expiresIn: '1h' })
   try {
     return await fn({ base, token })
   } finally {

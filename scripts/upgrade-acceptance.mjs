@@ -9,9 +9,9 @@
  *    真实旧版本 SQLite 文件（user_version=0、无 media_files.sha256、无 family_join_archives），
  *    并放置旧版历史媒体文件；
  * 2. 启动当前新版本服务端代码（真实子进程）打开旧数据库：验证旧用户可登录、旧家庭/家庭数据/
- *    历史媒体记录完整，Schema 升级到版本 2 且历史媒体 SHA-256 由真实文件回填；
+ *    历史媒体记录完整，Schema 升级到当前版本 3 且历史媒体 SHA-256 由真实文件回填；
  * 3. 升级后通过 API 写入新数据；
- * 4. 停止后核对磁盘数据库：user_version=2、schema_migrations 仅 1 条 v2、旧数据全部保留、
+ * 4. 停止后核对磁盘数据库：user_version=3、schema_migrations 含 v2 与 v3 各 1 条、auth_sessions 表存在、旧数据全部保留、
  *    新数据已落盘、.bak 可打开；
  * 5. 重复启动同一已升级数据库：不重复执行迁移（schema_migrations 不增加），数据保持一致；
  * 6. 迁移失败/降级拒绝场景：构造 user_version=99 的旧库副本启动新版本代码，确认进程拒绝启动、
@@ -257,7 +257,7 @@ async function main() {
     const dataDir = path.join(root, 'data')
     const dbFile = path.join(dataDir, 'database.sqlite')
 
-    await step('2. 新版本代码启动打开旧库：旧账号可登录、旧家庭/数据/媒体完整、升级到 Schema v2', async () => {
+    await step('2. 新版本代码启动打开旧库：旧账号可登录、旧家庭/数据/媒体完整、升级到 Schema v3', async () => {
       activeServer = await launchServer(root, dataDir)
       const login = await apiRequest(activeServer.base, 'POST', '/api/auth/login', {
         body: { username: 'legacy_admin', password: LEGACY_PASSWORD }
@@ -298,19 +298,24 @@ async function main() {
       return `旧用户 legacy_admin 登录成功（user=1, family=1）；旧数据完整；旧媒体 SHA-256 回填且 integrityFailed=0；升级后写入成功`
     })
 
-    await step('3. 停止后核对磁盘数据库：版本 2、旧数据完整、旧媒体哈希正确、新数据已落盘', async () => {
+    await step('3. 停止后核对磁盘数据库：版本 3、旧数据完整、旧媒体哈希正确、新数据已落盘', async () => {
       const { db, integrity } = await readSqlite(dbFile)
       try {
         if (integrity !== 'ok') throw new Error(`数据库 integrity_check 失败: ${integrity}`)
         const version = getUserVersion(db)
-        if (version !== 2) throw new Error(`user_version 应为 2，实际 ${version}`)
+        if (version !== 3) throw new Error(`user_version 应为 3，实际 ${version}`)
         if (!columns(db, 'media_files').includes('sha256')) throw new Error('media_files 缺少 sha256 列')
         if (!tableExists(db, 'family_join_archives')) throw new Error('缺少 family_join_archives 表')
         if (!tableExists(db, 'schema_migrations')) throw new Error('缺少 schema_migrations 表')
+        if (!tableExists(db, 'auth_sessions')) throw new Error('缺少 auth_sessions 表')
+        if (!columns(db, 'auth_sessions').includes('revoked_at')) throw new Error('auth_sessions 缺少 revoked_at 列')
+        const sessions = queryAll(db, 'SELECT id, user_id FROM auth_sessions')
+        if (sessions.length < 1) throw new Error('旧库升级后登录未创建会话记录')
+        if (!/^[a-f0-9]{64}$/.test(sessions[0].id)) throw new Error(`auth_sessions.id 格式异常: ${sessions[0].id}`)
 
         const migrations = queryAll(db, 'SELECT version, description FROM schema_migrations ORDER BY version')
-        if (migrations.length !== 1 || migrations[0].version !== 2) {
-          throw new Error(`schema_migrations 应仅有 1 条 v2，实际 ${JSON.stringify(migrations)}`)
+        if (migrations.length !== 2 || migrations[0].version !== 2 || migrations[1].version !== 3) {
+          throw new Error(`schema_migrations 应含 v2 与 v3 各 1 条，实际 ${JSON.stringify(migrations)}`)
         }
         const users = queryAll(db, 'SELECT id, username, display_name, role FROM users ORDER BY id')
         if (users.length !== 2 || users[0].username !== 'legacy_admin' || users[1].username !== 'legacy_member') {
@@ -345,7 +350,7 @@ async function main() {
       } finally {
         bak.db.close()
       }
-      return `user_version=2；schema_migrations=1 条 v2；旧用户 2/家庭 1/成员 2/旧数据保留；媒体 sha256=${PNG_SHA256.slice(0, 12)}…；新数据落盘；.bak 可打开`
+      return `user_version=3；schema_migrations=2 条（v2、v3）；auth_sessions 存在；旧用户 2/家庭 1/成员 2/旧数据保留；媒体 sha256=${PNG_SHA256.slice(0, 12)}…；新数据落盘；.bak 可打开`
     })
 
     await step('4. 重复启动幂等：不重复执行迁移、不产生重复记录、数据保持一致', async () => {
@@ -379,15 +384,15 @@ async function main() {
         const migrations = queryAll(db, 'SELECT version FROM schema_migrations ORDER BY version')
         const dataRows = queryAll(db, 'SELECT family_id, data_key, value, version FROM family_data ORDER BY data_key')
         const media = queryAll(db, 'SELECT filename, size, sha256 FROM media_files ORDER BY id')
-        if (version !== 2) throw new Error(`重复启动后 user_version 异常: ${version}`)
-        if (migrations.length !== 1 || migrations[0].version !== 2) {
+        if (version !== 3) throw new Error(`重复启动后 user_version 异常: ${version}`)
+        if (migrations.length !== 2 || migrations[0].version !== 2 || migrations[1].version !== 3) {
           throw new Error(`重复启动不得重复记录迁移: ${JSON.stringify(migrations)}`)
         }
         if (dataRows.length !== 3) throw new Error(`family_data 行数异常: ${JSON.stringify(dataRows)}`)
         if (media.length !== 1 || media[0].sha256 !== PNG_SHA256) {
           throw new Error(`重复启动后媒体记录/哈希异常: ${JSON.stringify(media)}`)
         }
-        return `重复启动后 user_version=2、schema_migrations 仍为 1 条、family_data 3 行、媒体哈希一致`
+        return `重复启动后 user_version=3、schema_migrations 仍为 2 条、family_data 3 行、媒体哈希一致`
       } finally {
         db.close()
       }
