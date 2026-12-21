@@ -1053,9 +1053,11 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
   let focus = ''
   let fileNode = null
   const navTargets = []
+  const triedTap = []
   let photoPermissionTapped = false
   let moreOptionsTapped = false
   let browseFilesTapped = false
+  const isPhotoPicker = f => /PhotoPicker|photopicker|providers\.media/i.test(f)
   for (let attempt = 0; attempt < 40 && !fileNode; attempt += 1) {
     focus = device.focusInfo()
     if (!focusRe.test(focus)) { await sleep(300); continue }
@@ -1089,12 +1091,34 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
         continue
       }
     }
-    fileNode = findChooserFileNode(nodes, fileName)
-    if (!fileNode && (Number(apiLevel) < 33 || moreOptionsTapped || attempt > 10)) fileNode = findChooserImageCandidate(nodes)
-    if (fileNode) {
-      device.tap(fileNode.center[0], fileNode.center[1])
-      await sleep(600)
+    // 以「选择器是否退出前台」验证点击是否真正命中：
+    // PhotoPicker 上文件名无障碍节点可能合并多列缩略图（中心点落在空白处），
+    // 点击无效应继续尝试缩略图节点等其它候选，而不是带着未选中的状态进入回调等待。
+    const fileCand = findChooserFileNode(nodes, fileName)
+    const imgCand = findChooserImageCandidate(nodes)
+    const candidates = isPhotoPicker(focus) ? [imgCand, fileCand] : [fileCand, imgCand]
+    let tapped = null
+    for (const cand of candidates) {
+      if (!cand || !cand.center) continue
+      if (triedTap.some(p => Math.abs(p[0] - cand.center[0]) <= 4 && Math.abs(p[1] - cand.center[1]) <= 4)) continue
+      triedTap.push(cand.center)
+      device.tap(cand.center[0], cand.center[1])
+      await sleep(900)
+      const afterFocus = device.focusInfo()
+      if (!focusRe.test(afterFocus)) { tapped = cand; break }
+      // 多选/需确认的选择器：点击后仍在前台但已出现确认按钮，交由后续确认流程处理
+      if (findChooserConfirmNode(device.uiDump())) { tapped = cand; break }
+    }
+    if (tapped) {
+      fileNode = tapped
       break
+    }
+    if (triedTap.length) {
+      // 候选已点击但选择器仍在前台：等待缩略图/加载完成后重新读取界面再试
+      const allTried = candidates.every(c => !c || !c.center || triedTap.some(p => Math.abs(p[0] - c.center[0]) <= 4 && Math.abs(p[1] - c.center[1]) <= 4))
+      if (allTried) triedTap.length = 0
+      await sleep(500)
+      continue
     }
     const nav = findChooserNavNode(nodes)
     const navKey = nav ? String(nav.text || nav.desc || '').trim() : ''

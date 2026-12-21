@@ -333,3 +333,12 @@ test('系统文件选择器真实选择：解析文件名/导航目录/确认按
   assert.match(src, /content call --uri content:\/\/media --method scan_volume/, 'Android 12+ 必须显式触发 MediaStore 索引，否则 PhotoPicker 看不到推送图片')
   assert.doesNotMatch(src, /__injectFile\('input\[type="file"\]\[accept="image\/\*"\]', 'emu-test\.png'/, '真实图片上传不得再使用 JS 注入替代系统选择器')
 })
+
+test('系统文件选择器点击候选后必须校验选择器已退出前台，未命中时尝试其它候选而非空等回调', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+  assert.match(src, /isPhotoPicker = f => \/PhotoPicker\|photopicker\|providers\\\.media\/i\.test\(f\)/, 'PhotoPicker 需识别 Activity 以决定候选优先级')
+  assert.match(src, /const candidates = isPhotoPicker\(focus\) \? \[imgCand, fileCand\] : \[fileCand, imgCand\]/, 'PhotoPicker 上优先点击缩略图节点（文件名节点可能是合并容器）')
+  assert.match(src, /!focusRe\.test\(afterFocus\)/, '点击候选后必须校验选择器已退出前台才认为选中成功')
+  assert.match(src, /triedTap\.push\(cand\.center\)/, '未命中时须记录已点击坐标并尝试其它候选')
+  assert.match(src, /findChooserConfirmNode\(device\.uiDump\(\)\)/, '点击后仍在前台但出现确认按钮时应交由确认流程处理')
+})
