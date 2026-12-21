@@ -1138,3 +1138,79 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
 - **浏览器覆盖**：缓存撤销 E2E 仅在 Playwright Chromium 无头模式验证；服务端强制 `Cache-Control: private, no-store` 与 `Pragma: no-cache` 为跨浏览器一致的协议约束，但 Safari/Firefox 与移动 WebView 的真实缓存行为未逐一实机验证，建议发布前抽验。
 - **既有未覆盖项（沿用第十七/十八阶段）**：真机人工验收（麦克风硬件、音频焦点、锁屏/后台、弱网、厂商 ROM）、应用商店签名与上架链路、iOS 平台、Node 26 生产部署、真机性能基准、第三方源码级审计与 SBOM；API 24 仍不可行（Capacitor 9 官方支持 API 26+ / WebView Chrome 60+）。
 - 请技术负责人独立复核：① 首次初始化凭证策略（显式 `ADMIN_PASSWORD`/`INITIAL_INVITATION_CODE`、缺失/弱拒绝启动、不打印日志）及运维交付说明是否满足要求；② 媒体 `private, no-store` + 保留签名与 membership 校验方案，以及浏览器端缓存撤销测试（CDP 缓存来源 + `only-if-cached`）是否充分；③ 登录限流有界/淘汰策略、`TRUST_PROXY` fail-closed 解析与单实例/网关限流文档边界是否接受；④ 数据库 `.bak` 自动恢复流程、证据保留、fail-closed 与人工恢复边界及演练结果是否满足灾备要求；⑤ CORS 白名单默认集合与配置方式是否兼容现网部署。
+
+# 第二十阶段：媒体授权撤销与安全边界修复（2026-12-21）
+
+分支 `fix/family-switch-data-leak`（PR #2）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged。未部署生产、未操作真实用户数据、未降低既有安全断言。等待技术负责人独立复核。
+
+## 1. 任务一：媒体签名链接撤销机制（最高优先级）
+
+- **根因**：旧媒体签名 URL 仅绑定 `filename + familyId + userId + expires`（TTL 1 小时），是一个与登录会话无关的 bearer 能力凭证。用户退出登录、账号切换、会话失效后，只要 `family_memberships` 仍在且签名未过期，已泄漏的 URL 仍可继续下载/播放媒体；`Cache-Control: no-store` 只能阻止浏览器缓存，无法使服务端已签发链接失效，且旧实现不保存任何可撤销状态。
+- **设计（会话绑定 + 可撤销凭证）**：
+  - Schema v3（`server/src/models/schema.js`）新增 `auth_sessions` 表：`id`（`sha256(sid)` 主键，不存原始 sid）、`user_id`、`created_at`、`expires_at`、`revoked_at`、`revoke_reason` 与索引；`SCHEMA_MIGRATIONS` 增加 version 3 纯增量迁移，v1/v2 旧库在启动事务内自动补齐（`database.js` 的 `inspectDatabaseBuffer` 对 `user_version>=3` 额外校验该表与关键列）。
+  - 新增 `server/src/services/authSessions.js`：`createAuthSession`（32 字节随机 hex `sid`，64 位，数据库仅存 `sha256(sid)`）、`getAuthSession`（区分 `invalid`/`revoked`/`expired`，校验 `user_id`）、`revokeAuthSession`（按会话 id + user_id 更新 `revoked_at`/`revoke_reason`）、`revokeAllAuthSessions`、`pruneExpiredAuthSessions`；会话与 JWT 同为 7 天，注册/登录在同一持久化事务中创建会话并写入 `last_login_at`。
+  - JWT 增加 `sid` 声明（不改变 7 天有效期）；`server/src/routes/auth.js` 导出 `createAuthGuard(resolveDb)`（JWT 校验 → 无 `sid` 401 → 查询会话 → 撤销/过期/不存在 401），默认 `authRequired` 与 auth/upload/data 路由工厂均使用该 guard；旧版无 `sid` JWT 升级后 fail-closed 失效，重新登录即可。
+  - `server/src/services/mediaAccess.js`：媒体签名载荷改为 `HMAC(filename:familyId:userId:sessionId:expires)`，URL 为 `/api/upload/<filename>?f=<familyId>&u=<userId>&sid=<sid>&e=<expires>&s=<signature>`，**不包含完整 JWT 或 JWT 任何片段**；`signMediaPath` 缺少 `sessionId` 直接抛错；`authorizeMediaAccess` 先验签（缺失/篡改 `sid` 403 `media-link-invalid`），再实时查询会话（已撤销 401 `media-session-revoked`；过期/不存在/用户不匹配 401 `media-session-invalid`），随后保留 `media_files` 归属 404 与实时 `family_memberships` 403 `media-family-membership-required` 校验。
+  - `POST /api/auth/logout` 撤销当前会话并持久化（写盘失败 503 回滚、不谎报成功；无/无效令牌幂等返回 `{ success: true, revoked: false }`，有效会话返回 `{ success: true, revoked: true }`，数据库保留 `revoked_at` 与 `revoke_reason` 供审计）。多设备会话互相独立，退出当前设备不影响其他设备；重新登录不会恢复旧链接。
+  - `server/src/routes/upload.js` 所有签名/上传/完整性/备份/恢复/删除端点与 `data.js` 路由改用带会话校验的 `requireAuth`；签名端点用当前请求的 `req.user.sid` 生成绑定会话的 URL。
+- **多实例撤销一致性评估**：
+  - 单实例 / 单容器部署：撤销状态在 SQLite 中持久化，下一次任意请求立即生效（同进程内无缓存失效延迟）。
+  - 多实例部署：当前 SQLite 采用 `sql.js` 整库载入内存 + 单写者写回文件，**不支持多进程/多实例并发写同一数据文件**；即使只读副本也各有独立内存副本，撤销状态不共享（A 实例退出后 B 实例仍可能认可旧会话），粘性会话无法修复该问题；本阶段未引入共享会话存储。需要水平扩展时应迁移到共享数据库或集中会话存储并保证所有实例实时读取撤销状态，方可满足多实例一致撤销。
+  - 恢复边界：`.bak` 是上一代保存快照；若主库损坏触发自动恢复，可能回退到撤销写入前的快照，使已撤销会话在备份时点仍有效的窗口内短暂复活；恢复后应按运行手册人工复核并强制轮换/通知重新登录（见未解决风险）。
+- **测试与真实运行结果**：
+  - 新增 `server/tests/auth-session-media-access.test.mjs` **6/6 通过**：注册/登录签发会话且 URL 仅含 `sid` 不含 JWT/签名端点/数据库仅存 `sha256(sid)`/缺 sessionId 抛错；退出登录后旧令牌 401、旧媒体 401 `media-session-revoked`、幂等 `revoked=false`、DB 保留撤销记录；多设备独立、重新登录不恢复旧链接、会话过期/不存在 401、篡改 `sid` 403、无 `sid` 旧式链接 403、无令牌 logout `revoked=false`；成员移除 403（恢复成员后 200）；`authorizeMediaAccess` 纯函数过期/用户不匹配/已撤销分支；登录与退出撤销持久化写盘失败 503 且状态回滚（修复后重试成功）。
+  - `server/tests/media-cache-headers.test.mjs` 更新并全量通过：URL 含 `sid`、`sid` 篡改 403、撤销会话后同一有效 URL 返回 401 + `media-session-revoked` + `private, no-store`、源码回归签名五字段。
+  - `server/tests/schema-migration-compat.test.mjs` 更新并全量通过：当前版本 3、v1→v3 迁移且 `schema_migrations` 记录 v2/v3、新增 v2 旧库（无 `auth_sessions`）→ v3 自动补齐且旧数据完整。
+  - 真实浏览器 E2E `e2e/media-cache-revocation-e2e.test.mjs` **6/6 通过**（Playwright Chromium/Edge 无头 + 构建产物 + 真实服务端）：正常播放/重复加载回源且无缓存命中；跨账号退出后旧链接 401 `media-session-revoked`；家庭切换 403；退出登录后旧链接 401；签名过期 403；新增成员移除后有效会话旧链接 403 `media-family-membership-required`；所有场景确认浏览器缓存无旧媒体条目。
+  - 其余引用 `signMediaPath`/媒体 JWT 的服务端测试（`media-integrity`、`media-backup`、`upload-chain-audit`、`auth-persistence`、`release-media-e2e`、`release-persistence-failure`）已按会话绑定适配并通过；`npm run upgrade:acceptance` 更新后 **6/6 PASS**（真实旧库升级到 v3、会话表创建、重复启动幂等、高版本拒绝且磁盘字节不变）。
+
+## 2. 任务二：代理请求头信任边界修复
+
+- **根因**：`server/src/routes/upload.js` 的 `origin(req)` 无条件读取客户端可控的 `X-Forwarded-Host` 与 `X-Forwarded-Proto`，绕过 Express `TRUST_PROXY`；`PUBLIC_BASE_URL` 也未校验即直接拼接。攻击者伪造这些头可让服务端构造指向任意第三方域名的外部 ASR 媒体下载 URL（数据外泄/SSRF 面）。
+- **修复**：
+  - `server/src/config/httpPolicy.js` 新增：`parsePublicBaseUrl`（仅 `http/https`，拒绝凭据、路径、查询、片段、通配主机）、`normalizeHostHeader`（严格 `host[:port]` 语法，拒绝 `@`、路径分隔符、空白、逗号、通配、非法端口）、`parseAllowedHosts`（逗号分隔白名单，空/非法项拒绝）、`resolveMediaPublicOrigin(req, env)`（优先校验 `PUBLIC_BASE_URL`，配置非法则 fail-closed 返回失败且**不回退请求头**；未配置时要求 `req.protocol` 为 `http/https`，仅当 `app.get('trust proxy')` 为真才采信首个 `X-Forwarded-Host`，否则仅用 `Host`；配置 `ALLOWED_HOSTS` 时必须精确命中；生产环境未配置白名单拒绝动态来源；非生产仅允许回环地址）。
+  - `server/src/routes/upload.js` 删除 `origin(req)`，新增 `publicMediaUrl(req, signedPath, env)` 调用 `resolveMediaPublicOrigin`；解析失败返回 `null` 并跳过外部 ASR 转写（不上传第三方、不阻断上传/播放/备份）；`createUploadRouter(deps)` 支持注入 `env`/`transcribeAudio`；`server/.env.example`、`docker-compose.yml`、`README.md`、`docs/QUICKSTART.md`、运行手册同步 `PUBLIC_BASE_URL` 与 `ALLOWED_HOSTS` 说明及部署兼容说明（Docker/反向代理推荐显式配置经校验的 `PUBLIC_BASE_URL`；Capacitor 与本地回环无需配置；不改变既有 Docker/反向代理/单端口部署方式）。
+- **测试与结果**：新增 `server/tests/public-media-origin.test.mjs` **8/8 通过**：解析器合法/非法 `PUBLIC_BASE_URL` 与 `ALLOWED_HOSTS`；生产合法配置拼出预期 URL；非法 `PUBLIC_BASE_URL` 不回退伪造头且不调用外部转写；生产无白名单拒绝动态来源；`trust proxy=false` 时忽略伪造 `X-Forwarded-Host` 并改由 `ALLOWED_HOSTS` 验证真实 `Host`；`trust proxy=true` 时按首个 `X-Forwarded-Host` 匹配白名单、伪造非白名单 Host/`X-Forwarded-Proto` 被拒；非生产回环地址允许且非回环拒绝；直接调用 `resolveMediaPublicOrigin` 验证协议/头校验。
+- **未解决边界**：`X-Forwarded-Proto` 仅在 `trust proxy` 为真时通过 Express `req.protocol` 间接采信；未提供 `ALLOWED_HOSTS` 且未配置 `PUBLIC_BASE_URL` 的生产部署将跳过外部 ASR（安全优先的默认拒绝）；`TRUST_PROXY` 配置错误（如设为 `true`）仍会让 Express 信任客户端转发头，运行手册与启动校验已要求使用跳数或明确代理 IP 列表。
+
+## 3. 任务三：登录限流饱和攻击与 IP 级限流
+
+- **根因**：旧限流器 Map 达到容量上限时按固定策略淘汰记录，攻击者可用高基数用户名/伪造来源刷满 10000 条，将已阻断的目标账号记录挤出，使目标账号重新获得登录尝试机会；同时缺少独立的 IP 级累计阻断。
+- **修复（`server/src/routes/auth.js`）**：
+  - 重构为 `FailureMap` + `LoginFailureLimiter`：账号维度 `maxEntries=10000, maxFails=5`，新增独立 IP 维度 `ipMaxEntries=2000, ipMaxFails=50`；`evictOne()` 只淘汰 `count < maxFails` 的未阻断记录，**达到阻断阈值的记录永不淘汰**；当所有槽位均为阻断记录时新键拒绝写入（`recordFailure` 返回 `{ count: 0, stored: false, saturated: true }`，累计 `saturatedDrops`），不覆写已有阻断记录。
+  - `isBlocked(key)` 同时检查账号键与该 IP 的所有账号失败累计（独立 IP 级限流：同一来源跨多个用户名累计失败达到 50 次后整体 429，其他 IP 不受影响）；成功登录只清除该账号失败记录，不清除 IP 维度计数；`clear`/窗口清理与容量仍保持有界和可预测。
+  - 同步修正代码注释、`docs/RELEASE_OPERATIONS_RUNBOOK.md` 12.3/13.3 节与实际行为一致（单进程内存限流、账号+IP 维度、保护策略与多实例边界）。
+- **测试与结果**：`server/tests/login-rate-limit.test.mjs` **17/17 通过**，新增 3 项：`LoginFailureLimiter 饱和保护`（4 槽全为阻断记录后 200 次新用户名洪泛：已阻断集合不变、目标仍被阻断、淘汰数 0、`saturatedDrops>=200`）；`HTTP 饱和攻击`（真实 HTTP、`maxEntries=4,maxFails=2,trustProxy=1`，填满 4 个 `IP|用户名` 阻断记录后 80 次不同用户名错误登录，全部 401、阻断键集合不变、目标正确密码仍 429）；`独立 IP 级限流`（同 IP 6 个用户名各失败 1 次后新用户名与正确密码均 429，另一 IP 正常 200，`ipEntries` 记录该 IP）。原有 8 项用例（5 次失败/成功清除/窗口恢复、高基数边界、并发、trust proxy 默认与显式配置、`TRUST_PROXY` 解析）保持通过。
+
+## 4. 完整回归结果（本阶段）
+
+- 服务端：本地 `node --test server/tests/*.test.mjs` **233/233 通过**（退出码 0；本地 Node v22.23.4；CI Node 24/26 结果见第 5 节）；较第十九阶段 215 项新增/扩展 18 项。
+- 客户端：`node --test client/tests/*.test.mjs` **37/37 通过**；`npm run build` 成功（PWA precache 79），`node scripts/verify-client-build.mjs` 通过（`ok:true, errors:0`）。
+- 浏览器 E2E（真实 Chromium/Edge 无头 + 构建产物 + 真实服务端）：`media-cache-revocation-e2e.test.mjs` **6/6**、`release-browser-e2e.test.mjs` **6/6**、`pwa-offline-e2e.test.mjs` **1/1**。
+- 部署/升级验收：`scripts/staging-acceptance.mjs` **10/10 PASS**（媒体上传/签名下载/备份恢复/重启/升级/回滚/快照全通过）；`scripts/upgrade-acceptance.mjs` **6/6 PASS**（旧 v1 库升级到 v3、v2/v3 迁移记录、`auth_sessions` 建立、重复启动幂等、99 版本拒绝且文件字节不变）。
+- 代码提交：`dbeb3b9cc659f6511051c6a32dafe6510abe1490`（父 `5c24d1cb46beb286dd8666d3069413c85b4ef36e`，26 个文件）；`main` 未变，PR #2 保持 open/unmerged。
+
+## 5. CI 与未解决风险、待独立复核
+
+- GitHub Actions Run [`50808707719`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719)（head `dbeb3b9cc659f6511051c6a32dafe6510abe1490`）：**conclusion = success**；**9 个 Job success + `android-api24-emulator` skipped（按设计）**：
+  - `build-and-smoke` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987778
+  - `node-runtime-compat (Node 24)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987068 ；`node-runtime-compat (Node 26)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987336
+  - `docker-deploy-acceptance` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987378
+  - `android-build-acceptance` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987502
+  - `android-emulator-acceptance (API 26)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987472 ；`(API 34)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987534 ；`(API 36)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987551
+  - `android-api24-feasibility` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156800987499 ；`android-api24-emulator` skipped（按设计）：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50808707719/job/156801767620
+- 说明：以上 CI 结果对应代码提交 `dbeb3b9cc659f6511051c6a32dafe6510abe1490`；随后仅追加本验收报告章节（文档提交，不改代码），最终分支 head 以 PR #2 与最新 Run 为准。
+
+- **未解决风险**：
+  1. **多实例撤销一致性**：撤销状态存于单机 SQLite（`sql.js` 整库内存 + 写回文件），当前架构不支持多实例并发写，也无法在多实例间共享会话撤销状态；单实例/单容器立即一致，多实例需共享存储/单写者，粘性会话无法修复。
+  2. **`.bak` 自动恢复可能回退撤销状态**：主库损坏时自动恢复上一代 `.bak`，备份时点之后撤销的会话可能短暂复活（直到再次撤销/过期）；应结合运行手册恢复后强制重新登录或清理会话表。
+  3. **媒体授权仍依赖会话与实时 membership 校验**：链接 TTL 1 小时，会话 7 天；成员被移除/会话撤销/过期均立即拒绝，但已登录用户在自己会话有效期内取得的链接仍可在 1 小时内访问其有权访问的媒体（设计预期，符合“保留 filename/familyId/userId 绑定与实时家庭权限校验”）。
+  4. **旧版本应用回滚**：旧二进制不识别 `auth_sessions` 与 `sid` 声明，回滚期间已撤销会话与无 `sid` 旧 JWT 的校验行为不同，且可能忽略撤销；仅可作为临时措施，需按运行手册快照回滚。
+  5. **登录限流仍为单进程内存**：账号+IP 维度已有界且阻断记录受保护，但多实例/重启清零/不共享计数；生产需网关额外限流。
+  6. **外部 ASR 来源解析默认拒绝**：未配置 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 的生产部署将跳过外部 ASR（不影响上传/播放/备份）；`TRUST_PROXY` 误设为 `true` 仍需运维避免。
+  7. **既有未覆盖项（沿用第十七至十九阶段）**：真机人工验收、应用商店签名链路、iOS、Safari/Firefox 真实缓存行为、Node 26 生产部署、第三方源码审计与 SBOM、Android API 24 不可行（Capacitor 9 要求 API 26+）。
+- **请技术负责人独立复核**：
+  1. 会话绑定媒体凭证设计（`auth_sessions` 表、JWT `sid` 声明、签名五字段、URL 不含 JWT、撤销与失败语义、旧令牌 fail-closed）是否满足任务一全部 8 条要求，尤其是“退出登录/账号切换/会话失效后旧链接必须失效”与多实例边界说明；
+  2. 代理头信任边界（`PUBLIC_BASE_URL` 严格校验与 fail-closed、`trust proxy` 门控、`ALLOWED_HOSTS` 白名单、生产默认拒绝动态来源）及 Docker/反向代理/Capacitor 兼容性说明是否可接受；
+  3. 限流饱和保护（阻断记录永不淘汰、全饱和拒收、独立 IP 维度、文档与实现一致性）是否满足任务三 5 条要求；
+  4. 上述未解决风险与 CI 结果（含 Node 24/26、Docker、Android API 26/34/36）是否接受；本阶段不自行宣布可发布。
