@@ -35,6 +35,11 @@ test('模拟器验收脚本配置：仅通过 adb reverse 映射 localhost 安�
   assert.match(src, /restore|恢复 AndroidManifest/, '构建后必须恢复被测试覆盖修改的 AndroidManifest.xml')
   assert.equal(fs.readFileSync(path.join(ROOT, 'client/android/app/src/main/AndroidManifest.xml'), 'utf8').includes('networkSecurityConfig'), false, '仓库内 AndroidManifest.xml 不得残留测试用 networkSecurityConfig')
   assert.equal(fs.existsSync(path.join(ROOT, 'client/android/app/src/main/res/xml/network_security_config.xml')), false, '仓库内不得存在测试生成的 network_security_config.xml')
+  // API 26 旧模拟器 SystemUI 崩溃弹窗会长期遮挡权限弹窗，验收前需隐藏系统错误弹窗
+  assert.match(src, /settings put global hide_error_dialogs 1/, '模拟器验收需隐藏系统崩溃/ANR 错误弹窗，避免遮挡权限弹窗')
+  // WebView 调试连接中断（渲染进程重建等）时需重建独立 CDP 连接并重试一次
+  assert.match(src, /async reconnect\(/, 'WebView 调试连接中断后必须支持重连')
+  assert.match(src, /async function cdpSend\(/, '页面求值与导航必须经统一的 CDP 重连重试封装')
   // 真实 PNG 测试夹具必须是合法 PNG 魔数
   assert.equal(PNG_BYTES.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
 })

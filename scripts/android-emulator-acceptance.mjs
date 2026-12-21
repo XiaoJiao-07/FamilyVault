@@ -472,8 +472,10 @@ class WebViewPage {
           candidates.find(e => e.type === 'page') || candidates[0]
         if (!target) throw new Error(`未发现 WebView 调试页面（pid=${pid}，list=${listRes.body.slice(0, 120)}）`)
         const wsUrl = target.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, `ws://127.0.0.1:${this.localPort}`)
-        await this.cdp.connect(wsUrl)
-        this.cdp.onEvent(msg => {
+        // 每次连接使用独立 CdpConnection：避免旧连接 close 事件影响重连后的新连接
+        const cdp = new CdpConnection()
+        await cdp.connect(wsUrl)
+        cdp.onEvent(msg => {
           if (msg.method === 'Runtime.exceptionThrown') {
             const d = msg.params?.exceptionDetails
             this.exceptions.push(String(d?.exception?.description || d?.text || 'unknown').slice(0, 300))
@@ -482,8 +484,9 @@ class WebViewPage {
             this.consoleErrors.push(text)
           }
         })
-        await this.cdp.send('Runtime.enable').catch(() => {})
-        await this.cdp.send('Page.enable').catch(() => {})
+        await cdp.send('Runtime.enable').catch(() => {})
+        await cdp.send('Page.enable').catch(() => {})
+        this.cdp = cdp
         this.target = target
         return
       } catch (e) {
@@ -492,6 +495,12 @@ class WebViewPage {
       }
     }
     throw new Error(`连接 WebView DevTools 失败：${lastErr ? lastErr.message : '超时'}`)
+  }
+
+  // 模拟器 WebView 渲染进程偶发重建/调试连接中断时，重新发现 devtools 目标并重连
+  async reconnect(timeoutMs = 20000) {
+    try { this.cdp.close() } catch { /* ignore */ }
+    await this.connect(timeoutMs)
   }
 
   close() {
@@ -559,9 +568,21 @@ function __injectFile(selector, name, mime, bytes) {
 }
 `
 
+async function cdpSend(page, method, params = {}, timeoutMs = 20000) {
+  try {
+    return await page.cdp.send(method, params, timeoutMs)
+  } catch (e) {
+    const msg = String(e && e.message || e)
+    if (!/CDP 未连接|CDP 连接已关闭|CDP WebSocket|socket hang up|ECONNRESET|broken pipe/i.test(msg)) throw e
+    // WebView 调试连接被中断（渲染进程重建/脱离）：重连一次再重发
+    await page.reconnect(20000)
+    return await page.cdp.send(method, params, timeoutMs)
+  }
+}
+
 async function pageEval(page, body, { timeoutMs = 25000, userGesture = true } = {}) {
   const expression = `(async () => { ${PAGE_HELPERS}\n${body}\n})()`
-  const res = await page.cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture }, timeoutMs + 3000)
+  const res = await cdpSend(page, 'Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture }, timeoutMs + 3000)
   if (res.exceptionDetails) {
     const d = res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'unknown'
     throw new Error(`页面脚本异常：${String(d).split('\n')[0].slice(0, 300)}`)
@@ -590,9 +611,9 @@ async function waitPage(page, body, { timeoutMs = 20000, label = '条件', inter
 
 async function navigate(page, url) {
   try {
-    await page.cdp.send('Page.navigate', { url }, 10000)
+    await cdpSend(page, 'Page.navigate', { url }, 10000)
   } catch {
-    await page.cdp.send('Runtime.evaluate', { expression: `location.href = ${js(url)}` }, 5000).catch(() => {})
+    await cdpSend(page, 'Runtime.evaluate', { expression: `location.href = ${js(url)}` }, 5000).catch(() => {})
   }
 }
 
@@ -1248,6 +1269,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     let dialogNodes = []
     let dialogDetected = false
     let systemDialogDismissed = 0
+    let recordRetries = 0
     for (let i = 0; i < 50; i += 1) {
       await sleep(350)
       const focus = device.focusInfo()
@@ -1259,16 +1281,27 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       if (crashDialog) {
         const closeBtn = dialogNodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
         if (closeBtn && closeBtn.center) device.tap(closeBtn.center[0], closeBtn.center[1])
+        else device.keyevent(4)
         systemDialogDismissed += 1
-        await sleep(1500)
-        // 若权限弹窗被系统崩溃取消，录音按钮恢复后重新触发
-        try {
-          await pageEval(page, `
-            const b = document.querySelector('.record-btn');
-            if (b && b.offsetParent !== null) b.click();
-            return true;
-          `)
-        } catch { /* ignore */ }
+        await sleep(1000)
+        // 异常弹窗关闭后立即检查其下方是否已是权限弹窗
+        const after = device.uiDump()
+        if (findDialogAction(after, 'allow') || findDialogAction(after, 'deny')) {
+          dialogNodes = after
+          dialogDetected = true
+          break
+        }
+        // 仅当权限控制器已不在前台时才重新点击录音，避免重复触发权限请求
+        if (!/packageinstaller|permissioncontroller/i.test(device.focusInfo())) {
+          try {
+            await pageEval(page, `
+              const b = document.querySelector('.record-btn');
+              if (b && b.offsetParent !== null) b.click();
+              return true;
+            `)
+            recordRetries += 1
+          } catch { /* ignore */ }
+        }
         continue
       }
       if (findDialogAction(dialogNodes, 'allow') || findDialogAction(dialogNodes, 'deny')) {
@@ -1279,7 +1312,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     if (!dialogDetected) {
       const texts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 20)
       const focus = device.focusInfo().replace(/\s+/g, ' ').slice(0, 220)
-      throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
+      throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}，重新点击录音 ${recordRetries} 次；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
     }
     const dialogTexts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
     const denyNode = findDialogAction(dialogNodes, 'deny')
@@ -1573,6 +1606,10 @@ async function main() {
       throw new Error('Android 设备未在 120s 内完成启动（sys.boot_completed != 1）')
     }
     console.log(`[android-emulator] adb serial=${serial}`)
+    // 隐藏系统崩溃/ANR 错误弹窗：API 26 旧模拟器上 SystemUI 偶发崩溃会弹出
+    // “System UI has stopped”并长期遮挡其下方的运行时权限弹窗（焦点仍在 packageinstaller），
+    // 仅关闭弹窗无法恢复。隐藏错误弹窗不改变被测应用行为，仅避免系统弹窗遮挡测试目标。
+    device.shell('settings put global hide_error_dialogs 1')
 
     // 将设备 localhost:3100 反向映射到宿主机 3100：localhost 为安全上下文，WebView 才开放
     // getUserMedia（录音权限/录音）与 Service Worker（PWA 离线缓存）
