@@ -830,6 +830,7 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
   - `50763526544`/`50764469958`：API 34/36 逐步通过；API 26 SystemUI 崩溃弹窗遮挡、API 34 CDP 调试连接断开
   - `50765872292`/`50767466372`：API 34 权限拒绝点击前截图延迟导致崩溃弹窗再次遮挡、GMS 模块配置变更自重启触发系统回收应用（`FontsProvider` provider 依赖死亡）；补充失败现场 logcat/截图与精确重试条件后，Run `50769265027`（head `40127a66`）三个 API 首次 20/20 全通过
   - `50771072978`（文档提交 `9eb2e84d`）：代码未变，仅模拟器环境再次抖动——API 26 崩溃弹窗在 dump 与点击之间重新遮挡导致拒绝点击落空（1 次点击/10 轮未捕获可见窗口）、API 36 家庭加入点击后确认弹窗未弹出；`8df686af` 增加 API 26 权限验证期间临时停用 SystemUI / 缓存拒绝坐标重点击与家庭加入输入确认重试（仍严格要求确认弹窗与切换断言），Run `50772464925` 全部 8 Job 全绿，三 API 均 20/20
+  - `50773720486`（文档提交 `318cf2c9`）：API 34 再次发生 GMS 自重启回收应用，命中 `back-navigation` 的系统回收重试，但重试未重新启动应用导致仍失败；随后在系统回收重试中为 `back-navigation` 增加 `onRetry`（关闭旧连接 → `launchFresh` 重启应用 → 重跑首页/关于/返回键检查），不改变任何断言
 
 ## 2. Android 模拟器真实验收（API 26 / 34 / 36，全部 20/20 PASS）
 
@@ -872,7 +873,7 @@ DOCKER_ACCEPTANCE_RESULT={"ok":true,...,"persistence":{"database":true,"uploads"
 - **WebView 69（Chromium 69）兼容**：`client/vite.config.js` 设 `build.target: ['chrome69']`；`client/index.html` 内联 ES5 polyfill 补齐 `globalThis`、`Object.fromEntries`；新增 `client/public/sw-polyfill.js` 以 ES5 补齐 `Promise.allSettled`（Workbox 7 `doneWaiting()` 依赖），并在 `workbox.importScripts` 中最先注入；验收脚本 `pageEval` 字符串去除 `?.`/`??`（Chrome 69 语法错误）。
 - **CDP 调试连接恢复**：模拟器 WebView 渲染进程重建/调试连接中断时，`WebViewPage.connect` 每次新建独立 `CdpConnection`，`reconnect()` 重新发现 devtools 目标，`cdpSend()` 对连接类错误重连一次并重发（`pageEval`/`navigate` 统一走该封装）。
 - **API 26 SystemUI 崩溃循环（环境问题）**：该模拟器 SystemUI 在 `GrantPermissionsActivity` 显示时因 `KeyguardViewMediator.setOccluded → NavigationBarFragment` 空引用反复 NPE（约每 3s 重启一次），其 “System UI has stopped” 弹窗长期遮挡权限弹窗，且弹窗坐标与权限弹窗重叠。处理：启动后 `settings put global hide_error_dialogs 1`、关闭锁屏（`locksettings set-disabled true` + `wm dismiss-keyguard`）；权限验证期间尝试 `pm disable-user --user 0 com.android.systemui` 临时停用 SystemUI（验证后 `pm enable` 恢复；最终 Run 中该方式成功，权限弹窗无遮挡出现）；同时保留崩溃弹窗关闭 + 焦点轮询快速 dump 检测权限弹窗、检测后**立即**点击拒绝（移除点击前截图慢操作）并在崩溃弹窗再次遮挡时按缓存拒绝按钮坐标关窗后重点击的多轮重试；停用失败时自动回退到该逻辑。
-- **API 34 模拟器 GMS 自重启回收应用（环境问题）**：GMS 因模块配置变更自重启（`ChimeraModuleLdr ... forcing restart`），Android 因 `FontsProvider` provider 所在进程死亡级联回收本应用。处理：`step()` 对 `state-restore`/`back-navigation`/`record-permission-request` 仅在满足“错误为进程/CDP 类 + `pidof` 为空 + logcat 无本应用 `FATAL EXCEPTION` + logcat 存在 `Killing <pid>:com.familyvault.app... depends on provider`”时重试一次；**应用自身 FATAL 崩溃或业务断言失败一律直接失败，不重试掩盖**。该次最终 Run 未触发重试即通过。
+- **API 34 模拟器 GMS 自重启回收应用（环境问题）**：GMS 因模块配置变更自重启（`ChimeraModuleLdr ... forcing restart`），Android 因 `FontsProvider` provider 所在进程死亡级联回收本应用。处理：`step()` 对 `state-restore`/`back-navigation`/`record-permission-request` 仅在满足“错误为进程/CDP 类 + `pidof` 为空 + logcat 无本应用 `FATAL EXCEPTION` + logcat 存在 `Killing <pid>:com.familyvault.app... depends on provider`”时重试一次，其中 `back-navigation` 通过 `onRetry` 重新启动应用后重跑；**应用自身 FATAL 崩溃或业务断言失败一律直接失败，不重试掩盖**。Run `50769265027` 与 `50772464925` 未触发该重试；Run `50773720486` 触发时暴露 `back-navigation` 重试缺少应用重启，已修复并在后续提交验证。
 - **其它运行竞态修复**：登录后等待 1.6s 使 WebView `localStorage` 异步落盘再 force-stop；非法上传前等待照片网格渲染基线；`file-chooser` 状态补记；权限弹窗按钮正则兼容 API 26（`ALLOW/DENY`）与 API 34/36（`While using the app/Only this time/Don’t allow`）；家庭加入在输入邀请码并点击后等待确认弹窗，未出现则重新输入并再次点击（最多 3 次，仍严格要求确认弹窗出现与切换后隔离结果）。
 
 ## 3. Release APK / AAB 产物评估（仅 CI 临时测试签名）

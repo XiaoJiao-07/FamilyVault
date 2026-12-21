@@ -756,7 +756,9 @@ async function step(checks, id, fn, opts = {}) {
       const msg = e && e.message ? e.message : String(e)
       if (attempt === 1 && opts.retryOnSystemKill && await isSystemKilledWithoutAppCrash(opts.device, msg)) {
         console.log(`[android-emulator] 检测到应用被系统进程回收（非应用崩溃），2.5s 后重试检查 ${id}：${msg.slice(0, 120)}`)
-        try { opts.onRetry?.() } catch { /* ignore */ }
+        try {
+          if (typeof opts.onRetry === 'function') await opts.onRetry()
+        } catch { /* ignore */ }
         await sleep(2500)
         continue
       }
@@ -1296,7 +1298,17 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     const focus = device.focusInfo()
     if (!new RegExp(PKG.replace(/\./g, '\\.')).test(focus)) throw new Error(`返回键回退后应用不在前台：${focus.replace(/\s+/g, ' ').slice(0, 200)}`)
     return `返回键：/about → ${await pageEval(page, `return location.pathname;`)}（应用保持前台）`
-  }, { retryOnSystemKill: true, device })
+  }, {
+    retryOnSystemKill: true,
+    device,
+    onRetry: async () => {
+      // 进程被系统回收后需重新启动应用，再重跑本项（首页 → 关于 → 返回键 → 首页）
+      try { page?.close() } catch { /* ignore */ }
+      page = null
+      const launched = await launchFresh(device, localPort)
+      page = launched.page
+    }
+  })
 
   // 16. 录音权限申请弹窗 + 拒绝处理
   await step(checks, 'record-permission-request', async () => {
