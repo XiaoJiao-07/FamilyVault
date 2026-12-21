@@ -186,13 +186,18 @@ export function findChooserConfirmNode(nodes) {
   return (nodes || []).find(n => n.center && CHOOSER_CONFIRM_RE.test(String(n.text || n.desc || '').trim())) || null
 }
 
-// PhotoPicker 的缩略图通常没有文件名文本，先选缩略图候选，再由原生回调的 SHA-256 严格校验是否选中了夹具图片
+// PhotoPicker 的缩略图通常没有文件名文本，先选缩略图候选，再由原生回调的 SHA-256 严格校验是否选中了夹具图片。
+// 注意：容器类 resourceId 常含 photo/media/picker 字样（如 photo_picker_sheet_container），
+// 不能用宽泛的子串匹配，否则会点到整页容器而不是具体缩略图。
 export function findChooserImageCandidate(nodes) {
   return (nodes || []).find(n => {
     if (!n.center) return false
     const label = String(n.text || n.desc || '').trim()
     if (CHOOSER_NAV_RE.test(label) || CHOOSER_CONFIRM_RE.test(label)) return false
-    return /thumbnail|thumb|image|photo|media/i.test(String(n.resourceId || '')) || /photo taken on|照片拍摄于/i.test(label)
+    if (/photo taken on|照片拍摄于/i.test(label)) return true
+    const id = String(n.resourceId || '')
+    if (/thumbnail|icon_thumb\b/i.test(id)) return true
+    return /(?:^|[_:])(?:image|photo)(?:_view|_tile)?$/i.test(id)
   }) || null
 }
 

@@ -320,6 +320,10 @@ test('系统文件选择器真实选择：解析文件名/导航目录/确认按
   assert.equal(findChooserImageCandidate([{ text: 'Photo taken on Dec 21, 2026 10:53 AM', center: [20, 20] }]).center[1], 20)
   assert.equal(findChooserImageCandidate([{ text: 'Photos', center: [1, 1] }]), null)
   assert.equal(findChooserFileNode([{ text: 'other.png', center: [1, 1] }], CHOOSER_FIXTURE_NAME), null)
+  // 容器节点 resourceId 含 photo_picker 字样但不是缩略图，不得误选；真实缩略图节点（icon_thumbnail / Photo taken on）优先
+  assert.equal(findChooserImageCandidate([{ resourceId: 'com.google.android.providers.media.module:id/photo_picker_sheet_container', center: [160, 332], bounds: [0, 24, 320, 640] }, { text: 'Photo taken on Dec 21, 2026, 11:45:15 AM', bounds: [0, 451, 105, 556], center: [53, 504] }]).bounds[1], 451, '不得命中整页容器，必须命中真实缩略图')
+  assert.equal(findChooserImageCandidate([{ resourceId: 'com.google.android.providers.media.module:id/photo_picker_sheet_container', center: [160, 332] }]), null)
+  assert.equal(findChooserImageCandidate([{ resourceId: 'com.google.android.providers.media.module:id/icon_thumbnail', center: [53, 504] }]).center[0], 53)
   assert.equal(PNG_SHA256, 'c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77')
   const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
   assert.match(src, /adb\(\['push'/, '必须通过 adb push 把真实图片推送到设备供系统选择器选择')
