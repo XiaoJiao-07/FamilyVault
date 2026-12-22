@@ -650,7 +650,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       // 后续媒体与持久化验收在家庭 B 作用域内进行
       const putAfter = await request(base, 'PUT', '/api/data/docker_smoke_data', {
         token: member.token,
-        body: { value: { marker: markerB, note: '切换后继续验收' }, baseVersion: null, expectedFamilyId: familyBId }
+        body: { value: { marker: markerB, note: '切换后继续验收' }, baseVersion: after.json?.version || after.json?.data?.version || null, expectedFamilyId: familyBId }
       })
       assert.equal(putAfter.status, 200, `切换后写入失败：${putAfter.status} ${putAfter.text}`)
       member.familyId = familyBId
