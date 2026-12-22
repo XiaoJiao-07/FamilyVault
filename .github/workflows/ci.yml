@@ -131,14 +131,22 @@ jobs:
           Write-Host "Node: $(node -v)"
           $drive = $env:RUNNER_TEMP.Substring(0, 1)
           $vol = Get-Volume -DriveLetter $drive
-          Write-Host "Temp drive ${drive}: FileSystemType=$($vol.FileSystemType) DriveType=$($vol.DriveType)"
+          Write-Host "Runner temp drive ${drive}: FileSystemType=$($vol.FileSystemType) DriveType=$($vol.DriveType)"
           if ($vol.FileSystemType -ne 'NTFS') {
             throw "Expected NTFS on runner temp drive $drive, got $($vol.FileSystemType)"
           }
           $tempDir = [System.IO.Path]::GetTempPath()
-          Write-Host "Test temp dir: $tempDir"
-          if ($tempDir.Substring(0, 1) -ne $drive) {
-            throw "Node temp dir is not on NTFS runner temp drive: $tempDir"
+          $tempDrive = $tempDir.Substring(0, 1)
+          $tempVol = Get-Volume -DriveLetter $tempDrive
+          Write-Host "Test temp dir: $tempDir (drive ${tempDrive}: FileSystemType=$($tempVol.FileSystemType))"
+          if ($tempVol.FileSystemType -ne 'NTFS') {
+            throw "Expected NTFS on test temp drive ${tempDrive}, got $($tempVol.FileSystemType)"
+          }
+          $nodeTmp = node -p "require('os').tmpdir()"
+          Write-Host "Node os.tmpdir(): $nodeTmp"
+          $nodeTmpDrive = $nodeTmp.Substring(0, 1)
+          if ((Get-Volume -DriveLetter $nodeTmpDrive).FileSystemType -ne 'NTFS') {
+            throw "Node os.tmpdir() is not on NTFS: $nodeTmp"
           }
 
       - name: 安装依赖
