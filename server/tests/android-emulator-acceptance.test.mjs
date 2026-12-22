@@ -30,7 +30,11 @@ import {
   findChooserImageCandidate,
   chooserTapPoints,
   PNG_SHA256,
-  CHOOSER_FIXTURE_NAME
+  CHOOSER_FIXTURE_NAME,
+  parseContentQueryRows,
+  evaluateMediaIndexRows,
+  isChooserEmptyState,
+  mediaQueryProjectionForApi
 } from '../../scripts/android-emulator-acceptance.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -359,4 +363,54 @@ test('合并缩略图节点的补充点击落点：左端正方形区域中心�
   const row = { text: 'fv-chooser-e2e.png', center: [104, 313], bounds: [20, 300, 190, 326] }
   assert.deepEqual(chooserTapPoints(row), [[104, 313]])
   assert.deepEqual(chooserTapPoints(null), [])
+})
+
+test('PhotoPicker 索引就绪判定：必须等待 MediaStore 行具备可见元数据、外部主卷与 generation_modified', () => {
+  const fullLine = 'Row: 0 _id=101, _display_name=fv-chooser-e2e.png, _data=/storage/emulated/0/Download/fv-chooser-e2e.png, relative_path=Download/, mime_type=image/png, media_type=1, is_pending=0, is_trashed=0, volume_name=external_primary, generation_modified=17, _size=70, width=1, height=1'
+  const rows = parseContentQueryRows(`No result found.\n${fullLine}\nRow: 1 _id=102, _display_name=fv-chooser-e2e.png, _data=/storage/emulated/0/DCIM/fv-chooser-e2e.png, relative_path=DCIM/, mime_type=image/png, media_type=1, is_pending=0, is_trashed=0, volume_name=external_primary, generation_modified=17, _size=70, width=1, height=1`)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].generation_modified, '17')
+  assert.equal(rows[0]._display_name, CHOOSER_FIXTURE_NAME)
+  assert.equal(evaluateMediaIndexRows(rows, { fileName: CHOOSER_FIXTURE_NAME, expectedBytes: 70, apiLevel: 34 }).ready, true)
+  assert.equal(evaluateMediaIndexRows([rows[0]], { fileName: CHOOSER_FIXTURE_NAME, expectedBytes: PNG_BYTES.length, apiLevel: 36 }).ready, true)
+
+  const base = { ...rows[0] }
+  const opts = { fileName: CHOOSER_FIXTURE_NAME, expectedBytes: 70, apiLevel: 34 }
+  assert.equal(evaluateMediaIndexRows([{ ...base, is_pending: '1' }], opts).ready, false, '挂起写入中的媒体不得视为已索引')
+  assert.equal(evaluateMediaIndexRows([{ ...base, is_trashed: '1' }], opts).ready, false, '回收站媒体不得视为已索引')
+  assert.equal(evaluateMediaIndexRows([{ ...base, media_type: '2' }], opts).ready, false, '音频等非图片类型不得视为图片就绪')
+  assert.equal(evaluateMediaIndexRows([{ ...base, volume_name: 'internal' }], opts).ready, false, '非 external_primary 卷不会被 PhotoPicker 同步')
+  assert.equal(evaluateMediaIndexRows([{ ...base, generation_modified: '0' }], opts).ready, false, 'generation_modified=0 的行不会被增量同步拾取（API 34 失败根因）')
+  assert.equal(evaluateMediaIndexRows([{ ...base, _size: '71' }], opts).ready, false, '大小与夹具不一致必须继续等待扫描完成')
+  assert.equal(evaluateMediaIndexRows([{ ...base, _data: '/storage/emulated/0/Android/data/x.png' }], opts).ready, false, '非 Download/DCIM 路径不应作为就绪依据')
+  assert.equal(evaluateMediaIndexRows([{ ...base, mime_type: 'image/jpeg' }], opts).ready, false, 'MIME 不符必须失败')
+  assert.equal(evaluateMediaIndexRows([], opts).reason, 'no-row')
+  // API 26-28：无 volume_name/generation_modified 列，按旧字段校验即可（DocumentsUI 直接浏览文件）
+  const legacyRows = parseContentQueryRows('Row: 0 _id=5, _display_name=fv-chooser-e2e.png, _data=/storage/emulated/0/Download/fv-chooser-e2e.png, mime_type=image/png, _size=70')
+  assert.equal(evaluateMediaIndexRows(legacyRows, { fileName: CHOOSER_FIXTURE_NAME, expectedBytes: 70, apiLevel: 26 }).ready, true)
+  assert.match(mediaQueryProjectionForApi(34), /generation_modified/)
+  assert.match(mediaQueryProjectionForApi(34), /volume_name/)
+  assert.doesNotMatch(mediaQueryProjectionForApi(26), /generation_modified/, 'API 26 无 generation_modified 列，投影不得包含会导致查询失败')
+})
+
+test('PhotoPicker 空列表识别与索引等待/重新打开选择器策略：不跳过 API 34、不伪造选择器回调', () => {
+  assert.equal(isChooserEmptyState(['This app can only access the photos you select', 'No photos or videos', 'Photos', 'Albums']), true)
+  assert.equal(isChooserEmptyState(['没有照片或视频']), true)
+  assert.equal(isChooserEmptyState(['Photos', 'Albums', 'Photo taken on Dec 22, 2026, 3:15:24 AM']), false)
+  assert.equal(isChooserEmptyState(['Photos', 'Albums']), false)
+
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+  // 必须使用同步 scan_file（arg 为文件路径）与正确卷名 scan_volume，并在打开选择器前轮询确认索引就绪
+  assert.match(src, /--method scan_file --arg/, '必须调用 MediaStore.scan_file 同步扫描测试图片')
+  assert.match(src, /--method scan_volume --arg external_primary/, 'scan_volume 的 arg 必须是卷名 external_primary')
+  assert.doesNotMatch(src, /scan_volume --arg volume_name=/, '不得再传入无效的 key=value 卷参数')
+  assert.match(src, /waitForMediaFixtureIndexed/, '必须在打开 PhotoPicker 前等待 MediaStore 行元数据与 generation 稳定')
+  assert.match(src, /stableCount >= 2/, '必须连续两次读到稳定索引签名，避免扫描事务未提交')
+  assert.match(src, /err\.chooserEmpty = true/, '空列表必须标记为可识别的选择器空状态错误')
+  assert.match(src, /dismissedByFailure/, '空列表后必须关闭并重新打开真实系统选择器（重新同步），而非跳过或伪造回调')
+  assert.match(src, /attempt <= 3 && !nativeFileEvidence/, '重试次数固定为 3 次真实选择，不得放宽为跳过')
+  assert.match(src, /failure-mediastore/, '失败时必须保存 MediaStore 查询结果证据')
+  assert.match(src, /mediaStoreEvidence/, '验收报告 result.json 必须包含 MediaStore 索引证据')
+  assert.equal(OPTIONAL_CHECK_IDS.length, 0, '不得把任何失败项（含 API 34）改成 optional')
+  assert.ok(REQUIRED_CHECK_IDS.includes('media-upload-image') && REQUIRED_CHECK_IDS.includes('file-chooser'))
 })

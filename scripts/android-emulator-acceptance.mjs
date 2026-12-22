@@ -32,9 +32,13 @@
  *     3. 输出覆盖矩阵 result.json、截图 PNG、logcat.txt；任何 fail 退出码非 0
  *
  * 说明（诚实记录未覆盖项，不伪造通过）：
- *   - 系统文件选择器（DocumentsUI/PhotoPicker）为真实端到端流程：adb push 真实 PNG → 点击应用上传按钮 →
- *     系统选择器中选中图片 → 校验 WebChromeClient 回调到 input.files 的文件名/大小/MIME/SHA-256 →
+ *   - 系统文件选择器（DocumentsUI/PhotoPicker）为真实端到端流程：adb push 真实 PNG → 同步扫描并等待
+ *     MediaStore 索引就绪（media_type/is_pending/is_trashed/volume_name/generation_modified/_size 可见）→
+ *     点击应用上传按钮 → 系统选择器中选中图片 → 校验 WebChromeClient 回调到 input.files 的文件名/大小/MIME/SHA-256 →
  *     应用真实上传 → 展示/下载/SHA-256 完整性校验；不再用 JS 注入文件替代系统选择器选择流程。
+ *     第二十七阶段：Android 14（API 34）PhotoPicker 打开时会同步 MediaStore 增量同步一次，若后台扫描尚未提交
+ *     则缓存空列表且不会自动刷新；因此改为先同步 scan_file 并轮询确认索引元数据稳定，再打开选择器；
+ *     若仍遇到空列表（“No photos or videos”），关闭并重新打开系统选择器重新同步（仍必须真实选择，不放宽断言）。
  *   - 设备设置修改（hide_error_dialogs/锁屏/SystemUI）仅允许 Android Emulator，原始状态在验收前保存，
  *     并在 finally 中恢复；恢复或回读失败即整体验收失败。
  *   - 未在实体 Android 真机上执行（CI 仅提供模拟器）；真机结果需发布前人工补验，不在本矩阵中伪造通过。
@@ -199,6 +203,65 @@ export function findChooserImageCandidate(nodes) {
     if (/thumbnail|icon_thumb\b/i.test(id)) return true
     return /(?:^|[_:])(?:image|photo)(?:_view|_tile)?$/i.test(id)
   }) || null
+}
+
+// PhotoPicker 空列表提示（Android 14 在本地媒体库未同步到任何条目时展示）
+const CHOOSER_EMPTY_RE = /no photos or videos|no photos|no videos|没有照片|没有视频|暂无照片|暂无视频|無照片|沒有照片/i
+
+export function isChooserEmptyState(nodesOrTexts) {
+  const texts = Array.isArray(nodesOrTexts)
+    ? nodesOrTexts.map(n => (typeof n === 'string' ? n : `${n && n.text ? n.text : ''} ${n && n.desc ? n.desc : ''}`))
+    : []
+  return texts.some(t => CHOOSER_EMPTY_RE.test(String(t || '').trim()))
+}
+
+// 解析 `content query` 的输出行（形如 `Row: 0 _id=1, _display_name=a.png, ...`）。
+// 仅用于测试夹具的 MediaStore 索引证据与就绪判断，不参与业务逻辑。
+export function parseContentQueryRows(stdout) {
+  const rows = []
+  for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/^Row:\s*\d+\s*/i, '')
+    if (!line || line === rawLine.trim()) continue
+    const row = {}
+    const re = /(?:^|,\s*)([A-Za-z_][A-Za-z0-9_]*)=(.*?)(?=,\s*[A-Za-z_][A-Za-z0-9_]*=|$)/g
+    let match
+    while ((match = re.exec(line))) row[match[1]] = match[2]
+    rows.push(row)
+  }
+  return rows
+}
+
+/**
+ * 判定 MediaStore 查询结果是否已满足 PhotoPicker（Android 10+ 文件级 MediaStore）可见/可同步条件：
+ * - media_type=1（图片）、is_pending=0、is_trashed=0、volume_name=external_primary；
+ * - Android 11+ 还要求 generation_modified>0（PhotoPicker 增量同步按 generation_modified > cached 过滤，
+ *   Android 14 首次同步 generation=0 时，未提交扫描 generation 的行会被跳过）；
+ * - 文件位于 Download/DCIM 下、MIME 为 image/png、大小与夹具一致。
+ * API 26-28 无这些列，仅校验行存在、路径与 MIME 正确（DocumentsUI 通过文件系统展示）。
+ */
+export function evaluateMediaIndexRows(rows, { fileName, expectedBytes, apiLevel = 0 } = {}) {
+  const api = Number(apiLevel) || 0
+  const matches = (rows || []).filter(r => r && r._display_name === fileName)
+  if (matches.length === 0) return { ready: false, reason: 'no-row', row: null }
+  const normalize = p => String(p || '').replace(/^\/sdcard\//, '/storage/emulated/0/')
+  const candidates = matches.filter(r => {
+    const data = normalize(r._data)
+    if (!data || !/^\/storage\/emulated\/0\/(Download|DCIM)\//.test(data)) return false
+    if (r.mime_type && r.mime_type !== 'image/png') return false
+    if (api >= 29) {
+      if (r.media_type !== '1') return false
+      if (r.is_pending !== '0') return false
+      if (r.is_trashed !== '0') return false
+      if (r.volume_name !== 'external_primary') return false
+      if (!r._size || Number(r._size) !== Number(expectedBytes)) return false
+    }
+    if (api >= 30 && !(Number(r.generation_modified) > 0)) return false
+    return true
+  })
+  if (candidates.length === 0) {
+    return { ready: false, reason: 'metadata-not-ready', row: matches[0] || null }
+  }
+  return { ready: true, reason: 'indexed', row: candidates[0] }
 }
 
 function sleep(ms) {
@@ -1013,42 +1076,131 @@ async function launchFresh(device, localPort, mountTimeout = 30000) {
   return { page, startOut }
 }
 
-// 将真实 PNG 测试夹具推送到设备 Download 目录并触发媒体扫描，供系统文件选择器真实选取
-export function pushChooserFixture(device, outDir) {
+const MEDIA_PROJECTION_FULL = '_id:_display_name:_data:relative_path:mime_type:media_type:is_pending:is_trashed:volume_name:generation_modified:_size:width:height'
+const MEDIA_PROJECTION_API29 = '_id:_display_name:_data:relative_path:mime_type:media_type:is_pending:is_trashed:volume_name:_size'
+const MEDIA_PROJECTION_LEGACY = '_id:_display_name:_data:mime_type:_size'
+
+export function mediaQueryProjectionForApi(apiLevel) {
+  const api = Number(apiLevel) || 0
+  if (api >= 30) return MEDIA_PROJECTION_FULL
+  if (api >= 29) return MEDIA_PROJECTION_API29
+  return MEDIA_PROJECTION_LEGACY
+}
+
+function queryMediaFixture(device, fileName, apiLevel) {
+  const projection = mediaQueryProjectionForApi(apiLevel)
+  const res = device.shell(`content query --uri content://media/external/images/media --projection ${projection} --where "_display_name='${fileName}'"`)
+  const raw = `${res.stdout || ''}\n${res.stderr || ''}`.trim()
+  return { projection, raw, rows: parseContentQueryRows(res.stdout || '') }
+}
+
+/**
+ * 轮询等待测试夹具在 MediaStore 中具备 PhotoPicker 可同步的完整元数据，并连续两次读到相同签名
+ * （_id/generation_modified/_size 稳定），避免扫描事务尚未提交就打开选择器。
+ */
+async function waitForMediaFixtureIndexed(device, { fileName, expectedBytes, apiLevel = 0, timeoutMs = 30000, intervalMs = 700 } = {}) {
+  const api = Number(apiLevel) || 0
+  const deadline = Date.now() + timeoutMs
+  let last = { projection: mediaQueryProjectionForApi(api), raw: '', rows: [], eval: { ready: false, reason: 'not-started' } }
+  let stableSig = null
+  let stableCount = 0
+  while (Date.now() < deadline) {
+    const q = queryMediaFixture(device, fileName, api)
+    const evaluation = evaluateMediaIndexRows(q.rows, { fileName, expectedBytes, apiLevel: api })
+    last = { ...q, eval: evaluation }
+    if (evaluation.ready) {
+      const sig = q.rows
+        .filter(r => r && r._display_name === fileName)
+        .map(r => `${r._id || ''}:${r.generation_modified || ''}:${r._size || ''}`)
+        .sort()
+        .join('|')
+      if (sig === stableSig) stableCount += 1
+      else { stableSig = sig; stableCount = 1 }
+      if (stableCount >= 2) return { ready: true, stableCount, ...q, eval: evaluation }
+    } else {
+      stableSig = null
+      stableCount = 0
+    }
+    await sleep(intervalMs)
+  }
+  return { ready: false, stableCount, ...last }
+}
+
+// 将真实 PNG 测试夹具推送到设备 Download/DCIM 目录，并可靠建立 MediaStore 索引，供系统文件选择器真实选取。
+// 根因（第二十七阶段）：Android 14 的 PhotoPicker 打开时只在本地同步一次 MediaStore；若此时后台扫描尚未提交
+// （generation_modified=0 / 元数据未就绪），选择器会缓存空列表且不再自动刷新。故这里同步调用 scan_file 并等待索引就绪。
+export async function pushChooserFixture(device, outDir, apiLevel = 0) {
+  const api = Number(apiLevel) || 0
   const localPath = path.join(outDir, CHOOSER_FIXTURE_NAME)
   fs.writeFileSync(localPath, PNG_BYTES)
   device.shell('mkdir -p /sdcard/Download')
   const r = device.adb(['push', localPath, CHOOSER_REMOTE_PATH], { timeout: 60000 })
   if (r.status !== 0) throw new Error(`推送系统选择器测试图片失败：${`${r.stdout || ''}\n${r.stderr || ''}`.slice(0, 300)}`)
   device.shell(`chmod 644 ${CHOOSER_REMOTE_PATH}`)
-  // Android 8 可用广播扫描；Android 12+ 需显式 scan_volume / MediaStore insert，
-  // 否则 PhotoPicker 会显示 “No photos or videos”（推送文件未进入媒体索引）。
   const dcimPath = `/sdcard/DCIM/${CHOOSER_FIXTURE_NAME}`
   device.shell('mkdir -p /sdcard/DCIM')
   const dcimPush = device.adb(['push', localPath, dcimPath], { timeout: 60000 })
   if (dcimPush.status === 0) device.shell(`chmod 644 ${dcimPath}`)
-  for (const p of [CHOOSER_REMOTE_PATH, dcimPath]) {
-    device.shell(`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://${p}`)
+  const targets = [CHOOSER_REMOTE_PATH, ...(dcimPush.status === 0 ? [dcimPath] : [])]
+  // scan_file 的参数即文件路径（MediaProvider 的 FileUtils.getCanonicalFile 统一为 /storage/emulated/0/...）。
+  const syncScan = []
+  for (const p of targets) {
+    const out = device.shell(`content call --uri content://media --method scan_file --arg ${p}`)
+    syncScan.push(`${p}: ${(out.stdout || '').trim()} ${(out.stderr || '').trim()}`.trim().slice(0, 200))
   }
-  device.shell('content call --uri content://media --method scan_volume --arg volume_name=external --arg scan_always=true')
-  const insertDownload = device.shell(`content insert --uri content://media/external/images/media --bind _display_name:s:${CHOOSER_FIXTURE_NAME} --bind mime_type:s:image/png --bind _data:s:${CHOOSER_REMOTE_PATH} --bind relative_path:s:Download/${CHOOSER_FIXTURE_NAME} --bind date_modified:l:${Date.now()}`)
-  const insertDcim = device.shell(`content insert --uri content://media/external/images/media --bind _display_name:s:${CHOOSER_FIXTURE_NAME} --bind mime_type:s:image/png --bind _data:s:${dcimPath} --bind relative_path:s:DCIM/${CHOOSER_FIXTURE_NAME} --bind date_modified:l:${Date.now()}`)
-  const indexed = device.shell(`content query --uri content://media/external/images/media --projection _display_name:_data --where "_display_name='${CHOOSER_FIXTURE_NAME}'"`)
+  // scan_volume 的 arg 参数是卷名（external_primary），不是 key=value 形式；旧版系统不支持时忽略失败。
+  device.shell('content call --uri content://media --method scan_volume --arg external_primary')
+
+  let wait = await waitForMediaFixtureIndexed(device, {
+    fileName: CHOOSER_FIXTURE_NAME,
+    expectedBytes: PNG_BYTES.length,
+    apiLevel: api,
+    timeoutMs: api >= 29 ? 6000 : 4000
+  })
+  let fallbackInsert = null
+  if (!wait.ready) {
+    // 兼容不支持 scan_file 的旧系统（API 26-28）或扫描被延迟：广播 + MediaStore insert 后继续等待就绪。
+    for (const p of targets) {
+      device.shell(`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://${p}`)
+    }
+    const now = Date.now()
+    const insertDownload = device.shell(`content insert --uri content://media/external/images/media --bind _display_name:s:${CHOOSER_FIXTURE_NAME} --bind mime_type:s:image/png --bind _data:s:${CHOOSER_REMOTE_PATH} --bind relative_path:s:Download/${CHOOSER_FIXTURE_NAME} --bind date_modified:l:${now}`)
+    const insertDcim = device.shell(`content insert --uri content://media/external/images/media --bind _display_name:s:${CHOOSER_FIXTURE_NAME} --bind mime_type:s:image/png --bind _data:s:${dcimPath} --bind relative_path:s:DCIM/${CHOOSER_FIXTURE_NAME} --bind date_modified:l:${Date.now()}`)
+    fallbackInsert = {
+      insertDownload: `${insertDownload.stdout || ''}\n${insertDownload.stderr || ''}`.trim().slice(0, 160),
+      insertDcim: `${insertDcim.stdout || ''}\n${insertDcim.stderr || ''}`.trim().slice(0, 160)
+    }
+    wait = await waitForMediaFixtureIndexed(device, {
+      fileName: CHOOSER_FIXTURE_NAME,
+      expectedBytes: PNG_BYTES.length,
+      apiLevel: api,
+      timeoutMs: 20000
+    })
+  }
   const check = device.shell(`ls -l ${CHOOSER_REMOTE_PATH}`)
   if (check.status !== 0 || !check.stdout.includes(CHOOSER_FIXTURE_NAME)) {
     throw new Error(`测试图片未出现在设备 Download 目录：${check.stdout || check.stderr}`)
+  }
+  const mediaStore = {
+    apiLevel: api,
+    projection: wait.projection,
+    ready: wait.ready === true,
+    stableCount: wait.stableCount || 0,
+    reason: wait.eval ? wait.eval.reason : '',
+    rows: wait.rows || [],
+    query: String(wait.raw || '').slice(0, 1200),
+    syncScan,
+    fallbackInsert
+  }
+  if (!wait.ready) {
+    throw new Error(`测试图片未被 MediaStore 索引为 PhotoPicker 可同步状态（api=${api}，reason=${mediaStore.reason}）：${JSON.stringify({ rows: mediaStore.rows, query: mediaStore.query, syncScan: mediaStore.syncScan, fallbackInsert }).slice(0, 900)}`)
   }
   return {
     localPath,
     remotePath: CHOOSER_REMOTE_PATH,
     bytes: PNG_BYTES.length,
     sha256: PNG_SHA256,
-    mediaStore: {
-      insertDownload: `${insertDownload.stdout || ''}\n${insertDownload.stderr || ''}`.trim().slice(0, 200),
-      insertDcim: `${insertDcim.stdout || ''}\n${insertDcim.stderr || ''}`.trim().slice(0, 200),
-      indexed: (indexed.stdout || '').includes(CHOOSER_FIXTURE_NAME),
-      query: (indexed.stdout || '').trim().slice(0, 300)
-    }
+    mediaStore
   }
 }
 
@@ -1071,15 +1223,18 @@ export function chooserTapPoints(node) {
   return pts.filter((p, i) => pts.findIndex(q => q[0] === p[0] && q[1] === p[1]) === i)
 }
 
-async function selectChooserFile(device, fileName, apiLevel = 0) {
+async function selectChooserFile(device, fileName, apiLevel = 0, options = {}) {
   const focusRe = /documentsui|chooser|ResolverActivity|ChooserActivity|PhotoPicker|PickerActivity|providers\.media|PickActivity|MediaPicker/i
   const appRe = /com\.familyvault\.app/i
+  const emptyWaitMs = Number(options.emptyWaitMs) > 0 ? Number(options.emptyWaitMs) : 6500
   let focus = ''
   let fileNode = null
   const navTargets = []
   const triedTap = []
   let otherFocus = ''
   let photoPermissionTapped = false
+  let emptySince = null
+  let emptyTextsSeen = []
   const isPhotoPicker = f => /PhotoPicker|photopicker|providers\.media/i.test(f)
   for (let attempt = 0; attempt < 40 && !fileNode; attempt += 1) {
     focus = device.focusInfo()
@@ -1098,6 +1253,28 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
     // 以「点击后选择器退出前台且回到应用」验证命中，未命中则尝试其它候选/坐标点。
     const fileCand = findChooserFileNode(nodes, fileName)
     const imgCand = findChooserImageCandidate(nodes)
+    // Android 14 PhotoPicker 本地同步为空时展示 “No photos or videos”，且不会在后台同步完成后再刷新；
+    // 等待一小段时间确认确实空列表后抛出可重试错误，由调用方关闭并重新打开系统选择器（重新同步），不绕过真实选择。
+    if (!fileCand && !imgCand && isChooserEmptyState(nodes)) {
+      if (emptySince == null) emptySince = Date.now()
+      emptyTextsSeen = texts.map(t => t.trim()).filter(t => t && CHOOSER_EMPTY_RE.test(t))
+      if (Date.now() - emptySince >= emptyWaitMs) {
+        const err = new Error(`系统文件选择器显示空列表（${emptyTextsSeen.join(' / ')}），未展示测试图片 ${fileName}（焦点=${focus.replace(/\s+/g, ' ').slice(0, 160)}；已等待 ${Date.now() - emptySince}ms）`)
+        err.chooserEmpty = true
+        err.chooserEvidence = {
+          focus: focus.replace(/\s+/g, ' ').slice(0, 200),
+          fileName,
+          emptyTexts: emptyTextsSeen,
+          waitedMs: Date.now() - emptySince,
+          navTargets: [...navTargets],
+          uiTexts: texts.map(t => t.trim()).filter(Boolean).slice(0, 24)
+        }
+        throw err
+      }
+      await sleep(350)
+      continue
+    }
+    if (emptySince != null && (fileCand || imgCand)) emptySince = null
     const candidates = isPhotoPicker(focus) ? [imgCand, fileCand] : [fileCand, imgCand]
     if (attempt === 0 || attempt % 8 === 0) {
       const dump = nodes.filter(n => n.center).map(n => ({ t: String(n.text || n.desc || '').slice(0, 48), r: String(n.resourceId || '').split('/').pop(), b: n.bounds }))
@@ -1176,7 +1353,7 @@ async function selectChooserFile(device, fileName, apiLevel = 0) {
   }
 }
 
-async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, server, guard }) {
+async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, server, guard, evidence = {} }) {
   const localPort = 9300 + (Number(apiLevel) || 0)
   let page = null
   const closePage = () => {
@@ -1376,7 +1553,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   let chooserEvidence = null
   let nativeFileEvidence = null
   await step(checks, 'media-upload-image', async () => {
-    const fixture = pushChooserFixture(device, outDir)
+    const fixture = await pushChooserFixture(device, outDir, apiLevel)
+    evidence.mediaStore = fixture.mediaStore
     console.log(`[android-emulator] 系统选择器测试图片已推送并建立媒体索引：${JSON.stringify(fixture.mediaStore)}`)
     await navigate(page, `${TEST_SERVER_URL}/graph`)
     await waitPage(page, `return Boolean(document.querySelector('.graph-page')) && Boolean(document.querySelector('.graph-page .fab, .graph-page .empty-state'));`, { timeoutMs: 25000, label: '家族图谱页面' })
@@ -1422,16 +1600,43 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       return true;
     `)
     // 点击应用内「＋ 上传」按钮 → WebChromeClient.onShowFileChooser → 真实系统文件选择器。
-    // PhotoPicker 偶发选中后不回调（模拟器 UI 抖动），最多重试 3 次真实选择；断言不变。
+    // PhotoPicker 偶发选中后不回调（模拟器 UI 抖动），或首次打开时本地同步恰逢扫描提交而停在空列表：
+    // 最多重试 3 次真实系统选择；空列表时关闭并重新打开选择器（重新同步），仍必须真实点击选中，断言不变。
     let selection = null
     let lastCallbackError = ''
+    let dismissedByFailure = false
     for (let attempt = 1; attempt <= 3 && !nativeFileEvidence; attempt += 1) {
-      if (attempt > 1) {
-        try { device.keyevent(4); await sleep(500) } catch { /* ignore */ }
+      if (attempt > 1 && !dismissedByFailure) {
+        try {
+          if (/PhotoPicker|documentsui|providers\.media|ResolverActivity|ChooserActivity/i.test(device.focusInfo())) {
+            device.keyevent(4)
+            await sleep(700)
+          }
+        } catch { /* ignore */ }
       }
+      dismissedByFailure = false
       await pageEval(page, `window.__fvNativeFile = null; return true;`)
       await pageEval(page, `__click('.rel-add-btn'); return true;`)
-      selection = await selectChooserFile(device, CHOOSER_FIXTURE_NAME, apiLevel)
+      try {
+        selection = await selectChooserFile(device, CHOOSER_FIXTURE_NAME, apiLevel)
+      } catch (e) {
+        shot(`02a-system-chooser-failed-${attempt}`)
+        const chooserFailure = {
+          attempt,
+          empty: e && e.chooserEmpty === true,
+          error: e && e.message ? String(e.message).slice(0, 600) : String(e),
+          evidence: e && e.chooserEvidence ? e.chooserEvidence : null
+        }
+        evidence.chooser = chooserFailure
+        console.log(`[android-emulator] 第 ${attempt} 次打开系统选择器未找到测试图片：${JSON.stringify(chooserFailure).slice(0, 500)}`)
+        if (e && e.chooserEmpty === true && attempt < 3) {
+          // Android 14 PhotoPicker 空列表不会自动刷新：关闭后重新打开触发新的本地同步与查询再试
+          try { device.keyevent(4); await sleep(1800) } catch { /* ignore */ }
+          dismissedByFailure = true
+          continue
+        }
+        throw e
+      }
       chooserEvidence = { ...selection, fixture, attempt }
       console.log(`[android-emulator] 系统选择器交互证据（第 ${attempt} 次）：${JSON.stringify(chooserEvidence)}`)
       shot(`02a-system-chooser-selected-${attempt}`)
@@ -2160,6 +2365,7 @@ async function main() {
   fs.mkdirSync(args.outDir, { recursive: true })
   const checks = []
   const shots = []
+  const evidence = { mediaStore: null, chooser: null }
   const startedAt = new Date().toISOString()
   let deviceInfo = {}
   let device = null
@@ -2215,7 +2421,7 @@ async function main() {
     const base = `http://127.0.0.1:${TEST_SERVER_PORT}`
     console.log(`[android-emulator] 隔离测试服务端已启动：host=${base} device=${TEST_SERVER_URL} tmp=${serverTmp}`)
 
-    const res = await runDeviceChecks({ device, apiLevel: args.apiLevel, outDir: args.outDir, base, checks, shots, server, guard })
+    const res = await runDeviceChecks({ device, apiLevel: args.apiLevel, outDir: args.outDir, base, checks, shots, server, guard, evidence })
     deviceInfo = res.deviceInfo
   } catch (e) {
     // 失败时保留现场证据（logcat/截图/焦点窗口），随 artifact 一同上传，避免只有覆盖矩阵无法定位环境问题
@@ -2223,6 +2429,21 @@ async function main() {
       try { fs.writeFileSync(path.join(args.outDir, 'failure-logcat.txt'), device.logcat()) } catch { /* ignore */ }
       try { device.screenshot(path.join(args.outDir, 'failure-screen.png')) } catch { /* ignore */ }
       try { fs.writeFileSync(path.join(args.outDir, 'failure-focus.txt'), device.focusInfo()) } catch { /* ignore */ }
+      // 保存失败时 MediaStore 索引查询结果与选择器交互证据（含夹具推送后的就绪状态与最近一次 content query 原始输出）
+      try {
+        const finalQuery = device.shell(`content query --uri content://media/external/images/media --projection _id:_display_name:_data:mime_type:_size --where "_display_name='${CHOOSER_FIXTURE_NAME}'"`)
+        const failureStore = {
+          capturedAt: new Date().toISOString(),
+          mediaStoreEvidence: evidence.mediaStore,
+          chooserEvidence: evidence.chooser,
+          finalQuery: {
+            stdout: String(finalQuery.stdout || '').slice(0, 4000),
+            stderr: String(finalQuery.stderr || '').slice(0, 1000)
+          }
+        }
+        fs.writeFileSync(path.join(args.outDir, 'failure-mediastore.json'), JSON.stringify(failureStore, null, 2))
+        fs.writeFileSync(path.join(args.outDir, 'failure-mediastore.txt'), `# final MediaStore query\n${failureStore.finalQuery.stdout}${failureStore.finalQuery.stderr}\n# evidence during run\n${JSON.stringify({ mediaStore: evidence.mediaStore, chooser: evidence.chooser }, null, 2)}\n`)
+      } catch { /* ignore */ }
     }
     if (e instanceof StepAbort) {
       console.error(`[android-emulator] 流程中断：${e.message}`)
@@ -2266,6 +2487,7 @@ async function main() {
     summary,
     gate,
     deviceSettings: { snapshot: guardSnapshot, restore: restoreReport, ok: restoreOk },
+    mediaStoreEvidence: evidence,
     checks,
     screenshots: shots
   }
