@@ -1023,6 +1023,49 @@ node --test server/tests/media-durability.test.mjs
   - [ ] Windows CI 日志可确认真实 NTFS 与测试结果；本地人工测试单独标注、不冒充 CI；
   - [ ] 等待技术负责人独立复核，不自行宣布可发布。
 
+## 20. 第二十七阶段：Android API 34 索引确认、系统回收与目录竞争窗口
+
+### 20.1 API 34 PhotoPicker “No photos or videos” 的成因
+
+- 在 AOSP 14（API 34）中，PhotoPicker 打开时 `PickerDataLayer.fetchMediaInternal()` 只调用一次 `PickerSyncController.syncAllMedia()`，然后查询 Picker 自身数据库；该文件由 MediaProvider 后台扫描异步推送。若夹具写入后 MediaStore 索引尚未提交，首次同步读到 0 行，后续 `MEDIA_INCREMENTAL` 推送 2 行也不会让已经打开的 UI 自动刷新。API 36 当时通过是因为后台扫描在打开选择器前已完成。
+- 可见性条件：`media_type IN (1,3)`、`is_pending=0`、`is_trashed=0`、`volume_name=external_primary`、`generation_modified>0`（API 30+）、`_size` 与 MIME/路径正确。注意 `content://media/external/images/media` 集合没有 `media_type` 列，查询投影不可包含该列（否则 `java.lang.IllegalArgumentException: Invalid column media_type`）。
+- 手动触发扫描的正确命令：`content call --uri content://media --method scan_file --arg /sdcard/Download/<file>` 与 `content call --uri content://media --method scan_volume --arg external_primary`；`--arg volume_name=external` 是错误格式，无法定位卷。
+
+### 20.2 验收脚本的索引确认与重试策略（不降低标准）
+
+1. 推送图片到 `/sdcard/Download` 与 `/sdcard/DCIM` 后，逐路径同步 `scan_file` 并执行 `scan_volume --arg external_primary`；
+2. 轮询 `content query --uri content://media/external/images/media --projection ...`，按 API 级别校验上述元数据，并要求连续两次行签名一致（`stableCount>=2`）才判定索引就绪；未就绪时回退 `MEDIA_SCANNER_SCAN_FILE` 广播 + `content insert`，仍失败则 fail-closed 并保存查询结果；
+3. 若系统选择器仍显示 “No photos or videos”，等待 6500ms 后关闭并重新打开真实选择器（最多 3 次）；每次都必须真实点击图片并确认 WebChromeClient 回调、URI 上传与展示；
+4. API 34 `google_apis` 模拟器首次启动后 GMS 模块配置更新会自重启，系统可能连带回收依赖 `FontsProvider` 的应用进程（logcat：`Killing ... depends on provider ... in dying proc com.google.android.gms.persistent`，无应用 FATAL）。仅在该精确场景下，`media-upload-image` 重启应用后完整重跑本项（重新真实选择并上传）；应用自身崩溃或业务断言失败仍直接失败；
+5. `REQUIRED_CHECK_IDS` 仍为 21 项，`OPTIONAL_CHECK_IDS.length===0`；不得跳过 API 34、不得将失败项改为 optional、不得伪造选择器回调。失败时保存 `failure-screen.png`、`failure-focus.txt`、`failure-logcat.txt`、`failure-mediastore.json/.txt`。
+
+### 20.3 验收命令与实测记录
+
+```bash
+node --test server/tests/android-emulator-acceptance.test.mjs
+node --check scripts/android-emulator-acceptance.mjs
+# CI 内实际执行（API 26 / 34 / 36 三个必需 Job）
+node scripts/android-emulator-acceptance.mjs --api-level 34
+```
+
+- 最终代码 HEAD `3a13ea8a906cb92d109bd0fa44ada9a988169b4b`，CI Run [`50966992237`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50966992237) 整体 success：API 26/34/36、Linux 全量、Windows NTFS 全量、媒体专项、Docker、Staging、Schema 升级、依赖门禁均通过；`android-api24-emulator` 仍按既有条件 skipped。
+- API 34 产物 `r27e-android-emulator-api34.zip`：`result.json` `gate.ok:true`、21/21 pass；`mediaStoreEvidence.mediaStore.ready=true`、连续 2 次稳定；真实选中 DCIM 图片 `1000000017.png`（70 字节、`image/png`），上传后签名下载 SHA-256 `c414cd0e...ce77` 与夹具一致，`integrityFailed=0`；`family-switch` 与后续依赖项全部 pass；`systemKillRetries` 为空（本轮未触发系统回收重试）。
+
+### 20.4 目录路径竞争窗口与部署权限要求
+
+- `assertDirectoryPathRealSync()`/`ensureDirectoryDurableSync()` 逐级 `lstatSync` 拒绝符号链接/junction，`mkdirSync` 前后双重校验；`backupMediaFileSync()`/`restoreMediaFileSync()` 在读取、幂等分支与写入前校验目录链。这些措施可以拒绝“已经是符号链接”的目录，但不能消除“`lstat` 校验完成后、打开/创建/链接前被同一 UID 进程或 root 替换”的 TOCTOU 窗口。
+- Node 标准 `fs` 不提供 `openat`/`mkdirat`/`linkat`；`O_NOFOLLOW` 只保护最后一级，Windows 无目录句柄相对路径 API。彻底修复需要原生 addon 或大范围重构，本阶段不做，也不宣称已解决。
+- 部署必须满足：`DATABASE_PATH`、`UPLOAD_DIR`、`MEDIA_BACKUP_DIR` 及所有祖先目录由专用非特权账户独占可写；Linux 建议 `0700`/`0750` 专用组、`umask 027/077`、禁止共享 UID 与全局可写目录；Windows NTFS ACL 仅授予服务账户 `Modify`，移除 `Users`/`Authenticated Users` 写权限。当前 `Dockerfile` 运行阶段未声明 `USER`，容器以 root 运行、数据卷 root 所有，部署时必须显式降权并正确设置卷属主。
+- 依赖路径的失败仍保持 fail-closed：目录校验失败、写入失败、目录 fsync 失败均返回 503 并保留源文件/原始备份，不把外部目录内容误判为幂等成功。
+
+### 20.5 检查清单
+
+- [ ] API 34 在索引确认后真实打开系统选择器、真实选择并上传图片，签名下载 SHA-256 与夹具一致；
+- [ ] `media-download-image`、`family-switch` 等后续依赖项 21/21 pass，无 optional 豁免；
+- [ ] Linux 与 Windows NTFS 全量、媒体专项、Docker、Staging、Schema 升级、依赖门禁在最终 Run 中通过；
+- [ ] 部署目录权限按 20.4 配置；未配置前不得宣称目录竞争窗口已消除；
+- [ ] 等待技术负责人独立复核，不自行合并 PR。
+
 ## 19. 第二十六阶段：媒体文件句柄与异常清理完整性
 
 ### 19.1 文件句柄关闭异常（`sha256FileSync` / `copyToTempFileSync`）

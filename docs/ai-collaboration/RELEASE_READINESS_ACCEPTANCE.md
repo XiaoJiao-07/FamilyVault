@@ -1665,3 +1665,71 @@ Run [`50959913668`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/5095
   6. API 34 模拟器 PhotoPicker 环境抖动仍存在（非本阶段引入；本阶段 CI 中仅该 Job 失败，Linux 与 Windows NTFS 及另两个 Android API Job 均 success）。
 
 请技术负责人独立复核：文件句柄关闭/多句柄清理与原始异常保留语义；临时文件清理失败与目标回滚失败的真实结果（含落位后清理失败不报告成功且保留正式目标）；逐级目录校验拒绝符号链接/junction 是否满足备份/恢复/家庭切换/归档恢复安全边界且不破坏正常 Windows NTFS 与 Linux 路径；11 项新增测试与 Linux/Windows NTFS CI 结果是否可接受。不自行宣布 PR 获批。
+
+# 第二十七阶段：Android API 34 验收修复与目录安全边界复核（2026-12-22）
+
+分支 `fix/family-switch-data-leak`（PR #2）；本阶段基线 `d51e48fe12a20c51ca48750152112810850853ad`；代码 HEAD `3a13ea8a906cb92d109bd0fa44ada9a988169b4b`；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged；未部署生产、未接触真实用户数据或生产备份、未调整 7 项 `plist` accepted 告警、未降低任何必需验收项。等待技术负责人独立复核，不自行合并。
+
+## 1. API 34 失败根因与证据
+
+有两个独立根因，先后出现在不同的 CI Run 中，二者均已修复并实测：
+
+### 1.1 PhotoPicker 打开早于 MediaStore 索引提交（首轮 Run 50960952547）
+
+- AOSP 14 的 `PickerDataLayer.fetchMediaInternal()` 在打开选择器时调用 `PickerSyncController.syncAllMedia()` 一次，随后 `queryMediaForUi()` 读取 Picker 自己的数据库；后台 MediaProvider 扫描完成后虽通过 `MEDIA_INCREMENTAL` 推送记录到 Picker DB，UI 不会自动刷新。直接证据：`work/r27-art34/failure-logcat.txt` 行 16214–16245 显示打开时 `RESULT=SyncRequestParams{type=MEDIA_FULL, gen=0, ...}`、`Executing SyncReset ... result count: 0`；行 18280–18294 显示约 8 秒后 `MEDIA_INCREMENTAL ... latest generation=17`，Picker DB 才收到 2 条记录。失败截图 `work/r27-art34/failure-screen.png` 显示系统 PhotoPicker 的 “This app can only access the photos you select / No photos or videos”；`work/r27-art34/failure-focus.txt` 确认焦点在 `PhotoPickerGetContentActivity`。
+- 当时外部 MediaStore 已能查到 `fv-chooser-e2e.png`，但夹具写入后 `generation_modified` 尚未推进到 Picker 全量同步可见的值；MediaProvider 的 `ExternalDbFacade.createMediaQueryBuilder()` 在 `queryMedia(generation)` 中追加 `generation_modified > ?`，`queryMediaForUi()` 还要求 `is_pending=0`、`is_trashed=0`、`media_type IN (1,3)` 且卷为 `external_primary`。API 36 之所以当时通过，是因为后台扫描在打开选择器之前已完成，首次同步即读到 2 行。
+- 旧脚本调用 `content call --uri content://media --method scan_volume --arg volume_name=external` 的参数格式错误：`SCAN_VOLUME_CALL` 把 `--arg` 直接当卷名，应使用 `--arg external_primary`。
+
+### 1.2 API 34 google_apis 模拟器 GMS 自重启连带回收应用进程（第二轮 Run 50965493758）
+
+- 索引确认已就绪（`work/r27d-art34/failure-mediastore.txt`：`ready:true`、Download 与 DCIM 两行 `is_pending=0/is_trashed=0/volume_name=external_primary/generation_modified=8,10/_size=70`），但 `work/r27d-art34/failure-logcat.txt` 行 36403 显示 `ActivityManager: Killing 3058:com.familyvault.app/u0a192 (adj 0): depends on provider com.google.android.gms/.fonts.provider.FontsProvider in dying proc com.google.android.gms.persistent`。无应用自身 `FATAL EXCEPTION`，失败截图 `work/r27d-art34/failure-screen.png` 显示应用已回到系统联系人界面，后续 15 项检查全部前置失败。该失败与业务逻辑无关，属于模拟器 GMS 模块配置更新自重启时的系统回收。
+
+## 2. 修改文件与具体修复
+
+| 文件 | 变更 |
+|---|---|
+| `scripts/android-emulator-acceptance.mjs` | ① `pushChooserFixture()` 改为 async：`adb push` 到 Download 与 DCIM 后对两路径同步调用 `content call --uri content://media --method scan_file --arg <path>`，再 `scan_volume --arg external_primary`；② 新增 `parseContentQueryRows()`、`evaluateMediaIndexRows()`、`mediaQueryProjectionForApi()`、`isChooserEmptyState()` 与 `waitForMediaFixtureIndexed()`，轮询确认 `is_pending=0`、`is_trashed=0`、`generation_modified>0`、`volume_name=external_primary`、`_size` 与 MIME/路径正确，且连续两次行签名一致（`stableCount>=2`）才判定可打开选择器；③ 首次未就绪时回退 `MEDIA_SCANNER_SCAN_FILE` 广播 + `content insert`，仍失败则 fail-closed 并保存 MediaStore 查询证据；④ `selectChooserFile()` 识别 “No photos or videos” 空列表，等待 6500ms 后关闭并重新打开真实选择器，最多 3 次；⑤ `media-upload-image` 仅在系统回收且无应用 FATAL 时启用既有 `retryOnSystemKill`，`onRetry` 关闭残留选择器、`launchFresh()` 重启应用后完整重跑本项（重新真实选择、校验原生回调、上传并展示），应用崩溃或业务断言失败仍直接失败；⑥ 失败时保存 `failure-mediastore.json`/`.txt`，`result.json` 增加 `mediaStoreEvidence` 与 `systemKillRetries` |
+| `server/tests/android-emulator-acceptance.test.mjs` | 新增投影/索引行解析、空列表识别与重试策略断言；追加 `media-upload-image` 系统回收重试接线与 fail-closed 断言；共 15/15 通过 |
+| `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 新增第 20 节（API 34 根因、索引确认与重试策略、目录竞争窗口与部署权限、验收命令） |
+| `docs/ai-collaboration/RELEASE_READINESS_ACCEPTANCE.md` | 追加本阶段报告 |
+
+两次中间修正提交：`65d6f68fffd9e2d05ae4be764776069221b1dc68`（引入扫描、索引确认与空列表重开）；`21ce3aa8612eec5de0ff4be3920acb7e408f6f74`（修正 `content://media/external/images/media` 查询投影：该集合无 `media_type` 列，移除该列并仅在字段存在时校验；API 29 投影不含 `is_trashed`）；最终代码提交 `3a13ea8a906cb92d109bd0fa44ada9a988169b4b`（系统回收场景的真实重跑与证据）。`REQUIRED_CHECK_IDS` 保持 21 项、`OPTIONAL_CHECK_IDS.length===0`，未跳过 API 34、未把失败项改 optional、未伪造选择器回调。
+
+## 3. API 34 真实选择、上传、下载验收结果
+
+最终 CI Run [`50966992237`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50966992237) 的 `android-emulator-acceptance (API 34)` Job [`157342923753`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50966992237/job/157342923753) success，产物 `r27e-android-emulator-api34.zip`：
+
+- `result.json`：`ok:true`、`gate.ok:true`、`requiredCount:21`、`failedRequired:[]`、`missingRequired:[]`、`optionalWhitelist:[]`、`restoreOk:true`；21 项（含 `media-upload-image`、`file-chooser`、`media-download-image`、`family-switch`、`no-app-crash`）全部 `pass`。
+- `mediaStoreEvidence.mediaStore`：`ready:true`、`reason:"indexed"`、`stableCount:2`；两行 `_id=1000000016`（Download）与 `1000000017`（DCIM），`mime_type=image/png`、`is_pending=0`、`is_trashed=0`、`volume_name=external_primary`、`generation_modified=8/10`、`_size=70`、`width=1/height=1`。选择器打开时 logcat 显示 `Latest ID/Gen=...external_primary/10`、`Cached .../10`、`RESULT=SyncRequestParams{type=NONE}`，即首次同步已能看到索引，不再出现空列表。
+- `file-chooser`：焦点为 `com.google.android.providers.media.module/...PhotoPickerGetContentActivity`，真实选中 `Photo taken on Dec 22, 2026, 3:55:26 AM`，WebChromeClient 回调 `1000000017.png / 70 / image/png`，随后应用内上传并展示；截图 `02a-system-chooser-selected-1.png` 显示成员详情卡片中的已上传图片。
+- `media-upload-image`：toasts `["添加成功","正在上传…","已上传"]`，`photoCount=1`。原生 FileReader 直读返回 `error:FileReader`（回调 URI 在 WebView 中不可直接读取，属既有处理方式），因此改由应用原生上传后的签名 URL 下载做内容校验：`media-download-image` 返回 `status=200 bytes=70 hex=89504e47... sha256=c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77 contentType=image/png`，与夹具 `PNG_SHA256` 完全一致；`integrity={"total":1,"ok":1,"unverified":0,"missing":0,"sizeMismatch":0,"hashMismatch":0,"unreadable":0,"integrityFailed":0}`。这是真实的 URI→上传→下载→哈希闭环，不是伪造回调。
+- `family-switch`：A→B 切换成功，`activeFamily=3`、`archiveKeys=1`、旧家庭数据未串入；后续 `logout`、`login`、`back-exit`、`state-restore`、`back-navigation`、`record-permission-request`、`record-upload`、`webview-offline-recovery`、`pwa-offline-cache` 均 pass。
+- `evidence.systemKillRetries` 为空：最终轮未触发系统回收重试；该重试仅在 50965493758 的真实失败中被接线验证，未在本轮制造故障。
+- API 26 与 API 36 产物 `r27e-android-emulator-api26.zip`、`r27e-android-emulator-api36.zip` 同为 `gate.ok:true`、21/21 pass，未因修复产生回归。
+
+## 4. Linux 与 Windows NTFS 全量测试结果（Run 50966992237）
+
+- **Linux `build-and-smoke` Job [`157342923644`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50966992237/job/157342923644)** success（日志 `work/r27e-build-job.txt`）：依赖门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；服务端全量 **289/289**、客户端 **37/37**、媒体专项 **45/45**、其余专项 8/8 与 3/3 均通过；`CLIENT_BUILD_RESULT={"ok":true,"errors":0,"precacheCount":79}`；浏览器 E2E 13/13（`release-browser-e2e` 6/6、`pwa-offline-e2e` 1/1、`media-cache-revocation-e2e` 6/6）；Staging 验收 11/11 步骤；Schema 升级 6/6；PWA 离线恢复与网络恢复通过。
+- **Windows NTFS `windows-ntfs-recovery` Job [`157342923304`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50966992237/job/157342923304)** success（日志 `work/r27e-win-job.txt`）：实测 `OS: Microsoft Windows NT 10.0.26100.0`、`Node: v24.24.0`，runner 临时盘 D:、测试临时目录 C: 与 `os.tmpdir()` 均为 NTFS；恢复专项 **34/34**、媒体备份/恢复专项 **45/45**、Windows 服务端全量 **289/289**。
+- **同 Run 其它 Job**：`android-build-acceptance`、`node-runtime-compat (Node 24/26)`、`docker-deploy-acceptance` success；`android-api24-feasibility` success，`android-api24-emulator` 仍为既有条件 skipped；API 26/34/36 三个必需模拟器 Job 均 success。未通过降低标准制造全绿。
+
+## 5. 目录路径竞争窗口评估（P1）
+
+**结论：当前纯 Node.js 跨平台实现无法彻底消除竞争窗口，仅缩小了窗口；不宣称已解决。**
+
+- 复核对象：`assertDirectoryPathRealSync()`/`ensureDirectoryDurableSync()`（`server/src/utils/durableDirectorySync.js`）与 `backupMediaFileSync()`/`restoreMediaFileSync()`（`server/src/services/mediaIntegrity.js`）。现有防护为：逐级 `lstatSync` 拒绝符号链接/junction 与非目录；`mkdirSync` 前后双重校验；临时文件 `openSync(temp,'wx',0o600)` 建在目标目录内；硬链接不覆盖落位；成功/幂等分支均严格 fsync 目标目录；任一校验/落盘失败 fail-closed。
+- **剩余窗口**：`lstat` 校验与随后的 `mkdirSync`、`openSync`、`linkSync` 之间仍以路径字符串重新解析。同 UID 的本地恶意进程（或 root）可在该窗口把某一级目录替换为符号链接/junction，使后续写入落到外部目录；Windows 上需要 attacker 对该目录有重命名/删除权限，通常不能跨 NTFS ACL 边界。校验“目标已存在且一致”的幂等分支同样先校验再读取。源文件路径也是字符串解析，同样存在窗口。
+- **技术边界**：Node 标准 `fs` 未暴露 `openat`/`mkdirat`/`linkat`；POSIX 的 `O_NOFOLLOW` 只保护最后一级且不能直接解决整条路径，Windows 无等价目录句柄相对路径 API。彻底闭合需要原生 addon 或大范围架构重构，本阶段不做该重构。
+- **部署目录权限要求（必须执行）**：`DATABASE_PATH`、`UPLOAD_DIR`、`MEDIA_BACKUP_DIR`（默认 `/app/data`、`/app/data/uploads`、`/app/data/media-archive`）及其所有祖先目录必须由专用非特权服务账户独占可写；Linux 建议目录 `0700`（或 `0750` + 专用组）、`umask 027/077`，禁止其他本地用户或共享 UID 写入，禁止放置于 `/tmp` 等全局可写目录；Windows 使用 NTFS ACL 仅授予服务账户 `Modify`，移除 `Users`/`Authenticated Users` 写权限，避免 `C:\Users\Public` 等公共位置。当前 `Dockerfile` 运行阶段未声明 `USER node`，容器以 root 运行且 `/app/data` 为卷，部署时必须显式降低运行用户并正确设置卷属主，不能依赖镜像默认值。
+- 该风险与已测的“目录本身已是符号链接时拒绝”不同：后者已被测试覆盖并 fail-closed，前者是校验后到写入前的竞态，测试无法证明不存在。
+
+## 6. 剩余风险
+
+1. 上述目录 TOCTOU 窗口仍存在，依赖部署目录权限边界而非代码完全消除；容器默认 root 运行是需要运维修正的部署项。
+2. API 34 `google_apis` 模拟器首次启动的 GMS 自重启仍可能连带回收应用进程；本阶段仅在该精确场景（无应用 FATAL、日志含 `depends on provider ... dying proc`）重启应用并真实重跑，不掩盖应用自身崩溃。
+3. 原生回调的 FileReader 直读在 WebView 内失败，当前以原生上传后的签名 URL 下载 SHA-256 证明 URI 可读与内容一致；该处理为既有逻辑，非本阶段新增放宽。
+4. 仅实测 Linux/ubuntu 与 Windows NTFS；ReFS/exFAT/FAT/SMB/CIFS 与虚拟化过滤驱动未逐一验证。
+5. 7 项 `plist` High 仍为 `accepted`（上游未迁移，未伪造 fixed/未删除/未 override/未调整门禁）。
+6. 单实例部署限制、人工离线恢复标记、登录限流单进程内存等既有边界不变；本次未部署生产、未接触真实数据。
+
+请技术负责人独立复核：API 34 两处根因与 logcat/AOSP 证据链是否成立；索引确认与空列表/系统回收重试是否仍满足“真实选择、不跳过、不伪造、不降低标准”；目录 TOCTOU 的剩余风险与部署权限要求是否被如实记录；最终 CI 结果是否可接受。等待复核意见，不自行宣布 PR 获批或合并。
