@@ -366,7 +366,7 @@ test('合并缩略图节点的补充点击落点：左端正方形区域中心�
 })
 
 test('PhotoPicker 索引就绪判定：必须等待 MediaStore 行具备可见元数据、外部主卷与 generation_modified', () => {
-  const fullLine = 'Row: 0 _id=101, _display_name=fv-chooser-e2e.png, _data=/storage/emulated/0/Download/fv-chooser-e2e.png, relative_path=Download/, mime_type=image/png, media_type=1, is_pending=0, is_trashed=0, volume_name=external_primary, generation_modified=17, _size=70, width=1, height=1'
+  const fullLine = 'Row: 0 _id=101, _display_name=fv-chooser-e2e.png, _data=/storage/emulated/0/Download/fv-chooser-e2e.png, relative_path=Download/, mime_type=image/png, is_pending=0, is_trashed=0, volume_name=external_primary, generation_modified=17, _size=70, width=1, height=1'
   const rows = parseContentQueryRows(`No result found.\n${fullLine}\nRow: 1 _id=102, _display_name=fv-chooser-e2e.png, _data=/storage/emulated/0/DCIM/fv-chooser-e2e.png, relative_path=DCIM/, mime_type=image/png, media_type=1, is_pending=0, is_trashed=0, volume_name=external_primary, generation_modified=17, _size=70, width=1, height=1`)
   assert.equal(rows.length, 2)
   assert.equal(rows[0].generation_modified, '17')
@@ -390,6 +390,8 @@ test('PhotoPicker 索引就绪判定：必须等待 MediaStore 行具备可见�
   assert.equal(evaluateMediaIndexRows(legacyRows, { fileName: CHOOSER_FIXTURE_NAME, expectedBytes: 70, apiLevel: 26 }).ready, true)
   assert.match(mediaQueryProjectionForApi(34), /generation_modified/)
   assert.match(mediaQueryProjectionForApi(34), /volume_name/)
+  assert.doesNotMatch(mediaQueryProjectionForApi(34), /media_type/, 'images 集合投影不得包含 Files 才有的 media_type 列（会触发 Invalid column media_type）')
+  assert.doesNotMatch(mediaQueryProjectionForApi(29), /is_trashed|media_type/)
   assert.doesNotMatch(mediaQueryProjectionForApi(26), /generation_modified/, 'API 26 无 generation_modified 列，投影不得包含会导致查询失败')
 })
 

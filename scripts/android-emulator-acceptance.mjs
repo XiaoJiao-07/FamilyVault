@@ -248,10 +248,10 @@ export function evaluateMediaIndexRows(rows, { fileName, expectedBytes, apiLevel
     const data = normalize(r._data)
     if (!data || !/^\/storage\/emulated\/0\/(Download|DCIM)\//.test(data)) return false
     if (r.mime_type && r.mime_type !== 'image/png') return false
+    if (r.media_type != null && r.media_type !== '1') return false
     if (api >= 29) {
-      if (r.media_type !== '1') return false
       if (r.is_pending !== '0') return false
-      if (r.is_trashed !== '0') return false
+      if (api >= 30 && r.is_trashed !== '0') return false
       if (r.volume_name !== 'external_primary') return false
       if (!r._size || Number(r._size) !== Number(expectedBytes)) return false
     }
@@ -1076,8 +1076,10 @@ async function launchFresh(device, localPort, mountTimeout = 30000) {
   return { page, startOut }
 }
 
-const MEDIA_PROJECTION_FULL = '_id:_display_name:_data:relative_path:mime_type:media_type:is_pending:is_trashed:volume_name:generation_modified:_size:width:height'
-const MEDIA_PROJECTION_API29 = '_id:_display_name:_data:relative_path:mime_type:media_type:is_pending:is_trashed:volume_name:_size'
+// 注意：content://media/external/images/media 集合已限定为图片，不具备 Files 集合的 media_type 列，
+// 投影中包含 media_type 会导致 IllegalArgumentException: Invalid column media_type。
+const MEDIA_PROJECTION_FULL = '_id:_display_name:_data:relative_path:mime_type:is_pending:is_trashed:volume_name:generation_modified:_size:width:height'
+const MEDIA_PROJECTION_API29 = '_id:_display_name:_data:relative_path:mime_type:is_pending:volume_name:_size'
 const MEDIA_PROJECTION_LEGACY = '_id:_display_name:_data:mime_type:_size'
 
 export function mediaQueryProjectionForApi(apiLevel) {
