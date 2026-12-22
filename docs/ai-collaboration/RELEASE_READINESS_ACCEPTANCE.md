@@ -1421,3 +1421,71 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
 - 处置：不引入新依赖、不修改运行依赖；上游所有相关包最新版仍声明 `plist ^3.x`，而修复版 `plist >=5.0.1` 为 ESM 主版本变更，强行 override 会破坏 CommonJS 工具链。按仓库既有门禁策略在 `docs/security/dependency-dispositions.json` 追加 7 条 `accepted` 记录（`scope` 为 `client-build`/`dev-tool`，含依赖路径、`GHSA-rwwr-mcmf-whxp`、无兼容修复版本说明、验证与剩余风险），记录总数 26（19 fixed + 7 accepted）；同步 `server/tests/dependency-security-gate.test.mjs`、`docs/security/DEPENDENCY_SECURITY.md` 与运行手册依赖门禁段落。
 - 本地复验：`node scripts/dependency-security-gate.mjs` 真实审计输出 `npm audit high=7`、`server 生产依赖闭包 packages=108 installScripts=0 critical=0 high=0`、`处置记录 total=26 fixed=19 accepted=7`、`GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；服务端全量 **253/253** 通过；客户端/构建/E2E/Staging/升级验收同前次结果（本次仅改依赖处置记录、相关单测与文档，不改运行代码）。
 - 后续提交的最终 CI Run 结果见 PR #2 完成通知与交付说明。
+
+# 第二十四阶段：Windows 持久化验证与发布前审计准备（2026-12-22）
+
+分支 `fix/family-switch-data-leak`（PR #2）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged。未部署生产、未接触真实用户数据或备份、未删除任何备份/证据、未引入新依赖、未降低既有安全测试与依赖安全门禁要求。等待技术负责人独立复核。
+
+## 1. 变更内容
+
+1. **Windows CI 验证任务**（`.github/workflows/ci.yml` 新增 `windows-ntfs-recovery` Job）：
+   - `runs-on: windows-latest`、Node 24、`npm ci --no-audit --no-fund`；
+   - 在安装依赖前使用 PowerShell `Get-Volume` 显式确认 **runner 临时盘（D:）、系统临时目录（C:）与 Node `os.tmpdir()` 所在卷** 均为 `FileSystemType=NTFS`，否则直接失败；
+   - 运行 Windows NTFS 恢复标记专项测试（6 个文件：`recovery-marker-cleanup-durability`、`recovery-marker-durability`、`recovery-marker-edge-cases`、`recovery-session-revocation`、`database-backup-recovery`、`release-restart-recovery`）；
+   - 运行 Windows 服务端自动化测试全量回归（`node --test 'server/tests/*.test.mjs'`）；
+   - 仅针对测试执行器做 Windows 兼容调整（Node glob 字符串由 Node 测试执行器展开，未改任何应用代码，未降低断言强度）。
+2. **恢复异常路径补测**（新增 `server/tests/recovery-marker-edge-cases.test.mjs`，4 个测试）：
+   - A：清理时标记文件不存在 → `stage:"missing"`、`markerCleared:false`、`recovery_marker_cleanup_failed`（`result:"refused-startup"`），撤销已落盘不回滚，拒绝启动未监听端口；下次健康启动不重复撤销且旧会话仍 401；
+   - B：标记 unlink 失败（EPERM）→ `markerCleanupStage:"unlink"`/`EPERM`，标记保留、拒绝启动；故障解除后重启凭残留标记再次撤销并 `markerCleared:true` 清理，后续健康启动不重复撤销；
+   - C：单元级（真实临时目录）覆盖恢复标记创建阶段父目录 fsync 失败且清理失败两种变体（清理 unlink 失败 EPERM / 清理目录 fsync 失败 EIO）→ 中止恢复、不隔离/替换主库、无临时文件，日志如实记录 `markerCleanupStage`/`ErrorCode`，故障解除后重新打开可恢复且保留标记；
+   - D：真实进程覆盖标记创建阶段目录 fsync 失败 + 清理目录 fsync 失败 → 拒绝启动、未监听端口、损坏主库与 `.bak` 保持原样、无隔离证据；故障解除后重启完成 `.bak` 恢复、撤销旧会话并 `markerCleared:true`。
+   - 既有覆盖确认：unlink 成功 + 目录 fsync 失败（清理测试 B）、清理失败后重启（清理测试 B、持久化测试 I、新增 B）、清理成功后连续重启（清理测试 G、持久化测试 F）、正常启动不误触发（清理测试 E、持久化测试 G）。
+3. **CI 安全断言更新**（`server/tests/ci-actions-docker-deps.test.mjs`）：Job 集合更新为 8 个（新增 `windows-ntfs-recovery`），checkout/setup-node 计数 8、npm cache 计数 7；新增对 Windows Job 的断言（`windows-latest`、Node 24、NTFS 校验、5 个恢复测试文件清单、Windows 服务端全量测试）；未放宽既有 Action 版本/固定版本/Java/矩阵/缓存断言。
+4. **依赖风险跟踪**（`docs/security/DEPENDENCY_SECURITY.md` 追加 4.1 上游跟踪复核记录）：7 项 `plist` 相关 `accepted` 记录保持不变（不伪造 fixed、不删除记录、不强制 override 不兼容版本、不降低 server 生产依赖门禁）。2026-12-22 经 npm registry 复核：`plist` 最新 `6.0.1`，但 `@capacitor/cli@9.2.0`、`native-run@2.1.0` 仍声明 `plist ^3.1.0`；`@capacitor/assets@4.0.0` 仍声明 `@trapezedev/project ^7.0.10`；`@trapezedev/project@7.1.13` 声明 `plist ^3.0.4`、`xcode ^4.0.0`；`xcode@4.0.0` 声明 `simple-plist ^1.3.1`；`simple-plist@1.3.1` 声明 `plist ^3.0.5`。继续跟踪上游 `plist` 5.x/6.x 兼容进度。
+5. **运行手册**（`docs/RELEASE_OPERATIONS_RUNBOOK.md` 新增第 17 节）：Windows NTFS 持久化验证矩阵、异常路径补测映射、依赖跟踪状态与验收命令/检查清单；明确区分 Windows CI 实测、Linux CI 实测与本地人工测试。
+
+## 2. 验证结果（明确区分来源）
+
+### 2.1 GitHub Actions Windows CI 实测（真实 NTFS，非本地冒充）
+
+- 最终 Run [`50951884151`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151)（head `0a39e0576c950af1d7b7ad6dd8b6dca7cbf2e662`）整体 **success**；`windows-ntfs-recovery (Windows NTFS)` **success**：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293032061
+- Job 日志（已下载保存 `work/r24-windows-job-success.log`）实测环境：
+  - `OS: Microsoft Windows NT 10.0.26100.0`；`Node: v24.24.0`；
+  - `Runner temp drive D: FileSystemType=NTFS DriveType=Fixed`；
+  - `Test temp dir: C:\Users\runneradmin\AppData\Local\Temp\ (drive C: FileSystemType=NTFS)`；
+  - `Node os.tmpdir(): C:\Users\RUNNER~1\AppData\Local\Temp`（NTFS 卷）。
+- Windows 恢复专项 6 文件 **34/34 通过**（日志 `ℹ tests 34`，fail 0）；Windows 服务端全量 **257/257 通过**（日志 `ℹ tests 257`，fail 0）。
+- 首轮 Windows 尝试 Run [`50950868407`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50950868407)（head `8613560c58932018ba242e2205fbc43223878782`）在环境确认步骤失败：原检查假设 Node 临时目录位于 `RUNNER_TEMP`（D:），实际 GitHub Windows runner 的 `RUNNER_TEMP=D:\a\_temp` 而 `os.tmpdir()` 为 `C:\Users\RUNNER~1\AppData\Local\Temp`；已修正为分别校验 runner 临时卷、系统临时目录卷与 `os.tmpdir()` 所在卷均为 NTFS（提交 `0a39e0576c950af1d7b7ad6dd8b6dca7cbf2e662`），复验 Run `50951884151` 成功。
+
+### 2.2 GitHub Actions Linux CI 实测（最终 Run `50951884151`，全部 success / skipped）
+
+- `build-and-smoke` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293031661 （含依赖安全门禁、服务端 257/257、客户端 37/37、构建校验、浏览器 E2E 13/13、Staging 验收 11/11、升级验收 6/6）
+- `node-runtime-compat (Node 24)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293031985 ；`node-runtime-compat (Node 26)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293032001
+- `docker-deploy-acceptance` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293032073
+- `android-build-acceptance` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293032486
+- `android-api24-feasibility` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293032119 ；`android-api24-emulator` skipped（条件未满足）：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293732415
+- `android-emulator-acceptance (API 26)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293031953 ；`(API 34)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293032240 ；`(API 36)` success：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50951884151/job/157293032188
+
+### 2.3 本地人工测试（非 CI，仅辅助）
+
+- 本机 Windows 11，`C:` 为 NTFS，Node v22.23.4：恢复专项 6 文件 **34/34 通过**；服务端全量 **257/257 通过**；`node scripts/dependency-security-gate.mjs`：`npm audit` high=7、server 生产闭包 packages=108 critical=0/high=0、处置记录 total=26 fixed=19 accepted=7、`GATE_RESULT={"ok":true,"errors":0,"warnings":0}`。
+- 本地测试日志保存于 `work/r24-local-windows-tests.log`（未提交）；**本地结果不替代上述 Windows CI 实测**。
+
+## 3. 提交记录
+
+- `8613560c58932018ba242e2205fbc43223878782`（父 `3eb2427bc07632965224a3d2e92d62e1f96768a0`）：新增 Windows NTFS CI Job、`recovery-marker-edge-cases.test.mjs`、CI 安全断言更新、依赖跟踪复核文档（4 文件）。
+- `0a39e0576c950af1d7b7ad6dd8b6dca7cbf2e662`（父 `8613560c…`）：修正 Windows NTFS 环境校验（1 文件）。
+- 本报告与 RUNBOOK/验收文档提交 SHA 及最终文档提交触发的 CI 结果见 PR #2 第二十四阶段报告与交付说明。
+
+## 4. 未解决风险与待独立复核
+
+- **未解决风险**：
+  1. Windows 仅实测本地 NTFS（GitHub `windows-latest` 与开发机）；ReFS/exFAT/FAT/SMB/CIFS/虚拟化过滤驱动未逐一验证，不支持目录 fsync 时按 fail-closed 拒绝启动。
+  2. `plist` 7 项 High 告警仍为 `accepted`（上游全部仍声明 `plist ^3.x`，`plist` 最新 6.0.1 为 ESM/主版本变更）；仅影响本地/CI Capacitor 工具链解析不受信二进制 plist 的场景，server 生产闭包为 0；需持续跟踪上游迁移。
+  3. 标记清理失败（unlink/目录 fsync）将拒绝启动且下次启动可能重复撤销全部活动会话，造成一次额外全员重登；存储持续失败时需运维修复存储/权限。
+  4. 普通写盘仍为 best-effort 目录 fsync（既有设计）；人工离线恢复仍要求启动前创建 `.recovery-pending`；单实例限制、无可靠重复写者检测、登录限流单进程内存、`TRUST_PROXY=true` 误配、未配 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 跳过外部 ASR、旧版本回滚不识别会话撤销/标记、`.bak`/离线备份可能保留旧会话需权限保护、真机/iOS/商店/缓存覆盖等既有边界不变。
+- **请技术负责人独立复核**：
+  1. Windows CI Job 是否足以证明 Windows 目录句柄 `O_RDWR`/`FlushFileBuffers`、标记 rename/unlink 后目录持久化、持久化失败 fail-closed 与连续重启新会话有效；
+  2. 新增 A–D 异常路径测试（尤其标记缺失、unlink 失败、创建阶段清理失败两种变体）断言与 fail-closed 行为是否完整，既有测试是否未降级；
+  3. 依赖 7 项 accepted 记录保持与上游 `plist ^3.x` 跟踪说明是否满足“不伪造 fixed/不删除/不 override/不降级门禁”；
+  4. 验收结果区分（Windows CI / Linux CI / 本地人工）与最终 CI Run 是否可接受；本阶段不自行宣布可发布。

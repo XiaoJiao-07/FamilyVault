@@ -912,3 +912,56 @@ node --test e2e/pwa-offline-e2e.test.mjs
 - [ ] 正常数据库启动不产生恢复/撤销/清理失败事件，现有会话保持有效；
 - [ ] 恢复后创建的新会话在标记可靠清理后连续重启仍保持有效；
 - [ ] 已完成服务端全量（含新增 `recovery-marker-cleanup-durability.test.mjs`）、客户端全量、Staging 真实进程恢复、升级验收、浏览器 E2E、Node 24/26、Docker、Android API 26/34/36 验收，等待技术负责人独立复核。
+
+## 17. 第二十四阶段：Windows 持久化验证与发布前审计准备
+
+### 17.1 Windows 真实 NTFS 持久化验证（CI `windows-ntfs-recovery`）
+
+- **验证环境**：GitHub Actions `windows-latest`（Windows Server 2025，`Microsoft Windows NT 10.0.26100.0`，Node 24.24.0），系统盘 `C:` 与 runner 临时盘 `D:` 均经 `Get-Volume` 确认为 `FileSystemType=NTFS`、`DriveType=Fixed`；测试临时目录来自 `os.tmpdir()`（`C:/Users/RUNNER~1/AppData/Local/Temp`，NTFS）。Job 在安装依赖前显式检查 runner 临时卷、系统临时目录卷与 `os.tmpdir()` 所在卷均为 NTFS，非 NTFS 直接失败。
+- **覆盖的 Windows 持久化语义**：
+  1. **目录句柄打开方式**：`syncDirectoryStrict()` 在 `win32` 使用 `O_RDWR` 打开父目录句柄（Node/libuv 对只读目录句柄执行 `fsync` 返回 `EPERM`，实测 Node 22.23.4），随后调用 `fsyncSync`（libuv 映射为 `FlushFileBuffers`）。
+  2. **标记文件 rename 后目录持久化**：`writeRecoveryPendingMarker()` 顺序为创建临时文件（`wx`/`0600`）→ 写入 → 文件 `fsync` → close → rename 到 `.recovery-pending` → 父目录 `syncDirectoryStrict()`；Windows CI 真实进程测试覆盖写入失败、文件 fsync 失败、rename 失败、父目录 fsync 失败（EIO/ENOTSUP/EINVAL）时中止恢复且不隔离/替换主库。
+  3. **标记 unlink 后目录持久化**：`removeRecoveryPendingMarker()` 顺序为存在检查 → `unlink` → 父目录 `syncDirectoryStrict()`；仅两者均成功返回 `cleared:true`。Windows CI 覆盖 unlink 成功 + 父目录 fsync 成功、unlink 失败（EPERM）、unlink 成功 + 父目录 fsync 失败（EIO）与清理阶段崩溃注入。
+  4. **持久化失败 fail-closed**：标记创建/清理/撤销落盘/隔离或替换主库的目录 fsync 失败时进程非零退出且未执行 `app.listen()`（不监听端口）；已确认的撤销结果不回滚；`markerCleared:true` 仅在双成功后记录。
+  5. **恢复后连续重启新会话有效**：标记可靠清除后恢复流程创建的新会话在连续多次重启中保持 200，旧 JWT 与旧媒体 URL 持续 401（`media-session-revoked`），家庭数据与媒体完整。
+- **平台验证结果区分（不得混用）**：
+  - **Windows CI 实测**（GitHub Actions `windows-latest`，真实 NTFS）：恢复专项 6 个测试文件 **34/34 通过**；Windows 服务端全量 **257/257 通过**（Job `windows-ntfs-recovery`，Run `50951884151` / Job `157293032061`）。
+  - **Linux CI 实测**（GitHub Actions `ubuntu-latest`，ext4/overlayfs）：服务端全量 257/257、客户端单测、构建与校验、浏览器 E2E、Staging/升级验收、Docker、Android 构建/模拟器验收（见 PR #2 与验收报告）。
+  - **本地人工测试**（非 CI，Windows 11 本机 C: NTFS，Node 22.23.4）：恢复专项 34/34 通过，仅作为开发期辅助证据，不替代 Windows CI。
+- **未在 Windows 验证的边界**：ReFS、exFAT/FAT、SMB/CIFS 网络映射盘、虚拟化过滤驱动文件系统未逐一实测；不支持或拒绝目录 fsync 的文件系统按 fail-closed 拒绝启动，不降级为 best-effort。
+
+### 17.2 恢复标记异常路径补测
+
+新增 `server/tests/recovery-marker-edge-cases.test.mjs`（4/4 通过，Windows/Linux 均执行）：
+
+- **标记文件不存在**：恢复标记持久化后、撤销前标记被移除 → `removeRecoveryPendingMarker()` 返回 `stage:"missing"`、`cleared:false`，日志 `markerCleared:false` + `markerCleanupStage:"missing"` + `recovery_marker_cleanup_failed`（`result:"refused-startup"`），撤销已落盘不回滚，拒绝启动未监听端口；下次健康启动不重复撤销，旧会话仍失效。
+- **标记文件 unlink 失败**：注入 `EPERM` → 记录 `markerCleanupStage:"unlink"` / `markerCleanupErrorCode:"EPERM"`，标记保留，拒绝启动；故障解除后重启凭残留标记再次撤销并 `markerCleared:true` 清理。
+- **unlink 成功但目录 fsync 失败**：由 `recovery-marker-cleanup-durability.test.mjs` B 覆盖（`markerCleanupStage:"directory-fsync"` / `EIO`，拒绝启动，下次启动重新检查）。
+- **标记清理失败后重启**：`recovery-marker-cleanup-durability.test.mjs` B、`recovery-marker-durability.test.mjs` I 与新增 B 均覆盖故障解除后重新撤销/清理与健康启动不重复撤销。
+- **标记清理成功后连续重启**：`recovery-marker-cleanup-durability.test.mjs` G、`recovery-marker-durability.test.mjs` F 覆盖连续 3 次重启新会话保持有效。
+- **恢复标记创建失败时的清理失败路径**：新增 C（单元级，真实临时目录）覆盖创建阶段父目录 fsync 失败后清理 unlink 失败（`markerCleanupStage:"unlink"`/`EPERM`，标记保留）与清理目录 fsync 失败（`markerCleanupStage:"directory-fsync"`/`EIO`，标记已 unlink 未获确认）两种变体；新增 D（真实进程）覆盖创建目录 fsync 失败 + 清理目录 fsync 失败 → 拒绝启动、主库与 `.bak` 保持原样、无隔离证据/临时残留，故障解除后重启完成恢复并撤销旧会话。
+- 所有失败路径均 fail-closed：`initDatabase()` 抛错、`startServer()` 未监听端口、无 `Server running` 日志、无 `markerCleared:true`。
+
+### 17.3 依赖风险跟踪（plist 7 项 High 告警）
+
+- `docs/security/dependency-dispositions.json` 中 7 项 `accepted` 记录（`plist`、`simple-plist`、`xcode`、`native-run`、`@capacitor/cli`、`@capacitor/assets`、`@trapezedev/project`，advisory `GHSA-rwwr-mcmf-whxp`）保持原状：未伪造 `fixed`、未删除记录、未强制 override 不兼容的 `plist` 版本、未降低服务端生产依赖门禁（`npm audit` 全部范围 high=7，server 生产闭包 108 包 critical=0/high=0，门禁要求未放宽）。
+- 上游跟踪复核（2026-12-22）：`plist` 最新版本 `6.0.1`，但 `@capacitor/cli@9.2.0`、`native-run@2.1.0` 仍声明 `plist ^3.1.0`；`@capacitor/assets@4.0.0` 仍声明 `@trapezedev/project ^7.0.10`；`@trapezedev/project@7.1.13` 声明 `plist ^3.0.4` 与 `xcode ^4.0.0`；`xcode@4.0.0` 声明 `simple-plist ^1.3.1`；`simple-plist@1.3.1` 声明 `plist ^3.0.5`。继续跟踪上游 `plist` 5.x/6.x 兼容进度，上游迁移后重新安装并复跑门禁再移除对应记录。
+
+### 17.4 第二十四阶段验收命令与检查清单
+
+```bash
+# Windows（GitHub Actions windows-latest 或本机 NTFS）
+node --test server/tests/recovery-marker-cleanup-durability.test.mjs server/tests/recovery-marker-durability.test.mjs server/tests/recovery-marker-edge-cases.test.mjs server/tests/recovery-session-revocation.test.mjs server/tests/database-backup-recovery.test.mjs server/tests/release-restart-recovery.test.mjs
+node --test "server/tests/*.test.mjs"
+# Linux（GitHub Actions ubuntu-latest）
+node --test server/tests/*.test.mjs
+node --test client/tests/*.test.mjs
+npm run build && node scripts/verify-client-build.mjs
+node scripts/dependency-security-gate.mjs
+```
+
+- [ ] Windows Job 显式输出 `FileSystemType=NTFS`（runner 临时盘、系统临时目录与 `os.tmpdir()` 所在卷）且恢复专项 34/34、服务端全量 257/257 通过；
+- [ ] 恢复标记不存在/unlink 失败/清理目录 fsync 失败/标记创建失败清理失败路径均 fail-closed：非零退出、未监听端口、无 `markerCleared:true`、撤销已落盘不回滚、日志阶段与错误码准确；
+- [ ] Windows 与 Linux 目录 fsync 实际行为均被真实测试覆盖，不把本地人工测试当作 GitHub Actions 实测；
+- [ ] 依赖门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`，7 项 accepted 记录保留且未修改为 fixed，`plist` 上游仍为 `^3.x`；
+- [ ] 等待技术负责人独立复核，不自行宣布可发布。
