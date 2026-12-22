@@ -480,6 +480,7 @@ async function main() {
       assert.ok(log.includes('"event":"recovery_sessions_revoked"'), '应记录恢复后会话撤销审计事件')
       assert.ok(log.includes('"reason":"database-backup-recovery"'))
       assert.ok(log.includes('"revokedSessions":'))
+      assert.ok(log.includes('"markerCleared":true'), '标记清理（unlink + 父目录 fsync）成功后应记录 markerCleared:true')
       for (const [label, secret] of [['旧 JWT', oldToken], ['旧 sid', oldSid], ['用户密码', USER_PASSWORD], ['旧媒体 URL', oldMediaUrl]]) {
         assert.equal(log.includes(secret), false, `审计日志不得包含${label}`)
       }

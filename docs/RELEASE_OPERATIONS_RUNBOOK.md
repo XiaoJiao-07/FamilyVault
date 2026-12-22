@@ -678,7 +678,7 @@ node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-
   - 需要恢复到更早时间点或升级前快照（自动恢复只认 `.bak`）；
   - 主库 `user_version` 过高（版本不兼容，应先用匹配版本代码或按 3.4 节快照流程处理）；
   - 人工流程：停服 → 对当前 `data/`（主库、`.bak`、`.corrupt-*` 证据、`uploads/`、`media-archive/`）做只读快照留存 → 选用已验证可读的离线快照或 `.bak`（先独立校验完整性与必需 Schema）→ 保持数据库与 `uploads/`/`media-archive/` 同一时间点一致 → 原子替换 → **人工恢复同样可能回到旧会话状态：启动前创建空标记文件 `<DATABASE_PATH>.recovery-pending`（如 `touch data/database.sqlite.recovery-pending`），使服务端在监听端口前强制撤销全部历史会话并落盘** → 启动，核对日志无 `database_recovery_refused` 且出现 `recovery_sessions_revoked`，再验证登录、`/api/family`、`/api/data`、归档与 `/api/upload/integrity`。不得删除或覆盖损坏证据。
-- 验收测试：`node --test server/tests/database-backup-recovery.test.mjs`（主库损坏 + 有效备份恢复并保留证据与 `.bak`、legacy v1 备份恢复、主备都损坏/备份缺失/结构不完整/版本过高 fail-closed、恢复中断回滚并重试成功、真实服务进程恢复后可登录读数据且再次启动为 `not-needed`、日志不含用户数据/密钥/密码）、`node --test server/tests/recovery-marker-durability.test.mjs`（标记写入/文件 fsync/rename/父目录 fsync 失败均不得进入隔离或替换流程、持久化顺序、崩溃恢复与标记清理失败，见第 15 节）。
+- 验收测试：`node --test server/tests/database-backup-recovery.test.mjs`（主库损坏 + 有效备份恢复并保留证据与 `.bak`、legacy v1 备份恢复、主备都损坏/备份缺失/结构不完整/版本过高 fail-closed、恢复中断回滚并重试成功、真实服务进程恢复后可登录读数据且再次启动为 `not-needed`、日志不含用户数据/密钥/密码）、`node --test server/tests/recovery-marker-durability.test.mjs`（标记写入/文件 fsync/rename/父目录 fsync 失败均不得进入隔离或替换流程、持久化顺序、崩溃恢复与标记清理失败 fail-closed，见第 15、16 节）、`node --test server/tests/recovery-marker-cleanup-durability.test.mjs`（清理成功的 unlink→父目录 fsync 顺序、清理目录 fsync 失败拒绝启动、清理阶段崩溃、标记残留重复撤销、正常启动不撤销、恢复后新会话连续重启有效，见第 16 节）。
 
 ### 12.6 第十九阶段验收命令
 
@@ -830,7 +830,7 @@ node --test e2e/pwa-offline-e2e.test.mjs
   2. `writeRecoveryPendingMarker()` 固定顺序：临时文件 `wx`/`0600` 创建 → 写入 → fsync 文件 → 关闭 → 原子 rename 到 `<DATABASE_PATH>.recovery-pending` → **fsync 标记父目录**。任一步失败（阶段记录在 `recoveryMarkerStage`：`create` / `write` / `file-fsync` / `close` / `rename` / `directory-fsync`）都会清理临时文件/标记并抛错，`openDatabaseForPath()` 在**隔离损坏主库和替换正式数据库之前**中止恢复（`result:"recovery-marker-failed"`），损坏主库与 `.bak` 字节保持不变。
   3. 隔离损坏主库：`rename` 为 `<db>.corrupt-<时间戳>-<随机hex>` 后立即 **fsync 父目录**；失败时尝试归还隔离文件并中止恢复（`result:"quarantine-failed"`），不进入替换流程。
   4. 替换正式数据库：写 `<db>.recover.tmp-<token>`（`0600`）→ fsync 文件 → 关闭 → rename 到主库路径 → **fsync 父目录**。rename 前失败按既有 `recovery-interrupted` 回滚；**rename 后父目录 fsync 失败时**恢复结果未获确认，不记录 `database_recovered`，保留恢复待撤销标记、隔离证据与 `.bak`，抛出启动错误拒绝本次启动（`result:"recovery-replace-durability-failed"`）。下次启动若主库已是恢复出的有效库，将凭遗留标记强制撤销历史会话后再提供服务。
-  5. 撤销会话落盘：`revokeSessionsAfterBackupRecovery()` 使用 `saveDatabase({ requireDirectorySync: true })`，undo 修改落盘必须在 rename 后成功 fsync 父目录，**确认撤销持久化后**才尝试删除 `.recovery-pending` 标记。删除标记失败（`markerCleared:false`）时保留标记并继续本次安全运行；后续启动检测到标记会再次撤销全部活动会话（安全方向：旧会话绝不复活，期间新登录的会话可能需重新登录）。
+  5. 撤销会话落盘：`revokeSessionsAfterBackupRecovery()` 使用 `saveDatabase({ requireDirectorySync: true })`，undo 修改落盘必须在 rename 后成功 fsync 父目录，**确认撤销持久化后**才尝试删除 `.recovery-pending` 标记。**第二十三阶段起标记清理同样严格要求“unlink + 父目录 fsync”双成功：清理失败不回滚已落盘的撤销结果，但不记录 `markerCleared:true` 并 fail-closed 拒绝启动（未监听端口），不再继续运行创建新登录会话；详见第 16 节。**
   6. 普通写盘路径（`saveSnapshotToFile` 默认 `requireDirectorySync` 未开启）保持原有 best-effort 目录 fsync 语义（避免 rename 已完成却因目录 fsync 失败回滚造成内存/磁盘分裂）；**恢复流程的标记写入、隔离/替换顺序确认、恢复后撤销落盘均为严格 fail-closed**，两者边界在代码注释与本手册中明确区分，不把 best-effort 宣称为可靠保证。
 - **审计日志字段**（`scope:"database-recovery"`，仍不含任何 sid/JWT/密码/媒体 URL/用户数据）：
   - 成功恢复：`event:"database_recovered"` 增加 `markerDirectorySynced:true`；
@@ -867,6 +867,48 @@ node --test e2e/pwa-offline-e2e.test.mjs
 - [ ] 数据目录位于支持目录 fsync 的本地文件系统/卷；恢复日志出现 `"markerDirectorySynced":true`，无 `recovery-marker-failed`、`quarantine-failed`、`recovery-replace-durability-failed`；
 - [ ] 若启动日志出现上述目录持久化失败结果，服务已拒绝启动且未对外监听；未删除 `.corrupt-*` 证据、`.bak` 或 `.recovery-pending` 标记（替换后失败时标记保留）；
 - [ ] 异常断电/崩溃后重启：若恢复曾进入任何阶段，旧 JWT 与旧媒体 URL 均 401（`media-session-revoked`），用户重新登录后家庭数据与媒体完整；
-- [ ] 目录 `data/` 下无 `.recovery-pending.tmp-*`、`.recover.tmp-*` 残留；恢复成功后 `.recovery-pending` 被清理（删除失败则保留并已在下一次启动再次撤销、随后清理）；
+- [ ] 目录 `data/` 下无 `.recovery-pending.tmp-*`、`.recover.tmp-*` 残留；恢复成功后 `.recovery-pending` 被清理（第二十三阶段起：unlink 与父目录 fsync 均成功才记录 `markerCleared:true`；清理失败则撤销已落盘不回滚但拒绝启动且不监听端口，故障解除后下次启动重新检查并清理，见第 16 节）；
 - [ ] 未在多实例/共享网络卷拓扑上启用自动恢复（单实例要求见 14.2）；
 - [ ] 已完成服务端全量、客户端全量、真实进程崩溃/写盘失败/重复重启、Staging 真实进程恢复、Node 24/26、Docker、Android API 26/34/36 验收，等待技术负责人独立复核。
+
+## 16. 第二十三阶段：恢复标记清理的持久化闭环
+
+### 16.1 实现与清理顺序
+
+- **问题根因**：第二十二阶段中 `removeRecoveryPendingMarker()` 只执行 `unlink`，未对标记父目录执行 `fsync`。若恢复成功后标记删除未获持久化确认，突然断电可能导致已删除的 `.recovery-pending` 目录项重新出现，下一次启动将再次撤销全部会话（包括恢复后新登录的会话）。同时第二十二阶段“删除失败时保留标记并继续运行”的策略允许在标记状态不确定时继续创建新登录会话，不满足 fail-closed 要求。
+- **实现位置**（`server/src/models/database.js`）：
+  1. `removeRecoveryPendingMarker(fsImpl, markerPath, options)` 改为严格的“unlink + 父目录 fsync”协议：检查存在 → `unlink` → `syncDirectoryStrict(父目录)`。返回 `{ existed, cleared, stage, errorCode, directorySyncUnsupported, error }`；**只有实际 unlink 成功且父目录 fsync 成功才返回 `cleared:true`**；unlink 失败、父目录 fsync 失败（含平台/文件系统不支持）或标记不存在（`stage:"missing"`）均返回 `cleared:false` 与失败阶段/错误码，不吞掉错误。不把 best-effort 宣称为已可靠清除。
+  2. **所有 `.recovery-pending` 删除路径统一走该严格协议**：① 恢复后撤销会话落盘成功后的标记清理；② `writeRecoveryPendingMarker()` 在标记目录 fsync 失败后的清理；③ 隔离损坏主库阶段失败后的清理；④ 正式数据库替换中断后的清理。失败日志补充 `markerCleanupCleared`/`markerCleanupStage`/`markerCleanupErrorCode`/`markerCleanupDirectorySyncUnsupported` 字段，仍不含 sid、JWT、密码、媒体 URL 或用户数据。
+  3. **撤销先可靠落盘、标记后严格清理**：`revokeSessionsAfterBackupRecovery()` 先通过 `saveDatabase({ requireDirectorySync: true })` 确认撤销写入正式库（含 rename 后父目录 fsync），再调用严格协议清理标记。**清理失败绝不回滚已确认的撤销结果**（不调用 `restoreSnapshot`），但不得记录 `markerCleared:true`。
+  4. **标记清理失败时的最终启动行为（fail-closed）**：若 unlink 失败、父目录 fsync 失败或应存在的标记缺失，本次进程：
+     - 输出 `event:"recovery_sessions_revoked"`（`persisted:true`、`markerCleared:false` 及清理阶段/错误码）与 `event:"recovery_marker_cleanup_failed"`（`result:"refused-startup"`、`revocationPersisted:true`、`markerStage`、`markerErrorCode`、`directorySyncUnsupported`）；
+     - `initDatabase()` 抛出错误（消息含“历史会话已可靠撤销并落盘，但恢复待处理标记未能可靠清除…拒绝启动（未开始监听端口）”），`startServer()` 在 `app.listen()` 之前拒绝，进程非零退出、**不监听任何 HTTP 端口**，因而不可能在标记状态不确定期间创建新的登录会话；
+     - 下次启动重新检查标记：若标记仍在（unlink 失败/断电后重新出现），再次撤销全部活动会话并重试严格清理；若 unlink 实际已生效且标记不存在（仅删除的持久化未获确认），则按已持久化的撤销结果健康启动（旧 JWT/旧媒体 URL 仍 401），若之后断电使标记重新出现，下次启动仍会再次撤销；若存储持续拒绝 unlink/目录 fsync，服务将持续拒绝启动，需运维修复存储/权限（不得手工删除标记或绕过目录 fsync 断言）。
+  5. **重复撤销保护保留**：标记残留触发的第二次/多次撤销仍只执行 `UPDATE auth_sessions SET revoked_at=?, revoke_reason='database-backup-recovery' WHERE revoked_at IS NULL`，不删除用户、家庭、家庭数据、媒体记录、上传文件、`.bak` 或 `.corrupt-*` 证据；已撤销会话不再重复处理，家庭数据与媒体保持完整，重新登录即可。
+  6. 测试钩子新增恢复流程阶段 `revocation-persisted`、`marker-unlinked`、`marker-cleared`（生产环境为 `null`），仅用于真实子进程崩溃注入。
+- **行为变更（相对第二十二阶段）**：第二十二阶段“标记删除失败保留标记并继续安全运行”的行为已被本阶段取代——标记清理失败现在一律拒绝启动；第二十二阶段的标记写入/隔离/替换目录 fsync 失败测试（`recovery-marker-durability.test.mjs` A–D、隔离/替换后目录 fsync 失败、持久化顺序）保持原要求并继续通过。
+
+### 16.2 第二十三阶段验收命令与检查清单
+
+```bash
+node --test server/tests/recovery-marker-cleanup-durability.test.mjs
+node --test server/tests/recovery-marker-durability.test.mjs
+node --test server/tests/recovery-session-revocation.test.mjs
+node --test server/tests/database-backup-recovery.test.mjs
+node --test server/tests/*.test.mjs
+node --test client/tests/*.test.mjs
+npm run staging:acceptance
+node scripts/upgrade-acceptance.mjs
+# 需先 npm run build：
+node --test e2e/media-cache-revocation-e2e.test.mjs
+node --test e2e/release-browser-e2e.test.mjs
+node --test e2e/pwa-offline-e2e.test.mjs
+```
+
+- [ ] 恢复成功后日志同时出现 `recovery_sessions_revoked`（`markerCleared:true`、`persisted:true`）且 `.recovery-pending` 已清理；目录 `data/` 下无 `.recovery-pending.tmp-*`、`.recover.tmp-*` 残留；
+- [ ] 若日志出现 `recovery_marker_cleanup_failed`（`result:"refused-startup"`）与 `markerCleared:false`，确认进程非零退出且未监听端口；未手工删除标记、未回滚/清空数据库；按日志 `markerStage`/`markerErrorCode` 修复存储或权限后重启重新检查（标记残留会再次撤销并清理）；
+- [ ] 清理阶段任意时刻崩溃/断电后重启：旧 JWT 与旧媒体 URL 始终 401（`media-session-revoked`），重新登录后家庭数据与媒体完整；
+- [ ] 标记残留导致重复撤销时：仅活动会话被撤销、家庭数据/媒体记录/照片完整，未删除 `.bak`/`.corrupt-*` 证据或用户数据；
+- [ ] 正常数据库启动不产生恢复/撤销/清理失败事件，现有会话保持有效；
+- [ ] 恢复后创建的新会话在标记可靠清理后连续重启仍保持有效；
+- [ ] 已完成服务端全量（含新增 `recovery-marker-cleanup-durability.test.mjs`）、客户端全量、Staging 真实进程恢复、升级验收、浏览器 E2E、Node 24/26、Docker、Android API 26/34/36 验收，等待技术负责人独立复核。

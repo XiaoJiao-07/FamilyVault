@@ -240,21 +240,75 @@ function writeRecoveryPendingMarker(fsImpl, markerPath, payload, options = {}) {
   try {
     syncDirectoryStrict(fsImpl, dir, options)
   } catch (error) {
-    // 标记文件已 rename 但目录项持久化未获确认：本流程尚未触碰主库；尽力移除标记避免下次正常启动误触发。
-    // 若移除也失败，标记残留只会使下次启动额外撤销会话（安全方向）。
-    removeRecoveryPendingMarker(fsImpl, markerPath)
+    // 标记文件已 rename 但目录项持久化未获确认：本流程尚未触碰主库；严格移除标记（同样要求 fsync 父目录），
+    // 并把清理结果附在错误上供调用方如实记录。若移除未获确认，标记可能残留，只会使下次启动额外撤销会话（安全方向）。
+    const cleanup = removeRecoveryPendingMarker(fsImpl, markerPath, options)
+    error.markerCleanup = cleanup
     error.recoveryMarkerStage = 'directory-fsync'
     throw error
   }
 }
 
-function removeRecoveryPendingMarker(fsImpl, markerPath) {
+/**
+ * 第二十三阶段：删除恢复待撤销标记并严格 fsync 父目录（fail-closed 语义，覆盖全部 .recovery-pending 删除路径）。
+ * - 只有实际 unlink 成功且随后父目录 fsync 成功，才返回 cleared:true；
+ * - unlink 失败或父目录 fsync 失败均返回 cleared:false 与失败阶段/错误码，不吞掉“未获确认”的事实；
+ * - 标记本来不存在时 existed:false、cleared:false（未执行 unlink，不能宣称已可靠清除）；
+ * - 调用方须自行决定 fail-closed：恢复后正常启动路径清理失败必须拒绝启动，不得在标记状态不确定时创建新会话。
+ */
+function removeRecoveryPendingMarker(fsImpl, markerPath, options = {}) {
+  const status = {
+    existed: false,
+    cleared: false,
+    stage: null,
+    errorCode: null,
+    directorySyncUnsupported: false,
+    error: null
+  }
+  let existed
   try {
-    if (typeof fsImpl.existsSync !== 'function' || !fsImpl.existsSync(markerPath)) return true
+    existed = typeof fsImpl.existsSync !== 'function' || fsImpl.existsSync(markerPath)
+  } catch (error) {
+    status.stage = 'exists'
+    status.errorCode = error?.code || null
+    status.error = error
+    return status
+  }
+  if (!existed) {
+    status.stage = 'missing'
+    return status
+  }
+  status.existed = true
+  try {
     fsImpl.unlinkSync(markerPath)
-    return true
-  } catch {
-    return false
+  } catch (error) {
+    status.stage = 'unlink'
+    status.errorCode = error?.code || null
+    status.error = error
+    return status
+  }
+  runRecoveryFlowHookForTests('marker-unlinked')
+  try {
+    syncDirectoryStrict(fsImpl, path.dirname(markerPath), options)
+  } catch (error) {
+    status.stage = 'directory-fsync'
+    status.errorCode = error?.code || null
+    status.directorySyncUnsupported = error?.directorySyncUnsupported === true
+    status.error = error
+    return status
+  }
+  status.cleared = true
+  return status
+}
+
+function markerCleanupLogFields(cleanup) {
+  if (!cleanup) return {}
+  return {
+    markerCleanupCleared: cleanup.cleared,
+    markerCleanupStage: cleanup.stage || undefined,
+    markerCleanupErrorCode: cleanup.errorCode || undefined,
+    markerCleanupDirectorySyncUnsupported:
+      cleanup.stage === 'directory-fsync' ? cleanup.directorySyncUnsupported : undefined
   }
 }
 
@@ -480,6 +534,7 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
     const stage = error?.recoveryMarkerStage || 'unknown'
     const code = error?.code || null
     const unsupported = error?.directorySyncUnsupported === true
+    const cleanup = error?.markerCleanup || null
     recoveryState.result = 'recovery-marker-failed'
     recoveryState.mainStatus = mainStatus
     recoveryState.backupStatus = backupStatus
@@ -492,7 +547,8 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
       backupStatus,
       markerStage: stage,
       markerErrorCode: code,
-      directorySyncUnsupported: stage === 'directory-fsync' ? unsupported : undefined
+      directorySyncUnsupported: stage === 'directory-fsync' ? unsupported : undefined,
+      ...markerCleanupLogFields(cleanup)
     })
     throw new Error(
       `数据库恢复失败：无法可靠持久化恢复待处理标记（阶段：${stage}${code ? `，code：${code}` : ''}` +
@@ -517,7 +573,7 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
       if (quarantinePath && !fsImpl.existsSync(dbPath)) {
         try { fsImpl.renameSync(quarantinePath, dbPath) } catch { /* 隔离文件仍保留，不覆盖证据 */ }
       }
-      removeRecoveryPendingMarker(fsImpl, markerPath)
+      const cleanup = removeRecoveryPendingMarker(fsImpl, markerPath, options)
       const code = error?.code || null
       const unsupported = error?.directorySyncUnsupported === true
       recoveryState.result = 'quarantine-failed'
@@ -532,7 +588,8 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
         backupStatus,
         quarantineStage,
         quarantineErrorCode: code,
-        directorySyncUnsupported: quarantineStage === 'directory-fsync' ? unsupported : undefined
+        directorySyncUnsupported: quarantineStage === 'directory-fsync' ? unsupported : undefined,
+        ...markerCleanupLogFields(cleanup)
       })
       throw new Error(
         quarantineStage === 'directory-fsync'
@@ -560,7 +617,7 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
     if (quarantinePath && !fsImpl.existsSync(dbPath)) {
       try { fsImpl.renameSync(quarantinePath, dbPath) } catch { /* 隔离文件仍保留，不覆盖证据 */ }
     }
-    removeRecoveryPendingMarker(fsImpl, markerPath)
+    const cleanup = removeRecoveryPendingMarker(fsImpl, markerPath, options)
     recoveryState.result = 'recovery-interrupted'
     recoveryState.mainStatus = mainStatus
     recoveryState.backupStatus = backupStatus
@@ -571,7 +628,8 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
       result: 'recovery-interrupted',
       mainStatus,
       backupStatus,
-      quarantineFile: quarantinePath ? path.basename(quarantinePath) : null
+      quarantineFile: quarantinePath ? path.basename(quarantinePath) : null,
+      ...markerCleanupLogFields(cleanup)
     })
     throw new Error('数据库恢复中断：未能原子替换正式数据库文件；原备份与故障证据已保留，修复存储问题后可重试启动')
   }
@@ -877,9 +935,11 @@ export function runPersistedMutation(database, mutate, options = {}) {
  * 可靠性：
  * - 撤销通过 runPersistedMutation 执行：写盘失败会回滚内存并返回失败，随后抛错拒绝启动；
  * - 第二十二阶段：撤销落盘使用 requireDirectorySync=true（rename 后必须成功 fsync 父目录），
- *   只有撤销内容获得目录级持久化确认后才允许移除恢复待处理标记；标记移除本身失败时保留标记，
- *   本次继续运行，后续启动会再次触发撤销（安全方向：绝不重新激活旧会话）；
- * - 只有写盘成功后才移除标记并输出安全审计日志；绝不只改内存 revoked_at；
+ *   只有撤销内容获得目录级持久化确认后才允许移除恢复待处理标记；
+ * - 第二十三阶段：移除标记本身也必须是“unlink + 父目录 fsync”双成功；任一步失败（含平台/文件系统不支持）
+ *   均不记录 markerCleared:true，撤销已落盘的结果不回滚，但拒绝启动（未监听端口），
+ *   避免在标记状态不确定时继续创建新登录会话；下次启动重新检查标记（残留则再次撤销全部活动会话）；
+ * - 只有写盘成功且标记可靠清除后才输出成功审计日志；绝不只改内存 revoked_at；
  * - 审计日志只含时间、触发来源、撤销数量与原因，不含 sid/JWT/密码/媒体 URL。
  */
 function revokeSessionsAfterBackupRecovery(database, dbPath) {
@@ -929,13 +989,42 @@ function revokeSessionsAfterBackupRecovery(database, dbPath) {
     throw new Error('数据库恢复后撤销历史会话失败：撤销状态未能可靠落盘，拒绝启动（未开始监听端口）')
   }
 
-  let markerCleared = false
-  try {
-    if (fs.existsSync(markerPath)) { fs.unlinkSync(markerPath); markerCleared = true }
-  } catch {
-    markerCleared = false
-  }
+  // 第二十三阶段：撤销已可靠落盘（saveDatabase requireDirectorySync=true 成功），
+  // 后续标记清理失败绝不回滚已确认的撤销结果，而是 fail-closed 拒绝本次启动。
+  runRecoveryFlowHookForTests('revocation-persisted')
+  const cleanup = removeRecoveryPendingMarker(fs, markerPath)
   openedFromBackupRecovery = false
+  if (!cleanup.cleared) {
+    logRecovery('warn', {
+      event: 'recovery_sessions_revoked',
+      at,
+      trigger,
+      reason: 'database-backup-recovery',
+      revokedSessions: Number(result.revoked) || 0,
+      persisted: true,
+      markerCleared: false,
+      ...markerCleanupLogFields(cleanup)
+    })
+    logRecovery('error', {
+      event: 'recovery_marker_cleanup_failed',
+      at,
+      trigger,
+      result: 'refused-startup',
+      revocationPersisted: true,
+      markerStage: cleanup.stage || 'unknown',
+      markerErrorCode: cleanup.errorCode || null,
+      directorySyncUnsupported:
+        cleanup.stage === 'directory-fsync' ? cleanup.directorySyncUnsupported : undefined
+    })
+    throw new Error(
+      `数据库恢复后历史会话已可靠撤销并落盘，但恢复待处理标记未能可靠清除（阶段：${cleanup.stage || 'unknown'}` +
+      `${cleanup.errorCode ? `，code：${cleanup.errorCode}` : ''}` +
+      `${cleanup.stage === 'directory-fsync' && cleanup.directorySyncUnsupported ? '，当前平台或文件系统不支持目录 fsync' : ''}），` +
+      '拒绝启动（未开始监听端口），等待下次启动重新检查标记',
+      cleanup.error ? { cause: cleanup.error } : undefined
+    )
+  }
+  runRecoveryFlowHookForTests('marker-cleared')
   logRecovery('warn', {
     event: 'recovery_sessions_revoked',
     at,
@@ -943,7 +1032,7 @@ function revokeSessionsAfterBackupRecovery(database, dbPath) {
     reason: 'database-backup-recovery',
     revokedSessions: Number(result.revoked) || 0,
     persisted: true,
-    markerCleared
+    markerCleared: true
   })
 }
 

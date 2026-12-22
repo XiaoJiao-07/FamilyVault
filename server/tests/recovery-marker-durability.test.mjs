@@ -14,7 +14,8 @@
 //    重启后仍识别待处理标记并撤销旧会话（旧 JWT/旧媒体 URL 401）；
 // F. 恢复成功后连续重启，旧 JWT 与旧媒体 URL 始终不能重新生效；
 // G. 正常数据库启动不误触发恢复流程，现有会话保持有效；
-// I. 标记清除失败时保留标记并继续安全运行，后续启动不会重新激活旧会话。
+// I. 标记清除失败（第二十三阶段起 fail-closed）：撤销结果不回滚但拒绝启动（未监听端口），
+//    标记保留；故障解除后重启再次撤销并清理标记，旧会话始终不复活。
 // 原有场景 A/B/C 由 recovery-session-revocation.test.mjs 持续覆盖（H）。
 
 import test from 'node:test'
@@ -568,23 +569,12 @@ process.exit(0)
 
 /**
  * 首次恢复启动：校验旧会话 401、记录恢复后新登录令牌，并检查标记已清理。
- * 可选在首次启动时让标记 unlink 失败（清理失败注入），用于 I 场景。
  */
-function firstRecoveryRunScript({ failMarkerCleanup = false } = {}) {
+function firstRecoveryRunScript() {
   return `
 import fs from 'node:fs'
 import path from 'node:path'
 ${FETCH_HELPERS}
-${failMarkerCleanup
-    ? `const markerPath = process.env.DATABASE_PATH + '.recovery-pending'
-const origUnlink = fs.unlinkSync
-fs.unlinkSync = function (target) {
-  if (String(target) === markerPath) {
-    throw Object.assign(new Error('simulated marker cleanup failure'), { code: 'EPERM' })
-  }
-  return origUnlink.apply(this, arguments)
-}`
-    : ''}
 const { startServer } = await import(${JSON.stringify(APP_URL)})
 const root = process.cwd()
 const statePath = path.join(root, 'session-state.json')
@@ -609,6 +599,33 @@ console.log('__FIRST_RECOVERY__' + JSON.stringify({
 }))
 await new Promise(resolve => server.close(resolve))
 process.exit(0)
+`
+}
+
+/** 首次恢复但注入标记 unlink 失败：第二十三阶段起必须 fail-closed 拒绝启动（不得监听端口） */
+function firstRecoveryCleanupFailureScript() {
+  return `
+import fs from 'node:fs'
+import path from 'node:path'
+${FETCH_HELPERS}
+const markerPath = process.env.DATABASE_PATH + '.recovery-pending'
+const origUnlink = fs.unlinkSync
+fs.unlinkSync = function (target) {
+  if (String(target) === markerPath) {
+    throw Object.assign(new Error('simulated marker cleanup failure'), { code: 'EPERM' })
+  }
+  return origUnlink.apply(this, arguments)
+}
+const { startServer } = await import(${JSON.stringify(APP_URL)})
+try {
+  const server = await startServer(0)
+  console.log('__UNEXPECTED_LISTEN__' + JSON.stringify({ port: server.address().port }))
+  await new Promise(resolve => server.close(resolve))
+  process.exitCode = 0
+} catch (error) {
+  console.log('__CLEANUP_START_FAILED__' + JSON.stringify({ started: false, message: String(error?.message || error) }))
+  process.exitCode = 1
+}
 `
 }
 
@@ -891,46 +908,50 @@ test('G. 正常数据库启动不误触发恢复流程：现有会话保持有�
   }
 })
 
-test('I. 标记清除失败：保留标记并继续安全运行；后续启动再次撤销，旧会话始终不复活（真实进程）', async () => {
+test('I. 标记清除失败：撤销已落盘不回滚但拒绝启动（未监听端口），标记保留；故障解除后重启再次撤销并清理（真实进程）', async () => {
   const base = seedBaseRoot()
   try {
     const { root, env, dbPath } = cloneCorruptedScenario(base)
     const markerPath = `${dbPath}.recovery-pending`
     try {
       const state = JSON.parse(fs.readFileSync(path.join(root, 'session-state.json'), 'utf8'))
-      const first = runChild(root, firstRecoveryRunScript({ failMarkerCleanup: true }), env)
-      assert.equal(first.status, 0, first.out)
-      const r0 = parseMarker(first.out, 'FIRST_RECOVERY')
-      assert.equal(r0.oldMeStatus, 401, '标记清理失败时本次启动仍必须撤销旧会话')
-      assert.equal(r0.oldMediaStatus, 401)
-      assert.equal(r0.oldMediaReason, 'media-session-revoked')
-      assert.equal(r0.loginStatus, 200)
-      assert.equal(r0.freshMeStatus, 200)
-      assert.equal(r0.markerExists, true, '清理失败后标记保留')
+      const first = runChild(root, firstRecoveryCleanupFailureScript(), env)
+      assert.notEqual(first.status, 0, `标记清理失败必须拒绝启动并非零退出：\n${first.out}`)
+      assert.match(first.out, /__CLEANUP_START_FAILED__/)
+      const failed = parseMarker(first.out, 'CLEANUP_START_FAILED')
+      assert.equal(failed.started, false)
+      assert.match(failed.message, /标记未能可靠清除|拒绝启动/)
+      assert.equal(first.out.includes('__UNEXPECTED_LISTEN__'), false, '不得监听端口')
+      assert.equal(first.out.includes('Server running'), false, '不得输出服务已启动日志')
+      assert.equal(first.out.includes('__FIRST_RECOVERY__'), false)
       assert.match(first.out, /"event":"recovery_sessions_revoked"/)
       assert.match(first.out, /"markerCleared":false/)
+      assert.equal(first.out.includes('"markerCleared":true'), false, '清理未获确认时不得报告清理成功')
+      assert.match(first.out, /"event":"recovery_marker_cleanup_failed"/)
+      assert.match(first.out, /"result":"refused-startup"/)
+      assert.equal(fs.existsSync(markerPath), true, 'unlink 失败必须保留标记')
       assertNoSecretsInOutput(first.out, state, '标记清理失败启动')
 
+      // 第二十三阶段：撤销结果必须已可靠落盘，不能因标记清理失败被回滚
       const dbAfterFirst = await openDbFile(dbPath)
       try {
         const sidHash = crypto.createHash('sha256').update(state.sid).digest('hex')
         const row = dbAfterFirst.one('SELECT revoked_at, revoke_reason FROM auth_sessions WHERE id = ?', [sidHash])
-        assert.ok(row && row.revoked_at)
+        assert.ok(row && row.revoked_at, '撤销结果必须已持久化到磁盘')
         assert.equal(row.revoke_reason, 'database-backup-recovery')
       } finally {
         dbAfterFirst.close()
       }
 
-      // 下一次正常启动：因标记仍在，会再次撤销所有活动会话（含上次启动后新登录的会话）并成功清理标记
+      // 故障解除后下一次启动：因标记仍在，会再次撤销所有活动会话并成功清理标记
       const restart = runChild(root, restartVerifyScript(), env)
       assert.equal(restart.status, 0, restart.out)
       const rr = parseMarker(restart.out, 'RESTART')
       assert.equal(rr.oldMeStatus, 401, '后续启动旧 JWT 不得复活')
       assert.equal(rr.oldMediaStatus, 401, '后续启动旧媒体 URL 不得复活')
       assert.equal(rr.oldMediaReason, 'media-session-revoked')
-      assert.equal(rr.freshTokenMeStatus, 401, '保留标记触发再次撤销，上次启动后的会话也被安全撤销')
       assert.equal(rr.loginStatus, 200, '重新登录必须可用')
-      assert.equal(rr.markerExists, false, '本次成功撤销后清理遗留标记')
+      assert.equal(rr.markerExists, false, '本次成功撤销与清理后标记移除')
       assert.match(restart.out, /"event":"recovery_sessions_revoked"/)
       assert.match(restart.out, /"trigger":"recovery-pending-marker"/)
       assert.match(restart.out, /"markerCleared":true/)
