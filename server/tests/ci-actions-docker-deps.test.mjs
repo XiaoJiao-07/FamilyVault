@@ -57,14 +57,14 @@ function splitJobs(ci) {
 test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 + 固定版本 Android 模拟器 Action）', () => {
   const ci = read('.github/workflows/ci.yml')
   const jobs = splitJobs(ci)
-  const expectedJobs = ['build-and-smoke', 'node-runtime-compat', 'android-build-acceptance', 'android-api24-feasibility', 'android-api24-emulator', 'android-emulator-acceptance', 'docker-deploy-acceptance']
-  assert.deepEqual(Object.keys(jobs).sort(), expectedJobs.sort(), 'CI Job 集合应符合第十八阶段结构（含 API 24 独立可行性验证）')
+  const expectedJobs = ['build-and-smoke', 'windows-ntfs-recovery', 'node-runtime-compat', 'android-build-acceptance', 'android-api24-feasibility', 'android-api24-emulator', 'android-emulator-acceptance', 'docker-deploy-acceptance']
+  assert.deepEqual(Object.keys(jobs).sort(), expectedJobs.sort(), 'CI Job 集合应符合第十八/二十四阶段结构（含 API 24 独立可行性验证与 Windows NTFS 持久化验证）')
 
   const checkouts = [...ci.matchAll(/uses:\s*actions\/checkout@(\S+)/g)].map(m => m[1])
   const setupNodes = [...ci.matchAll(/uses:\s*actions\/setup-node@(\S+)/g)].map(m => m[1])
   const setupJavas = [...ci.matchAll(/uses:\s*actions\/setup-java@(\S+)/g)].map(m => m[1])
-  assert.equal(checkouts.length, 7, '七个 Job 都应使用 actions/checkout')
-  assert.equal(setupNodes.length, 7, '七个 Job 都应使用 actions/setup-node')
+  assert.equal(checkouts.length, 8, '八个 Job 都应使用 actions/checkout')
+  assert.equal(setupNodes.length, 8, '八个 Job 都应使用 actions/setup-node')
   assert.deepEqual(setupJavas, ['v6', 'v6', 'v6', 'v6'], 'Android 构建/API 24 可行性/API 24 模拟器/模拟器验收应使用 actions/setup-java@v6')
   for (const ref of checkouts) {
     assert.equal(ref, 'v6', `actions/checkout 必须使用支持 Node 24 运行时的 v6，实际 ${ref}`)
@@ -97,9 +97,25 @@ test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 
   assert.match(jobs['node-runtime-compat'], /node-version:\s*\[24,\s*26\]/, '兼容矩阵必须覆盖 Node 24 与 Node 26')
 
   const cacheCount = (ci.match(/cache:\s*npm/g) || []).length
-  assert.equal(cacheCount, 6, 'build-and-smoke / node-runtime-compat / Android 构建 / API 24 可行性 / API 24 模拟器 / 模拟器验收应配置 npm 缓存')
+  assert.equal(cacheCount, 7, 'build-and-smoke / Windows NTFS 恢复验证 / node-runtime-compat / Android 构建 / API 24 可行性 / API 24 模拟器 / 模拟器验收应配置 npm 缓存')
   assert.doesNotMatch(jobs['docker-deploy-acceptance'], /cache:\s*npm/, 'docker Job 原缓存行为保持不变（未配置 cache）')
   assert.doesNotMatch(jobs['android-build-acceptance'], /docker/, 'Android 构建 Job 不应依赖 Docker')
+
+  // 第二十四阶段：Windows NTFS 真实文件系统恢复持久化验证 Job
+  const windowsJob = jobs['windows-ntfs-recovery']
+  assert.match(windowsJob, /runs-on:\s*windows-latest/, 'Windows 持久化验证必须运行在 windows-latest（真实 NTFS）')
+  assert.match(windowsJob, /node-version:\s*24\b/, 'Windows 持久化验证固定 Node 24')
+  assert.match(windowsJob, /FileSystemType -ne 'NTFS'|FileSystemType.*NTFS/, 'Windows Job 必须显式确认 NTFS 文件系统')
+  for (const testFile of [
+    'recovery-marker-cleanup-durability.test.mjs',
+    'recovery-marker-durability.test.mjs',
+    'recovery-marker-edge-cases.test.mjs',
+    'recovery-session-revocation.test.mjs',
+    'database-backup-recovery.test.mjs'
+  ]) {
+    assert.ok(windowsJob.includes(testFile), `Windows Job 必须运行恢复持久化测试 ${testFile}`)
+  }
+  assert.match(windowsJob, /node --test 'server\/tests\/\*\.test\.mjs'/, 'Windows Job 必须运行服务端全量测试回归')
 })
 
 test('CI 门禁与验收步骤顺序：依赖门禁在测试前、构建校验在构建后、PWA 离线 E2E 与 Android 真实验收均接入', () => {

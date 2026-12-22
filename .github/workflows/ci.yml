@@ -112,6 +112,50 @@ jobs:
 
           echo "✅ 全部通过"
 
+  windows-ntfs-recovery:
+    name: windows-ntfs-recovery (Windows NTFS)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 确认 Windows 运行环境与真实 NTFS 文件系统
+        shell: pwsh
+        run: |
+          Write-Host "OS: $([System.Environment]::OSVersion.VersionString)"
+          Write-Host "Node: $(node -v)"
+          $drive = $env:RUNNER_TEMP.Substring(0, 1)
+          $vol = Get-Volume -DriveLetter $drive
+          Write-Host "Temp drive ${drive}: FileSystemType=$($vol.FileSystemType) DriveType=$($vol.DriveType)"
+          if ($vol.FileSystemType -ne 'NTFS') {
+            throw "Expected NTFS on runner temp drive $drive, got $($vol.FileSystemType)"
+          }
+          $tempDir = [System.IO.Path]::GetTempPath()
+          Write-Host "Test temp dir: $tempDir"
+          if ($tempDir.Substring(0, 1) -ne $drive) {
+            throw "Node temp dir is not on NTFS runner temp drive: $tempDir"
+          }
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: Windows NTFS 恢复标记持久化专项测试（真实目录 fsync / FlushFileBuffers）
+        shell: pwsh
+        run: |
+          node --test server/tests/recovery-marker-cleanup-durability.test.mjs server/tests/recovery-marker-durability.test.mjs server/tests/recovery-marker-edge-cases.test.mjs server/tests/recovery-session-revocation.test.mjs server/tests/database-backup-recovery.test.mjs server/tests/release-restart-recovery.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Windows 服务端自动化测试全量回归
+        shell: pwsh
+        run: |
+          node --test 'server/tests/*.test.mjs'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   node-runtime-compat:
     name: node-runtime-compat (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest

@@ -84,6 +84,7 @@ CI（`.github/workflows/ci.yml`）：
 - **影响范围**：仅本地/CI 的 Capacitor 同步（`cap sync`）与图标/资源生成工具链；`plist` 不进入 server 生产依赖闭包（`npm audit --omit=dev --workspace=server` 为 0），不被 Vite 打包进客户端静态运行时产物（`plist` 是 Node CLI 工具依赖）。
 - **不升级原因**：修复版 `plist >= 5.0.1` 为 ESM 主版本变更；上游最新 `@capacitor/cli@9.2.0`、`@capacitor/assets@4.0.0`、`@trapezedev/project@7.1.13`、`native-run@2.1.0`、`simple-plist@1.3.1`、`xcode@4.0.0` 均仍声明 `plist ^3.x`，强行 override 会破坏 CommonJS 工具链。按门禁策略不引入不兼容 override，在 `docs/security/dependency-dispositions.json` 登记 7 项 `accepted`（scope 为 `client-build` / `dev-tool`，逐项记录依赖路径、advisory、剩余风险）。
 - **剩余风险**：仅当开发/构建机解析不受信二进制 `.plist` 输入时可能触发递归耗尽/DoS；CI 与本地构建只处理仓库内受信输入，服务端运行镜像与客户端运行时不受影响。后续上游升级 `plist` 5.x 后应升级相关包并移除这 7 项 accepted 记录（审计门禁会持续报告直至清除）。
+- **上游跟踪复核（2026-12-22，第二十四阶段）**：npm registry 查询确认 `plist` 最新版本为 `6.0.1`，但整条 Capacitor 工具链仍未迁移：`@capacitor/cli@9.2.0` 声明 `plist ^3.1.0`、`@capacitor/assets@4.0.0` 声明 `@trapezedev/project ^7.0.10`、`@trapezedev/project@7.1.13` 声明 `plist ^3.0.4` 与 `xcode ^4.0.0`、`native-run@2.1.0` 声明 `plist ^3.1.0`、`xcode@4.0.0` 声明 `simple-plist ^1.3.1`、`simple-plist@1.3.1` 声明 `plist ^3.0.5`。因此 7 项 `accepted` 风险记录保持原状（不伪造 fixed、不删除记录、不强制 override 不兼容的 `plist` 版本），继续跟随上游发布复核；上游任一环节升级到 `plist` 5.x 后重新安装、复跑依赖门禁并移除对应记录。
 
 ## 5. node-cron 4.x 迁移要点
 
