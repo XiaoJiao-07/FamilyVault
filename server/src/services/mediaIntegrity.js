@@ -17,7 +17,8 @@ import { pipeline } from 'stream/promises'
 import { getUploadDir, getMediaBackupDir } from '../config/paths.js'
 import {
   syncDirectoryStrict,
-  ensureDirectoryDurableSync
+  ensureDirectoryDurableSync,
+  assertDirectoryPathRealSync
 } from '../utils/durableDirectorySync.js'
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/
@@ -300,9 +301,111 @@ function normalizeSha256(value) {
   return SHA256_HEX_RE.test(sha) ? sha : null
 }
 
-function safeUnlinkSync(fsImpl, filePath) {
-  if (!filePath) return
-  try { fsImpl.unlinkSync(filePath) } catch { /* 清理临时文件失败不覆盖原始错误 */ }
+function createFileCloseError(error, target, context) {
+  const wrapped = new Error(`关闭文件句柄失败（${context}）: ${error?.message || error}`)
+  wrapped.code = error?.code || 'EFILECLOSE'
+  wrapped.cause = error
+  wrapped.fileCloseFailed = true
+  wrapped.fileCloseStage = 'close'
+  wrapped.fileCloseTarget = target
+  wrapped.fileCloseContext = context
+  wrapped.fileCloseError = wrapped.message
+  wrapped.fileCloseErrorCode = wrapped.code
+  return wrapped
+}
+
+/**
+ * 原始业务异常必须保留：关闭/清理等次要错误仅附加诊断字段，不覆盖主动作错误。
+ */
+function attachSecondaryError(primaryError, secondaryError) {
+  if (!primaryError || typeof primaryError !== 'object') return
+  if (!Array.isArray(primaryError.secondaryErrors)) primaryError.secondaryErrors = []
+  primaryError.secondaryErrors.push({
+    message: secondaryError?.message || String(secondaryError),
+    code: secondaryError?.code || null,
+    fileCloseFailed: secondaryError?.fileCloseFailed === true || undefined,
+    fileCloseTarget: secondaryError?.fileCloseTarget || undefined,
+    fileCloseContext: secondaryError?.fileCloseContext || undefined
+  })
+  if (!primaryError.fileCloseFailed && secondaryError?.fileCloseFailed === true) {
+    primaryError.fileCloseFailed = true
+    primaryError.fileCloseError = secondaryError.message
+    primaryError.fileCloseErrorCode = secondaryError.code || null
+    primaryError.fileCloseTarget = secondaryError.fileCloseTarget || null
+    primaryError.fileCloseContext = secondaryError.fileCloseContext || null
+  } else if (primaryError.fileCloseFailed === true && secondaryError?.fileCloseFailed === true) {
+    // 已有主 close 异常时保留首个 fileClose*，其余仅追加到 secondaryErrors
+    primaryError.fileCloseFailureCount = (primaryError.fileCloseFailureCount || 1) + 1
+  }
+}
+
+/**
+ * 逐个关闭全部文件句柄：任一 close 失败都不能阻止后续句柄的关闭尝试。
+ * 返回关闭失败列表（每个失败均带 fileCloseFailed/fileCloseTarget/code）。
+ */
+function closeFileHandles(fsImpl, handles) {
+  const failures = []
+  for (const handle of handles) {
+    if (!handle || handle.fd === null || handle.fd === undefined) continue
+    try {
+      fsImpl.closeSync(handle.fd)
+    } catch (error) {
+      failures.push(createFileCloseError(error, handle.target, handle.context))
+    }
+  }
+  return failures
+}
+
+/**
+ * P2（第二十六阶段）：临时文件清理结果必须真实。
+ * 仅当 unlink 调用成功时才返回 cleaned:true；任何失败（含 ENOENT）都记录失败状态与错误码，
+ * 不吞错、不伪造清理成功、不触碰任何正式目标文件。
+ */
+function cleanupTempFileSync(fsImpl, filePath) {
+  if (!filePath) return { attempted: false, cleaned: false, failed: false }
+  try {
+    fsImpl.unlinkSync(filePath)
+    return { attempted: true, cleaned: true, failed: false }
+  } catch (error) {
+    return {
+      attempted: true,
+      cleaned: false,
+      failed: true,
+      absent: error?.code === 'ENOENT',
+      error: error?.message || String(error),
+      errorCode: error?.code || null
+    }
+  }
+}
+
+function tempCleanupFields(cleanup) {
+  if (!cleanup || cleanup.attempted !== true) return {}
+  if (cleanup.cleaned === true) return { tempCleaned: true }
+  return {
+    tempCleaned: false,
+    tempCleanupFailed: true,
+    tempCleanupError: cleanup.error,
+    tempCleanupErrorCode: cleanup.errorCode,
+    ...(cleanup.absent === true ? { tempAlreadyAbsent: true } : {})
+  }
+}
+
+/**
+ * 目标目录 fsync 失败后回滚本次刚创建的链接；回滚 unlink 失败必须记录，不得伪装成已回滚。
+ * 只用于本次 linkSync 成功创建的新目标链接，绝不移除任何先前已存在的正式目标文件。
+ */
+function rollbackDestinationLink(fsImpl, destPath) {
+  try {
+    fsImpl.unlinkSync(destPath)
+    return { destinationRolledBack: true, destinationRollbackFailed: false }
+  } catch (error) {
+    return {
+      destinationRolledBack: false,
+      destinationRollbackFailed: true,
+      destinationRollbackError: error?.message || String(error),
+      destinationRollbackErrorCode: error?.code || null
+    }
+  }
 }
 
 function writeAllSync(fsImpl, fd, buffer) {
@@ -321,40 +424,86 @@ function writeAllSync(fsImpl, fd, buffer) {
 export function sha256FileSync(filePath, fsImpl = fs) {
   const hash = crypto.createHash('sha256')
   const buffer = Buffer.allocUnsafe(COPY_CHUNK_SIZE)
-  const fd = fsImpl.openSync(filePath, 'r')
+  let fd = null
+  let primaryError = null
+  let digest = null
   try {
+    fd = fsImpl.openSync(filePath, 'r')
     for (;;) {
       const bytesRead = fsImpl.readSync(fd, buffer, 0, buffer.length, null)
       if (!bytesRead) break
       hash.update(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead))
     }
-  } finally {
-    try { fsImpl.closeSync(fd) } catch { /* ignore close error */ }
+    digest = hash.digest('hex')
+  } catch (error) {
+    primaryError = error
   }
-  return hash.digest('hex')
+  let closeFailure = null
+  if (fd !== null) {
+    try {
+      fsImpl.closeSync(fd)
+    } catch (error) {
+      closeFailure = createFileCloseError(error, filePath, 'sha256-read')
+    }
+  }
+  if (primaryError) {
+    if (closeFailure) attachSecondaryError(primaryError, closeFailure)
+    throw primaryError
+  }
+  if (closeFailure) throw closeFailure
+  return digest
 }
 
+/**
+ * 复制源媒体到临时文件：写入完整、fsync 临时文件，并关闭全部句柄。
+ * 关闭任一句柄失败都使操作失败；关闭失败不会阻止另一个句柄的关闭尝试，
+ * 也不会覆盖先前的读写/fsync 原始异常（仅附加 fileClose* 诊断字段）。
+ * 返回 `{ writtenBytes, tempCreated: true }`；失败抛出的错误带 `tempCreated` 标记。
+ */
 function copyToTempFileSync(sourcePath, tempPath, fsImpl) {
   let srcFd = null
   let dstFd = null
+  let tempCreated = false
+  let writtenBytes = 0
+  let primaryError = null
   try {
     srcFd = fsImpl.openSync(sourcePath, 'r')
     dstFd = fsImpl.openSync(tempPath, 'wx', 0o600)
+    tempCreated = true
     const buffer = Buffer.allocUnsafe(COPY_CHUNK_SIZE)
-    let total = 0
     for (;;) {
       const bytesRead = fsImpl.readSync(srcFd, buffer, 0, buffer.length, null)
       if (!bytesRead) break
       const chunk = bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead)
       writeAllSync(fsImpl, dstFd, chunk)
-      total += bytesRead
+      writtenBytes += bytesRead
     }
     fsImpl.fsyncSync(dstFd)
-    return total
-  } finally {
-    if (dstFd != null) { try { fsImpl.closeSync(dstFd) } catch { /* ignore */ } }
-    if (srcFd != null) { try { fsImpl.closeSync(srcFd) } catch { /* ignore */ } }
+  } catch (error) {
+    primaryError = error
   }
+
+  const closeFailures = closeFileHandles(fsImpl, [
+    { fd: dstFd, target: tempPath, context: 'temp-file' },
+    { fd: srcFd, target: sourcePath, context: 'source-file' }
+  ])
+
+  if (primaryError) {
+    if (typeof primaryError === 'object') {
+      primaryError.tempCreated = tempCreated
+      if (writtenBytes > 0) primaryError.writtenBytes = writtenBytes
+    }
+    for (const failure of closeFailures) attachSecondaryError(primaryError, failure)
+    throw primaryError
+  }
+  if (closeFailures.length > 0) {
+    const first = closeFailures[0]
+    first.tempCreated = tempCreated
+    first.writtenBytes = writtenBytes
+    for (const extra of closeFailures.slice(1)) attachSecondaryError(first, extra)
+    throw first
+  }
+  return { writtenBytes, tempCreated: true }
 }
 
 function safeBackupPath(backupDir, familyId, expectedSha256, filename) {
@@ -382,7 +531,14 @@ function inspectExistingRegularFileSync(filePath, expectedSha256, fsImpl) {
       size: null,
       sha256: null,
       unreadable: true,
-      error: error?.message || String(error)
+      error: error?.message || String(error),
+      errorCode: error?.code || null,
+      ...(error?.fileCloseFailed === true ? {
+        fileCloseFailed: true,
+        fileCloseError: error.fileCloseError || error.message,
+        fileCloseErrorCode: error.fileCloseErrorCode || error.code || null,
+        fileCloseTarget: error.fileCloseTarget || filePath
+      } : {})
     }
   }
 }
@@ -395,17 +551,47 @@ function backupFailure(status, reason, message, extra = {}) {
   return { ok: false, status, reason, message, ...extra }
 }
 
-function durabilityFailureDetails(error) {
+function errorDiagnosticFields(error) {
   const details = {
     error: error?.message || String(error),
-    errorCode: error?.code || null,
-    directorySyncFailed: error?.directorySyncFailed === true,
-    directorySyncUnsupported: error?.directorySyncUnsupported === true
+    errorCode: error?.code || null
   }
+  for (const key of [
+    'fileCloseFailed',
+    'fileCloseError',
+    'fileCloseErrorCode',
+    'fileCloseTarget',
+    'fileCloseContext',
+    'tempCreated',
+    'tempCleaned',
+    'tempCleanupFailed',
+    'tempCleanupError',
+    'tempCleanupErrorCode',
+    'tempAlreadyAbsent',
+    'destinationRolledBack',
+    'destinationRollbackFailed',
+    'destinationRollbackError',
+    'destinationRollbackErrorCode',
+    'secondaryErrors'
+  ]) {
+    if (error?.[key] !== undefined) details[key] = error[key]
+  }
+  return details
+}
+
+function durabilityFailureDetails(error) {
+  const details = errorDiagnosticFields(error)
+  details.directorySyncFailed = error?.directorySyncFailed === true
+  details.directorySyncUnsupported = error?.directorySyncUnsupported === true
   if (error?.directorySyncStage) details.directorySyncStage = error.directorySyncStage
   if (error?.directorySyncTarget) details.directorySyncTarget = error.directorySyncTarget
   if (error?.directoryCreateFailed === true) details.directoryCreateFailed = true
   if (error?.directoryInspectFailed === true) details.directoryInspectFailed = true
+  if (error?.directorySymlinkRejected === true) details.directorySymlinkRejected = true
+  if (error?.directorySymlinkPath) details.directorySymlinkPath = error.directorySymlinkPath
+  if (error?.directoryNotDirectory === true) details.directoryNotDirectory = true
+  if (error?.directoryNotReal === true) details.directoryNotReal = true
+  if (error?.directoryMissing === true) details.directoryMissing = true
   return details
 }
 
@@ -420,7 +606,25 @@ function failureDetailFields(result) {
     'directorySyncTarget',
     'directoryCreateFailed',
     'directoryInspectFailed',
-    'destinationRolledBack'
+    'directorySymlinkRejected',
+    'directorySymlinkPath',
+    'directoryNotDirectory',
+    'directoryNotReal',
+    'destinationRolledBack',
+    'destinationRollbackFailed',
+    'destinationRollbackError',
+    'destinationRollbackErrorCode',
+    'tempCleaned',
+    'tempCleanupFailed',
+    'tempCleanupError',
+    'tempCleanupErrorCode',
+    'tempAlreadyAbsent',
+    'tempCreated',
+    'fileCloseFailed',
+    'fileCloseError',
+    'fileCloseErrorCode',
+    'fileCloseTarget',
+    'fileCloseContext'
   ]) {
     if (result[key] !== undefined) fields[key] = result[key]
   }
@@ -438,6 +642,12 @@ function failureDetailFields(result) {
  * - 硬链接落位后严格 fsync 目标目录；目录打开/fsync/close 任一步失败都返回明确失败；
  * - 目标目录 fsync 失败时回滚本次刚创建的硬链接，避免后续重复备份把未经确认的文件当 alreadyPresent 成功；
  * - 幂等命中已存在且内容一致的目标时，也必须严格 fsync 目标目录后才报告成功。
+ *
+ * 第二十六阶段：文件句柄关闭失败、临时文件清理失败、目标链接回滚失败均必须真实报告：
+ * - 临时文件 close 失败使写入阶段明确失败；源文件 close 失败同样使读取/复制失败；
+ * - 只有临时文件 unlink 成功才允许 tempCleaned:true，失败记录 tempCleanupFailed/Error/Code；
+ * - 目标目录 fsync 失败后回滚链接失败记录 destinationRolledBack:false + destinationRollbackFailed/Error/Code；
+ * - 落位后临时文件清理失败也不得报告成功（保留已落位目标，不删除正式目标文件）。
  */
 function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPath, fsImpl, operation = 'backup' }) {
   const destDir = path.dirname(destPath)
@@ -450,7 +660,7 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
   const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}`
   const tempPath = path.join(destDir, `.${path.basename(destPath)}.tmp-${token}`)
 
-  const inspectDestination = () => {
+  const inspectDestination = (cleanupFields = {}) => {
     const existing = inspectExistingRegularFileSync(destPath, sourceSha256, fsImpl)
     if (existing.exists && existing.regular && existing.matches) {
       try {
@@ -458,8 +668,18 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
       } catch (error) {
         return backupFailure(503, durabilityReason, durabilityMessage, {
           ...durabilityFailureDetails(error),
+          ...cleanupFields,
           created: false,
           alreadyPresent: false,
+          noOverwrite: true,
+          verified: false
+        })
+      }
+      if (cleanupFields.tempCleanupFailed === true) {
+        return backupFailure(503, 'backup-io-error', '目标文件已存在且内容一致，但临时文件清理失败，拒绝报告成功', {
+          ...cleanupFields,
+          created: false,
+          alreadyPresent: true,
           noOverwrite: true,
           verified: false
         })
@@ -471,6 +691,7 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
         alreadyPresent: true,
         noOverwrite: true,
         verified: true,
+        ...(cleanupFields.tempCleaned === true ? { tempCleaned: true } : {}),
         size: existing.size ?? expectedSize
       }
     }
@@ -479,6 +700,7 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
       'backup-conflict',
       '目标备份文件已存在且内容与预期不一致，拒绝覆盖已有文件',
       {
+        ...cleanupFields,
         created: false,
         alreadyPresent: false,
         noOverwrite: true,
@@ -494,53 +716,71 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
   } catch (error) {
     const details = durabilityFailureDetails(error)
     const syncFailure = error?.directorySyncFailed === true
-    return backupFailure(
-      503,
-      syncFailure ? durabilityReason : 'backup-io-error',
-      syncFailure
-        ? durabilityMessage
-        : (operation === 'restore' ? '创建媒体恢复目录失败' : '创建媒体备份目录失败'),
-      {
-        ...details,
-        created: false
-      }
-    )
+    let message = operation === 'restore' ? '创建媒体恢复目录失败' : '创建媒体备份目录失败'
+    if (error?.directorySymlinkRejected === true) {
+      message = operation === 'restore'
+        ? '恢复目标目录路径包含符号链接，拒绝恢复'
+        : '备份目标目录路径包含符号链接，拒绝备份'
+    } else if (error?.directoryNotDirectory === true || error?.directoryNotReal === true) {
+      message = operation === 'restore'
+        ? '恢复目标目录路径不是真实目录，拒绝恢复'
+        : '备份目标目录路径不是真实目录，拒绝备份'
+    } else if (syncFailure) {
+      message = durabilityMessage
+    }
+    return backupFailure(503, durabilityReason, message, {
+      ...details,
+      created: false
+    })
+  }
+
+  let tempCreated = false
+  let tempCleanup = null
+  const runTempCleanup = () => {
+    if (!tempCleanup) tempCleanup = cleanupTempFileSync(fsImpl, tempPath)
+    return tempCleanup
   }
 
   try {
-    const writtenBytes = copyToTempFileSync(sourcePath, tempPath, fsImpl)
+    const copyResult = copyToTempFileSync(sourcePath, tempPath, fsImpl)
+    tempCreated = copyResult.tempCreated === true
+    const writtenBytes = copyResult.writtenBytes
     if (Number.isFinite(expectedSize) && writtenBytes !== expectedSize) {
-      safeUnlinkSync(fsImpl, tempPath)
+      const cleanup = tempCreated ? runTempCleanup() : null
       return backupFailure(409, 'backup-verification-failed', '临时文件写入字节数与源文件不一致', {
+        ...tempCleanupFields(cleanup),
         created: false,
-        tempCleaned: true
+        tempCreated
       })
     }
     const tempStat = fsImpl.statSync(tempPath)
     if (!tempStat.isFile() || (Number.isFinite(expectedSize) && tempStat.size !== expectedSize)) {
-      safeUnlinkSync(fsImpl, tempPath)
+      const cleanup = tempCreated ? runTempCleanup() : null
       return backupFailure(409, 'backup-verification-failed', '临时文件落盘后大小校验失败', {
+        ...tempCleanupFields(cleanup),
         created: false,
-        tempCleaned: true
+        tempCreated
       })
     }
     const tempSha256 = sha256FileSync(tempPath, fsImpl)
     if (tempSha256 !== sourceSha256) {
-      safeUnlinkSync(fsImpl, tempPath)
+      const cleanup = tempCreated ? runTempCleanup() : null
       return backupFailure(409, 'backup-verification-failed', '临时文件 SHA-256 与源文件不一致', {
+        ...tempCleanupFields(cleanup),
         created: false,
-        tempCleaned: true,
+        tempCreated,
         expectedSha256: sourceSha256,
         actualSha256: tempSha256
       })
     }
   } catch (error) {
-    safeUnlinkSync(fsImpl, tempPath)
+    if (error?.tempCreated === true) tempCreated = true
+    const cleanup = tempCreated ? runTempCleanup() : null
     return backupFailure(503, 'backup-io-error', '写入媒体临时文件失败', {
-      error: error?.message || String(error),
-      errorCode: error?.code || null,
+      ...errorDiagnosticFields(error),
+      ...tempCleanupFields(cleanup),
       created: false,
-      tempCleaned: true
+      tempCreated
     })
   }
 
@@ -551,18 +791,20 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
     fsImpl.linkSync(tempPath, destPath)
     placed = true
   } catch (error) {
-    safeUnlinkSync(fsImpl, tempPath)
-    if (error?.code === 'EEXIST') return inspectDestination()
+    const cleanup = tempCreated ? runTempCleanup() : null
+    const cleanupFields = tempCleanupFields(cleanup)
+    if (error?.code === 'EEXIST') return inspectDestination(cleanupFields)
     return backupFailure(503, 'backup-io-error', '媒体备份原子落位失败（目标文件系统需支持原子硬链接且不覆盖已有文件）', {
-      error: error?.message || String(error),
-      errorCode: error?.code || null,
-      created: false,
-      tempCleaned: true
+      ...errorDiagnosticFields(error),
+      ...cleanupFields,
+      created: false
     })
   }
 
-  // 落位成功：清理临时路径（硬链接仍保留目标文件）
-  safeUnlinkSync(fsImpl, tempPath)
+  // 落位成功：清理临时路径（硬链接仍保留目标文件）。
+  // 清理失败必须如实记录；不为了清理临时文件而删除刚生成的正式目标文件。
+  const tempCleanupResult = tempCreated ? runTempCleanup() : null
+  const cleanupFields = tempCleanupFields(tempCleanupResult)
 
   // 严格目录持久化：只有目标目录 fsync 成功后，文件目录项才算获得持久化确认。
   try {
@@ -570,20 +812,28 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
   } catch (error) {
     // 本次刚创建的硬链接尚未获目录持久化确认：回滚该链接，避免后续重复备份误判为 alreadyPresent 成功。
     // 只移除本次创建的 destPath（此前已确认不存在或 link 以 EEXIST 走冲突分支），不触碰任何已有文件/源文件。
-    let destinationRolledBack = false
-    try {
-      fsImpl.unlinkSync(destPath)
-      destinationRolledBack = true
-    } catch { /* 回滚失败保留失败结果，仍不报告成功 */ }
+    const rollback = rollbackDestinationLink(fsImpl, destPath)
     return backupFailure(503, durabilityReason, durabilityMessage, {
       ...durabilityFailureDetails(error),
+      ...cleanupFields,
+      ...rollback,
       created: false,
       alreadyPresent: false,
       noOverwrite: true,
       verified: false,
-      tempCleaned: true,
-      destinationRolledBack,
       placed
+    })
+  }
+
+  if (tempCleanupResult?.failed === true) {
+    return backupFailure(503, 'backup-io-error', '媒体文件已落位并完成目录持久化，但临时文件清理失败，拒绝报告成功', {
+      ...cleanupFields,
+      created: false,
+      alreadyPresent: false,
+      noOverwrite: true,
+      verified: false,
+      placed,
+      destinationPersisted: true
     })
   }
 
@@ -594,6 +844,7 @@ function placeVerifiedCopySync({ sourcePath, sourceSha256, expectedSize, destPat
     alreadyPresent: !placed,
     noOverwrite: true,
     verified: true,
+    ...(cleanupFields.tempCleaned === true ? { tempCleaned: true } : {}),
     size: expectedSize
   }
 }
@@ -621,6 +872,30 @@ export function backupMediaFileSync(options = {}) {
   const destPath = safeBackupPath(backupDir, familyId, expectedSha256, filename)
   if (!sourcePath || !destPath) {
     return backupFailure(400, 'invalid-backup-path', '媒体备份路径无效')
+  }
+
+  // 第二十六阶段：目录路径不得通过符号链接偏离预期目录（源目录与备份目标目录链均逐级校验）。
+  try {
+    assertDirectoryPathRealSync(fsImpl, path.dirname(sourcePath), { allowMissing: true })
+  } catch (error) {
+    return backupFailure(503, 'backup-io-error', '源媒体目录路径包含符号链接或非真实目录，拒绝备份', {
+      ...durabilityFailureDetails(error),
+      filename,
+      familyId,
+      sha256: expectedSha256,
+      created: false
+    })
+  }
+  try {
+    assertDirectoryPathRealSync(fsImpl, path.dirname(destPath), { allowMissing: true })
+  } catch (error) {
+    return backupFailure(503, 'backup-io-error', '备份目标目录路径包含符号链接或非真实目录，拒绝备份', {
+      ...durabilityFailureDetails(error),
+      filename,
+      familyId,
+      sha256: expectedSha256,
+      created: false
+    })
   }
 
   let sourceStat
@@ -653,9 +928,10 @@ export function backupMediaFileSync(options = {}) {
     sourceSha256 = sha256FileSync(sourcePath, fsImpl)
   } catch (error) {
     return backupFailure(503, 'source-unreadable', '读取源媒体文件失败', {
+      ...errorDiagnosticFields(error),
       filename,
       familyId,
-      error: error?.message || String(error)
+      sha256: expectedSha256
     })
   }
   if (sourceSha256 !== expectedSha256) {
@@ -705,6 +981,17 @@ export function backupMediaFileSync(options = {}) {
       familyId,
       sha256: expectedSha256,
       existingSha256: existing.regular ? existing.sha256 : null,
+      ...(existing.unreadable === true ? {
+        existingUnreadable: true,
+        existingReadError: existing.error,
+        existingReadErrorCode: existing.errorCode || null,
+        ...(existing.fileCloseFailed === true ? {
+          fileCloseFailed: true,
+          fileCloseError: existing.fileCloseError,
+          fileCloseErrorCode: existing.fileCloseErrorCode,
+          fileCloseTarget: existing.fileCloseTarget
+        } : {})
+      } : {}),
       created: false,
       alreadyPresent: false,
       noOverwrite: true
@@ -735,6 +1022,7 @@ export function backupMediaFileSync(options = {}) {
     alreadyPresent: placed.alreadyPresent,
     noOverwrite: true,
     verified: true,
+    ...(placed.tempCleaned === true ? { tempCleaned: true } : {}),
     filename,
     familyId,
     sha256: expectedSha256,
@@ -766,6 +1054,31 @@ export function restoreMediaFileSync(options = {}) {
   const targetPath = resolveMediaPath(uploadDir, filename)
   if (!backupPath || !targetPath) {
     return backupFailure(400, 'invalid-restore-path', '媒体恢复路径无效')
+  }
+
+  // 第二十六阶段：恢复目标目录与备份来源目录链均不得包含符号链接/非真实目录。
+  // 在目标已存在幂等分支之前校验，防止通过符号链接目录把幂等成功/恢复写入引向外部目录。
+  try {
+    assertDirectoryPathRealSync(fsImpl, path.dirname(targetPath), { allowMissing: true })
+  } catch (error) {
+    return backupFailure(503, 'backup-io-error', '恢复目标目录路径包含符号链接或非真实目录，拒绝恢复', {
+      ...durabilityFailureDetails(error),
+      filename,
+      familyId,
+      sha256: expectedSha256,
+      restored: false
+    })
+  }
+  try {
+    assertDirectoryPathRealSync(fsImpl, path.dirname(backupPath), { allowMissing: true })
+  } catch (error) {
+    return backupFailure(503, 'backup-io-error', '备份来源目录路径包含符号链接或非真实目录，拒绝恢复', {
+      ...durabilityFailureDetails(error),
+      filename,
+      familyId,
+      sha256: expectedSha256,
+      restored: false
+    })
   }
 
   // 目标已存在绝不覆盖：先校验目标自身 SHA-256；一致则幂等成功（无需重写/依赖备份），不一致明确失败
@@ -806,6 +1119,17 @@ export function restoreMediaFileSync(options = {}) {
       familyId,
       sha256: expectedSha256,
       existingSha256: existingTarget.regular ? existingTarget.sha256 : null,
+      ...(existingTarget.unreadable === true ? {
+        existingUnreadable: true,
+        existingReadError: existingTarget.error,
+        existingReadErrorCode: existingTarget.errorCode || null,
+        ...(existingTarget.fileCloseFailed === true ? {
+          fileCloseFailed: true,
+          fileCloseError: existingTarget.fileCloseError,
+          fileCloseErrorCode: existingTarget.fileCloseErrorCode,
+          fileCloseTarget: existingTarget.fileCloseTarget
+        } : {})
+      } : {}),
       restored: false,
       noOverwrite: true
     })
@@ -819,7 +1143,8 @@ export function restoreMediaFileSync(options = {}) {
     return backupFailure(404, 'backup-missing', '备份媒体文件不存在，无法恢复', {
       filename,
       familyId,
-      error: error?.message || String(error)
+      error: error?.message || String(error),
+      errorCode: error?.code || null
     })
   }
   if (!backupStat.isFile()) {
@@ -831,9 +1156,10 @@ export function restoreMediaFileSync(options = {}) {
     backupSha256 = sha256FileSync(backupPath, fsImpl)
   } catch (error) {
     return backupFailure(503, 'backup-unreadable', '读取备份媒体文件失败', {
+      ...errorDiagnosticFields(error),
       filename,
       familyId,
-      error: error?.message || String(error)
+      sha256: expectedSha256
     })
   }
   if (backupSha256 !== expectedSha256) {
@@ -870,6 +1196,7 @@ export function restoreMediaFileSync(options = {}) {
     alreadyPresent: placed.alreadyPresent,
     noOverwrite: true,
     verified: true,
+    ...(placed.tempCleaned === true ? { tempCleaned: true } : {}),
     filename,
     familyId,
     sha256: expectedSha256,

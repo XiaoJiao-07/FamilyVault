@@ -113,16 +113,17 @@ test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 
     'recovery-session-revocation.test.mjs',
     'database-backup-recovery.test.mjs',
     'media-durability.test.mjs',
-    'media-backup.test.mjs'
+    'media-backup.test.mjs',
+    'media-handle-cleanup-safety.test.mjs'
   ]) {
     assert.ok(windowsJob.includes(testFile), `Windows Job 必须运行恢复持久化测试 ${testFile}`)
   }
   assert.match(windowsJob, /node --test 'server\/tests\/\*\.test\.mjs'/, 'Windows Job 必须运行服务端全量测试回归')
 
   // 第二十五阶段：Linux 与 Windows CI 均显式运行媒体备份/恢复严格持久化专项测试
-  assert.match(jobs['build-and-smoke'], /node --test server\/tests\/media-durability\.test\.mjs server\/tests\/media-backup\.test\.mjs server\/tests\/media-archive\.test\.mjs server\/tests\/media-switch-compat\.test\.mjs/, 'Linux CI 必须显式运行媒体备份/恢复严格持久化专项测试')
-  assert.match(windowsJob, /Windows NTFS 媒体备份与恢复严格持久化专项测试/, 'Windows NTFS Job 必须运行媒体备份/恢复严格持久化专项测试')
-  assert.match(windowsJob, /node --test server\/tests\/media-durability\.test\.mjs/, 'Windows NTFS Job 必须显式运行 media-durability 测试')
+  assert.match(jobs['build-and-smoke'], /node --test server\/tests\/media-durability\.test\.mjs server\/tests\/media-backup\.test\.mjs server\/tests\/media-archive\.test\.mjs server\/tests\/media-switch-compat\.test\.mjs server\/tests\/media-handle-cleanup-safety\.test\.mjs/, 'Linux CI 必须显式运行媒体备份/恢复严格持久化与句柄/符号链接安全专项测试')
+  assert.match(windowsJob, /Windows NTFS 媒体备份与恢复严格持久化及句柄\/符号链接安全专项测试/, 'Windows NTFS Job 必须运行媒体备份/恢复严格持久化与句柄/符号链接安全专项测试')
+  assert.match(windowsJob, /node --test server\/tests\/media-durability\.test\.mjs server\/tests\/media-backup\.test\.mjs server\/tests\/media-archive\.test\.mjs server\/tests\/media-switch-compat\.test\.mjs server\/tests\/media-handle-cleanup-safety\.test\.mjs/, 'Windows NTFS Job 必须显式运行 media-durability 与 media-handle-cleanup-safety 专项测试')
 })
 
 test('CI 门禁与验收步骤顺序：依赖门禁在测试前、构建校验在构建后、PWA 离线 E2E 与 Android 真实验收均接入', () => {

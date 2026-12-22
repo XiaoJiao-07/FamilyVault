@@ -1,11 +1,14 @@
 /**
- * 严格目录持久化工具（第二十五阶段抽取，供数据库恢复与媒体备份/恢复共用）。
+ * 严格目录持久化与目录安全保障（第二十五阶段抽取、第二十六阶段增强）。
  *
  * 语义：
  * - `syncDirectoryStrict()` 对目录句柄执行真实 fsync，open/fsync/close 任一步失败都抛出
  *   带 `directorySyncFailed` 标记的错误，不吞错、不降级为 best-effort；
  * - `ensureDirectoryDurableSync()` 递归创建目录，并对本次新建的每一级目录按其创建顺序
- *   逐一确认目录项持久化（父目录 fsync → 各新建目录 fsync），任一步失败抛错。
+ *   逐一确认目录项持久化（父目录 fsync → 各新建目录 fsync），任一步失败抛错；
+ * - 第二十六阶段：路径解析不再仅凭 lstat 成功即认定目录安全。逐级 lstat 检查绝对路径的
+ *   每一级组件，任何符号链接（含 Windows junction）或非目录组件一律拒绝，新建后再次校验，
+ *   防止备份/恢复路径通过符号链接偏离预期目录。
  *
  * 平台差异：
  * - POSIX：O_RDONLY（如可用则附带 O_DIRECTORY）打开目录后 fsync；
@@ -49,7 +52,7 @@ export function syncDirectoryStrict(fsImpl, dirPath, options = {}) {
     fd = null
     return { ok: true, platform }
   } catch (error) {
-    if (fd != null) { try { fsImpl.closeSync(fd) } catch { /* ignore */ } }
+    if (fd != null) { try { fsImpl.closeSync(fd) } catch { /* 原始错误已保留 */ } }
     const code = error?.code || null
     const wrapped = new Error(`directory fsync failed during ${stage}: ${error?.message || error}`)
     wrapped.code = code || 'EDIRFSYNC'
@@ -62,73 +65,168 @@ export function syncDirectoryStrict(fsImpl, dirPath, options = {}) {
   }
 }
 
-function pathExistsStrict(fsImpl, target) {
+function createSymlinkRejectedError(componentPath) {
+  const wrapped = new Error(`目录路径包含符号链接，拒绝操作: ${componentPath}`)
+  wrapped.code = 'ESYMLINK'
+  wrapped.directorySymlinkRejected = true
+  wrapped.directorySymlinkPath = componentPath
+  wrapped.directoryTarget = componentPath
+  wrapped.directorySyncFailed = false
+  wrapped.directorySyncUnsupported = false
+  wrapped.directoryNotReal = true
+  return wrapped
+}
+
+function createNotDirectoryError(componentPath) {
+  const wrapped = new Error(`目录路径包含非目录条目，拒绝操作: ${componentPath}`)
+  wrapped.code = 'ENOTDIR'
+  wrapped.directoryNotDirectory = true
+  wrapped.directoryNotReal = true
+  wrapped.directoryTarget = componentPath
+  wrapped.directorySyncFailed = false
+  wrapped.directorySyncUnsupported = false
+  return wrapped
+}
+
+function createInspectFailedError(error, target) {
+  const wrapped = new Error(`inspect directory failed: ${error?.message || error}`)
+  wrapped.code = error?.code || 'EDIRINSPECT'
+  wrapped.cause = error
+  wrapped.directoryInspectFailed = true
+  wrapped.directoryTarget = target
+  wrapped.directorySyncFailed = false
+  wrapped.directorySyncUnsupported = false
+  return wrapped
+}
+
+/**
+ * 逐级检查单个路径组件：必须存在且是真实目录（不能是符号链接/junction/普通文件）。
+ * 不存在返回 `{ exists: false }`；其他错误抛出带诊断标记的错误。
+ */
+function inspectDirectoryComponent(fsImpl, componentPath) {
+  let stat
   try {
-    fsImpl.lstatSync(target)
-    return true
+    stat = fsImpl.lstatSync(componentPath)
   } catch (error) {
-    if (error?.code === 'ENOENT') return false
-    const wrapped = new Error(`inspect directory failed: ${error?.message || error}`)
-    wrapped.code = error?.code || 'EDIRINSPECT'
-    wrapped.cause = error
-    wrapped.directoryInspectFailed = true
+    if (error?.code === 'ENOENT') return { exists: false }
+    throw createInspectFailedError(error, componentPath)
+  }
+  if (typeof stat.isSymbolicLink === 'function' && stat.isSymbolicLink()) {
+    throw createSymlinkRejectedError(componentPath)
+  }
+  if (typeof stat.isDirectory === 'function' && !stat.isDirectory()) {
+    throw createNotDirectoryError(componentPath)
+  }
+  return { exists: true, isDirectory: true, stat }
+}
+
+/**
+ * 校验绝对路径链：从根到目标目录逐级 lstat。
+ * - 已存在组件：必须是真实目录，符号链接/junction/非目录立即拒绝；
+ * - 遇到首个缺失组件后，后续组件一并记为缺失链（不可能存在）。
+ * 返回 `{ resolved, chain, missing, exists }`。
+ */
+function inspectDirectoryChain(fsImpl, dirPath) {
+  const resolved = path.resolve(dirPath)
+  const root = path.parse(resolved).root
+  const remainder = resolved.slice(root.length)
+  const parts = remainder.split(path.sep).filter(Boolean)
+  const components = []
+  let cursor = root
+  for (const part of parts) {
+    cursor = path.join(cursor, part)
+    components.push(cursor)
+  }
+  const chain = [root, ...components]
+  const missing = []
+  let startedMissing = false
+  for (const component of chain) {
+    if (startedMissing) {
+      missing.push(component)
+      continue
+    }
+    const info = inspectDirectoryComponent(fsImpl, component)
+    if (!info.exists) {
+      startedMissing = true
+      missing.push(component)
+    }
+  }
+  return { resolved, chain, missing, exists: missing.length === 0 }
+}
+
+/**
+ * 只读校验目录路径：已有层级必须全部为真实目录，拒绝符号链接/非目录。
+ * `options.allowMissing !== false` 时允许尾部目录缺失（供创建前/幂等分支前校验）。
+ */
+export function assertDirectoryPathRealSync(fsImpl, dirPath, options = {}) {
+  const info = inspectDirectoryChain(fsImpl, dirPath)
+  if (info.exists) return { ok: true, resolved: info.resolved, exists: true, missing: [] }
+  if (options.allowMissing === false) {
+    const wrapped = new Error(`目录不存在，无法校验: ${info.resolved}`)
+    wrapped.code = 'ENOENT'
+    wrapped.directoryMissing = true
+    wrapped.directoryTarget = info.resolved
     wrapped.directorySyncFailed = false
     wrapped.directorySyncUnsupported = false
-    wrapped.directoryTarget = target
     throw wrapped
   }
+  return { ok: true, resolved: info.resolved, exists: false, missing: info.missing }
 }
 
 /**
  * 递归确保目录存在，并严格持久化本次新建的目录项。
  *
- * 顺序：先按自上而下找出缺失目录链 [top, ..., destDir]，递归 mkdir 后依次执行
- *   fsync(parent(top)) → fsync(top) → ... → fsync(destDir)
+ * 顺序：先按自上而下逐级 lstat 校验（拒绝符号链接/非目录）并找出缺失目录链
+ *   [top, ..., destDir] → mkdirSync(recursive) → 再次逐级校验（防止创建期间被替换为符号链接）
+ *   → 依次执行 fsync(parent(top)) → fsync(top) → ... → fsync(destDir)。
  * 这样每一级新建目录在其父目录中的目录项都获得持久化确认，最后 destDir 自身也完成 fsync；
  * 调用方随后在 destDir 内创建文件时，还必须在落位后再次对 destDir 执行 `syncDirectoryStrict()`。
  *
- * 已存在目录不重复执行目录 created 持久化（调用方仍需在文件落位后同步该目录）。
- * 返回 `{ ok: true, createdDirectories }`；失败抛出（目录 fsync 失败保留 directorySync* 标记）。
+ * 已存在目录不重复执行目录 created 持久化（调用方仍需在文件落位后同步该目录），但必须验证为真实目录。
+ * 返回 `{ ok: true, createdDirectories }`；失败抛出（保留 directory* 诊断字段）。
  */
 export function ensureDirectoryDurableSync(fsImpl, dirPath, options = {}) {
-  const resolved = path.resolve(dirPath)
-  const missing = []
-  const parseRoot = path.parse(resolved).root
-  let current = resolved
-  for (;;) {
-    if (pathExistsStrict(fsImpl, current)) break
-    missing.push(current)
-    const parent = path.dirname(current)
-    if (parent === current || current === parseRoot) break
-    current = parent
-  }
-  const createdDirectories = missing.reverse()
+  const before = inspectDirectoryChain(fsImpl, dirPath)
+  const createdDirectories = before.missing.slice()
 
-  try {
-    fsImpl.mkdirSync(resolved, { recursive: true })
-  } catch (error) {
-    const wrapped = new Error(`创建目录失败: ${error?.message || error}`)
-    wrapped.code = error?.code || 'EDIRMKDIR'
-    wrapped.cause = error
-    wrapped.directoryCreateFailed = true
-    wrapped.directorySyncFailed = false
-    wrapped.directorySyncUnsupported = false
-    wrapped.directoryTarget = resolved
-    throw wrapped
-  }
-
-  if (createdDirectories.length === 0) return { ok: true, createdDirectories }
-
-  const syncTargets = [path.dirname(createdDirectories[0]), ...createdDirectories]
-  for (const target of syncTargets) {
+  if (createdDirectories.length > 0) {
     try {
-      syncDirectoryStrict(fsImpl, target, options)
+      fsImpl.mkdirSync(before.resolved, { recursive: true })
     } catch (error) {
-      if (error && typeof error === 'object') {
-        error.createdDirectories = createdDirectories
+      const wrapped = new Error(`创建目录失败: ${error?.message || error}`)
+      wrapped.code = error?.code || 'EDIRMKDIR'
+      wrapped.cause = error
+      wrapped.directoryCreateFailed = true
+      wrapped.directorySyncFailed = false
+      wrapped.directorySyncUnsupported = false
+      wrapped.directoryTarget = before.resolved
+      throw wrapped
+    }
+
+    // 创建后再次逐级校验：确保新建/既有目录均为真实目录，未被符号链接替换。
+    const after = inspectDirectoryChain(fsImpl, before.resolved)
+    if (!after.exists) {
+      const wrapped = new Error(`创建目录后校验失败，目录不存在: ${before.resolved}`)
+      wrapped.code = 'EDIRMKDIR'
+      wrapped.directoryCreateFailed = true
+      wrapped.directorySyncFailed = false
+      wrapped.directorySyncUnsupported = false
+      wrapped.directoryTarget = before.resolved
+      throw wrapped
+    }
+
+    const syncTargets = [path.dirname(createdDirectories[0]), ...createdDirectories]
+    for (const target of syncTargets) {
+      try {
+        syncDirectoryStrict(fsImpl, target, options)
+      } catch (error) {
+        if (error && typeof error === 'object') {
+          error.createdDirectories = createdDirectories
+        }
+        throw error
       }
-      throw error
     }
   }
+
   return { ok: true, createdDirectories }
 }

@@ -124,6 +124,33 @@ function ensureFamilyOwner(db, familyId, preferredUserId = null) {
 }
 
 /** 归档快照/响应只保留相对备份路径与校验摘要，不内联绝对路径或二进制 */
+function summarizeMediaDiagnostics(item) {
+  return {
+    ...(item.directorySymlinkRejected === true ? { directorySymlinkRejected: true } : {}),
+    ...(item.directoryNotDirectory === true ? { directoryNotDirectory: true } : {}),
+    ...(item.directoryNotReal === true ? { directoryNotReal: true } : {}),
+    ...(item.tempCreated !== undefined ? { tempCreated: item.tempCreated } : {}),
+    ...(item.tempCleaned !== undefined ? { tempCleaned: item.tempCleaned } : {}),
+    ...(item.tempCleanupFailed === true ? {
+      tempCleanupFailed: true,
+      ...(item.tempCleanupError ? { tempCleanupError: item.tempCleanupError } : {}),
+      ...(item.tempCleanupErrorCode ? { tempCleanupErrorCode: item.tempCleanupErrorCode } : {})
+    } : {}),
+    ...(item.fileCloseFailed === true ? {
+      fileCloseFailed: true,
+      ...(item.fileCloseError ? { fileCloseError: item.fileCloseError } : {}),
+      ...(item.fileCloseErrorCode ? { fileCloseErrorCode: item.fileCloseErrorCode } : {}),
+      ...(item.fileCloseContext ? { fileCloseContext: item.fileCloseContext } : {})
+    } : {}),
+    ...(item.destinationRolledBack !== undefined ? { destinationRolledBack: item.destinationRolledBack } : {}),
+    ...(item.destinationRollbackFailed === true ? {
+      destinationRollbackFailed: true,
+      ...(item.destinationRollbackError ? { destinationRollbackError: item.destinationRollbackError } : {}),
+      ...(item.destinationRollbackErrorCode ? { destinationRollbackErrorCode: item.destinationRollbackErrorCode } : {})
+    } : {})
+  }
+}
+
 function summarizeMediaBackup(result) {
   if (!result) return null
   return {
@@ -147,7 +174,8 @@ function summarizeMediaBackup(result) {
       ...(item.errorCode ? { errorCode: item.errorCode } : {}),
       ...(item.directorySyncFailed === true ? { directorySyncFailed: true } : {}),
       ...(item.directorySyncUnsupported === true ? { directorySyncUnsupported: true } : {}),
-      ...(item.directorySyncStage ? { directorySyncStage: item.directorySyncStage } : {})
+      ...(item.directorySyncStage ? { directorySyncStage: item.directorySyncStage } : {}),
+      ...summarizeMediaDiagnostics(item)
     }))
   }
 }
@@ -172,7 +200,8 @@ function summarizeMediaRestore(result) {
       ...(item.errorCode ? { errorCode: item.errorCode } : {}),
       ...(item.directorySyncFailed === true ? { directorySyncFailed: true } : {}),
       ...(item.directorySyncUnsupported === true ? { directorySyncUnsupported: true } : {}),
-      ...(item.directorySyncStage ? { directorySyncStage: item.directorySyncStage } : {})
+      ...(item.directorySyncStage ? { directorySyncStage: item.directorySyncStage } : {}),
+      ...summarizeMediaDiagnostics(item)
     }))
   }
 }
