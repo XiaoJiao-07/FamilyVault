@@ -163,6 +163,8 @@ test('应用进程消失/CDP 断连错误识别：仅系统回收场景允许重
   assert.match(src, /depends on provider/, '仅当 logcat 显示应用因 provider 所属系统进程死亡被回收时才允许重试')
   assert.match(src, /FATAL EXCEPTION\[\\s\\S\]\{0,800\}Process: com\\\.familyvault\\\.app/, '应用自身 FATAL 崩溃绝不允许重试掩盖')
   assert.match(src, /retryOnSystemKill: true, device/, 'state-restore/back-navigation/record-permission-request 需启用系统回收重试')
+  assert.match(src, /'media-upload-image',[\s\S]*?\n  \}, \{\n    retryOnSystemKill: true,\n    device,\n    onRetry: async \(\) => \{[\s\S]*?launchFresh\(device, localPort\)/, 'media-upload-image 被系统回收时需重启应用并重新真实走完系统选择器选择/上传，不得绕过选择器或伪造回调')
+  assert.match(src, /系统选择器真实选择后 3 次均未收到 WebChromeClient 文件回调/, '系统回收重试耗尽后仍须以真实选择器回调失败报告，不降级为可选')
 })
 
 test('adb 设备序列号解析：优先使用 ANDROID_SERIAL 环境变量', () => {

@@ -39,6 +39,9 @@
  *     第二十七阶段：Android 14（API 34）PhotoPicker 打开时会同步 MediaStore 增量同步一次，若后台扫描尚未提交
  *     则缓存空列表且不会自动刷新；因此改为先同步 scan_file 并轮询确认索引元数据稳定，再打开选择器；
  *     若仍遇到空列表（“No photos or videos”），关闭并重新打开系统选择器重新同步（仍必须真实选择，不放宽断言）。
+ *     此外 API 34 google_apis 模拟器首次启动后 GMS 模块配置更新会自重启，系统可能连带回收依赖其 provider 的
+ *     应用进程（非应用自身崩溃、无 FATAL）；仅该情形下，media-upload-image 重启应用后完整重跑本项（重新真实
+ *     选择并上传），应用自身崩溃或业务断言失败仍直接失败，不重试、不伪造回调。
  *   - 设备设置修改（hide_error_dialogs/锁屏/SystemUI）仅允许 Android Emulator，原始状态在验收前保存，
  *     并在 finally 中恢复；恢复或回读失败即整体验收失败。
  *   - 未在实体 Android 真机上执行（CI 仅提供模拟器）；真机结果需发布前人工补验，不在本矩阵中伪造通过。
@@ -1687,6 +1690,30 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     shot('02-image-uploaded')
     record(checks, 'file-chooser', 'pass', `系统选择器真实选中 ${selection.file}（焦点 ${selection.focus}；浏览 ${JSON.stringify(selection.navTargets)}；确认 ${selection.confirmed}）→ WebChromeClient 回调 ${nativeFileEvidence.name}/${nativeFileEvidence.size}/${nativeFileEvidence.type}，URI 可读且 SHA-256=${nativeFileEvidence.sha256}，已上传并展示`)
     return `photoCount=${detail.count} src=${String(detail.src).slice(0, 60)}… nativeFile=${JSON.stringify(nativeFileEvidence)} toasts=${JSON.stringify(detail.toasts)}`
+  }, {
+    retryOnSystemKill: true,
+    device,
+    onRetry: async () => {
+      // API 34 google_apis 模拟器首次启动后 GMS 会因模块配置更新自重启，系统会连带回收依赖其
+      // FontsProvider 的应用进程（非应用崩溃，无 FATAL）。此时系统选择器可能已关闭或残留：
+      // 仅关闭残留系统选择器并在同一真实设备上重启应用，再完整重跑本项（重新真实点击系统选择器
+      // 并等待 WebChromeClient 回调完成上传，不绕过选择器、不伪造回调）。
+      try { page?.close() } catch { /* ignore */ }
+      page = null
+      let retryFocus = ''
+      try {
+        retryFocus = device.focusInfo().replace(/\s+/g, ' ').slice(0, 180)
+        if (/PhotoPicker|documentsui|providers\.media|ResolverActivity|ChooserActivity/i.test(retryFocus)) {
+          device.keyevent(4)
+          await sleep(900)
+        }
+      } catch { /* ignore */ }
+      if (Array.isArray(evidence.systemKillRetries)) {
+        evidence.systemKillRetries.push({ step: 'media-upload-image', at: new Date().toISOString(), focus: retryFocus })
+      }
+      const launched = await launchFresh(device, localPort)
+      page = launched.page
+    }
   })
 
   // 7. 图片下载 + SHA-256 完整性
@@ -2367,7 +2394,7 @@ async function main() {
   fs.mkdirSync(args.outDir, { recursive: true })
   const checks = []
   const shots = []
-  const evidence = { mediaStore: null, chooser: null }
+  const evidence = { mediaStore: null, chooser: null, systemKillRetries: [] }
   const startedAt = new Date().toISOString()
   let deviceInfo = {}
   let device = null
