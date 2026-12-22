@@ -4,7 +4,7 @@
 //
 // 覆盖：
 // - 当前仓库锁文件与 package.json（root/server/client）一致、overrides 生效、Dockerfile server-only 隔离
-// - 当前处置记录覆盖第十六阶段基线 19 项（路径、影响范围、修复版本、状态、剩余风险）
+// - 当前处置记录覆盖第十六阶段基线 19 项 fixed + 第二十三阶段新增 plist 链路 7 项 accepted（路径、影响范围、修复版本、状态、剩余风险）
 // - 合成审计：server 生产闭包出现 Critical/High 必须阻断；未登记 Critical/High 必须阻断；
 //   客户端/构建工具链 Critical/High 有 accepted 处置记录且写明剩余风险时可放行；
 //   服务端生产依赖不得 accepted；fixed 记录不得与当前审计矛盾；缺少必需字段/重复记录报错
@@ -86,10 +86,12 @@ test('实际仓库：锁文件一致、overrides 生效、Dockerfile 维持 serv
   }
 })
 
-test('实际处置记录：19 项基线漏洞全部有结构化记录且状态为 fixed，当前 clean 审计通过门禁', () => {
+test('实际处置记录：19 项基线漏洞全部 fixed、新增 plist 工具链 7 项 accepted 均有结构化记录，当前 clean 审计通过门禁', () => {
   const dispositions = JSON.parse(fs.readFileSync(DISPOSITIONS_PATH, 'utf8'))
   assert.equal(dispositions.schemaVersion, 1)
-  assert.equal(dispositions.records.length, 19)
+  assert.equal(dispositions.records.length, 26)
+  assert.equal(dispositions.records.filter(r => r.status === 'fixed').length, 19)
+  assert.equal(dispositions.records.filter(r => r.status === 'accepted').length, 7)
   assert.deepEqual(validateDispositions(dispositions), [])
   assert.deepEqual(dispositions.baseline.auditCounts, { info: 0, low: 0, moderate: 16, high: 1, critical: 2, total: 19 })
   for (const record of dispositions.records) {
@@ -98,7 +100,11 @@ test('实际处置记录：19 项基线漏洞全部有结构化记录且状态�
     assert.ok(record.resolution.length > 0)
     assert.ok(record.remainingRisk.length > 0)
     assert.ok(Array.isArray(record.advisoryIds))
-    assert.equal(record.status, 'fixed')
+    assert.ok(['fixed', 'accepted'].includes(record.status), '记录状态有效')
+    if (record.status === 'accepted') {
+      assert.notEqual(record.scope, 'server-runtime', 'accepted 记录不得属于服务端运行依赖')
+      assert.ok(record.remainingRisk.length >= 4, 'accepted 记录需写明剩余风险')
+    }
   }
   const byPkg = Object.fromEntries(dispositions.records.map(r => [r.package, r]))
   for (const name of ['node-cron', 'uuid', 'vite', 'cross-spawn', 'tar', 'glob', 'minimatch', 'esbuild', 'terser', '@capacitor/assets', 'node-html-parser', 'css-select', 'css-what', 'nodemon', 'unplugin-vue-components', 'vite-plugin-pwa', 'workbox-build', 'xcode', '@trapezedev/project']) {
@@ -110,6 +116,12 @@ test('实际处置记录：19 项基线漏洞全部有结构化记录且状态�
   assert.equal(byPkg['tar'].severity, 'high')
   assert.equal(byPkg['tar'].advisoryIds.length, 23)
   assert.equal(byPkg['vite'].severity, 'critical')
+  const acceptedPlist = dispositions.records.find(r => r.package === 'plist' && r.range === '<5.0.1')
+  assert.ok(acceptedPlist, '缺少 plist 高危及 accepted 记录')
+  assert.equal(acceptedPlist.severity, 'high')
+  assert.equal(acceptedPlist.status, 'accepted')
+  assert.equal(acceptedPlist.scope, 'dev-tool')
+  assert.ok(acceptedPlist.advisoryIds.includes('GHSA-rwwr-mcmf-whxp'))
 
   const gate = runGate({ root: ROOT, audit: cleanAudit })
   assert.equal(gate.ok, true, gate.errors.join('；'))

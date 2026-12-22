@@ -1365,3 +1365,59 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
 
 - 代码提交 `33bf854cc26defeb18daf29d2b3625c5b4c789db` 的 Run [`50819244279`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50819244279) 为完整 `success`（9 success + `android-api24-emulator` skipped），包含 `build-and-smoke`（服务端 247/247、Staging 11/11、升级验收）、Node 24/26、Docker、Android API 26/34/36 全部通过。
 - 验收报告文档提交 `0b0917b2d277644bfe9925253d6058558535b6f2` 的 Run [`50820912447`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50820912447)：其余 8 个 Job success + `android-api24-emulator` skipped；`android-emulator-acceptance (API 34)`（Job `156842926374`，https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50820912447/job/156842926374 ）在第 9 步失败：系统 PhotoPicker 显示 “This app can only access the photos you select / No photos or videos”，未显示已索引的测试图片 `fv-chooser-e2e.png`，导致 `media-upload-image` 及其后续检查前置失败（此前 install/launch/register/data-write/data-read 均 PASS、设备设置已恢复，`restoreOk:true`）。该次为系统照片选择器环境抖动（第十九、二十一阶段 CI 亦出现过相同签名，且本阶段代码提交 Run `50819244279` 的 API 34 Job 已通过），本阶段未修改任何 Android 代码/依赖/清单。后续文档复验 Run 结果记录在 PR #2 完成通知与交付说明中。
+
+# 第二十三阶段：恢复标记清理的持久化闭环（2026-12-22）
+
+分支 `fix/family-switch-data-leak`（PR #2）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged。未部署生产、未接触真实用户数据、未删除任何备份或用户数据、未引入新依赖、未降低既有安全测试要求。等待技术负责人独立复核。
+
+## 1. 修复内容（P2：`.recovery-pending` 删除缺少父目录 fsync）
+
+- **问题根因**：第二十二阶段 `removeRecoveryPendingMarker()` 只执行 `unlink`，未对标记父目录执行 `fsync`；恢复成功后标记删除可能未持久化，突然断电会使已删除的 `.recovery-pending` 目录项重新出现，下一次启动再次撤销全部会话（包括恢复成功后新登录的会话）。同时第二十二阶段“删除失败保留标记并继续运行”允许在标记状态不确定时创建新登录会话。
+- **实现**（`server/src/models/database.js`）：
+  1. `removeRecoveryPendingMarker(fsImpl, markerPath, options)` 改为严格协议：检查存在 → `unlink` → `syncDirectoryStrict(父目录)`；返回 `{ existed, cleared, stage, errorCode, directorySyncUnsupported, error }`。**只有实际 unlink 成功且父目录 fsync 成功才返回 `cleared:true`**；unlink 失败、父目录 fsync 失败（含平台/文件系统不支持）或标记不存在（`stage:"missing"`）均返回 `cleared:false` 与失败阶段/错误码，不吞错、不降级 best-effort。
+  2. **全部 `.recovery-pending` 删除路径统一走严格协议**：恢复后撤销成功后的清理、`writeRecoveryPendingMarker()` 目录 fsync 失败后的清理、隔离主库失败后的清理、正式数据库替换中断后的清理。新增 `markerCleanupLogFields()` 在失败日志记录 `markerCleanupCleared`/`markerCleanupStage`/`markerCleanupErrorCode`/`markerCleanupDirectorySyncUnsupported`，仍不含 sid、会话哈希、JWT、密码、媒体 URL 或用户数据。
+  3. **撤销结果与标记清理解耦**：`revokeSessionsAfterBackupRecovery()` 先用 `saveDatabase({ requireDirectorySync: true })` 确认撤销已可靠落盘（含 rename 后父目录 fsync），再严格清理标记；**标记清理失败绝不回滚已落盘的撤销结果**（不调用 `restoreSnapshot`）。
+  4. **标记清理失败的最终启动行为（fail-closed）**：unlink 失败、父目录 fsync 失败或标记缺失时，输出 `recovery_sessions_revoked`（`persisted:true`、`markerCleared:false`、清理阶段/错误码）和 `recovery_marker_cleanup_failed`（`result:"refused-startup"`、`revocationPersisted:true`、`markerStage`、`markerErrorCode`、`directorySyncUnsupported`）；`initDatabase()` 抛错，`startServer()` 在 `app.listen()` 前拒绝，进程非零退出、不监听 HTTP 端口，不创建新登录会话；`openedFromBackupRecovery` 重置。下次启动重新检查：标记仍在（unlink 失败/断电重现）则再次撤销全部活动会话并重试严格清理；标记已不存在（unlink 已生效但持久化未获确认）则按已持久化撤销结果健康启动，若断电使标记重现则下次启动再撤销；存储持续拒绝时持续拒绝启动，需运维修复存储/权限。**第二十二阶段“清理失败继续运行”的旧行为已被取代**，运行手册 15.1/15.3 已同步。
+  5. 新增仅测试使用的恢复流程阶段钩子 `revocation-persisted`、`marker-unlinked`、`marker-cleared`，用于真实子进程崩溃注入。
+  6. 保留标记残留时的重复撤销保护：仍只更新 `auth_sessions WHERE revoked_at IS NULL`，不删除/修改用户、家庭、家庭数据、媒体记录、`.bak` 或 `.corrupt-*` 证据。
+
+## 2. 新增测试与结果（`server/tests/recovery-marker-cleanup-durability.test.mjs`，6/6 通过）
+
+- **A unlink + 父目录 fsync 均成功**：真实进程包装 fs 记录事件顺序，断言 `marker-unlink` 之后存在 `dir-fsync-after-marker-unlink`（且撤销落盘前已有目录 fsync）；日志 `markerCleared:true`、无 `recovery_marker_cleanup_failed`；旧 JWT/旧媒体 401 `media-session-revoked`，重新登录 200，DB 旧会话 `revoked_at` 非空且 `revoke_reason='database-backup-recovery'`，标记已清理、`.bak` 与 1 个 `.corrupt-*` 证据保留、无临时文件。
+- **B unlink 成功、清理阶段父目录 fsync 失败（EIO）**：注入后启动非零退出，输出 `__CLEANUP_START_FAILED__`（`started:false`），无监听/`Server running`；日志 `recovery_sessions_revoked` 带 `markerCleared:false`、`markerCleanupStage:"directory-fsync"`、`markerCleanupErrorCode:"EIO"`，`recovery_marker_cleanup_failed` 带 `result:"refused-startup"`，无 `markerCleared:true`；磁盘撤销结果已持久化未回滚；unlink 已使标记不存在但未获持久化确认。随后写入标记模拟“断电后未确认删除重新出现”，下次启动重新撤销并清理（`trigger:"recovery-pending-marker"`、`markerCleared:true`），旧 JWT/旧媒体 401、重新登录 200、家庭数据完整；再下一次健康启动不重复撤销且新会话保持有效。
+- **C 清理阶段进程崩溃（三个边界）**：分别在 `revocation-persisted`、`marker-unlinked`、`marker-cleared` 以 `exit(137)` 崩溃；标记状态分别为存在/不存在/不存在，隔离证据保留、无临时残留，磁盘旧会话均已撤销。重启后旧 JWT 401、旧媒体 401 `media-session-revoked`、登录 200、家庭数据 marker 与 note 完整、标记清理（`revocation-persisted` 触发再次撤销并记录 `trigger:"recovery-pending-marker"`；其余两阶段健康启动不重复撤销且不出现 `database_recovered`）；二次重启后旧 JWT/旧媒体仍 401，重启后新会话保持 200。
+- **D 标记残留后再次启动**：恢复成功并可靠清理标记后模拟标记重新出现；重启触发重复撤销，原始旧 JWT/旧媒体 401，**恢复后新登录的活动会话也被再次撤销（401）**；重新登录 200、家庭数据 marker/note 完整、`/api/upload/integrity` `integrityFailed=0` 且 `ok>=1`、媒体重新签名下载 200 且 SHA-256 与原图一致、标记清理；后续健康启动不重复撤销且最新会话保持有效；DB 中旧会话保持撤销、存在活动会话。
+- **E 正常启动**：健康数据库启动现有会话 `/api/auth/me` 200，`getDatabaseRecoveryState().result === "not-needed"`、`recovered:false`，不输出 `database_recovered`/`recovery_sessions_revoked`/`recovery_marker_cleanup_failed`/`database_recovery_failed`/`database_recovery_refused`，无标记/证据/临时文件，DB 会话 `revoked_at` 保持 `null`。
+- **F 既有失败测试继续通过**：`recovery-marker-durability.test.mjs` 11/11（标记写入/文件 fsync/rename/父目录 fsync 失败、持久化顺序、隔离/替换后目录 fsync 失败、E 崩溃、F 连续重启、G 正常启动；I 已更新为清理失败 fail-closed：撤销已落盘不回滚、拒绝启动未监听、标记保留，故障解除后重启再次撤销并清理）；`recovery-session-revocation.test.mjs` 3/3（原有场景 A/B/C）；`database-backup-recovery.test.mjs` 9/9。
+- **G 恢复后新会话连续重启**：首次恢复日志 `markerCleared:true`、标记清理后，恢复后登录的新会话在连续 3 次重启中持续 200；旧 JWT/旧媒体持续 401；每次均不出现新的 `recovery_sessions_revoked` 或 `database_recovered`；所有输出不含 sid/JWT/密码/媒体 URL/新令牌。
+
+## 3. 完整回归与 CI 结果
+
+- 服务端：本地 `node --test server/tests/*.test.mjs` **253/253 通过**（较第二十二阶段 247 新增 6 项；退出码 0）。
+- 客户端：`node --test client/tests/*.test.mjs` **37/37 通过**；`npm run build` 成功（PWA precache 79），`verify-client-build.mjs` `ok:true, errors:0, precacheCount:79`。
+- 浏览器 E2E：`media-cache-revocation-e2e.test.mjs` 6/6、`release-browser-e2e.test.mjs` 6/6、`pwa-offline-e2e.test.mjs` 1/1（合计 **13/13**）。
+- 真实进程验收：`scripts/staging-acceptance.mjs` **11/11 PASS**（第 10 步新增断言日志含 `"markerCleared":true`）；`scripts/upgrade-acceptance.mjs` **6/6 PASS**。
+- 代码提交：`bd6b0b829276252045aee02e4913b7b89fbb2807`（父 `ba3d71fdbf39b389852fa350430d7a9381312138`，8 个文件：`server/src/models/database.js`、`server/tests/recovery-marker-cleanup-durability.test.mjs`、`server/tests/recovery-marker-durability.test.mjs`、`scripts/staging-acceptance.mjs`、`docs/RELEASE_OPERATIONS_RUNBOOK.md`、`README.md`、`docs/QUICKSTART.md`、`server/.env.example`）。
+- 运行手册新增第 16 节（16.1 实现、删除路径、清理失败最终启动行为与下次启动检查；16.2 验收命令与检查清单），同步 12.5、15.1、15.3、README、QUICKSTART、`server/.env.example`。
+- 代码提交的 GitHub Actions Run 结果与后续文档复验记录见本报告附表与 PR #2 完成通知。
+
+## 4. 未解决风险与待独立复核
+
+- **未解决风险**：
+  1. **清理失败的运维影响**：标记 unlink 或父目录 fsync 失败将拒绝启动（未监听端口），若存储持续拒绝删除/目录 fsync，服务将持续拒绝启动，必须修复存储/权限或迁移本地卷；不会再在标记状态不确定时继续服务。
+  2. **unlink 已成功但目录 fsync 失败的窗口**：当前文件系统视图中标记已不存在，本次启动仍拒绝；下次启动若标记未重现则健康启动并依赖已持久化撤销结果；若断电使标记重现则再次撤销（期间可能产生一次全员重登）。这是安全优先的预期行为。
+  3. **目录 fsync 依赖存储栈**：网络/共享/FUSE 文件系统不支持或语义不一致时 fail-closed；Windows 仅实测本地 NTFS；虚拟化/固件谎报写缓存仍可能破坏持久性。
+  4. **普通写盘仍为 best-effort 目录 fsync**（既有设计，仅恢复相关路径严格）。
+  5. **人工离线恢复仍需启动前创建 `.recovery-pending`**；漏建则旧会话不自动撤销。
+  6. **沿用边界**：单实例限制与无可靠重复写者检测、登录限流单进程内存、`TRUST_PROXY=true` 误配、未配 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 跳过外部 ASR、旧版本回滚不识别会话撤销与标记、`.bak`/离线备份可能保留旧会话需权限保护、真机/iOS/商店/缓存覆盖等既有未覆盖项、Android API 34 PhotoPicker 环境抖动。
+- **请技术负责人独立复核**：
+  1. `removeRecoveryPendingMarker()` 严格 unlink + 父目录 fsync 协议及全部删除路径（撤销后清理、标记创建目录 fsync 失败清理、隔离失败清理、替换中断清理）是否覆盖完整；
+  2. 清理失败时“撤销已落盘不回滚、不记录 `markerCleared:true`、拒绝启动未监听端口、下次启动重新检查”的最终行为是否满足任务要求，以及 unlink 成功/目录 fsync 失败后下次启动两种分支（标记重现/不重现）的安全性说明；
+  3. A-G 测试（含清理阶段三处崩溃、标记残留重复撤销数据/媒体完整、正常启动不误触发、恢复后新会话连续重启）与全量回归、CI 结果是否接受；本阶段不自行宣布可发布。
+
+## 附：第二十三阶段首轮 CI 失败与依赖安全门禁处置（2026-12-22）
+
+- 代码提交 `bd6b0b829276252045aee02e4913b7b89fbb2807` 的 Run [`50944883344`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50944883344) 中，Android 部署/构建/API 26/34/36、Docker、api24 可行性均 success，但 `build-and-smoke`、`node-runtime-compat (Node 24/26)` 在 `依赖安全门禁` 步骤失败：`npm audit` 在运行期间新检索到当日发布的 `GHSA-rwwr-mcmf-whxp`（`plist <5.0.1` 二进制 plist 解析不受控递归，high），导致 7 项 high 未登记：`plist`、`@capacitor/cli`、`@capacitor/assets`、`@trapezedev/project`、`native-run`、`simple-plist`、`xcode`。均位于本地/CI Capacitor 同步与资源生成工具链，`server` 生产依赖闭包 108 包仍为 0 critical/0 high、`npm audit --omit=dev --workspace=server` 为 0。
+- 处置：不引入新依赖、不修改运行依赖；上游所有相关包最新版仍声明 `plist ^3.x`，而修复版 `plist >=5.0.1` 为 ESM 主版本变更，强行 override 会破坏 CommonJS 工具链。按仓库既有门禁策略在 `docs/security/dependency-dispositions.json` 追加 7 条 `accepted` 记录（`scope` 为 `client-build`/`dev-tool`，含依赖路径、`GHSA-rwwr-mcmf-whxp`、无兼容修复版本说明、验证与剩余风险），记录总数 26（19 fixed + 7 accepted）；同步 `server/tests/dependency-security-gate.test.mjs`、`docs/security/DEPENDENCY_SECURITY.md` 与运行手册依赖门禁段落。
+- 本地复验：`node scripts/dependency-security-gate.mjs` 真实审计输出 `npm audit high=7`、`server 生产依赖闭包 packages=108 installScripts=0 critical=0 high=0`、`处置记录 total=26 fixed=19 accepted=7`、`GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；服务端全量 **253/253** 通过；客户端/构建/E2E/Staging/升级验收同前次结果（本次仅改依赖处置记录、相关单测与文档，不改运行代码）。
+- 后续提交的最终 CI Run 结果见 PR #2 完成通知与交付说明。

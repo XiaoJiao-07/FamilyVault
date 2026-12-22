@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-18",
+  "updatedAt": "2026-12-22",
   "baseline": {
     "stage": "第十六阶段基线（head 84d07b79a76fe76642155d80d185c3717eb6daa8 的 npm audit --json）",
     "auditCounts": {
@@ -762,6 +762,197 @@
       "verification": "npm ls 确认仅存在 xcode@4.0.0，旧嵌套 uuid@7.0.3 已移除。",
       "status": "fixed",
       "remainingRisk": "无；仅为 Capacitor 相关本地工具链的传递依赖。"
+    },
+    {
+      "package": "plist",
+      "range": "<5.0.1",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> plist@3.1.1",
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> native-run@2.1.0 -> plist@3.1.1",
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1",
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "simple-plist",
+      "range": "*",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1",
+        "familyvault-client@1.0.0 -> @capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> xcode@4.0.0 -> simple-plist@1.3.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "xcode",
+      "range": ">=0.8.3",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> xcode@4.0.0",
+        "familyvault-client@1.0.0 -> @capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> xcode@4.0.0"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "native-run",
+      "range": ">=1.1.0",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0",
+        "@capacitor/cli@9.2.0 -> native-run@2.1.0 -> plist@3.1.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "@capacitor/cli",
+      "range": ">=1.0.0-alpha.0",
+      "severity": "high",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/cli@9.2.0",
+        "@capacitor/cli@9.2.0 -> plist@3.1.1 / native-run@2.1.0 / xcode@4.0.0 -> simple-plist@1.3.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "@capacitor/assets",
+      "range": ">=1.0.1",
+      "severity": "high",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/assets@4.0.0",
+        "@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1 / xcode@4.0.0 -> simple-plist@1.3.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "@trapezedev/project",
+      "range": "*",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/assets@4.0.0",
+        "@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1 / xcode@4.0.0"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
     }
   ]
 }

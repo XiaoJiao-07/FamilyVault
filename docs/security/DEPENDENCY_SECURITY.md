@@ -34,17 +34,19 @@ CI（`.github/workflows/ci.yml`）：
 
 门禁实现位于 `scripts/dependency-security-gate.mjs`，单测位于 `server/tests/dependency-security-gate.test.mjs`（覆盖：服务端生产闭包 Critical/High 阻断、未登记 Critical/High 阻断、`accepted` 记录限制与剩余风险必填、`fixed` 记录矛盾、锁文件不一致、override 未生效、Dockerfile 退回客户端依赖/缺失 server-only 参数）。
 
-## 3. 当前审计结果（2026-12-18，升级后）
+## 3. 当前审计结果（2026-12-22）
 
 | 范围 | 结果 |
 |---|---|
-| `npm audit`（全部依赖） | **0**（critical 0 / high 0 / moderate 0 / low 0） |
-| `npm audit --omit=dev` | **0** |
+| `npm audit`（全部依赖） | **7 high**（critical 0 / high 7 / moderate 0 / low 0），全部来自 2026-12-22 新发布的 `GHSA-rwwr-mcmf-whxp`（`plist <5.0.1`）及其在 Capacitor 同步/资源生成工具链中的传播 |
+| `npm audit --omit=dev` | **5 high**（client 的 `@capacitor/cli` 工具链传递：`plist/native-run/simple-plist/xcode/@capacitor/cli`） |
 | `npm audit --omit=dev --workspace=server` | **0** |
-| server 生产依赖闭包 | **108 包、0 个安装脚本**，无 `uuid`，仅含 server 运行依赖 |
-| 第十五阶段基线 | 19 项（critical 2 / high 1 / moderate 16）→ 全部 `fixed` |
+| server 生产依赖闭包 | **108 包、0 个安装脚本、0 critical / 0 high**，无 `uuid`，仅含 server 运行依赖 |
+| 处置记录 | 26 条 = 第十六阶段基线 19 项全部 `fixed` + 2026-12-22 plist 供应链 7 项 `accepted`（仅 client-build / dev-tool） |
 
-> 升级前基线：`npm audit` 19 项；其中服务端生产闭包实际仅 2 项 moderate（`node-cron@3.0.3 -> uuid@8.3.2`），其余为 client / dev / 构建工具链传递依赖。
+> 历史基线（2026-12-18）：`npm audit` 19 项（critical 2 / high 1 / moderate 16），其中服务端生产闭包实际仅 2 项 moderate（`node-cron@3.0.3 -> uuid@8.3.2`），其余为 client / dev / 构建工具链传递依赖；已全部修复并保持 `fixed`。
+>
+> 2026-12-22 新 advisory 说明与 accepted 处置见 4.1；服务端生产镜像与 server 生产依赖闭包仍保持 0 critical / 0 high。
 
 ## 4. 第十六阶段处置清单（基线 19 项）
 
@@ -75,6 +77,14 @@ CI（`.github/workflows/ci.yml`）：
 | `nodemon > minimatch` | `11.0.18` | `nodemon@3.1.14`（最新）声明 `minimatch ^10.2.1`，上游无修复版 | `minimatch(path, rule, opts)` 与 nodemon `match()` watch/ignore 规则单测通过；仅开发热重载使用 |
 | `@capacitor/assets > node-html-parser` | `9.0.22` | `@capacitor/assets@4.0.0`（最新）精确锁定 `5.4.2`，上游无修复版 | `@capacitor/assets` 模块加载、`PwaAssetGenerator` 导出、`default(html)/querySelector/querySelectorAll/innerText` 单测通过；仅本地图标生成 CLI 使用 |
 
+### 4.1 2026-12-22 新增 plist 供应链告警（7 项 accepted）
+
+新 advisory `GHSA-rwwr-mcmf-whxp`（`plist` < 5.0.1：二进制属性列表解析器不受控递归，High，CVSS 7.5）使全量审计新增 7 项 high：`plist` 及其传播到的 `@capacitor/cli`、`@capacitor/assets`、`@trapezedev/project`、`native-run`、`simple-plist`、`xcode`（`@capacitor/cli@9.2.0 -> plist@3.1.1`、`native-run@2.1.0 -> plist@3.1.1`、`xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1`、`@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1 / xcode@4.0.0`）。
+
+- **影响范围**：仅本地/CI 的 Capacitor 同步（`cap sync`）与图标/资源生成工具链；`plist` 不进入 server 生产依赖闭包（`npm audit --omit=dev --workspace=server` 为 0），不被 Vite 打包进客户端静态运行时产物（`plist` 是 Node CLI 工具依赖）。
+- **不升级原因**：修复版 `plist >= 5.0.1` 为 ESM 主版本变更；上游最新 `@capacitor/cli@9.2.0`、`@capacitor/assets@4.0.0`、`@trapezedev/project@7.1.13`、`native-run@2.1.0`、`simple-plist@1.3.1`、`xcode@4.0.0` 均仍声明 `plist ^3.x`，强行 override 会破坏 CommonJS 工具链。按门禁策略不引入不兼容 override，在 `docs/security/dependency-dispositions.json` 登记 7 项 `accepted`（scope 为 `client-build` / `dev-tool`，逐项记录依赖路径、advisory、剩余风险）。
+- **剩余风险**：仅当开发/构建机解析不受信二进制 `.plist` 输入时可能触发递归耗尽/DoS；CI 与本地构建只处理仓库内受信输入，服务端运行镜像与客户端运行时不受影响。后续上游升级 `plist` 5.x 后应升级相关包并移除这 7 项 accepted 记录（审计门禁会持续报告直至清除）。
+
 ## 5. node-cron 4.x 迁移要点
 
 - 零依赖：4.6.0 不再依赖 `uuid`（原 `uuid@8.3.2` 从 server 生产闭包移除）。
@@ -86,7 +96,7 @@ CI（`.github/workflows/ci.yml`）：
 
 ## 6. 残余风险与后续
 
-- 当前 `npm audit` 全部范围 0 项；3 处 overrides 为上游暂无修复版本时的精确锁定，均已做兼容性验证，后续上游发布修复版本后应移除 override 并恢复原生版本范围。
+- 当前 `npm audit` 全部范围报告 7 项 high（2026-12-22 `GHSA-rwwr-mcmf-whxp`，仅 Capacitor 构建/CLI 工具链），已登记 7 项 `accepted` 并跟踪上游 `plist` 5.x 适配；server 生产依赖闭包与客户端运行时产物不受影响。3 处 overrides 为上游暂无修复版本时的精确锁定，均已做兼容性验证，后续上游发布修复版本后应移除 override 并恢复原生版本范围。
 - 运行时兼容：CI `node-runtime-compat` 矩阵同时验证 Node 24（Maintenance LTS，生产 Docker 与主构建固定）与 Node 26（当前 Active LTS）；未将生产 Docker 升级到 Node 26，亦未对 Node 26 做生产部署验证。
 - Android 真机人工验收与 iOS 构建、多架构镜像不在本阶段范围；Android 模拟器 API 26/34/36 真实安装与功能验收、Release APK/AAB（仅 CI 临时签名）校验见第十七阶段验收报告。
 - 依赖安全门禁依赖 `npm audit` 的在线 advisories 数据（CI 网络可用）；若 registry 不可达，门禁按失败处理（fail-closed），不跳过检查。
