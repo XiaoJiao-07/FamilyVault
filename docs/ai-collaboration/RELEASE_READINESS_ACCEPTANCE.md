@@ -1580,3 +1580,88 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
 5. **既有边界不变**：普通写盘仍沿用既有 best-effort 目录 fsync；单实例部署限制、人工离线恢复标记、登录限流单进程内存、旧版本回滚不识别会话撤销等第二十四阶段已披露边界保持不变。
 
 请技术负责人独立复核：严格目录持久化实现与公共工具抽取是否保持数据库恢复语义不变；19 项故障注入与联动测试断言是否充分；Windows NTFS CI 与 Linux CI 结果是否可接受；等待复核意见，不自行宣布 PR 获批。
+
+# 第二十六阶段：媒体文件句柄与异常清理完整性（2026-12-22）
+
+分支 `fix/family-switch-data-leak`（PR #2）；基线 `7dda21609289d36728da72a8d1bf0d032bfc82f9`；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged；未部署生产、未接触真实用户数据或生产备份、未删除任何文件或归档、未引入依赖、未调整已接受的 7 项 `plist` accepted 依赖安全告警状态。等待技术负责人独立复核，不自行合并。
+
+## 1. 修改文件清单
+
+| 文件 | 变更 |
+|---|---|
+| `server/src/services/mediaIntegrity.js` | 新增 `createFileCloseError()`、`attachSecondaryError()`、`closeFileHandles()`、`cleanupTempFileSync()`、`tempCleanupFields()`、`rollbackDestinationLink()`、`errorDiagnosticFields()`；重写 `sha256FileSync()`、`copyToTempFileSync()` 的句柄关闭协议；移除 `safeUnlinkSync()` 并重写 `placeVerifiedCopySync()` 的临时清理/落位/回滚结果；备份与恢复入口在读取、幂等分支前校验来源/目标目录链；失败结果透传 `fileClose*`、`tempCleanup*`、`destinationRollback*` 等诊断字段 |
+| `server/src/utils/durableDirectorySync.js` | 新增逐级 `lstatSync` 组件校验：拒绝符号链接/junction（`ESYMLINK`、`directorySymlinkRejected:true`、`directorySymlinkPath`）与非目录（`ENOTDIR`、`directoryNotDirectory:true`）；新增 `assertDirectoryPathRealSync()`；`ensureDirectoryDurableSync()` 创建前后双重校验并保留严格 fsync 顺序；新增诊断字段 `directoryInspectFailed`/`directoryNotReal`/`directoryMissing` |
+| `server/src/services/familyJoin.js` | 新增 `summarizeMediaDiagnostics()` 并在 `summarizeMediaBackup()`/`summarizeMediaRestore()` 透传句柄关闭、临时清理、回滚与符号链接拒绝诊断布尔/错误码（不内联绝对路径） |
+| `server/tests/media-handle-cleanup-safety.test.mjs`（新增） | 11 项故障注入与联动测试（见第 3 节） |
+| `server/tests/ci-actions-docker-deps.test.mjs` | 工作流断言同步包含新测试文件与更新后的 Linux/Windows 媒体专项步骤名称 |
+| `.github/workflows/ci.yml` | Linux `build-and-smoke` 与 Windows `windows-ntfs-recovery` 显式媒体专项命令追加 `server/tests/media-handle-cleanup-safety.test.mjs`，步骤名标明第二十六阶段句柄/符号链接安全 |
+| `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 更新 4.1/4.2 运维行为说明；新增第 19 节（句柄关闭、清理与回滚真实结果、符号链接拒绝策略、11 项测试映射、失败残留文件及处理表、验收命令与清单） |
+| `docs/ai-collaboration/RELEASE_READINESS_ACCEPTANCE.md` | 追加本阶段报告 |
+
+## 2. 每个异常路径的修复说明
+
+1. **临时文件 `closeSync()` 失败**：`copyToTempFileSync()` 在写入与 `fsyncSync` 成功后，通过 `closeFileHandles()` 关闭临时文件与源文件句柄；任一句柄 close 失败都抛出带 `fileCloseFailed:true`、`fileCloseErrorCode`、`fileCloseTarget`、`fileCloseContext` 的错误。`placeVerifiedCopySync()` 将其转换为 `ok:false`、`status:503`、`reason:"backup-io-error"` 并清理已创建的临时文件，绝不报告 `ok:true`。
+2. **源文件读取 close 失败**：`sha256FileSync()` 先读取/计算摘要，再显式关闭句柄；close 失败时抛出 close 诊断错误（不返回摘要），备份返回 `503 source-unreadable` 且不创建目标/临时残留；`inspectExistingRegularFileSync()` 捕获为 `unreadable:true`，阻止将已有目标误判为一致幂等成功。
+3. **SHA-256 读取 close 失败**：备份源文件、恢复备份文件（`503 backup-unreadable`）、临时文件哈希校验与已有目标校验（`unreadable`/冲突 409）均传播 close 失败；不忽略、不报告成功、不删除/改写原始备份与源文件。
+4. **原始业务异常不被覆盖**：读取失败或临时文件 fsync 失败时仍尝试关闭全部句柄；若 close 也失败，保留原始错误消息与 `errorCode`，close 诊断通过 `fileCloseFailed`、`fileCloseError`、`fileCloseErrorCode` 与 `secondaryErrors` 追加，不替换主动作异常。
+5. **多句柄关闭互不阻塞**：`closeFileHandles()` 对临时文件与源文件逐个独立 try/catch；临时文件 close 失败后仍关闭源文件，源文件 close 失败后仍关闭临时文件并清理；两个句柄同时 close 失败时两个都被尝试，首个 close 错误附带第二个到 `secondaryErrors`；测试断言包装 fs 的 `fds.size === 0` 确认无句柄遗漏关闭尝试。
+6. **临时文件 `unlink` 失败**：移除忽略异常的 `safeUnlinkSync()`，改为 `cleanupTempFileSync()`；仅 unlink 成功才 `tempCleaned:true`，失败返回 `tempCleaned:false`、`tempCleanupFailed:true`、`tempCleanupError`、`tempCleanupErrorCode`（ENOENT 另带 `tempAlreadyAbsent:true`）。失败路径清理失败时保留原始失败 `reason`/`error`/`errorCode` 作为主动作，清理失败仅附加诊断，不触碰正式目标与源文件/原始备份。
+7. **落位后临时文件清理失败**：硬链接落位成功且目录严格 fsync 成功后，若临时文件 unlink 失败，返回 `ok:false`/`503`（备份与恢复对称），字段 `tempCleaned:false`、`tempCleanupFailed:true`、`placed:true`、`destinationPersisted:true`；不删除刚生成的正式目标文件，残留 `.tmp-*` 如实存在。
+8. **目标链接回滚 unlink 失败**：目录 fsync 失败后仅回滚本次刚创建的 `dest` 链接；回滚 unlink 失败记录 `destinationRolledBack:false`、`destinationRollbackFailed:true`、`destinationRollbackError`、`destinationRollbackErrorCode`，保留目录 fsync 失败字段与真实 `tempCleaned` 结果，仍为 `ok:false`，不伪称回滚成功，也不删除任何先前已存在的目标文件。
+9. **目录符号链接拒绝（备份）**：备份入口在读取源前校验 `path.dirname(sourcePath)` 与 `path.dirname(destPath)`；`ensureDirectoryDurableSync()` 在 mkdir 前后逐级 `lstatSync` 校验并拒绝符号链接/junction/非目录；拒绝时返回 `503 backup-io-error`、`directorySymlinkRejected:true`、`directorySymlinkPath`、`errorCode:"ESYMLINK"`，不写外部目录/临时文件，外部既有文件不被修改，且不会因为外部已有内容一致文件而误报幂等成功。
+10. **目录符号链接拒绝（恢复）**：恢复入口在“目标已存在一致则幂等成功”之前校验恢复目标目录链与备份来源目录链，拒绝符号链接/junction/非目录；返回 `503 backup-io-error`、`directorySymlinkRejected:true`，不写外部目标目录、不创建恢复目录、不改写/删除外部备份，不误报幂等成功。
+11. **正常有效路径**：Linux 与 Windows NTFS 真实目录（无符号链接/junction）逐级校验通过，目录 fsync 顺序（父→各新建目录、落位后目标目录）与原有备份/恢复语义保持不变，正常路径 `tempCleaned:true`。
+12. **家庭切换/归档恢复联动**：`joinFamily()` 备份阶段遇符号链接目录/句柄/清理失败返回 `media-backup-failed`，不写归档、不改 membership/family_data/media_files/源文件；`restoreMembershipArchive()` 媒体恢复阶段遇符号链接目录/句柄/清理失败返回 `media-restore-failed`，不切换 membership、不新增归档、数据不变、原始备份保留且不被改写；`summarizeMediaBackup`/`summarizeMediaRestore` 透传新增诊断字段。
+
+## 3. 新增测试实际结果（`server/tests/media-handle-cleanup-safety.test.mjs`，11/11 通过）
+
+1. `P1 临时文件 fsync 成功但 close 失败（备份/恢复）`：备份与恢复两侧均 `ok:false/503/backup-io-error`，`fileCloseFailed:true`、`fileCloseErrorCode:"EIO"`、`tempCleaned:true`，无目标/临时残留，源文件与原始备份字节不变；临时 close 失败后仍关闭源/备份句柄，包装 fs 句柄全部关闭。
+2. `P1 源文件读取/SHA-256 读取 close 失败`：直接 `sha256FileSync` 抛错带 `fileCloseFailed/ErrorCode/Target`；备份 `503 source-unreadable`、恢复 `503 backup-unreadable`，无目标/临时残留，源文件与备份不变；读取错误（EIO）与 close 错误（EBADF）并存时保留读取错误并 `secondaryErrors` 记录 close；临时文件 fsync 失败（EIO）与 close 失败（EBADF）并存时保留 fsync 错误并附加 close 诊断且临时文件清理成功。
+3. `P1 多文件句柄关闭`：copy 阶段 source close 失败仍关闭临时文件并清理；temp 与 source 同时 close 失败时两个句柄均被尝试（事件日志验证、`secondaryErrors` 记录第二错误），临时文件清理成功，`fds.size === 0`。
+4. `P2 失败路径临时文件 unlink 失败`：保留原始写入失败 `error`/`errorCode:"EIO"`，`tempCleaned:false`、`tempCleanupFailed:true`、`tempCleanupErrorCode:"EACCES"`，无正式目标，残留临时文件 1 个，源文件不变。
+5. `P2 落位后临时文件 unlink 失败（备份/恢复）`：两侧均 `ok:false/503`、`tempCleaned:false`、`tempCleanupFailed:true`、`placed:true`、`destinationPersisted:true`，不删除已落位正式目标（SHA-256 正确），原始备份与源文件不变，残留临时文件 1 个。
+6. `P2 目标链接回滚 unlink 失败（备份/恢复）`：两侧均 `ok:false/503`、`directorySyncFailed:true`、`destinationRolledBack:false`、`destinationRollbackFailed:true`、`destinationRollbackErrorCode:"EACCES"`，目标链接仍存在且内容正确，源文件/原始备份不变，无临时残留。
+7. `P2 符号链接拒绝备份`：备份根目录符号链接、家庭子目录符号链接（外部已有内容一致备份，拒绝而非幂等成功）、上传来源目录符号链接三种场景均 `503 backup-io-error` + `directorySymlinkRejected:true` + `directorySymlinkPath` + `ESYMLINK`；外部目录无写入/无临时文件、外部既有文件 mtime 与内容不变、源文件不变。
+8. `P2 符号链接拒绝恢复`：恢复目标根目录符号链接（目标缺失）、恢复目标根目录符号链接且外部已有内容一致目标（拒绝而非幂等成功）、备份家庭子目录符号链接（外部有正确备份）均 `503 backup-io-error` + `directorySymlinkRejected:true`；外部目标目录无写入、恢复目录未创建、外部备份内容不变。
+9. `P2 正常目录路径备份与恢复`：真实目录下备份/恢复均 `ok:true/200`、`tempCleaned:true`，备份/恢复后 SHA-256 正确，临时文件句柄关闭、落位后严格 fsync 目标目录，无临时残留，源文件/原始备份不变。
+10. `P1-4 家庭切换前备份目录符号链接`：`joinFamily()` `ok:false/503/media-backup-failed`，失败项 `directorySymlinkRejected:true`，summary failed=1/backedUp=0；membership 保持原家庭、归档 0 条、`family_data`/`media_files` 不改、源文件不变、外部目录无写入。
+11. `P1-4 归档恢复时目标目录符号链接`：`restoreMembershipArchive()` `ok:false/503/media-restore-failed`，`mediaRestore.items[0].directorySymlinkRejected:true`；membership 保持当前家庭、归档数不增、`family_data`/`media_files` 不改、源文件未恢复、原始备份保留且字节不变、外部目录无写入。
+
+既有回归（本地人工，非 CI）：`media-durability.test.mjs` 19/19、`media-backup`/`media-archive`/`media-switch-compat`/`media-integrity` 合计 45/45；服务端全量 `server/tests/*.test.mjs` **287/287 通过**（日志 `work/r26-server-tests.log`）；依赖门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`（7 项 `plist` accepted 未调整）。本地人工结果不替代 CI 实测。
+
+## 4. CI 实测结果（区分 Linux CI 与 Windows NTFS CI）
+
+### 4.1 代码提交 CI（`ec3903f5fd6346e87cde84dee24f43c7e7d01e66`）
+
+Run [`50959913668`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50959913668)：
+
+- **Linux CI `build-and-smoke` success**：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50959913668/job/157319538403 （日志 `work/r26-build-job.txt`）
+  - 依赖安全门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；
+  - 服务端全量 **287/287 通过**（`ℹ tests 287 / pass 287 / fail 0`）；
+  - 客户端 **37/37 通过**；
+  - 显式媒体专项（含 `media-handle-cleanup-safety.test.mjs` 11/11 与 `media-durability.test.mjs` 19/19）**45/45 通过**（`ℹ tests 45 / pass 45 / fail 0`）；
+  - 客户端构建校验 `CLIENT_BUILD_RESULT={"ok":true,"errors":0,"precacheCount":79}`；
+  - 浏览器 E2E 13/13（`release-browser-e2e` 6/6、`pwa-offline-e2e` 1/1、`media-cache-revocation-e2e` 6/6）；Staging 验收 11/11 步骤通过（`STAGING_ACCEPTANCE_RESULT.ok=true`）；升级/重启等相关测试通过。
+- **Windows NTFS CI（`windows-ntfs-recovery`）success**：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50959913668/job/157319538603 （日志 `work/r26-windows-job.txt`，真实 NTFS 非模拟文件系统）
+  - 环境实测：`OS: Microsoft Windows NT 10.0.26100.0`、`Node: v24.24.0`、`Runner temp drive D: FileSystemType=NTFS DriveType=Fixed`、`Test temp dir: C:/Users/runneradmin/AppData/Local/Temp/ (drive C: FileSystemType=NTFS)`、`Node os.tmpdir(): C:/Users/RUNNER~1/AppData/Local/Temp`（NTFS 卷）；
+  - 恢复标记专项 **34/34 通过**；
+  - 显式媒体专项（含新增 `media-handle-cleanup-safety.test.mjs` 11/11）**45/45 通过**（真实 NTFS 上运行硬链接/目录句柄 `O_RDWR` + `FlushFileBuffers`/目录项持久化/句柄关闭/符号链接 junction 拒绝测试）；
+  - Windows 服务端全量 **287/287 通过**；
+- **同 Run 其它 Job**：`node-runtime-compat (Node 24/26)` success；`docker-deploy-acceptance` success；`android-build-acceptance` success；`android-api24-feasibility` success；`android-api24-emulator` skipped（既有条件）；`android-emulator-acceptance (API 26)` success；`android-emulator-acceptance (API 36)` success；`android-emulator-acceptance (API 34)` **failure**：日志显示系统 PhotoPicker 显示 “This app can only access the photos you select / No photos or videos”，未找到预置测试图片 `fv-chooser-e2e.png`，导致 `media-upload-image` 及后续项前置失败（`ACCEPTANCE_GATE_RESULT.ok=false`、`restoreOk:true`）。此为第二十四/二十五阶段已记录的同一 API 34 模拟器环境 PhotoPicker 抖动，本阶段未修改 Android 代码；仅该 Job 失败，其余 9 个实际执行 Job 全部 success。最终文档提交触发的 CI 结果见 PR #2 第二十六阶段完成通知。
+
+## 5. 失败清理后可能残留的文件与处理、尚未解决的风险
+
+- **残留文件与处理**（亦见 RUNBOOK 第 19.5 节）：
+  1. 失败路径临时文件 unlink 失败：目标目录残留 `.目标名.tmp-<token>`（可能半写入），接口 `ok:false`、无正式目标，原备份/源文件不变；排查权限/磁盘/锁定后人工删除该 `.tmp-*`，重试使用新随机 token 不覆盖正式文件。
+  2. 落位后临时文件 unlink 失败：正式目标已落位且目录 fsync 成功（内容校验通过），同时残留 `.tmp-*`；接口 `ok:false/503`、`placed:true`、`destinationPersisted:true`，不删除正式目标；修复清理原因后人工删除 `.tmp-*`，重试通过已有目标一致校验并严格 fsync 后幂等成功。
+  3. 目录 fsync 失败且回滚 unlink 失败：本次目标链接残留且未获目录持久化确认；接口 `ok:false/503`、`destinationRolledBack:false`、`destinationRollbackFailed:true`、`destinationRollbackErrorCode`；重试要求严格 fsync 目标目录后才会幂等成功，或确认后人工删除该本次链接（不影响既有原始备份）。
+  4. 目录创建/父目录 fsync 失败可能留下本次创建的空目录；符号链接拒绝场景无本次写入残留；均由接口失败明确记录，不产生虚假成功。
+- **尚未解决风险**：
+  1. Windows 仅实测 NTFS（GitHub `windows-latest` 与本地），ReFS/exFAT/FAT/SMB/CIFS/虚拟化过滤驱动未逐一验证；不支持目录 fsync、硬链接或含符号链接/junction 路径时按 fail-closed 明确失败。
+  2. 符号链接拒绝策略逐级校验整条绝对路径（含系统临时目录祖先）；若部署环境将合法存储路径放在符号链接下会被拒绝，需要改为真实本地目录（这是有意的安全边界）。
+  3. 失败清理残留需运维监控磁盘/权限并人工清理（见上）；权限/存储持续故障时备份/恢复/家庭切换会持续 fail-closed，不产生虚假成功。
+  4. 7 项 `plist` High 仍为 `accepted`（上游仍声明 `plist ^3.x`，未伪造 fixed/未删除/未 override/未降级门禁），继续跟踪上游迁移。
+  5. 既有边界不变：普通写盘 best-effort 目录 fsync、单实例部署限制、无可靠重复写者检测、人工离线恢复标记、登录限流单进程内存、旧版本回滚不识别会话撤销等第二十四/二十五阶段披露边界保持原状。
+  6. API 34 模拟器 PhotoPicker 环境抖动仍存在（非本阶段引入；本阶段 CI 中仅该 Job 失败，Linux 与 Windows NTFS 及另两个 Android API Job 均 success）。
+
+请技术负责人独立复核：文件句柄关闭/多句柄清理与原始异常保留语义；临时文件清理失败与目标回滚失败的真实结果（含落位后清理失败不报告成功且保留正式目标）；逐级目录校验拒绝符号链接/junction 是否满足备份/恢复/家庭切换/归档恢复安全边界且不破坏正常 Windows NTFS 与 Linux 路径；11 项新增测试与 Linux/Windows NTFS CI 结果是否可接受。不自行宣布 PR 获批。

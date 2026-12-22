@@ -290,6 +290,7 @@ npm run upgrade:acceptance
    - 失败返回 409 或 503，`reason: media-backup-failed` 且逐项给出失败原因：`missing-recorded-sha256`（历史记录未回填 SHA-256，先执行第 3 节维护任务）、`source-missing`/`source-size-mismatch`/`source-hash-mismatch`/`source-unreadable`（源文件异常，先修复/取证）、`backup-conflict`（目标已有不同内容备份，绝不覆盖）、`backup-io-error`/`backup-verification-failed`（磁盘/权限/校验/目录持久化异常，先排查存储）；
    - 任一记录失败整体 `ok:false`，已成功备份的不可变副本保留，修复后可重试且幂等；
    - **第二十五阶段起目录持久化严格 fail-closed**：临时文件 fsync 后经硬链接不覆盖落位，落位后对目标目录执行严格 `syncDirectoryStrict()`（目录 open/fsync/close 任一步失败即返回失败，`backup-io-error` + `directorySyncFailed:true`、`directorySyncStage`、`errorCode`、`directorySyncUnsupported`；不会再出现 best-effort 吞错后返回 `ok:true`）。支持目录 fsync 与硬链接的文件系统才可完成备份；不支持时明确失败并拒绝宣称成功，目标目录 fsync 失败会回滚本次刚创建的链接。
+   - **第二十六阶段起句柄/清理/符号链接严格 fail-closed**：备份源文件或临时文件 `closeSync()` 失败明确失败并带 `fileCloseFailed:true`、`fileCloseErrorCode`、`fileCloseTarget`（原始读写/fsync 异常保留，close 失败仅附加 `secondaryErrors`）；仅临时文件 `unlink` 成功才报告 `tempCleaned:true`，失败记录 `tempCleaned:false`、`tempCleanupFailed:true`、`tempCleanupError`、`tempCleanupErrorCode`（`ENOENT` 另带 `tempAlreadyAbsent:true`）；落位后临时清理失败返回 `ok:false`、`reason:"backup-io-error"` 且保留已验证目标（`placed:true`、`destinationPersisted:true`）；目录 fsync 失败回滚链接时若 unlink 失败记录 `destinationRolledBack:false`、`destinationRollbackFailed:true`、`destinationRollbackError`、`destinationRollbackErrorCode`；源/目标目录链任何一级为符号链接（含 Windows junction）或非真实目录时拒绝备份，返回 503 `backup-io-error`、`directorySymlinkRejected:true`、`directorySymlinkPath`、`errorCode:"ESYMLINK"`。
 
 ### 4.2 恢复（仅当前家庭；不覆盖已有不同内容文件）
 
@@ -302,6 +303,7 @@ curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
 - 已有且哈希一致的文件视为幂等成功（`already-present`）；目标位置存在不同内容时返回 409 `restore-target-conflict`，绝不覆盖；
 - 备份缺失返回 404 `backup-missing`；备份内容不一致返回 409 `backup-hash-mismatch`（拒绝恢复且不写目标）；无已记录 SHA-256 返回 409 `missing-recorded-sha256`；IO/校验/目录持久化异常返回 503。
 - **严格目录持久化**：恢复同样以临时文件 + fsync + 哈希校验 + 硬链接不覆盖落位，并在新建恢复目录层级后按父目录→各新建目录顺序严格 fsync、落位后严格 fsync 目标目录；任何目录 open/fsync/close 失败都会明确失败并回滚本次新建的目标链接（`destinationRolledBack`），已有目标一致时的幂等成功也需严格 fsync 目标目录。恢复失败不会删除或修改原始备份。
+- **第二十六阶段恢复异常路径**：恢复前预先校验备份来源目录链与目标目录链（`allowMissing` 仅允许尾部不存在，已存在层级必须为真实目录），在“已有目标一致”的幂等分支之前拒绝任何符号链接（`directorySymlinkRejected:true`、`directorySymlinkPath`、`errorCode:"ESYMLINK"`），防止通过符号链接目录向外写入或伪报幂等成功；临时文件/备份读取的 `closeSync` 失败、临时文件清理失败、回滚链接失败均按与备份一致的字段明确失败，不覆盖已有目标文件、不删除或改写原始备份。
 - **损坏文件处置**：先保留证据，不直接删除/覆盖。将损坏文件重命名隔离（如 `mv <uploadDir>/<file> <uploadDir>/<file>.corrupt-evidence`），确认 `integrity` 报告 `missing` 后调用 `/restore`；恢复完成再核对 `GET /api/upload/integrity` 全部 `ok`。若需人工从离线副本补齐，必须校验 SHA-256 后再放入 `uploadDir` 并确认所有记录一致。
 - **与数据库一致性**：媒体文件与 `media_files` 记录、`family_data` 必须成对备份。建议周期 = 数据库快照（含 `.bak`）+ `uploads/` 只读副本 + `media-archive/` 只读副本，并按 `GET /api/upload/manifest` 对账；媒体备份接口不替代数据库备份。注意 `database.sqlite.bak` 仅是上一次成功保存的上一代版本，不是长期多代备份。
 
@@ -1020,3 +1022,72 @@ node --test server/tests/media-durability.test.mjs
   - [ ] 任何目录 open/fsync/close 失败、硬链接失败或不支持目录 fsync 的文件系统均 fail-closed，接口/归档流程不报告成功，已有备份/源文件/原始备份不被覆盖或删除；
   - [ ] Windows CI 日志可确认真实 NTFS 与测试结果；本地人工测试单独标注、不冒充 CI；
   - [ ] 等待技术负责人独立复核，不自行宣布可发布。
+
+## 19. 第二十六阶段：媒体文件句柄与异常清理完整性
+
+### 19.1 文件句柄关闭异常（`sha256FileSync` / `copyToTempFileSync`）
+
+- **`sha256FileSync()`**：打开、读取、关闭三段式处理。读取/打开失败时仍尝试关闭句柄；若 close 也失败，保留原始读写错误作为主动作异常，并在其上附加 `fileCloseFailed:true`、`fileCloseError`、`fileCloseErrorCode`、`fileCloseTarget`、`fileCloseContext` 及 `secondaryErrors` 列表（不覆盖原始异常）。读取成功但 `closeSync()` 失败时抛出带同样诊断字段的错误，绝不返回摘要冒充读取/校验成功。
+- **`copyToTempFileSync()`**：使用 `closeFileHandles()` 逐个尝试关闭临时文件与源文件句柄；任一 close 失败不阻止其余句柄的关闭尝试与随后的临时文件清理。主流程返回 `{ writtenBytes, tempCreated: true }`；失败时抛出错误带 `tempCreated`：
+  - 写入/fsync 等主异常存在时保留主异常，close 失败仅附加 `fileCloseFailed` 等字段与 `secondaryErrors`；
+  - 主流程成功但任一 close 失败时，以首个 close 错误抛出，其余 close 失败记录在 `secondaryErrors`；
+  - 调用方 `placeVerifiedCopySync()` 将 close 错误转换为 `ok:false`、`status:503`、`reason:"backup-io-error"`，并保留 `fileCloseFailed`/`fileCloseErrorCode`/`fileCloseTarget`/`fileCloseContext`。
+- **其它读取路径**：`inspectExistingRegularFileSync()` 在 `sha256FileSync()` close 失败时返回 `unreadable:true`（并携带 close 诊断字段），备份/恢复将其作为 `backup-conflict`/`restore-target-conflict` 拒绝，不会误判为一致而幂等成功；备份源文件 close 失败返回 `503 source-unreadable`，恢复读取备份 close 失败返回 `503 backup-unreadable`。
+
+### 19.2 临时文件清理与目标链接回滚结果（移除 `safeUnlinkSync`）
+
+- **`cleanupTempFileSync()`**：仅当 `unlinkSync` 调用成功时返回 `cleaned:true`，调用方才可输出 `tempCleaned:true`。任何 unlink 异常（包括 `ENOENT`、`EIO`、`EACCES`、`EPERM` 等）都返回 `cleaned:false` 并生成 `tempCleaned:false`、`tempCleanupFailed:true`、`tempCleanupError`、`tempCleanupErrorCode`（`ENOENT` 额外记录 `tempAlreadyAbsent:true`）。
+- **失败路径**：写入/校验/硬链接失败后的临时文件清理失败时，保留原始失败 `reason`、`error`、`errorCode`（如 `backup-verification-failed` / `backup-io-error`），清理失败字段作为附加诊断；不触碰正式目标、源文件与原始备份。
+- **落位后清理失败**：硬链接落位成功、目标目录严格 fsync 成功后，若临时文件清理失败，返回 `ok:false`、`status:503`、`reason:"backup-io-error"`（消息明确“已落位并完成目录持久化，但临时文件清理失败，拒绝报告成功”），字段 `tempCleaned:false`、`tempCleanupFailed:true`、`tempCleanupErrorCode`、`placed:true`、`destinationPersisted:true`；不删除刚生成的正式目标文件，临时文件残留在目标目录中如实存在。恢复路径行为对称（`restored:false`，原始备份保留）。
+- **目标链接回滚失败**：目标目录 fsync 失败时只回滚本次刚创建的 `dest` 链接。回滚 unlink 失败记录 `destinationRolledBack:false`、`destinationRollbackFailed:true`、`destinationRollbackError`、`destinationRollbackErrorCode`，同时保留目录 fsync 失败字段（`directorySyncFailed`/`directorySyncStage`/`errorCode`）与 `tempCleaned` 真实结果；结果仍为 `ok:false`，绝不伪称回滚成功，也不删除任何先前已存在的正式目标文件。
+
+### 19.3 目录符号链接拒绝策略
+
+- **逐级真实目录校验**：`utils/durableDirectorySync.js` 新增 `assertDirectoryPathRealSync()` 与内部逐级检查：从文件系统根到目标目录对每一级组件执行 `lstatSync`：
+  - 任何组件为符号链接（Linux 符号链接、Windows NTFS junction 均经 `isSymbolicLink()` 识别）→ 抛出 `code:"ESYMLINK"`、`directorySymlinkRejected:true`、`directorySymlinkPath:<组件路径>`、`directoryNotReal:true`；
+  - 任何组件存在但不是目录 → 抛出 `code:"ENOTDIR"`、`directoryNotDirectory:true`、`directoryNotReal:true`；
+  - 其他 lstat 异常 → `directoryInspectFailed:true`（不吞错）。
+- **新建前后双重校验**：`ensureDirectoryDurableSync()` 在 `mkdirSync({recursive:true})` 之前逐级校验并记录缺失链，创建后再次逐级校验确认均为真实目录，然后才按“父目录 → 各新建目录”顺序严格 fsync；拒绝符号链接时不会创建或写入任何文件。
+- **备份/恢复路径解析**：`backupMediaFileSync()` 在读取源文件/探测已有备份之前校验源媒体目录链与备份目标目录链；`restoreMediaFileSync()` 在“目标已存在一致则幂等成功”的分支之前校验恢复目标目录链与备份来源目录链。符号链接或非真实目录一律 fail-closed：返回 `ok:false`、`status:503`、`reason:"backup-io-error"`，携带 `directorySymlinkRejected:true`、`directorySymlinkPath`、`errorCode:"ESYMLINK"`（或 `directoryNotDirectory:true`/`ENOTDIR`），不会把外部目录中内容一致的文件误判为 `alreadyPresent` 幂等成功，也不在外部目录写入任何目标/临时文件。
+- **有效路径不受影响**：正常 Linux 目录路径与 Windows NTFS 真实目录（无符号链接/junction）继续通过校验并执行备份/恢复；仅明确拒绝符号链接/非目录偏离路径。
+
+### 19.4 新增故障注入测试（`server/tests/media-handle-cleanup-safety.test.mjs`，11 项）
+
+1. **临时文件 fsync 成功但 close 失败（备份/恢复）**：`ok:false/503/backup-io-error`，`fileCloseFailed:true`、`fileCloseErrorCode:"EIO"`、`tempCleaned:true`，无目标/临时残留，源文件与备份不变，临时 close 失败后仍尝试关闭源/备份句柄。
+2. **源文件 / SHA-256 读取 close 失败**：直接 `sha256FileSync` 抛错带 close 诊断；备份 `503 source-unreadable`、恢复 `503 backup-unreadable`，无目标残留、源文件/原始备份不变；原始读取错误与 close 错误并存时保留读取错误并附加 `secondaryErrors`；临时文件 fsync 失败与 close 失败并存时保留 fsync 错误为主错误。
+3. **多文件句柄清理**：copy 阶段 source close 失败时仍关闭临时文件并清理；temp 与 source 同时 close 失败时两个句柄均被尝试关闭、`secondaryErrors` 记录第二错误、临时文件清理结果真实；`fds.size === 0` 确认全部打开句柄获关闭尝试。
+4. **失败路径临时文件 unlink 失败**：保留原始写入失败 `error`/`errorCode:"EIO"`，`tempCleaned:false`、`tempCleanupFailed:true`、`tempCleanupErrorCode:"EACCES"`，无正式目标，残留临时文件 1 个如实存在，源文件不变。
+5. **落位后临时文件 unlink 失败（备份/恢复）**：`ok:false/503`、`tempCleaned:false`、`tempCleanupFailed:true`、`placed:true`、`destinationPersisted:true`，不报告成功、不删除已落位正式目标、原始备份与源文件不变，残留临时文件 1 个。
+6. **目标链接回滚 unlink 失败（备份/恢复）**：`ok:false/503`、`directorySyncFailed:true`、`destinationRolledBack:false`、`destinationRollbackFailed:true`、`destinationRollbackErrorCode:"EACCES"`，目标链接仍存在且内容正确（如实呈现），源文件/原始备份不变，无临时残留。
+7. **符号链接拒绝备份**：备份根目录为符号链接、家庭子目录为符号链接且外部已有内容一致备份、上传来源目录为符号链接三种场景均 503 `backup-io-error` + `directorySymlinkRejected:true` + `directorySymlinkPath` + `ESYMLINK`；外部目录无写入/无临时文件、外部既有文件 mtime 与内容不变、源文件不变，未误报幂等成功。
+8. **符号链接拒绝恢复**：恢复目标根目录为符号链接（目标缺失）、恢复目标根目录为符号链接且外部已有内容一致目标（拒绝而非幂等成功）、备份家庭子目录为符号链接（外部有正确备份）均 503 `backup-io-error` + `directorySymlinkRejected:true`；外部目标目录无写入、恢复目录不被创建、外部备份字节不变。
+9. **正常目录路径备份与恢复**：无故障注入包装真实 fs 下备份/恢复均成功，`tempCleaned:true`、临时文件句柄被关闭、落位后严格 fsync 目标目录、无临时残留、SHA-256 正确、原始备份与源文件不变。
+10. **家庭切换联动**：备份目录为符号链接时 `joinFamily()` 返回 `ok:false/503/media-backup-failed`，失败项 `directorySymlinkRejected:true`，membership、归档数（0）、`family_data`、`media_files`、源文件均不变，外部目录无写入。
+11. **归档恢复联动**：恢复目标目录为符号链接时 `restoreMembershipArchive()` 返回 `ok:false/503/media-restore-failed`，`mediaRestore.items[0].directorySymlinkRejected:true`，membership 仍为当前家庭、不新增归档、数据不变、原始备份保留且未被改写、外部目录无写入。
+
+### 19.5 失败清理后可能残留的文件及处理方式
+
+| 场景 | 可能残留 | 结果保证 | 处理方式 |
+|---|---|---|---|
+| 失败路径临时文件 unlink 失败 | 目标目录下 `.目标名.tmp-<token>` 临时文件（已完整写入或半写入） | 接口 `ok:false`，无正式目标/链接，源文件与原备份不变；`tempCleaned:false` + `tempCleanupErrorCode` 可诊断 | 先排查权限/磁盘/安全软件锁定，再人工删除该 `.tmp-*` 残留；重试使用新随机 token，不覆盖正式文件 |
+| 落位后临时文件 unlink 失败 | 正式目标文件（已验证哈希且目录 fsync 成功）+ `.tmp-*` 残留 | 接口 `ok:false/503`，`placed:true`、`destinationPersisted:true`、`tempCleaned:false`，不删除正式目标 | 正式目标内容正确；排查清理失败原因后人工删除 `.tmp-*`；重试会通过已有目标一致性校验并严格 fsync 目标目录后幂等成功 |
+| 目标目录 fsync 失败且回滚 unlink 失败 | 未被目录持久化确认的本次目标链接 | 接口 `ok:false/503`，`directorySyncFailed:true`、`destinationRolledBack:false`、`destinationRollbackFailed:true`、`destinationRollbackErrorCode` | 该目标内容来自已校验源/备份但未获持久化确认；重试会检测到一致目标并要求严格 fsync 目标目录后才幂等成功；如需回滚可在确认后人工删除该本次目标链接（不影响已有原始备份） |
+| 目录创建/父目录 fsync 失败 | 本次创建的空目录层级 | 接口 `ok:false`，未写文件，不触碰已有文件 | 修复存储/权限后重试；空目录可按运维流程清理 |
+| 目录符号链接被拒绝 | 无本次写入残留 | 接口 `ok:false/503`，`directorySymlinkRejected:true`；外部目录与已有文件不变 | 检查 `MEDIA_BACKUP_DIR`/`UPLOAD_DIR` 部署路径，确保为真实本地目录而非符号链接/junction；改为真实目录后重试 |
+
+### 19.6 验收命令与检查清单
+
+```bash
+# Linux CI（ubuntu-latest）与 Windows NTFS CI（windows-latest，真实 NTFS）
+node --test server/tests/media-handle-cleanup-safety.test.mjs server/tests/media-durability.test.mjs server/tests/media-backup.test.mjs server/tests/media-archive.test.mjs server/tests/media-switch-compat.test.mjs
+node --test "server/tests/*.test.mjs"
+# 本机人工辅助（不替代 CI）
+node --test server/tests/media-handle-cleanup-safety.test.mjs
+```
+
+- [ ] `media-handle-cleanup-safety.test.mjs` 11/11 通过（Linux CI 与 Windows NTFS CI 均显式运行）；
+- [ ] 既有媒体测试（`media-durability` 19/19、`media-backup`、`media-archive`、`media-switch-compat`、`media-integrity`）与服务端全量回归通过；
+- [ ] 文件 close 失败/临时清理失败/回滚失败/目录符号链接均 fail-closed，接口与家庭切换/归档恢复不报告成功，已有备份、源文件、既有目标文件不被覆盖或删除；
+- [ ] 依赖安全门禁保持 7 项 `plist` accepted 状态不变（未伪造 fixed、未删除、未 override、未降低门禁）；
+- [ ] Windows CI 日志确认真实 NTFS 与媒体专项结果；本地人工结果单独标注，不冒充 CI 实测；
+- [ ] 等待技术负责人独立复核，不自行宣布可发布。
