@@ -142,7 +142,12 @@ function summarizeMediaBackup(result) {
       created: item.created === true,
       alreadyPresent: item.alreadyPresent === true,
       backupRelativePath: item.backupRelativePath || null,
-      ...(item.reason ? { reason: item.reason } : {})
+      ...(item.reason ? { reason: item.reason } : {}),
+      ...(item.error ? { error: item.error } : {}),
+      ...(item.errorCode ? { errorCode: item.errorCode } : {}),
+      ...(item.directorySyncFailed === true ? { directorySyncFailed: true } : {}),
+      ...(item.directorySyncUnsupported === true ? { directorySyncUnsupported: true } : {}),
+      ...(item.directorySyncStage ? { directorySyncStage: item.directorySyncStage } : {})
     }))
   }
 }
@@ -162,18 +167,24 @@ function summarizeMediaRestore(result) {
       restored: item.restored === true,
       alreadyPresent: item.alreadyPresent === true,
       backupRelativePath: item.backupRelativePath || null,
-      ...(item.reason ? { reason: item.reason } : {})
+      ...(item.reason ? { reason: item.reason } : {}),
+      ...(item.error ? { error: item.error } : {}),
+      ...(item.errorCode ? { errorCode: item.errorCode } : {}),
+      ...(item.directorySyncFailed === true ? { directorySyncFailed: true } : {}),
+      ...(item.directorySyncUnsupported === true ? { directorySyncUnsupported: true } : {}),
+      ...(item.directorySyncStage ? { directorySyncStage: item.directorySyncStage } : {})
     }))
   }
 }
 
 /** 离开家庭前实际备份媒体二进制；失败返回明确失败结果，不进行任何 DB 修改 */
-function backupBeforeLeaving(db, membership, { now, mediaDir, backupDir }) {
+function backupBeforeLeaving(db, membership, { now, mediaDir, backupDir, fsImpl = undefined }) {
   if (!membership) return { ok: true, backup: null }
   const backup = backupFamilyMediaSync(db, membership.family_id, {
     uploadDir: mediaDir,
     backupDir,
-    now
+    now,
+    fsImpl
   })
   if (!backup.ok) {
     return {
@@ -194,7 +205,7 @@ function backupBeforeLeaving(db, membership, { now, mediaDir, backupDir }) {
  * 用邀请码加入家庭。
  * 返回：{ ok, status?, familyId?, role?, archivedFrom?, confirmationRequired? }
  */
-export function joinFamily(db, { userId, code, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined, backupDir = undefined }) {
+export function joinFamily(db, { userId, code, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined, backupDir = undefined, fsImpl = undefined }) {
   const target = queryOne(db, 'SELECT * FROM families WHERE invite_code = ?', [code])
   if (!target) return { ok: false, status: 404, message: '邀请码无效' }
 
@@ -217,7 +228,7 @@ export function joinFamily(db, { userId, code, confirmArchive = false, now = new
 
   // 第七轮：离开旧家庭前先真正备份媒体二进制并校验 SHA-256；
   // 备份失败必须明确失败，不能写入归档事务或切换 membership。
-  const prepared = backupBeforeLeaving(db, membership, { now, mediaDir, backupDir })
+  const prepared = backupBeforeLeaving(db, membership, { now, mediaDir, backupDir, fsImpl })
   if (!prepared.ok) return prepared.result
 
   try {
@@ -300,7 +311,7 @@ export function listMembershipArchives(db, userId) {
  * 恢复某个归档的 membership。
  * 归档快照本身不会被删除；family_data / media_files 一直留在数据库里。
  */
-export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined, backupDir = undefined }) {
+export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined, backupDir = undefined, fsImpl = undefined }) {
   const archive = queryOne(db, 'SELECT * FROM family_join_archives WHERE id = ? AND user_id = ?', [archiveId, userId])
   if (!archive) return { ok: false, status: 404, message: '归档不存在' }
 
@@ -330,7 +341,7 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
   const restoredRole = archive.role === 'owner' ? 'owner' : 'member'
 
   // 离开当前家庭前同样先备份其媒体；失败则取消恢复
-  const prepared = backupBeforeLeaving(db, membership, { now, mediaDir, backupDir })
+  const prepared = backupBeforeLeaving(db, membership, { now, mediaDir, backupDir, fsImpl })
   if (!prepared.ok) return prepared.result
 
   // 恢复前校验目标归档家庭媒体的 SHA-256：已有且一致不改写，缺失则从已校验备份恢复；
@@ -338,7 +349,8 @@ export function restoreMembershipArchive(db, { userId, archiveId, confirmArchive
   const targetMedia = restoreFamilyMediaSync(db, archive.from_family_id, {
     uploadDir: mediaDir,
     backupDir,
-    now
+    now,
+    fsImpl
   })
   if (!targetMedia.ok) {
     return {

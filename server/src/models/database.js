@@ -8,6 +8,7 @@ import { applySchema, getUserVersion, CURRENT_SCHEMA_VERSION } from './schema.js
 import { revokeAllActiveAuthSessions } from '../services/authSessions.js'
 import { getDatabasePath } from '../config/paths.js'
 import { isWeakSecret } from '../config/env.js'
+import { syncDirectoryStrict } from '../utils/durableDirectorySync.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -165,49 +166,8 @@ export function recoveryPendingMarkerPath(dbPath) {
 
 const RECOVERY_PENDING_MARKER_VERSION = 1
 
-// 目录 fsync 不被支持或拒绝的错误码分类：这些错误在恢复流程中一律按“持久化未获确认”处理并中止恢复。
-const DIRECTORY_FSYNC_UNSUPPORTED_CODES = new Set([
-  'EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EBADF', 'EISDIR', 'EPERM', 'EACCES', 'EROFS'
-])
-
-/**
- * 第二十二阶段：严格目录持久化（不吞错、不退化为 best-effort）。
- *
- * - POSIX（Linux/macOS 等）：以 O_RDONLY（如存在 O_DIRECTORY 一并使用）打开父目录并 fsync；
- *   文件 rename 的目录项只有在父目录 fsync 成功后才算获得持久化确认。
- * - Windows：Node/libuv 不支持对只读目录句柄执行 FlushFileBuffers（fsync 返回 EPERM），
- *   因此以 O_RDWR 打开目录句柄后调用 fsync（libuv -> FlushFileBuffers）。
- * - 任何平台/文件系统的 open/fsync/close 失败（包括 EINVAL/ENOTSUP/EPERM/EACCES 等
- *   “不支持目录 fsync”的情况）都抛出带 directorySyncFailed/directorySyncUnsupported 标记的错误，
- *   调用方必须 fail-closed 中止恢复；不得把本函数失败当作可忽略的 best-effort。
- */
-function syncDirectoryStrict(fsImpl, dirPath, options = {}) {
-  const platform = options.platform || process.platform
-  const constants = fs.constants || {}
-  const flags = platform === 'win32'
-    ? (typeof constants.O_RDWR === 'number' ? constants.O_RDWR : 'r+')
-    : ((typeof constants.O_RDONLY === 'number' ? constants.O_RDONLY : 0) | (constants.O_DIRECTORY || 0))
-  let fd = null
-  let stage = 'open'
-  try {
-    fd = fsImpl.openSync(dirPath, flags)
-    stage = 'fsync'
-    fsImpl.fsyncSync(fd)
-    stage = 'close'
-    fsImpl.closeSync(fd)
-    fd = null
-    return { ok: true, platform }
-  } catch (error) {
-    if (fd != null) { try { fsImpl.closeSync(fd) } catch { /* ignore */ } }
-    const code = error?.code || null
-    const wrapped = new Error(`directory fsync failed during ${stage}: ${error?.message || error}`)
-    wrapped.code = code || 'EDIRFSYNC'
-    wrapped.cause = error
-    wrapped.directorySyncFailed = true
-    wrapped.directorySyncUnsupported = DIRECTORY_FSYNC_UNSUPPORTED_CODES.has(code)
-    throw wrapped
-  }
-}
+// 第二十五阶段：严格目录持久化实现抽取至 utils/durableDirectorySync.js，
+// 数据库恢复与媒体备份/恢复共用同一 syncDirectoryStrict() 语义，避免两套持久化机制。
 
 /**
  * 持久化“恢复待撤销会话”标记：
