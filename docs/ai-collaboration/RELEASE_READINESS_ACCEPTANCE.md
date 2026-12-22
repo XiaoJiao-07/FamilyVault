@@ -1489,3 +1489,94 @@ Android：`android-build-acceptance` 构建 Debug APK 18,842,444 bytes、Release
   2. 新增 A–D 异常路径测试（尤其标记缺失、unlink 失败、创建阶段清理失败两种变体）断言与 fail-closed 行为是否完整，既有测试是否未降级；
   3. 依赖 7 项 accepted 记录保持与上游 `plist ^3.x` 跟踪说明是否满足“不伪造 fixed/不删除/不 override/不降级门禁”；
   4. 验收结果区分（Windows CI / Linux CI / 本地人工）与最终 CI Run 是否可接受；本阶段不自行宣布可发布。
+
+# 第二十五阶段：媒体备份与恢复的严格持久化（2026-12-22）
+
+分支 `fix/family-switch-data-leak`（PR #2）；基线 `1dd84c76f1aca127ea5532db23a070cd9a19a0ab`；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged；未部署生产、未接触真实用户数据或生产备份、未删除已有文件/归档、未引入新依赖、未调整已接受的依赖安全告警状态（7 项 `plist` accepted 保持原状）。等待技术负责人独立复核。
+
+## 1. 变更文件清单
+
+| 文件 | 变更 |
+|---|---|
+| `server/src/utils/durableDirectorySync.js`（新增） | 抽取公共严格目录持久化工具：`syncDirectoryStrict()`（POSIX `O_RDONLY\|O_DIRECTORY`，Windows `O_RDWR` + fsync/FlushFileBuffers；open/fsync/close 任一步失败抛出带 `directorySyncFailed`/`directorySyncUnsupported`/`directorySyncStage`/`directorySyncTarget`/`code` 的错误）与 `ensureDirectoryDurableSync()`（递归创建目录并对本次新建目录按“父目录 → 各新建目录”顺序严格 fsync） |
+| `server/src/models/database.js` | 删除本地 `syncDirectoryStrict`/错误码集合定义，改为从公共工具导入，恢复标记/隔离/替换/保存的持久化语义保持不变 |
+| `server/src/services/mediaIntegrity.js` | 移除 `fsyncDirBestEffort()`；`placeVerifiedCopySync()` 改为严格目录持久化（新建目录链持久化、临时文件写入+fsync+哈希校验、硬链接不覆盖落位、目标目录严格 fsync；失败回滚本次新建目标链接；幂等命中前也严格 fsync 目标目录）；备份/恢复失败结果携带 `directorySyncFailed`/`directorySyncUnsupported`/`directorySyncStage`/`directorySyncTarget`/`errorCode`/`destinationRolledBack`；家庭级摘要逐项透传这些字段 |
+| `server/src/services/familyJoin.js` | `joinFamily`/`restoreMembershipArchive`/`backupBeforeLeaving` 支持可选 `fsImpl` 测试注入并在失败摘要中透传目录持久化诊断字段；备份失败仍阻止归档/切换，恢复失败仍不切换 membership |
+| `server/tests/media-durability.test.mjs`（新增） | 19 项故障注入与联动测试（见第 3 节） |
+| `server/tests/ci-actions-docker-deps.test.mjs` | 断言 Linux 与 Windows CI 显式执行媒体备份/恢复严格持久化专项测试并覆盖新增测试文件 |
+| `.github/workflows/ci.yml` | Linux `build-and-smoke` 新增“媒体备份与恢复严格持久化专项测试（第二十五阶段）”步骤；Windows NTFS Job 新增“Windows NTFS 媒体备份与恢复严格持久化专项测试（硬链接 / 目录项持久化 / FlushFileBuffers）”步骤（同一套真实测试文件） |
+| `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 更新 4.1/4.2 备份/恢复失败与严格目录持久化行为说明；新增第 18 节（实现顺序、平台边界、故障注入测试、验收命令与清单） |
+| `docs/ai-collaboration/RELEASE_READINESS_ACCEPTANCE.md` | 追加本阶段报告 |
+
+## 2. 核心实现说明
+
+1. **单一严格持久化机制**：数据库恢复与媒体备份/恢复共用 `utils/durableDirectorySync.js` 的 `syncDirectoryStrict()`，消除 `mediaIntegrity.js` 中吞掉目录 fsync 异常的 `fsyncDirBestEffort()`；未重构数据库恢复流程的调用顺序与日志语义。
+2. **新建目录项的持久化顺序**：`ensureDirectoryDurableSync()` 在 `mkdir` 前自下而上收集不存在的目录链，`mkdirSync({recursive:true})` 后按 `fsync(父目录) → fsync(顶层新建目录) → ... → fsync(目标目录)` 执行；随后才允许在该目录创建临时文件，落位后再严格 fsync 目标目录。
+3. **严格失败语义**：目录句柄 open/fsync/close 任一步失败（含 EIO/EPERM/EINVAL/ENOTSUP 等）、目录新建失败、硬链接失败均返回 `ok:false`（`status:503` 或 `413/409` 既有分类；备份/恢复 IO 仍为 `reason:"backup-io-error"`，并带 `directorySyncFailed` 等结构化字段）；不存在捕获异常后继续 `ok:true` 的路径。
+4. **目录 fsync 失败回滚**：目标文件经硬链接落位后严格 fsync 目标目录失败时，立即 `unlink` 本次刚创建的目标链接（此前已确认目标不存在或冲突，绝不触碰已有文件），记录 `destinationRolledBack`，不返回成功；避免后续重试把未获目录持久化确认的文件误判为 `alreadyPresent` 成功。
+5. **已有文件保护**：已有目标备份/恢复目标内容不一致一律 `409 backup-conflict`/`restore-target-conflict` 绝不覆盖；已有且哈希一致时仍需严格 fsync 目标目录后才幂等成功；任何失败均不修改/删除源文件与原始备份（只清理本次临时文件与本次新建目标链接）。
+6. **联动阻断**：`joinFamily()` 在归档事务前执行媒体备份，任何目录持久化失败使整体 `media-backup-failed`，不写 `family_join_archives`、不改 membership/`family_data`/`media_files`/源文件；`restoreMembershipArchive()` 恢复媒体失败（哈希不匹配、缺失、目录持久化失败）不切换 membership、不追加归档、不删除备份。
+
+## 3. 故障注入测试真实结果（`server/tests/media-durability.test.mjs`，19/19 通过）
+
+| 用例 | 覆盖要点与断言结果 |
+|---|---|
+| 1. 备份成功与重启校验 | 新建目录链 `root → backupDir/1 → sha` 严格 fsync 顺序先于临时文件写入；临时文件 write+fsync 后硬链接；落位后目标目录再次严格 fsync；全新 Node 子进程读取备份确认存在且 SHA-256 正确；源文件不变、无临时文件残留 |
+| 2. 已有正确备份重复备份 | 幂等 `created:false / alreadyPresent:true` 且不重写（mtime 不变），成功前执行目标目录严格 fsync；注入目录 fsync EIO 时返回 `ok:false`、`directorySyncFailed:true`、不进成功分支 |
+| 3. 已有错误备份拒绝覆盖 | `409 backup-conflict`，已有错误备份字节不变、源文件不变、无临时残留 |
+| 4. 临时文件写入失败 | 抛出模拟 EIO → `ok:false`、`backup-io-error`、无硬链接、无目标文件、临时文件已清理、源文件不变 |
+| 5. 临时文件 fsync 失败 | 注入临时文件 fsync EIO → `ok:false`、无硬链接/目标、临时文件清理、源文件不变 |
+| 6. 硬链接落位失败 | 分别注入 EIO/EPERM/ENOTSUP → 均 `ok:false/503/backup-io-error` 且 `errorCode` 准确，无目标、无临时残留、源文件不变 |
+| 7. 目标目录 fsync 失败 | 分别注入 EIO/ENOTSUP/EINVAL → 硬链接后目录 fsync 失败，返回 `ok:false/503`、`directorySyncFailed:true`、`directorySyncUnsupported` 与错误码准确、`destinationRolledBack:true`、目标链接已回滚不存在、无临时残留、源文件不变 |
+| 8. 新建目录父目录 fsync 失败 | 注入顶层新建目录父目录 fsync EIO → 立即中止，未创建临时文件、无目标文件、源文件不变 |
+| 9. 目录打开/关闭失败 | 注入目录 open EACCES（`directorySyncStage:"open"`、`directorySyncUnsupported:true`）与目录 close EIO（`directorySyncStage:"close"`）→ 均 `ok:false`、无目标、源文件不变 |
+| 10. 家庭级备份失败摘要 | 目录 fsync EIO → `backupFamilyMediaSync` `ok:false/503/media-backup-failed`，`summary.failed=1/backedUp=0`，失败项 `verified:false`、`directorySyncFailed:true` |
+| 11. 恢复备份缺失/哈希不匹配 | 缺失 `404 backup-missing` 且不创建恢复目录/目标；篡改备份 `409 backup-hash-mismatch` 不写目标、不删除/改写备份 |
+| 12. 恢复临时文件 fsync 失败 | 注入 EIO → `ok:false/503/backup-io-error`、无硬链接/目标、临时文件清理、备份内容不变 |
+| 13. 恢复目标目录 fsync 失败 | 注入 EIO/ENOTSUP → `ok:false/503`、`directorySyncFailed:true`、`directorySyncUnsupported` 准确、`destinationRolledBack:true`、目标已回滚不存在、备份存在且内容不变 |
+| 14. 恢复目录创建持久化失败 | 新建 `restored/uploads` 时父目录 fsync EIO → 中止、未创建临时文件、无目标、备份不变 |
+| 15. 恢复目录关闭失败 | 注入目录 close EIO → `directorySyncStage:"close"`、`ok:false`、无目标、备份不变 |
+| 16. 恢复已有目标一致/不一致 | 一致时 `alreadyPresent:true` 不重写且执行目标目录严格 fsync；一致但目录 fsync 失败返回 `ok:false` 且已存目标不变；不一致 `409 restore-target-conflict` 不覆盖目标、备份不变 |
+| 17. 加入新家庭前备份目录 fsync 失败 | `joinFamily` `ok:false/503/media-backup-failed`，失败项含 `directorySyncFailed:true`；membership 保持原家庭、归档 0 条、`family_data` 与 `media_files` 逐行快照不变、源媒体不变、无目标备份残留 |
+| 18. 备份成功后才进入切换事务 | 正常加入成功，归档记录 `mediaBackup.ok:true`、`backedUp=1`，备份文件存在且 SHA-256 正确，源文件原位不变 |
+| 19. 归档恢复媒体失败阻断 | ① 备份哈希不匹配：`media-restore-failed/409`，membership 留在当前家庭、归档数不增、`family_data`/`media_files` 不变、备份保留且字节未被改写；② 恢复目标目录 fsync 失败：`media-restore-failed`，失败项 `directorySyncFailed:true`，membership 不切换、归档数不增、目标已回滚、备份字节不变 |
+
+## 4. CI 实测结果（区分来源）
+
+### 4.1 GitHub Actions Windows NTFS CI 实测（真实 NTFS）
+
+- Run [`50955848993`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50955848993)（head `620550e66ecd1578f00239ab7b61dbce93be83e3`）整体 **success**。
+- Job `windows-ntfs-recovery (Windows NTFS)` **success**：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50955848993/job/157306230729 （日志保存于 `work/r25-windows-job.txt`，由 Actions Job 日志下载解压得到）。
+- 环境实测：`OS: Microsoft Windows NT 10.0.26100.0`、`Node: v24.24.0`、`Runner temp drive D: FileSystemType=NTFS DriveType=Fixed`、`Test temp dir: C:/Users/runneradmin/AppData/Local/Temp/ (drive C: FileSystemType=NTFS)`、`Node os.tmpdir(): C:/Users/RUNNER~1/AppData/Local/Temp`（NTFS 卷）。
+- 媒体备份/恢复严格持久化专项（`media-durability` + `media-backup` + `media-archive` + `media-switch-compat`）在真实 NTFS 上 **34/34 通过**（日志 `ℹ tests 34 / pass 34 / fail 0`）；恢复标记专项 **34/34 通过**；Windows 服务端全量 **276/276 通过**（日志 `ℹ tests 276 / pass 276 / fail 0`）。
+
+### 4.2 GitHub Actions Linux CI 实测
+
+同一 Run [`50955848993`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50955848993)：
+
+- `build-and-smoke` **success**：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/50955848993/job/157306231402 （日志 `work/r25-build-job.txt`）
+  - 依赖安全门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`（未调整 7 项 accepted 记录）；
+  - 服务端全量 `276/276` 通过；客户端 `37/37` 通过；
+  - 显式媒体备份/恢复严格持久化专项 `34/34` 通过（其中 `media-durability` 19/19）；
+  - 构建与校验 `CLIENT_BUILD_RESULT={"ok":true,"errors":0,"precacheCount":79}`；
+  - 浏览器 E2E 13/13（`release-browser-e2e` 6、`pwa-offline-e2e` 1、`media-cache-revocation-e2e` 6）、Staging 验收 11/11、升级验收 6/6。
+- `node-runtime-compat (Node 24)` success（Job `157306231181`）、`node-runtime-compat (Node 26)` success（Job `157306231140`）；`docker-deploy-acceptance` success（`157306231382`）；`android-build-acceptance` success（`157306231340`）；`android-emulator-acceptance (API 26/34/36)` 均 success（`157306231161`/`157306231291`/`157306231350`）；`android-api24-feasibility` success（`157306231213`）；`android-api24-emulator` skipped（`157306691615`，既有条件）。
+
+### 4.3 本地人工测试（非 CI，仅开发期辅助）
+
+- 本机 Windows 11（C: 为 NTFS，Node v22.23.4）：`media-durability.test.mjs` **19/19 通过**；服务端全量 `server/tests/*.test.mjs` **276/276 通过**（日志 `work/r25-server-tests.log`）。本地人工结果不替代上述 CI 实测。
+
+### 4.4 跨平台边界
+
+- Windows CI 使用真实 NTFS 运行同一套测试（目录 `O_RDWR` + `FlushFileBuffers`、硬链接、新建目录项与目标目录项持久化），未用模拟文件系统替代。
+- 未逐一实测 ReFS/exFAT/FAT/SMB/CIFS/虚拟化过滤驱动；不支持目录 fsync 或硬链接的文件系统按 fail-closed 明确失败（`directorySyncUnsupported`/`backup-io-error`），不降级为非原子复制或 best-effort 成功。
+
+## 5. 尚未解决的风险与后续
+
+1. **文件系统覆盖边界**：NTFS 与 Linux CI 文件系统已实测；ReFS/exFAT/FAT/SMB/CIFS/部分虚拟化过滤驱动未实测，若拒绝目录 fsync 或硬链接将 fail-closed 导致备份/恢复失败（需迁移到受支持本地文件系统）。
+2. **失败残留**：目录创建/父目录 fsync 失败时可能留下本次创建的空目录（不视为成功，不触碰已有文件）；目标目录 fsync 失败后若回滚 unlink 自身失败则 `destinationRolledBack:false`，仍返回失败，后续重试须重新通过严格目录 fsync 才会被认作已存在。
+3. **临时文件清理**：失败路径中清理本次临时文件/回滚链接采用 best-effort（清理失败不掩盖原始错误），可能残留 `.tmp-*` 或未确认链接，但不产生成功报告；无人值守环境应监控磁盘错误。
+4. **依赖告警**：7 项 `plist` High 仍为 `accepted`（未伪造 fixed/未删除/未 override/未降级门禁），继续跟踪上游 `plist ^3.x` 迁移。
+5. **既有边界不变**：普通写盘仍沿用既有 best-effort 目录 fsync；单实例部署限制、人工离线恢复标记、登录限流单进程内存、旧版本回滚不识别会话撤销等第二十四阶段已披露边界保持不变。
+
+请技术负责人独立复核：严格目录持久化实现与公共工具抽取是否保持数据库恢复语义不变；19 项故障注入与联动测试断言是否充分；Windows NTFS CI 与 Linux CI 结果是否可接受；等待复核意见，不自行宣布 PR 获批。

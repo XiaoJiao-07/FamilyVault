@@ -287,8 +287,9 @@ npm run upgrade:acceptance
    ```
    - 备份落位 `MEDIA_BACKUP_DIR/<familyId>/<sha256>/<filename>`；写临时文件 + fsync + 不覆盖原子落位；
    - 成功返回 `ok:true` 与 `summary {total, backedUp, alreadyPresent, verified, failed}`；
-   - 失败返回 409 或 503，`reason: media-backup-failed` 且逐项给出失败原因：`missing-recorded-sha256`（历史记录未回填 SHA-256，先执行第 3 节维护任务）、`source-missing`/`source-size-mismatch`/`source-hash-mismatch`/`source-unreadable`（源文件异常，先修复/取证）、`backup-conflict`（目标已有不同内容备份，绝不覆盖）、`backup-io-error`/`backup-verification-failed`（磁盘/权限/校验异常，先排查存储）；
-   - 任一记录失败整体 `ok:false`，已成功备份的不可变副本保留，修复后可重试且幂等。
+   - 失败返回 409 或 503，`reason: media-backup-failed` 且逐项给出失败原因：`missing-recorded-sha256`（历史记录未回填 SHA-256，先执行第 3 节维护任务）、`source-missing`/`source-size-mismatch`/`source-hash-mismatch`/`source-unreadable`（源文件异常，先修复/取证）、`backup-conflict`（目标已有不同内容备份，绝不覆盖）、`backup-io-error`/`backup-verification-failed`（磁盘/权限/校验/目录持久化异常，先排查存储）；
+   - 任一记录失败整体 `ok:false`，已成功备份的不可变副本保留，修复后可重试且幂等；
+   - **第二十五阶段起目录持久化严格 fail-closed**：临时文件 fsync 后经硬链接不覆盖落位，落位后对目标目录执行严格 `syncDirectoryStrict()`（目录 open/fsync/close 任一步失败即返回失败，`backup-io-error` + `directorySyncFailed:true`、`directorySyncStage`、`errorCode`、`directorySyncUnsupported`；不会再出现 best-effort 吞错后返回 `ok:true`）。支持目录 fsync 与硬链接的文件系统才可完成备份；不支持时明确失败并拒绝宣称成功，目标目录 fsync 失败会回滚本次刚创建的链接。
 
 ### 4.2 恢复（仅当前家庭；不覆盖已有不同内容文件）
 
@@ -299,7 +300,8 @@ curl -sf -X POST http://127.0.0.1:3000/api/upload/restore \
 
 - 恢复前逐项校验备份真实 SHA-256，再经临时文件校验后不覆盖落位；
 - 已有且哈希一致的文件视为幂等成功（`already-present`）；目标位置存在不同内容时返回 409 `restore-target-conflict`，绝不覆盖；
-- 备份缺失返回 404 `backup-missing`；备份内容不一致返回 409 `backup-hash-mismatch`（拒绝恢复且不写目标）；无已记录 SHA-256 返回 409 `missing-recorded-sha256`；IO/校验异常返回 503。
+- 备份缺失返回 404 `backup-missing`；备份内容不一致返回 409 `backup-hash-mismatch`（拒绝恢复且不写目标）；无已记录 SHA-256 返回 409 `missing-recorded-sha256`；IO/校验/目录持久化异常返回 503。
+- **严格目录持久化**：恢复同样以临时文件 + fsync + 哈希校验 + 硬链接不覆盖落位，并在新建恢复目录层级后按父目录→各新建目录顺序严格 fsync、落位后严格 fsync 目标目录；任何目录 open/fsync/close 失败都会明确失败并回滚本次新建的目标链接（`destinationRolledBack`），已有目标一致时的幂等成功也需严格 fsync 目标目录。恢复失败不会删除或修改原始备份。
 - **损坏文件处置**：先保留证据，不直接删除/覆盖。将损坏文件重命名隔离（如 `mv <uploadDir>/<file> <uploadDir>/<file>.corrupt-evidence`），确认 `integrity` 报告 `missing` 后调用 `/restore`；恢复完成再核对 `GET /api/upload/integrity` 全部 `ok`。若需人工从离线副本补齐，必须校验 SHA-256 后再放入 `uploadDir` 并确认所有记录一致。
 - **与数据库一致性**：媒体文件与 `media_files` 记录、`family_data` 必须成对备份。建议周期 = 数据库快照（含 `.bak`）+ `uploads/` 只读副本 + `media-archive/` 只读副本，并按 `GET /api/upload/manifest` 对账；媒体备份接口不替代数据库备份。注意 `database.sqlite.bak` 仅是上一次成功保存的上一代版本，不是长期多代备份。
 
@@ -965,3 +967,56 @@ node scripts/dependency-security-gate.mjs
 - [ ] Windows 与 Linux 目录 fsync 实际行为均被真实测试覆盖，不把本地人工测试当作 GitHub Actions 实测；
 - [ ] 依赖门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`，7 项 accepted 记录保留且未修改为 fixed，`plist` 上游仍为 `^3.x`；
 - [ ] 等待技术负责人独立复核，不自行宣布可发布。
+
+## 18. 第二十五阶段：媒体备份与恢复的严格持久化
+
+### 18.1 实现与持久化顺序
+
+- **统一严格目录同步实现**：抽取 `server/src/utils/durableDirectorySync.js`，数据库恢复（`database.js`）与媒体备份/恢复（`mediaIntegrity.js`）共用同一 `syncDirectoryStrict()` 语义，避免两套持久化机制：
+  - POSIX：`O_RDONLY | O_DIRECTORY` 打开目录句柄并 `fsync`；
+  - Windows：Node/libuv 对只读目录句柄 `fsync` 返回 `EPERM`，使用 `O_RDWR` 打开目录句柄后 `fsync`（libuv 映射为 `FlushFileBuffers`）；
+  - open / fsync / close 任一步失败都抛出带 `directorySyncFailed`、`directorySyncUnsupported`、`directorySyncStage`（`open`/`fsync`/`close`）、`directorySyncTarget`、`code` 的错误，不吞错、不退化为 best-effort。
+- **移除 `fsyncDirBestEffort()`**：`mediaIntegrity.js` 不再存在“捕获目录 fsync 异常后继续返回 `ok:true`”的路径。
+- **新建目录项持久化**：`ensureDirectoryDurableSync()` 在递归 `mkdir` 前自上而下识别本次新增目录链 `[top, ..., destDir]`，创建后依次执行 `fsync(parent(top)) → fsync(top) → ... → fsync(destDir)`，保证每一级新建目录在其父目录中的目录项均获持久化确认。
+- **备份顺序（`placeVerifiedCopySync()`，operation=backup）**：
+  1. 严格持久化目标目录（含本次新建目录链）；
+  2. 复制源文件到同目录临时文件（`wx`/`0600`）→ 文件完整写入 → 文件 `fsync`；
+  3. 校验临时文件大小与 SHA-256 等于源文件/记录值；
+  4. 同目录 `linkSync(temp, dest)` 原子落位（目标已存在必定 `EEXIST`，绝不覆盖；不支持硬链接直接失败）；
+  5. 清理临时路径；
+  6. 落位后严格 `syncDirectoryStrict(destDir)`；**失败时回滚本次刚创建的 `dest` 链接（`destinationRolledBack`）**，返回 `ok:false`、`status:503`、`reason:"backup-io-error"`、`directorySyncFailed:true` 等明确字段，绝不报告备份成功；
+  7. 目标已存在且内容一致时，幂等成功前同样严格 `syncDirectoryStrict(destDir)`，目录 fsync 失败则返回失败且不修改已有备份；
+  8. 目标已存在但内容不一致返回 409 `backup-conflict`，绝不覆盖已有文件。
+- **恢复顺序（`placeVerifiedCopySync()`，operation=restore）**：与备份相同步骤，源为已校验 SHA-256 的备份文件、目标为 uploadDir 下目标路径；已有目标一致时幂等成功前严格 fsync 目标目录，不一致返回 409 `restore-target-conflict` 绝不覆盖；任何失败/回滚仅涉及本次新建临时文件或本次新建目标链接，**不删除或修改原始备份与已有媒体文件**。
+- **不支持场景处理**：目录 fsync 不被支持（`EINVAL`/`ENOTSUP`/`EOPNOTSUPP`/`ENOSYS`/`EPERM`/`EACCES`/`EBADF`/`EISDIR`/`EROFS`）或文件系统不支持硬链接时，备份/恢复明确失败并 fail-closed（`directorySyncUnsupported:true` 可诊断），不会退化为非原子复制或 best-effort 成功。
+
+### 18.2 家庭切换与归档联动
+
+- `joinFamily()` 在进入归档事务前调用 `backupFamilyMediaSync()`；任一媒体项（含目录 fsync/持久化失败）失败则返回 `ok:false`、`reason:"media-backup-failed"`，不写 `family_join_archives`、不修改 `family_memberships`、不改变 `family_data`/`media_files`、不修改源文件；备份成功后才进入事务写归档并切换 membership。
+- `restoreMembershipArchive()` 在切换 membership 前执行当前家庭备份与目标归档家庭媒体恢复；媒体恢复失败（备份缺失/哈希不匹配/目录持久化失败等）返回 `ok:false`、`reason:"media-restore-failed"`，不切换 membership、不追加归档、不删除原始备份。
+
+### 18.3 故障注入测试（`server/tests/media-durability.test.mjs`，19 项）
+
+- **P1-2 备份**：真实复制成功与目录/文件持久化顺序（新建目录父→子严格 fsync、临时文件写入+fsync、硬链接后目标目录严格 fsync）、全新 Node 子进程“重启”后备份存在且 SHA-256 正确；已有正确备份幂等（含目录 fsync 失败拒绝成功）；已有错误备份拒绝覆盖；临时文件写入失败；临时文件 fsync 失败；硬链接失败（EIO/EPERM/ENOTSUP）；目标目录 fsync 失败（EIO/ENOTSUP/EINVAL，`destinationRolledBack:true` 且无目标残留）；新建目录父目录 fsync 失败；目录打开失败（EACCES）与关闭失败（EIO，`directorySyncStage` 准确）；家庭级备份失败摘要无虚假成功项。
+- **P1-3 恢复**：备份缺失、备份 SHA-256 不匹配（不写目标、不删除/修改备份）；临时文件 fsync 失败；目标目录 fsync 失败（EIO/ENOTSUP，回滚目标、备份不变）；恢复目录创建父目录 fsync 失败；目录关闭失败；已有目标一致幂等成功并严格 fsync 目标目录（目录 fsync 失败拒绝成功）、内容不一致拒绝覆盖。
+- **P1-4 联动**：离开家庭前备份目录 fsync 失败阻止加入且 membership/归档/family_data/media_files/源文件均不变；备份成功后归档 `mediaBackup.ok:true` 且备份真实存在；归档恢复时媒体 SHA 不匹配或目录 fsync 失败均不切换 membership、不新增归档、不删除原始备份。
+
+### 18.4 跨平台验证边界与验收命令
+
+```bash
+# Linux CI（ubuntu-latest，ext4/overlayfs）与 Windows CI（windows-latest，真实 NTFS）
+node --test server/tests/media-durability.test.mjs server/tests/media-backup.test.mjs server/tests/media-archive.test.mjs server/tests/media-switch-compat.test.mjs
+node --test "server/tests/*.test.mjs"
+# 本机人工辅助（不作为 CI 实测的替代）
+node --test server/tests/media-durability.test.mjs
+```
+
+- Linux 与 Windows CI 均显式执行媒体备份/恢复严格持久化专项测试；Windows Job 在真实 NTFS 上运行同一套测试文件（覆盖目录句柄 `O_RDWR` + `FlushFileBuffers`、硬链接、新建目录项与目标目录项持久化）。
+- 尚未逐一实测的非本地场景：ReFS、exFAT/FAT、SMB/CIFS 网络盘、虚拟化过滤驱动文件系统；如不支持目录 fsync 或硬链接，按 fail-closed 明确失败（返回结构化错误字段，不报告成功）。
+- 依赖安全状态保持第二十四阶段记录：7 项 `plist` 相关 `accepted` 记录不修改、不伪造 fixed、不删除、不降级生产依赖门禁。
+- 验收清单：
+  - [ ] `media-durability.test.mjs` 19/19 通过（Linux CI 与 Windows NTFS CI 均实测）；
+  - [ ] 现有媒体测试（`media-backup`、`media-archive`、`media-switch-compat`、`media-integrity`）及服务端全量回归全部通过；
+  - [ ] 任何目录 open/fsync/close 失败、硬链接失败或不支持目录 fsync 的文件系统均 fail-closed，接口/归档流程不报告成功，已有备份/源文件/原始备份不被覆盖或删除；
+  - [ ] Windows CI 日志可确认真实 NTFS 与测试结果；本地人工测试单独标注、不冒充 CI；
+  - [ ] 等待技术负责人独立复核，不自行宣布可发布。
