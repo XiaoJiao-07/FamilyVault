@@ -1131,6 +1131,50 @@ node --test server/tests/media-handle-cleanup-safety.test.mjs
 - [ ] `media-handle-cleanup-safety.test.mjs` 11/11 通过（Linux CI 与 Windows NTFS CI 均显式运行）；
 - [ ] 既有媒体测试（`media-durability` 19/19、`media-backup`、`media-archive`、`media-switch-compat`、`media-integrity`）与服务端全量回归通过；
 - [ ] 文件 close 失败/临时清理失败/回滚失败/目录符号链接均 fail-closed，接口与家庭切换/归档恢复不报告成功，已有备份、源文件、既有目标文件不被覆盖或删除；
-- [ ] 依赖安全门禁保持 7 项 `plist` accepted 状态不变（未伪造 fixed、未删除、未 override、未降低门禁）；
-- [ ] Windows CI 日志确认真实 NTFS 与媒体专项结果；本地人工结果单独标注，不冒充 CI 实测；
-- [ ] 等待技术负责人独立复核，不自行宣布可发布。
+  - [ ] 依赖安全门禁保持 7 项 `plist` accepted 状态不变（未伪造 fixed、未删除、未 override、未降低门禁）；
+  - [ ] Windows CI 日志确认真实 NTFS 与媒体专项结果；本地人工结果单独标注、不冒充 CI 实测；
+  - [ ] 等待技术负责人独立复核，不自行宣布可发布。
+
+## 21. 第二十八阶段：Docker 非 root 运行与数据卷权限迁移
+
+### 21.1 运行身份与启动门禁
+
+- `Dockerfile` 运行阶段建立专用账户 `familyvault`（UID/GID `10001`），显式 `USER familyvault`；`docker-compose.yml` 同时固定 `user: "10001:10001"`。禁止删除该配置或改回 root 以规避权限检查。
+- 镜像构建阶段仅对空目录 `/app/data`、`/app/data/uploads`、`/app/data/media-archive` 设置属主 `familyvault:familyvault` 与 `0750`；新建卷会继承该属主。已有卷不会被镜像启动时递归 `chown`。
+- `ENTRYPOINT ["./scripts/docker-entrypoint.sh"]` 在启动服务端前调用 `scripts/docker-permission-check.mjs`：只读检查进程 UID/GID、数据目录及递归全部文件的属主与权限位。root 进程返回 `FAMILYVAULT_RUN_AS_ROOT`；权限不满足返回 `FAMILYVAULT_DATA_PERMISSION`，输出期望/实际 UID/GID 与迁移命令后退出，不启动服务。
+- 工具化容器可显式设置 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` 跳过门禁（仅用于 root 辅助容器/迁移脚本），服务端容器不得设置。
+
+### 21.2 旧 root-owned 卷迁移（显式、先备份、可回滚）
+
+1. **停止服务**：`docker compose down`（保留卷，禁止 `-v`）；确认没有其它容器/进程写同一卷（单实例限制仍适用）。
+2. **准备独立备份卷**：`docker volume create familyvault-backup`；备份目录不得位于数据目录内部。
+3. **显式迁移**：以 `--user root` 运行 `scripts/docker-volume-migrate.mjs --data-dir /app/data --backup-dir /backup --expected-uid 10001 --expected-gid 10001 --yes`。缺少 `--yes` 直接拒绝。
+4. **迁移前校验**：确认 `database.sqlite` 存在且 SQLite 文件头正确，`uploads`、`media-archive` 为真实目录；拒绝符号链接和特殊文件；递归清点路径、大小、SHA-256、原 UID/GID/mode。
+5. **备份**：复制全部文件到 `/backup/familyvault-volume-backup-<时间戳>-<随机>`，写入 `MANIFEST.json`（含原始元数据）与 `BACKUP_VERIFIED.json`，逐文件复核 SHA-256 后才允许改权限。
+6. **权限切换与复核**：逐项 `chown 10001:10001`，目录 `0750`、文件 `0640`；复核所有文件哈希与归一化清单一致、属主正确、SQLite 头仍有效；写入 `familyvault-volume-migrated.json`（属主同样为 10001）并删除迁移锁。
+7. **失败回滚**：任一阶段失败时按 `MANIFEST.json` 恢复原 UID/GID/mode 并复核哈希，输出 `rollback` 结果；保留备份，不删除任何原始数据。回滚结果存在 `errors` 时必须停止并由运维从备份离线恢复。
+8. **重新启动**：`docker compose up -d`，执行只读权限检查；验证登录、家庭数据、媒体下载、完整性均为通过。
+
+### 21.3 验收命令与门禁
+
+```bash
+node --check scripts/docker-permission-check.mjs
+node --check scripts/docker-volume-migrate.mjs
+node --check scripts/docker-acceptance.mjs
+node --test server/tests/ci-actions-docker-deps.test.mjs
+node --test "server/tests/*.test.mjs"
+node scripts/docker-acceptance.mjs   # 真实 Docker：新卷/旧卷/权限拒绝/持久化/清理
+```
+
+CI `docker-deploy-acceptance` 真实执行：镜像构建、非 root UID/GID、数据目录属主、注册/登录/家庭切换、上传/签名下载/备份/恢复/完整性、旧 root-owned 卷拒绝启动→备份迁移→数据库哈希不变→非 root 启动→媒体哈希一致、错误权限明确失败、容器重建持久化、密钥泄漏检查与唯一 project 清理。
+
+### 21.4 检查清单与边界
+
+- [ ] 容器实际 `process.getuid():process.getgid()` 为 `10001:10001`；数据目录及递归文件属主均为 10001；
+- [ ] 新卷首次初始化、数据库写入、注册登录、家庭切换、图片上传下载、备份恢复全部通过；
+- [ ] 旧 root-owned 卷在迁移前以 `FAMILYVAULT_DATA_PERMISSION` 明确拒绝启动；
+- [ ] 迁移前备份逐文件校验通过，迁移后数据库哈希不变、媒体哈希一致，迁移失败可回滚；
+- [ ] 容器重建后数据仍存在；未删除任何旧卷，未使用 root 运行服务；
+- [ ] 依赖门禁 7 项 `plist` accepted 状态未调整；等待独立复核，不自行合并。
+
+**边界**：目录 TOCTOU（第二十七阶段）仍依赖部署目录权限边界；本阶段只解决容器运行 UID 与旧卷属主迁移，不等于消除同 UID 本地进程的竞态。备份卷需要独立容量与生命周期管理；迁移期间必须停服，避免并发写入。

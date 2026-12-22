@@ -4,6 +4,10 @@
 services:
   familyvault:
     build: .
+    # 第二十八阶段：服务进程固定以专用非 root 账户运行（UID/GID 10001）。
+    # 旧 root-owned 卷的迁移必须显式执行（docker run --user root ... docker-volume-migrate.mjs），
+    # 不得通过删除此 user 或改回 root 来规避权限检查。
+    user: "10001:10001"
     # 默认容器名为 familyvault（兼容既有文档）；CI/多环境可用 CONTAINER_NAME 隔离
     container_name: ${CONTAINER_NAME:-familyvault}
     ports:

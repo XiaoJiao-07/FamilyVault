@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { permissionFailuresForStats } from '../../scripts/docker-permission-check.mjs'
+import { parseArgs, assertBackupLocation } from '../../scripts/docker-volume-migrate.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -272,3 +274,82 @@ test('锁文件确认 server 生产依赖闭包不存在安装脚本（--ignore-
     assert.doesNotMatch(key, /node_modules\/(vue|vant|@capacitor|vite|@ionic|d3|leaflet|pinia|typescript)\//, `server 闭包不应包含客户端依赖 ${key}`)
   }
 })
+
+test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () => {
+  const dockerfile = read('Dockerfile')
+  const stages = splitDockerStages(dockerfile)
+  assert.equal(stages.length, 2, '仍应保持构建/运行两阶段')
+  const runtime = stages[1].lines.join('\n')
+  assert.match(runtime, /^RUN addgroup -g 10001 familyvault/m, '运行阶段必须建立 UID/GID 10001 专用组')
+  assert.match(runtime, /adduser -u 10001 -G familyvault/, '运行阶段必须建立 UID 10001 专用非 root 用户')
+  assert.match(runtime, /chown -R familyvault:familyvault \/app\/data/, '镜像构建阶段应把空数据目录属主设为专用用户')
+  assert.match(runtime, /chmod 0750 \/app\/data \/app\/data\/uploads \/app\/data\/media-archive/, '数据目录应限制为 0750')
+  assert.match(runtime, /^USER familyvault$/m, '运行阶段必须显式切换到非 root 用户')
+  assert.match(runtime, /^ENTRYPOINT \["\.\/scripts\/docker-entrypoint\.sh"\]$/m, '必须设置启动前权限门禁入口')
+  assert.match(runtime, /CMD \["node", "server\/src\/app\.js"\]/, 'CMD 保持服务端入口')
+  assert.match(runtime, /COPY scripts\/docker-entrypoint\.sh scripts\/docker-permission-check\.mjs scripts\/docker-volume-migrate\.mjs \.\/scripts\//, '运行镜像必须包含权限检查与迁移工具')
+  assert.doesNotMatch(runtime, /^RUN chown -R .*\/app\/data.*&&.*node/m, '不得在容器启动时无条件递归 chown')
+
+  const compose = read('docker-compose.yml')
+  assert.match(compose, /user:\s*"10001:10001"/, 'compose 必须固定非 root UID/GID')
+  assert.match(compose, /--user root.*docker-volume-migrate/, 'compose 注释应标明旧卷迁移需显式 root 执行')
+
+  for (const file of [
+    'scripts/docker-entrypoint.sh',
+    'scripts/docker-permission-check.mjs',
+    'scripts/docker-volume-migrate.mjs'
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, file)), `缺少 ${file}`)
+  }
+  const entrypoint = read('scripts/docker-entrypoint.sh')
+  assert.match(entrypoint, /FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK/, '入口脚本应允许工具化跳过检查')
+  assert.match(entrypoint, /node \/app\/scripts\/docker-permission-check\.mjs/, '入口脚本必须执行只读权限检查')
+  assert.doesNotMatch(entrypoint, /^\s*(chown|chmod)\b/m, '入口脚本不得修改数据目录权限')
+
+  const permissionCheck = read('scripts/docker-permission-check.mjs')
+  assert.match(permissionCheck, /FAMILYVAULT_DATA_PERMISSION/, '权限失败必须给出明确错误码')
+  assert.match(permissionCheck, /FAMILYVAULT_RUN_AS_ROOT/, 'root 运行必须明确拒绝')
+  assert.doesNotMatch(permissionCheck, /chownSync|chmodSync/, '权限检查脚本不得修改文件')
+
+  const migration = read('scripts/docker-volume-migrate.mjs')
+  assert.match(migration, /--yes/, '迁移必须显式确认')
+  assert.match(migration, /verifyBackup/, '迁移前必须校验备份')
+  assert.match(migration, /rollbackOwnership/, '迁移失败必须有回滚清单')
+  assert.match(migration, /MIGRATION_MARKER/, '迁移完成必须写标记')
+  assert.match(migration, /assertSqliteHeader/, '迁移前必须验证 SQLite 文件头')
+
+  const acceptance = read('scripts/docker-acceptance.mjs')
+  for (const needle of [
+    '5c. 非 root 运行 UID/GID 与数据目录属主校验',
+    '6b. 真实家庭切换',
+    '8b. 旧 root-owned 卷显式迁移',
+    'FAMILYVAULT_DATA_PERMISSION',
+    'legacyVolumeMigration'
+  ]) {
+    assert.ok(acceptance.includes(needle), `Docker 验收脚本必须包含：${needle}`)
+  }
+})
+
+test('非 root 权限判定与旧卷迁移参数门禁（纯函数）', () => {
+  const stat = (uid, gid, mode, isDir = true) => ({
+    uid, gid, mode,
+    isDirectory: () => isDir,
+    isFile: () => !isDir,
+    isSymbolicLink: () => false
+  })
+  const ok = permissionFailuresForStats([
+    { path: '/app/data', stat: stat(10001, 10001, 0o750), isDir: true }
+  ], 10001, 10001)
+  assert.deepEqual(ok, [], '10001:10001 属主且 0750 目录应通过')
+  const bad = permissionFailuresForStats([
+    { path: '/app/data', stat: stat(0, 0, 0o755), isDir: true }
+  ], 10001, 10001)
+  assert.equal(bad.some(f => f.reason === 'ownership' && f.actual === '0:0'), true, 'root-owned 卷必须被识别')
+
+  const parsed = parseArgs(['--data-dir', '/app/data', '--backup-dir', '/backup', '--yes'])
+  assert.equal(parsed.expectedUid, 10001)
+  assert.equal(parsed.expectedGid, 10001)
+  assert.throws(() => parseArgs(['--data-dir', '/app/data', '--backup-dir', '/backup']), /--yes/, '缺少 --yes 必须拒绝')
+  assert.throws(() => assertBackupLocation('/app/data', '/app/data/backup'), /备份目录不得位于数据目录内部/, '备份目录不得位于数据目录内')
+})
+

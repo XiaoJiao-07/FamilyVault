@@ -146,6 +146,55 @@ ngrok http 5173
 - 底部导航切换到"图谱"
 - 目前显示空状态，需要采访后才会生成数据
 
+## Docker 部署（非 root 运行）
+
+镜像运行阶段已固定使用专用非 root 账户 `familyvault`（UID/GID `10001`）。`/app/data`、`/app/data/uploads`、`/app/data/media-archive` 必须属于该账户；容器启动时只做只读权限检查，不满足时明确失败，不会降级为 root，也不会自动递归 `chown`。
+
+### 首次部署（新卷）
+
+```bash
+export JWT_SECRET=$(openssl rand -hex 32)
+export MEDIA_SECRET=$(openssl rand -hex 32)
+docker compose up -d --build
+docker compose exec familyvault node -p "process.getuid()+':'+process.getgid()"   # 10001:10001
+```
+
+首次创建命名卷时，镜像内已把空数据目录属主设为 `10001:10001`（`0750`），因此无需手工授权。
+
+### 已有 root-owned 数据卷迁移
+
+旧卷必须先停止服务，再显式执行迁移；不要删除卷，也不要把 compose 的 `user` 改回 root。
+
+```bash
+docker compose down                    # 停止并保留卷，不使用 -v
+docker volume create familyvault-backup
+docker run --rm --user root \
+  -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1 \
+  -v familyvault-data:/app/data -v familyvault-backup:/backup \
+  <image> node scripts/docker-volume-migrate.mjs \
+  --data-dir /app/data --backup-dir /backup \
+  --expected-uid 10001 --expected-gid 10001 --yes
+docker compose up -d                    # 迁移成功后以非 root 重新启动
+```
+
+迁移脚本会先复制全部文件到 `/backup/familyvault-volume-backup-*` 并逐文件校验 SHA-256，再逐项记录原 UID/GID/mode 后改权限；任一步失败按清单回滚并保留备份，不会删除原始数据。迁移完成后容器内应出现 `familyvault-volume-migrated.json` 标记。
+
+### 权限检查与失败回滚
+
+```bash
+# 只读检查（非 root 容器内执行）
+docker compose exec familyvault node /app/scripts/docker-permission-check.mjs
+
+# 权限不满足时启动会报 FAMILYVAULT_DATA_PERMISSION 并退出；此时按上面步骤显式迁移。
+# 若迁移后异常，使用备份目录离线恢复（示例）：
+docker run --rm --user root \
+  -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1 \
+  -v familyvault-data:/app/data -v familyvault-backup:/backup \
+  <image> node -e "const fs=require('fs'),p=require('path');const b='/backup/familyvault-volume-backup-<时间戳>';fs.cpSync(b,'/app/data',{recursive:true,force:true})"
+```
+
+不要使用 `docker compose down -v` 清理旧卷；迁移相关的备份卷也必须单独保留，直到确认数据库与媒体完整性通过。
+
 ## 常见问题
 
 ### Q: 前端页面打不开？

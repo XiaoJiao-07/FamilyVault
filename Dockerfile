@@ -31,12 +31,27 @@ RUN npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore
 COPY server/ server/
 COPY --from=build /app/client/dist client/dist
 
-# 持久化目录：/app/data 下同时包含 database.sqlite、uploads/、media-archive/
-RUN mkdir -p /app/data/uploads /app/data/media-archive
+# 第二十八阶段：专用非 root 运行账户（固定 UID/GID，便于既有卷权限迁移与审计）
+RUN addgroup -g 10001 familyvault \
+ && adduser -u 10001 -G familyvault -s /bin/sh -D familyvault
+
+# 持久化目录：/app/data 下同时包含 database.sqlite、uploads/、media-archive/。
+# 此处仅在镜像构建阶段设置空目录属主；新建卷会继承该属主。已有卷启动时不会被 chown，
+# 而是由只读权限门禁检查；旧 root-owned 卷必须按 RUNBOOK 显式迁移。
+RUN mkdir -p /app/data/uploads /app/data/media-archive \
+ && chown -R familyvault:familyvault /app/data \
+ && chmod 0750 /app/data /app/data/uploads /app/data/media-archive
+
+# 容器入口与权限工具：启动前检查、旧卷显式迁移（不随服务启动执行 chown）
+COPY scripts/docker-entrypoint.sh scripts/docker-permission-check.mjs scripts/docker-volume-migrate.mjs ./scripts/
+RUN chmod 0755 ./scripts/docker-entrypoint.sh
+
 VOLUME ["/app/data"]
 EXPOSE 3000
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=6 \
   CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-3000}/api/health" || exit 1
 
+USER familyvault
+ENTRYPOINT ["./scripts/docker-entrypoint.sh"]
 CMD ["node", "server/src/app.js"]

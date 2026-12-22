@@ -1733,3 +1733,45 @@ Run [`50959913668`](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/5095
 6. 单实例部署限制、人工离线恢复标记、登录限流单进程内存等既有边界不变；本次未部署生产、未接触真实数据。
 
 请技术负责人独立复核：API 34 两处根因与 logcat/AOSP 证据链是否成立；索引确认与空列表/系统回收重试是否仍满足“真实选择、不跳过、不伪造、不降低标准”；目录 TOCTOU 的剩余风险与部署权限要求是否被如实记录；最终 CI 结果是否可接受。等待复核意见，不自行宣布 PR 获批或合并。
+
+# 第二十八阶段：Docker 非 root 运行与数据卷权限安全整改（2026-12-22）
+
+PR #2，分支 `fix/family-switch-data-leak`；本阶段基线 `d6e72398a0d786ff0cd70442cdd4cd1eb5cc7daf`（第二十七阶段文档 HEAD）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged；未部署生产、未接触真实用户数据/真实备份、未删除任何数据卷、未调整 7 项 `plist` accepted 依赖告警。等待技术负责人独立复核，不自行合并。
+
+## 1. 修改文件清单
+
+| 文件 | 变更 |
+|---|---|
+| `Dockerfile` | 运行阶段建立 `familyvault`（UID/GID 10001）；镜像构建阶段对空 `/app/data` 目录设置属主与 `0750`；复制并授权入口/权限/迁移脚本；显式 `USER familyvault` 与 `ENTRYPOINT` |
+| `docker-compose.yml` | 固定 `user: "10001:10001"`，注释禁止改回 root 规避检查，标明旧卷迁移需显式 root 执行 |
+| `scripts/docker-entrypoint.sh`（新增） | 启动服务端前执行只读权限检查；支持 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` 仅供工具化容器；`exec "$@"` 保持 CMD |
+| `scripts/docker-permission-check.mjs`（新增） | 检查进程 UID/GID（root 返回 `FAMILYVAULT_RUN_AS_ROOT`）、数据目录/数据库/上传/归档/迁移标记的属主与权限位；递归检查全部文件；权限不满足返回 `FAMILYVAULT_DATA_PERMISSION` 与迁移指引；不修改文件 |
+| `scripts/docker-volume-migrate.mjs`（新增） | 旧 root-owned 卷显式迁移：SQLite 头校验、符号链接/特殊文件拒绝、备份目录位置校验、逐文件 SHA-256 清单、先备份校验再改权限、原元数据清单回滚、迁移后哈希/属主复核、迁移标记与锁文件 |
+| `scripts/docker-acceptance.mjs` | 新增非 root UID/GID 与属主校验、真实家庭切换与归档隔离、旧 root-owned 卷迁移（拒绝启动→备份→迁移→数据库哈希不变→非 root 启动→媒体哈希一致→属主检查）、错误权限明确失败；清理范围扩展至本次唯一 project 的迁移/备份卷 |
+| `server/tests/ci-actions-docker-deps.test.mjs` | 新增 Dockerfile/compose/脚本/验收步骤静态门禁；新增权限判定与迁移参数纯函数测试 |
+| `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 新增第 21 节（非 root 运行、旧卷迁移、权限检查与回滚、验收清单与边界） |
+| `docs/QUICKSTART.md` | 新增 Docker 部署章节（首次部署、旧卷迁移、权限检查与失败回滚命令） |
+| `docs/ai-collaboration/RELEASE_READINESS_ACCEPTANCE.md` | 追加本阶段报告 |
+
+## 2. 非 root 运行与旧卷迁移设计
+
+- **服务运行**：容器进程固定 UID/GID `10001:10001`，`USER familyvault` 与 compose `user` 双重固定；启动门禁只读检查，不修改任何权限；root 进程与权限不满足分别以 `FAMILYVAULT_RUN_AS_ROOT`、`FAMILYVAULT_DATA_PERMISSION` 明确失败。
+- **新卷**：镜像构建阶段把空数据目录设为 `10001:10001`/`0750`，新命名卷继承该属主，首次初始化与数据库写入由非 root 用户完成。
+- **旧卷**：启动时绝不无条件递归 `chown`。必须停服后显式执行迁移脚本：先校验 SQLite 文件头与目录真实性，生成全量 SHA-256 清单并复制到独立备份卷，逐文件校验备份；之后逐项 `chown`/`chmod`，记录原 UID/GID/mode；任一步失败按清单回滚并复核哈希，保留备份不删除数据；成功后写迁移标记，容器仍以非 root 启动。
+- **不降级**：不通过删除 `user`、改回 root 或跳过门禁使服务通过；`FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` 仅用于 root 辅助容器执行迁移/检查，不用于服务端容器。
+
+## 3. 本地与 CI 验证
+
+- 本地（Windows 11 / Node v22.23.4，非 CI，仅静态与纯函数）：`node --check` 三个新脚本通过；`ci-actions-docker-deps.test.mjs` 7/7；`server/tests/*.test.mjs` 全量 **291/291** 通过。本地无 Docker，真实容器行为以 CI 为准。
+- CI `docker-deploy-acceptance` 真实执行：新镜像非 root 启动（UID/GID `10001:10001`）、新卷数据库写入、注册/登录/家庭切换/旧数据归档隔离、图片上传与签名下载、媒体备份/恢复/完整性、旧 root-owned 卷迁移（含备份校验、数据库哈希不变、媒体哈希一致、迁移后属主）、错误权限明确失败、容器重建持久化、密钥泄漏检查与唯一 project 清理。
+- 本阶段文档提交后的最终 CI Run 链接、各 Job 结论与 Docker 验收结果以 PR 完成评论和最终交付报告为准；不在文档内伪造尚未运行的结果。
+
+## 4. 未解决风险
+
+1. 第二十七阶段披露的目录 TOCTOU 窗口仍依赖部署目录权限边界；非 root 运行缩小了影响面，但不等于消除同 UID 本地进程的竞态。
+2. 旧卷迁移期间必须停服并保证单写者；脚本使用唯一 project/锁文件防止重复迁移，但无法替代外部存储快照与运维流程。
+3. 备份卷需要独立容量、权限与生命周期管理；迁移脚本不删除备份，长期留存与清理由运维负责。
+4. 仅实测 Linux 容器与 Docker Compose 命名卷；Windows 容器、Kubernetes、远程/网络文件系统卷未覆盖。
+5. 7 项 `plist` High 仍为 `accepted`（上游未迁移，未伪造 fixed/未删除/未 override/未调整门禁）；单实例、登录限流单进程内存等既有边界不变。
+
+请技术负责人独立复核：非 root 身份是否真实生效；旧卷迁移是否确实做到先备份校验、可回滚、不静默 chown；权限失败是否 fail-closed；Docker 验收与 Linux 全量结果是否可接受。等待复核意见，不自行宣布 PR 获批或合并。

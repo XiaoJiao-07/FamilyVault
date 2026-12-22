@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FamilyVault Docker 真实部署验收（镜像构建 / 容器启动 / 持久化 / 密钥门禁 / 清理）
+ * FamilyVault Docker 真实部署验收（非 root 运行 / 镜像构建 / 容器启动 / 持久化 / 旧卷迁移 / 密钥门禁 / 清理）
  *
  * 运行：node scripts/docker-acceptance.mjs 或 npm run docker:acceptance
  * 清理兜底：node scripts/docker-acceptance.mjs --cleanup-state <state.json>
@@ -12,8 +12,9 @@
  * 4. 真实构建镜像（Dockerfile 多阶段构建 + 生产依赖安装 + 前端产物）；
  * 5. 验证缺少 JWT_SECRET / 缺少 MEDIA_SECRET 时启动按预期失败且不创建容器；
  * 6. 启动容器并验证 Docker 健康检查、`/api/health` 与前端首页；
- * 7. 注册、登录、写入并读回家庭数据；
+ * 7. 注册、登录、写入并读回家庭数据，并执行真实家庭切换与旧数据归档隔离；
  * 8. 上传媒体文件、签名下载校验 SHA-256、媒体备份与完整性检查；
+ * 8b. 非 root 身份/属主、旧 root-owned 卷显式迁移（备份+完整性+回滚清单）、错误权限拒绝启动；
  * 9. 重建容器（down 保留命名卷 → up）验证数据库数据、uploads、media-archive 持久化；
  * 10. 校验容器日志与状态文件不含密钥；
  * 11. 只清理本次唯一 project 的容器、网络、命名卷与临时文件，并确认无残留。
@@ -201,22 +202,28 @@ async function waitHealthy(container, base, timeoutMs = 120000) {
 
 function listResources(project, container) {
   const env = process.env
-  const containers = run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], { env }).out
+  const byLabelContainers = run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], { env }).out
     .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
   const byName = run('docker', ['ps', '-aq', '--filter', `name=^/${container}$`], { env }).out
     .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  // 第二十八阶段：本次 project 还会创建 legacy/backup 容器与卷；仅按唯一 project 前缀兜底，
+  // 不使用全局 prune，也不匹配其它 project 的资源。
+  const allContainerNames = run('docker', ['ps', '-a', '--format', '{{.Names}}'], { env }).out
+    .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const prefixedContainers = allContainerNames.filter(name => name.startsWith(project))
   const networks = run('docker', ['network', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`], { env }).out
     .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
   const netByName = run('docker', ['network', 'ls', '-q', '--filter', `name=^${project}_default$`], { env }).out
     .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-  const volumes = run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`], { env }).out
+  const byLabelVolumes = run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`], { env }).out
     .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-  const volByName = run('docker', ['volume', 'ls', '-q', '--filter', `name=^${project}_familyvault-data$`], { env }).out
+  const allVolumeNames = run('docker', ['volume', 'ls', '--format', '{{.Name}}'], { env }).out
     .split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const prefixedVolumes = allVolumeNames.filter(name => name.startsWith(`${project}_`))
   return {
-    containers: [...new Set([...containers, ...byName])],
+    containers: [...new Set([...byLabelContainers, ...byName, ...prefixedContainers])],
     networks: [...new Set([...networks, ...netByName])],
-    volumes: [...new Set([...volumes, ...volByName])]
+    volumes: [...new Set([...byLabelVolumes, ...prefixedVolumes])]
   }
 }
 
@@ -448,6 +455,25 @@ async function main() {
 
     const base = `http://127.0.0.1:${port}`
 
+    await step('5c. 非 root 运行 UID/GID 与数据目录属主校验', async () => {
+      const uidGid = run('docker', ['exec', container, 'node', '-p', "process.getuid()+':'+process.getgid()"], { env: process.env, timeout: 15000 }).out.trim()
+      assert.equal(uidGid, '10001:10001', `容器进程 UID:GID 必须为 10001:10001，实际 ${uidGid}`)
+      const code = [
+        "const fs=require('fs');",
+        "const paths=['/app/data','/app/data/uploads','/app/data/media-archive'];",
+        'const bad=[];',
+        'for (const p of paths){const s=fs.lstatSync(p);if(s.uid!==10001||s.gid!==10001||(s.mode&0o700)!==0o700)bad.push({p,uid:s.uid,gid:s.gid,mode:(s.mode&0o777).toString(8)});}',
+        "if(bad.length){console.error('BAD_OWNERS='+JSON.stringify(bad));process.exit(1)}",
+        "console.log(JSON.stringify({ok:true,checked:paths.length,paths}));"
+      ].join('\n')
+      const res = run('docker', ['exec', container, 'node', '-e', code], { env: process.env, timeout: 30000 })
+      const line = res.out.trim().split(/\r?\n/).filter(Boolean).pop() || ''
+      let parsed = null
+      try { parsed = JSON.parse(line) } catch { parsed = null }
+      assert.ok(parsed && parsed.ok === true && parsed.checked === 3, `数据目录属主校验失败：${res.out.slice(-1000)}`)
+      return '容器进程 uid:gid=10001:10001；/app/data、uploads、media-archive 均属主 10001:10001 且属主可写'
+    })
+
     await step('5b. 生产镜像依赖隔离校验（仅 server 生产依赖 / 无客户端工具链 / sql.js WASM / bcryptjs / jsonwebtoken）', async () => {
       const code = `
 const fs = require('fs')
@@ -569,9 +595,59 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
         username: memberUsername,
         password: memberPassword,
         familyId,
+        inviteCode: family.json?.data?.inviteCode,
         token: login.json.token
       }
       return `user=${memberUsername} familyId=${familyId} 数据写入并读回 marker=${marker}`
+    })
+
+    await step('6b. 真实家庭切换（A 加入 B：旧数据归档、新家庭隔离）', async () => {
+      assert.ok(member && member.inviteCode, '缺少家庭 A 邀请码')
+      const secondUsername = `${memberUsername}_b`
+      const secondPassword = `Fam-${crypto.randomBytes(12).toString('base64url')}`
+      registerSecret(secondPassword)
+      const regB = await request(base, 'POST', '/api/auth/register', {
+        body: { username: secondUsername, displayName: 'Docker家庭B', password: secondPassword, invitationCode: member.inviteCode }
+      })
+      assert.equal(regB.status, 200, `注册家庭 B 用户失败：${regB.status} ${regB.text}`)
+      const loginB = await request(base, 'POST', '/api/auth/login', {
+        body: { username: secondUsername, password: secondPassword }
+      })
+      assert.equal(loginB.status, 200, `登录家庭 B 失败：${loginB.status} ${loginB.text}`)
+      const tokenB = loginB.json?.token
+      assert.ok(tokenB)
+      const familyB = await request(base, 'GET', '/api/family', { token: tokenB })
+      assert.equal(familyB.status, 200)
+      const familyBId = Number(familyB.json?.data?.id)
+      assert.ok(Number.isInteger(familyBId) && familyBId > 0 && familyBId !== member.familyId)
+      const markerB = `${marker}-familyB`
+      const putB = await request(base, 'PUT', '/api/data/docker_smoke_data', {
+        token: tokenB,
+        body: { value: { marker: markerB, family: 'B' }, baseVersion: null, expectedFamilyId: familyBId }
+      })
+      assert.equal(putB.status, 200, `家庭 B 写入失败：${putB.status} ${putB.text}`)
+      const join = await request(base, 'POST', '/api/family/join', {
+        token: member.token,
+        body: { code: familyB.json.data.inviteCode, confirmArchive: true }
+      })
+      assert.equal(join.status, 200, `家庭切换失败：${join.status} ${join.text}`)
+      assert.equal(Number(join.json?.data?.id), familyBId)
+      const after = await request(base, 'GET', '/api/data/docker_smoke_data', { token: member.token })
+      assert.equal(after.status, 200)
+      assert.ok(JSON.stringify(after.json?.data).includes(markerB), '切换后未读到家庭 B 数据')
+      assert.equal(JSON.stringify(after.json?.data).includes(marker), false, '切换后仍读到家庭 A 数据')
+      const archives = await request(base, 'GET', '/api/family/archives', { token: member.token })
+      assert.equal(archives.status, 200)
+      assert.ok((archives.json?.archives || []).length >= 1, '家庭切换未产生归档')
+      // 后续媒体与持久化验收在家庭 B 作用域内进行
+      const putAfter = await request(base, 'PUT', '/api/data/docker_smoke_data', {
+        token: member.token,
+        body: { value: { marker: markerB, note: '切换后继续验收' }, baseVersion: null, expectedFamilyId: familyBId }
+      })
+      assert.equal(putAfter.status, 200, `切换后写入失败：${putAfter.status} ${putAfter.text}`)
+      member.familyId = familyBId
+      marker = markerB
+      return `A(${regB.status ? join.json?.archivedFrom : '?'})→B(${familyBId})，归档 1 条以上，旧家庭数据隔离；后续 marker=${markerB}`
     })
 
     await step('7. 上传媒体文件、签名下载、备份与完整性检查', async () => {
@@ -641,6 +717,99 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
 
       media = { filename: data.filename, sha256: PNG_SHA256, uploadPath, archivePath }
       return `filename=${data.filename} sha256=${PNG_SHA256.slice(0, 12)}… 下载/备份/完整性通过，容器内 uploads+media-archive 哈希一致；非法类型 415 无残留；删除源文件后 restore 恢复并校验哈希一致`
+    })
+
+    await step('8b. 旧 root-owned 卷显式迁移：拒绝启动 → 备份校验 → 权限迁移 → 数据完整 → 错误权限失败', async () => {
+      assert.ok(member && media, '旧卷迁移验收需要前置数据与媒体')
+      const legacyVolume = `${project}_legacy`
+      const backupVolume = `${project}_legacy-backup`
+      const legacyContainer = `${project}-legacy`
+      const legacyPort = await findFreePort()
+      const seedDir = path.join(tmpDir, 'legacy-seed')
+      fs.mkdirSync(seedDir, { recursive: true })
+      for (const volume of [legacyVolume, backupVolume]) {
+        run('docker', ['volume', 'create', '--label', `com.docker.compose.project=${project}`, '--name', volume], { env: process.env, timeout: 30000 })
+      }
+      run('docker', ['cp', `${container}:/app/data/.`, seedDir], { env: process.env, timeout: 60000 })
+
+      const seedCode = [
+        "const fs=require('fs'),path=require('path'),crypto=require('crypto');",
+        "fs.cpSync('/seed','/app/data',{recursive:true,force:true});",
+        "const stack=['/app/data'];let n=0;",
+        'while(stack.length){const d=stack.pop();fs.chownSync(d,0,0);fs.chmodSync(d,0o755);n++;for(const name of fs.readdirSync(d)){const p=path.join(d,name);const s=fs.lstatSync(p);if(s.isDirectory())stack.push(p);else{fs.chownSync(p,0,0);fs.chmodSync(p,0o644);n++;}}}',
+        "const h=crypto.createHash('sha256').update(fs.readFileSync('/app/data/database.sqlite')).digest('hex');",
+        "console.log(JSON.stringify({ok:true,seeded:n,dbHash:h}));"
+      ].join('\n')
+      const seedRes = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, '-v', `${seedDir}:/seed:ro`, imageName, 'node', '-e', seedCode], { env: process.env, timeout: 120000 })
+      const seedLine = seedRes.out.trim().split(/\r?\n/).filter(Boolean).pop() || ''
+      const seed = JSON.parse(seedLine)
+      assert.equal(seed.ok, true, '旧卷 root-owned 种子数据准备失败')
+
+      const denied = run('docker', ['run', '--rm', '--user', '10001:10001', '-v', `${legacyVolume}:/app/data`, imageName], { env: process.env, allowFail: true, timeout: 60000 })
+      assert.notEqual(denied.status, 0, 'root-owned 旧卷在非 root 用户下必须拒绝启动')
+      assert.match(denied.out, /FAMILYVAULT_DATA_PERMISSION/, '错误权限必须以明确错误码失败，不得静默降级 root')
+
+      const migrate = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, '-v', `${backupVolume}:/backup`, imageName,
+        'node', 'scripts/docker-volume-migrate.mjs', '--data-dir', '/app/data', '--backup-dir', '/backup',
+        '--expected-uid', '10001', '--expected-gid', '10001', '--yes'], { env: process.env, timeout: 180000 })
+      const migrateLine = migrate.out.trim().split(/\r?\n/).filter(Boolean).pop() || ''
+      const migrated = JSON.parse(migrateLine)
+      assert.equal(migrated.ok, true, `旧卷迁移失败：${migrate.out.slice(-2000)}`)
+      assert.equal(migrated.verified.sqlite, true)
+      assert.equal(migrated.verified.backup, true)
+      assert.equal(migrated.verified.hashes, true)
+      assert.equal(migrated.verified.ownership, true)
+      assert.ok(migrated.backupDir.includes('familyvault-volume-backup-'), '迁移前必须保留可识别的备份目录')
+
+      const dbHashCode = "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync('/app/data/database.sqlite')).digest('hex'))"
+      const dbHashAfter = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, imageName, 'node', '-e', dbHashCode], { env: process.env, timeout: 30000 }).out.trim()
+      assert.equal(dbHashAfter, seed.dbHash, '迁移不得改变数据库文件内容')
+
+      const legacyBase = `http://127.0.0.1:${legacyPort}`
+      run('docker', ['run', '-d', '--name', legacyContainer, '--user', '10001:10001', '-p', `${legacyPort}:3000`,
+        '-e', `JWT_SECRET=${jwtSecret}`, '-e', `MEDIA_SECRET=${mediaSecret}`, '-e', 'NODE_ENV=production',
+        '-e', 'DATABASE_PATH=/app/data/database.sqlite', '-e', 'UPLOAD_DIR=/app/data/uploads',
+        '-e', 'MEDIA_BACKUP_DIR=/app/data/media-archive', '-v', `${legacyVolume}:/app/data`, imageName],
+      { env: process.env, timeout: 120000 })
+      const legacyHealth = await waitHealthy(legacyContainer, legacyBase, 120000)
+      assert.equal(legacyHealth.health, 'healthy')
+      const legacyUidGid = run('docker', ['exec', legacyContainer, 'node', '-p', "process.getuid()+':'+process.getgid()"], { env: process.env, timeout: 15000 }).out.trim()
+      assert.equal(legacyUidGid, '10001:10001', '迁移后容器仍必须非 root 运行')
+
+      const login = await request(legacyBase, 'POST', '/api/auth/login', { body: { username: member.username, password: member.password } })
+      assert.equal(login.status, 200, `迁移后登录失败：${login.status} ${login.text}`)
+      const token = login.json?.token
+      assert.ok(token)
+      const family = await request(legacyBase, 'GET', '/api/family', { token })
+      assert.equal(Number(family.json?.data?.id), member.familyId, '迁移后家庭作用域改变')
+      const data = await request(legacyBase, 'GET', '/api/data/docker_smoke_data', { token })
+      assert.ok(JSON.stringify(data.json?.data).includes(marker), '迁移后家庭数据丢失')
+      const integrity = await request(legacyBase, 'GET', '/api/upload/integrity', { token })
+      assert.equal(integrity.json?.data?.summary?.integrityFailed, 0, '迁移后媒体完整性失败')
+      const signed = await request(legacyBase, 'GET', `/api/upload/sign?names=${encodeURIComponent(media.filename)}`, { token })
+      assert.equal(signed.status, 200)
+      const freshUrl = signed.json?.urls?.[media.filename]
+      const dl = await request(legacyBase, 'GET', freshUrl, { raw: true })
+      assert.equal(dl.status, 200)
+      assert.deepEqual(dl.buffer, PNG, '迁移后媒体下载内容改变')
+
+      const ownershipCode = [
+        "const fs=require('fs'),path=require('path');let count=0;const bad=[];",
+        'const walk=d=>{const s=fs.lstatSync(d);count++;if(s.uid!==10001||s.gid!==10001)bad.push({p:d,uid:s.uid,gid:s.gid});if(s.isDirectory())for(const n of fs.readdirSync(d))walk(path.join(d,n));};',
+        "walk('/app/data');",
+        "if(bad.length){console.error('BAD_OWNERS='+JSON.stringify(bad.slice(0,5)));process.exit(1)}",
+        "console.log(JSON.stringify({ok:true,checked:count}));"
+      ].join('\n')
+      const ownRes = run('docker', ['exec', legacyContainer, 'node', '-e', ownershipCode], { env: process.env, timeout: 30000 })
+      const ownLine = ownRes.out.trim().split(/\r?\n/).filter(Boolean).pop() || ''
+      const ownership = JSON.parse(ownLine)
+      assert.equal(ownership.ok, true, '迁移后数据文件所有权不符合非 root 要求')
+      const hashes = containerFileHashes(legacyContainer, media.uploadPath, media.archivePath)
+      assert.equal(hashes.length, 2)
+      for (const line of hashes) assert.equal(line, PNG_SHA256, '迁移上传后媒体文件哈希改变')
+      run('docker', ['rm', '-f', legacyContainer], { env: process.env, timeout: 30000 })
+
+      return `旧卷 seed=${seed.seeded} 项；错误权限启动 exit=${denied.status} 且含 FAMILYVAULT_DATA_PERMISSION；迁移 ${migrated.changedEntries} 项、备份=${migrated.backupDir}；数据库哈希不变；迁移后 uid:gid=${legacyUidGid}、属主检查 ${ownership.checked} 项、媒体哈希一致`
     })
 
     await step('8. 重建容器（down 保留命名卷 → up）并验证数据库/媒体持久化', async () => {
@@ -741,6 +910,15 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
     image: imageName,
     steps: results.map(r => r.name),
     persistence: { database: true, uploads: true, mediaArchive: true },
+    nonRoot: { uidGid: '10001:10001', dataDirectoriesOwnedByRuntimeUser: true },
+    familySwitch: { archiveAndIsolationVerified: true },
+    legacyVolumeMigration: {
+      permissionDeniedBeforeMigration: true,
+      backupVerifiedBeforeChown: true,
+      databaseHashUnchanged: true,
+      mediaHashesUnchanged: true,
+      ownershipVerifiedAfterMigration: true
+    },
     missingSecretChecks: { jwt: true, media: true },
     secretLeakCheck: { containerLogs: false, stateFile: false },
     cleanup: cleanupResult,
