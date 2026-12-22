@@ -25,6 +25,9 @@
 | `memory_locations` | 记忆地点 | `name`、`latitude`、`longitude`、`address`、`year` |
 | `time_capsules` | 时光胶囊 | `from_person`、`to_person`、`message_type`（`audio` / `text` / `video`）、`content`、`unlock_date`、`is_unlocked` |
 | `heirlooms` | 传家宝 | `title`、`category`（`recipe` / `craft` / `motto` / `other`）、`content`、`media_urls`、`tags` |
+| `invitation_codes` | 家庭邀请码 | 邀请码与目标家庭绑定，只能加入对应家庭 |
+| `user_data` | 用户级数据 | 按用户作用域存放，与家庭数据分离 |
+| `media_files` | 媒体文件索引 | 照片/音频文件记录，访问走签名校验，不公开暴露 |
 
 ## API 约定
 
