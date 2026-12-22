@@ -628,7 +628,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(familyB.status, 200)
       const familyBId = Number(familyB.json?.data?.id)
       assert.ok(Number.isInteger(familyBId) && familyBId > 0 && familyBId !== member.familyId)
-      const markerB = `${marker}-familyB`
+      const markerB = `docker-familyB-${crypto.randomBytes(6).toString('hex')}`
       const putB = await request(base, 'PUT', '/api/data/docker_smoke_data', {
         token: tokenB,
         body: { value: { marker: markerB, family: 'B' }, baseVersion: null, expectedFamilyId: familyBId }
