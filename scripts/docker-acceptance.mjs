@@ -602,12 +602,20 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
     })
 
     await step('6b. 真实家庭切换（A 加入 B：旧数据归档、新家庭隔离）', async () => {
-      assert.ok(member && member.inviteCode, '缺少家庭 A 邀请码')
+      assert.ok(member && member.token, '缺少家庭 A 登录态')
+      // INITIAL_INVITATION_CODE 已被首个用户消费；为新家庭显式生成一次性邀请码。
+      const generatedCode = await request(base, 'POST', '/api/auth/invitation-codes', {
+        token: member.token,
+        body: { maxUses: 1, expiresDays: 1 }
+      })
+      assert.equal(generatedCode.status, 200, `生成家庭 B 邀请码失败：${generatedCode.status} ${generatedCode.text}`)
+      const codeForB = generatedCode.json?.code
+      assert.ok(codeForB, '邀请码生成响应缺少 code')
       const secondUsername = `${memberUsername}_b`
       const secondPassword = `Fam-${crypto.randomBytes(12).toString('base64url')}`
       registerSecret(secondPassword)
       const regB = await request(base, 'POST', '/api/auth/register', {
-        body: { username: secondUsername, displayName: 'Docker家庭B', password: secondPassword, invitationCode: member.inviteCode }
+        body: { username: secondUsername, displayName: 'Docker家庭B', password: secondPassword, invitationCode: codeForB }
       })
       assert.equal(regB.status, 200, `注册家庭 B 用户失败：${regB.status} ${regB.text}`)
       const loginB = await request(base, 'POST', '/api/auth/login', {
