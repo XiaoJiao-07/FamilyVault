@@ -12,7 +12,10 @@ docs
 **/.env
 **/.env.*
 e2e
-scripts
+scripts/*
+!scripts/docker-entrypoint.sh
+!scripts/docker-permission-check.mjs
+!scripts/docker-volume-migrate.mjs
 server/tests
 client/tests
 coverage

@@ -301,6 +301,12 @@ test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () =
   ]) {
     assert.ok(fs.existsSync(path.join(ROOT, file)), `缺少 ${file}`)
   }
+  const dockerignore = read('.dockerignore')
+  assert.match(dockerignore, /^scripts\/\*$/m, '.dockerignore 必须以 scripts/* 排除脚本目录')
+  for (const file of ['docker-entrypoint.sh', 'docker-permission-check.mjs', 'docker-volume-migrate.mjs']) {
+    assert.ok(dockerignore.includes(`!scripts/${file}`), `.dockerignore 必须放行 ${file}`)
+  }
+  assert.doesNotMatch(dockerignore, /^scripts$/m, '不得整体排除 scripts 目录导致运行脚本缺失')
   const entrypoint = read('scripts/docker-entrypoint.sh')
   assert.match(entrypoint, /FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK/, '入口脚本应允许工具化跳过检查')
   assert.match(entrypoint, /node \/app\/scripts\/docker-permission-check\.mjs/, '入口脚本必须执行只读权限检查')
