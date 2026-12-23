@@ -292,7 +292,8 @@ test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () =
 
   const compose = read('docker-compose.yml')
   assert.match(compose, /user:\s*"10001:10001"/, 'compose 必须固定非 root UID/GID')
-  assert.match(compose, /--user root.*docker-volume-migrate/, 'compose 注释应标明旧卷迁移需显式 root 执行')
+  assert.match(compose, /--user root[\s\S]*docker-volume-migrate/, 'compose 注释应标明旧卷迁移需显式 root 执行')
+  assert.match(compose, /FAMILYVAULT_MIGRATION_HELPER=1/, 'compose 注释应标明受控迁移助手标记')
 
   for (const file of [
     'scripts/docker-entrypoint.sh',

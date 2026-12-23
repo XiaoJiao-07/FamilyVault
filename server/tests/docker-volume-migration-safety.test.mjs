@@ -75,7 +75,9 @@ function seedFixture(root, { dataDir, backupDir, io }) {
   return root
 }
 
-function snapshotVolume(dataDir, backupDir, io) {
+function snapshotVolume(dataDir, backupDir, io, expectedUid = 0) {
+  const dirMode = expectedUid === 0 ? 0o755 : 0o750
+  const fileMode = expectedUid === 0 ? 0o644 : 0o640
   const marker = path.join(dataDir, MIGRATION_MARKER)
   const lock = path.join(dataDir, LOCK_FILE)
   const tempMarkers = fs.readdirSync(dataDir).filter(n => n.startsWith(`${MIGRATION_MARKER}.tmp-`))
@@ -87,16 +89,16 @@ function snapshotVolume(dataDir, backupDir, io) {
     const current = stack.pop()
     const stat = io.lstatSync(current)
     total += 1
-    if (stat.uid !== 0 || stat.gid !== 0 || !stat.isDirectory()) badOwners += 1
-    if ((stat.mode & 0o7777) !== 0o755) badModes += 1
+    if (stat.uid !== expectedUid || stat.gid !== expectedUid || !stat.isDirectory()) badOwners += 1
+    if ((stat.mode & 0o7777) !== dirMode) badModes += 1
     for (const name of fs.readdirSync(current)) {
       const full = path.join(current, name)
       const child = io.lstatSync(full)
       if (child.isDirectory()) stack.push(full)
       else {
         total += 1
-        if (child.uid !== 0 || child.gid !== 0 || !child.isFile()) badOwners += 1
-        if ((child.mode & 0o7777) !== 0o644) badModes += 1
+        if (child.uid !== expectedUid || child.gid !== expectedUid || !child.isFile()) badOwners += 1
+        if ((child.mode & 0o7777) !== fileMode) badModes += 1
       }
     }
   }
@@ -304,7 +306,7 @@ if (IS_LINUX) {
       fs.rmSync(backupDir, { recursive: true, force: true })
       const { io, owners } = makeVirtualFs()
       seedFixture(root, { dataDir, backupDir, io })
-      return { io, owners, options: baseOptions(dataDir, backupDir), snapshot: () => snapshotVolume(dataDir, backupDir, io) }
+      return { io, owners, options: baseOptions(dataDir, backupDir), snapshot: (uid = 0) => snapshotVolume(dataDir, backupDir, io, uid) }
     }
 
     try {
@@ -317,10 +319,11 @@ if (IS_LINUX) {
         assert.equal(result.status, MIGRATION_STATUS.SUCCESS)
         assert.equal(result.marker.committed, true)
         assert.equal(result.lock.status, 'removed')
-        const after = snapshot()
+        const after = snapshot(10001)
         assert.equal(after.markerExists, true)
         assert.equal(after.lockExists, false)
         assert.deepEqual(after.tempMarkers, [])
+        assert.equal(after.badOwners, 0)
         assert.equal(after.badModes, 0)
         assert.equal(after.dbHash, before.dbHash)
         assert.ok(after.backupCount >= 1)
@@ -387,13 +390,13 @@ if (IS_LINUX) {
         assert.equal(result.lock.status, 'cleanup-failed')
         assert.ok(result.cleanupErrors.some(e => e.includes('lock-unlink')))
         assert.ok(result.manualRecovery.some(s => s.includes('.familyvault-migration.lock')))
-        const after = snapshot()
+        const after = snapshot(10001)
         assert.equal(after.markerExists, true)
         assert.equal(after.lockExists, true)
         assert.equal(io.lstatSync(path.join(dataDir, 'database.sqlite')).uid, 10001, '数据库属主已迁移')
         assert.equal(io.lstatSync(path.join(dataDir, MIGRATION_MARKER)).uid, 10001, '迁移标记属主已迁移')
         assert.equal(io.lstatSync(path.join(dataDir, LOCK_FILE)).uid, 0, '残留锁仍为 root:root 并已如实报告')
-        assert.equal(after.dbHash, snapshot().dbHash)
+        assert.equal(after.dbHash, snapshot(10001).dbHash)
       }
 
       // 陈旧锁（死 PID）允许安全重试
@@ -404,7 +407,7 @@ if (IS_LINUX) {
         assert.equal(result.ok, true)
         assert.equal(result.lock.staleLockRecovered, true)
         assert.equal(result.lock.status, 'removed')
-        const after = snapshot()
+        const after = snapshot(10001)
         assert.equal(after.markerExists, true)
         assert.equal(after.lockExists, false)
       }

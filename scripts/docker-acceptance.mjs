@@ -371,6 +371,7 @@ async function main() {
   let member = null
   let media = null
   let marker = ''
+  let seedDir = null
 
   try {
     await step('1. Docker Compose 配置检查（唯一项目名 / 独立端口 / 命名卷 / 健康检查）', async () => {
@@ -778,7 +779,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       const backupVolume = `${project}_legacy-backup`
       const legacyContainer = `${project}-legacy`
       const legacyPort = await findFreePort()
-      const seedDir = path.join(tmpDir, 'legacy-seed')
+      seedDir = path.join(tmpDir, 'legacy-seed')
       fs.mkdirSync(seedDir, { recursive: true })
       for (const volume of [legacyVolume, backupVolume]) {
         run('docker', ['volume', 'create', '--label', `com.docker.compose.project=${project}`, '--name', volume], { env: process.env, timeout: 30000 })
