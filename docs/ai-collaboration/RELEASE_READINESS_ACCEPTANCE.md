@@ -1799,7 +1799,7 @@ PR #2，分支 `fix/family-switch-data-leak`；本阶段基线 `30d0d95832542f32
 
 - **标记原子提交**：`familyvault-volume-migrated.json` 先写同目录临时文件（`wx` 0o600），再 chown/chmod 到目标身份与 `0640`，最后原子 `renameSync`。创建、写入中途、chown、chmod 任一失败均清理临时标记并回滚属主，不留下正式成功标记。
 - **状态可区分**：输出 `status` 明确区分 `migration-success`、`migration-success-cleanup-failed`、`migration-failed-rollback-success`、`migration-failed-rollback-not-needed`、`migration-failed-rollback-incomplete`、`migration-preflight-rejected`；`marker`/`lock`/`rollback`/`cleanupErrors`/`manualRecovery` 字段如实报告最终状态。
-- **锁与重试**：锁文件记录 PID 与创建时间；活动进程持锁时拒绝并发迁移；死 PID 陈旧锁允许安全接管；锁或临时标记清理失败不以静默 `catch` 掩盖，而是输出清理失败状态与人工清理命令。
+- **锁与重试**：锁文件记录 PID 与创建时间；活动进程持锁时拒绝并发迁移；死 PID 陈旧锁允许安全接管；锁或临时标记清理失败不以静默 `catch` 掩盖，而是输出清理失败状态与人工清理命令。失败清理只处理本次运行创建的标记，重复迁移被拒绝绝不删除既有成功标记；残留 root-owned 迁移锁会触发 `FAMILYVAULT_DATA_PERMISSION` 拒绝非 root 服务启动，须按人工恢复步骤清理锁后再启动，不放宽权限门禁。
 - **回滚不完整**：逐项记录 `rollback.errors` 与失败阶段，给出基于 `MANIFEST.json` 与独立备份的可执行离线恢复命令；不自动删除原始数据与备份。
 
 ## 3. 备份真实路径安全与服务身份门禁

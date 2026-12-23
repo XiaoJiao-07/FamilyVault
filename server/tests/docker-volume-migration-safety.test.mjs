@@ -346,10 +346,13 @@ if (IS_LINUX) {
         assert.equal(after.dbHash, before.dbHash)
         assert.ok(after.backupCount >= 1)
         assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, MIGRATION_MARKER), 'utf8')).ok, true)
-        // 重复迁移拒绝
+        // 重复迁移拒绝且不得误删既有成功标记
         const repeat = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
         assert.equal(repeat.ok, false)
+        assert.equal(repeat.status, MIGRATION_STATUS.PREFLIGHT_REJECTED)
         assert.match(repeat.message, /已存在迁移标记/)
+        assert.equal(repeat.marker.status, 'present')
+        assert.equal(snapshot(10001).markerExists, true, '重复迁移拒绝后既有成功标记必须保持')
       }
 
       // 7 类故障：迁移标记创建/写入中途/chown/chmod、权限迁移中途、回滚再次失败、关键步骤信号中断

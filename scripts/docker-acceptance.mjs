@@ -1049,7 +1049,9 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       const repeatMigration = migrateOnce('/backup')
       assert.notEqual(repeatMigration.status, 0)
       assert.equal(repeatMigration.json.code, 'VOLUME_MIGRATION_PREFLIGHT_REJECTED')
+      assert.equal(repeatMigration.json.marker.status, 'present', '重复迁移拒绝不得误删既有成功标记')
       assert.match(repeatMigration.json.message, /已存在迁移标记/)
+      assert.equal(inspectVolume(10001, 10001).markerExists, true, '重复迁移拒绝后既有成功标记必须保持')
       // 残留 root-owned 迁移锁必须阻止非 root 服务启动：权限门禁不得静默忽略未迁移项
       const lockDenied = run('docker', ['run', '--rm', '--user', '10001:10001',
         '-e', `JWT_SECRET=${jwtSecret}`, '-e', `MEDIA_SECRET=${mediaSecret}`,
@@ -1088,7 +1090,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(staleMigration.json.status, 'migration-success')
       assert.equal(staleMigration.json.lock.status, 'removed')
 
-      return `真实路径拒绝 ${unsafeCases.length} 项；正常迁移 mountCheck=${cleanMigration.json.verified.mountCheck}；故障注入 ${faults.length} 项（rollback-failure=incomplete+人工恢复步骤）；锁删除失败=cleanup-failed、重复迁移拒绝、残留 root 锁触发 FAMILYVAULT_DATA_PERMISSION 拒绝启动，人工清理后可正常启动；陈旧锁安全重试成功`
+      return `真实路径拒绝 ${unsafeCases.length} 项；正常迁移 mountCheck=${cleanMigration.json.verified.mountCheck}；故障注入 ${faults.length} 项（rollback-failure=incomplete+人工恢复步骤）；锁删除失败=cleanup-failed、重复迁移拒绝且不误删既有成功标记、残留 root 锁触发 FAMILYVAULT_DATA_PERMISSION 拒绝启动，人工清理后可正常启动；陈旧锁安全重试成功`
     })
 
     await step('8. 重建容器（down 保留命名卷 → up）并验证数据库/媒体持久化', async () => {

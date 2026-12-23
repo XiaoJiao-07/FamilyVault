@@ -479,6 +479,7 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     markerTempStatus: 'not-created',
     markerStatus: 'absent',
     markerCommitted: false,
+    markerPreexisting: false,
     cleanupErrors: [],
     backupRoot: '',
     chownStarted: false,
@@ -512,6 +513,8 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     await checkpoint('preflight-realpaths', state, faults, () => aborted)
 
     if (fsImpl.existsSync(path.join(options.dataDir, MIGRATION_MARKER))) {
+      state.markerPreexisting = true
+      state.markerStatus = 'present'
       throw new Error('该卷已存在迁移标记，拒绝重复迁移')
     }
     state.lockPath = path.join(options.dataDir, LOCK_FILE)
@@ -639,7 +642,8 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
       state.cleanupErrors.push(`marker-temp-unlink:${cleanupError.code || cleanupError.message}`)
     }
   }
-  if (error && !state.markerCommitted) {
+  // 仅清理本次运行已 rename 的正式标记；既有成功标记绝不因重复迁移被拒绝而删除
+  if (error && !state.markerCommitted && !state.markerPreexisting && state.markerTempStatus === 'renamed') {
     try {
       if (io.existsSync(state.markerPath)) {
         io.unlinkSync(state.markerPath)

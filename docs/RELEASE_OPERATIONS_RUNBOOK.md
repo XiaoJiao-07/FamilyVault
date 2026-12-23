@@ -1193,10 +1193,10 @@ CI `docker-deploy-acceptance` 真实执行：镜像构建、非 root UID/GID、�
 | `migration-failed-rollback-success` | `VOLUME_MIGRATION_FAILED` | 权限迁移已开始但失败，按 `MANIFEST.json` 完整恢复原属主/权限与哈希 | 标记 `absent`；锁 `removed` |
 | `migration-failed-rollback-not-needed` | `VOLUME_MIGRATION_FAILED` | 权限迁移尚未开始（如备份持久化后中断），数据未被修改 | 标记 `absent`；锁 `removed` |
 | `migration-failed-rollback-incomplete` | `VOLUME_MIGRATION_ROLLBACK_INCOMPLETE` | 回滚过程再次失败，输出逐项 `rollback.errors` 与可执行人工恢复步骤 | 标记 `absent`；锁 `removed`（清理失败另报） |
-| `migration-preflight-rejected` | `VOLUME_MIGRATION_PREFLIGHT_REJECTED` | 前置身份/真实路径/权限/已有标记检查拒绝，未修改任何数据 | 标记 `absent`；锁 `not-created` |
+| `migration-preflight-rejected` | `VOLUME_MIGRATION_PREFLIGHT_REJECTED` | 前置身份/真实路径/权限/已有标记检查拒绝，未修改任何数据 | 标记 `absent`（因已有标记拒绝时为 `present`，且绝不删除既有标记）；锁 `not-created` |
 
-- **原子标记**：先写 `<MIGRATION_MARKER>.tmp-<随机>`（`wx` 0o600），再设置目标属主与 `0640`，最后 `renameSync` 为正式标记。创建、写入中途、chown、chmod 任一失败均清理临时标记并回滚属主，不留下会被误认为成功的标记。
-- **锁与陈旧锁**：锁文件记录 PID 与创建时间；活动进程持锁时拒绝并发迁移，进程已退出的陈旧锁允许安全接管重试；锁删除失败如实报告在 `cleanupErrors` 与 `lock.status`，并输出人工清理命令。
+- **原子标记**：先写 `<MIGRATION_MARKER>.tmp-<随机>`（`wx` 0o600），再设置目标属主与 `0640`，最后 `renameSync` 为正式标记。创建、写入中途、chown、chmod 任一失败均清理临时标记并回滚属主，不留下会被误认为成功的标记；失败清理只处理本次运行创建的标记，重复迁移被拒绝时绝不删除上一次成功迁移的合法标记。
+- **锁与陈旧锁**：锁文件记录 PID 与创建时间；活动进程持锁时拒绝并发迁移，进程已退出的陈旧锁允许安全接管重试；锁删除失败如实报告在 `cleanupErrors` 与 `lock.status`，并输出人工清理命令。残留 root-owned 迁移锁会触发服务身份/权限门禁 `FAMILYVAULT_DATA_PERMISSION` 拒绝启动，须按人工恢复步骤清理锁后再启动服务，不得放宽权限检查。
 - **独立备份**：备份目录始终保留，含 `MANIFEST.json`（原始元数据与 SHA-256）与 `BACKUP_VERIFIED.json`；迁移失败不自动删除原始数据或备份。
 - **信号中断**：关键持久化步骤间设置检查点；收到 SIGTERM/SIGINT 时触发回滚与锁清理（SIGKILL 无法捕获时由陈旧锁恢复机制处理，不会留下假成功标记）。
 
