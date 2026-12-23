@@ -915,7 +915,8 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
           "const db=crypto.createHash('sha256').update(fs.readFileSync('/app/data/database.sqlite')).digest('hex');",
           "const backups=fs.readdirSync('/backup').filter(n=>n.startsWith('familyvault-volume-backup-'));",
           "const backupVerified=backups.filter(n=>fs.existsSync(path.join('/backup',n,'BACKUP_VERIFIED.json'))).length;",
-          "console.log(JSON.stringify({markerExists:fs.existsSync(marker),lockExists:fs.existsSync(lock),tempMarkers:tmp,badOwners,badModes,total,dbHash:db,backupCount:backups.length,backupVerified}));"
+          "const ls=fs.existsSync(lock)?fs.lstatSync(lock):null;",
+          "console.log(JSON.stringify({markerExists:fs.existsSync(marker),lockExists:fs.existsSync(lock),lockOwner:ls?ls.uid+':'+ls.gid:null,lockMode:ls?(ls.mode&0o7777).toString(8):null,tempMarkers:tmp,badOwners,badModes,total,dbHash:db,backupCount:backups.length,backupVerified}));"
         ].join('\n')
         const res = run('docker', ['run', '--rm', '--user', 'root', ...helperEnv, ...mountArgs, imageName, 'node', '-e', code], { env: process.env, timeout: 60000 })
         return JSON.parse(res.out.trim().split(/\r?\n/).filter(Boolean).pop())
@@ -1041,8 +1042,10 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       const lockFaultInspect = inspectVolume(10001, 10001)
       assert.equal(lockFaultInspect.markerExists, true)
       assert.equal(lockFaultInspect.lockExists, true, '锁删除失败必须如实残留并可由人工清理')
-      assert.equal(lockFaultInspect.badOwners, 0)
-      assert.equal(lockFaultInspect.badModes, 0)
+      assert.equal(lockFaultInspect.lockOwner, '0:0', '残留迁移锁应如实保留 root 属主')
+      assert.equal(lockFaultInspect.lockMode, '600', '残留迁移锁权限应为 0600')
+      assert.equal(lockFaultInspect.badOwners, 1, '除残留 root 锁外，所有数据项均应属主 10001:10001')
+      assert.equal(lockFaultInspect.badModes, 1, '除残留 0600 锁外，所有数据项权限均应满足 0750/0640')
       const repeatMigration = migrateOnce('/backup')
       assert.notEqual(repeatMigration.status, 0)
       assert.equal(repeatMigration.json.code, 'VOLUME_MIGRATION_PREFLIGHT_REJECTED')

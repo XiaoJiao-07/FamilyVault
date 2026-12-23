@@ -378,6 +378,10 @@ if (IS_LINUX) {
           assert.ok(result.manualRecovery.some(s => s.includes('MANIFEST.json')))
           assert.ok(result.manualRecovery.some(s => s.includes('docker run')))
           assert.ok(after.badOwners > 0 || after.badModes > 0, '回滚不完整应保留未恢复项')
+        } else if (fault === 'interrupt-after-backup') {
+          assert.equal(result.rollback.status, 'not-needed', '备份持久化后中断无需回滚')
+          assert.equal(after.badOwners, 0, '备份后中断不得修改数据属主')
+          assert.equal(after.badModes, 0, '备份后中断不得修改数据权限')
         } else {
           assert.equal(result.rollback.status, 'success', `${fault} 应回滚成功`)
           assert.equal(after.badOwners, 0, `${fault} 回滚后属主应全部恢复`)
