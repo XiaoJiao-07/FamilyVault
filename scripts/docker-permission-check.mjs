@@ -16,6 +16,7 @@ export const DEFAULT_UID = 10001
 export const DEFAULT_GID = 10001
 export const PERMISSION_ERROR_CODE = 'FAMILYVAULT_DATA_PERMISSION'
 export const ROOT_ERROR_CODE = 'FAMILYVAULT_RUN_AS_ROOT'
+export const IDENTITY_ERROR_CODE = 'FAMILYVAULT_IDENTITY_MISMATCH'
 
 function envInt(name, fallback) {
   const raw = String(process.env[name] || '').trim()
@@ -122,6 +123,23 @@ export function validateDataPermissions({
     }
   }
 
+  // 第二十九阶段：显式校验服务进程 UID/GID 与预期身份一致，不依赖目录属主间接推断。
+  if (processUid !== expectedUid || processGid !== expectedGid) {
+    return {
+      ok: false,
+      code: IDENTITY_ERROR_CODE,
+      uid: processUid,
+      gid: processGid,
+      failures: [{
+        path: '<process>',
+        reason: 'identity-mismatch',
+        expected: `${expectedUid}:${expectedGid}`,
+        actual: `${processUid}:${processGid}`
+      }],
+      checked: 0
+    }
+  }
+
   const entries = []
   for (const dir of requiredDirs) {
     let stat = null
@@ -191,7 +209,7 @@ function main() {
   if (!result.ok) {
     console.error(JSON.stringify({
       code: result.code,
-      message: '容器数据目录权限不满足非 root 运行要求；服务拒绝启动，不会降级为 root，也不会自动递归 chown。',
+      message: '容器服务身份或数据目录权限不满足非 root 运行要求；服务拒绝启动，不会降级为 root，也不会自动递归 chown。',
       uid: result.uid,
       gid: result.gid,
       expected: `${expectedUid}:${expectedGid}`,

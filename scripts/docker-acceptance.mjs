@@ -15,6 +15,7 @@
  * 7. 注册、登录、写入并读回家庭数据，并执行真实家庭切换与旧数据归档隔离；
  * 8. 上传媒体文件、签名下载校验 SHA-256、媒体备份与完整性检查；
  * 8b. 非 root 身份/属主、旧 root-owned 卷显式迁移（备份+完整性+回滚清单）、错误权限拒绝启动；
+ * 8c. 身份门禁（compose/直启）、迁移故障注入与回滚、备份真实路径安全与陈旧锁恢复；
  * 9. 重建容器（down 保留命名卷 → up）验证数据库数据、uploads、media-archive 持久化；
  * 10. 校验容器日志与状态文件不含密钥；
  * 11. 只清理本次唯一 project 的容器、网络、命名卷与临时文件，并确认无残留。
@@ -474,6 +475,50 @@ async function main() {
       return '容器进程 uid:gid=10001:10001；/app/data、uploads、media-archive 均属主 10001:10001 且属主可写'
     })
 
+    await step('5d. 服务身份门禁（compose 与直接 docker run：错误 UID/GID、root、绕过开关拒绝）', async () => {
+      assert.ok(imageName)
+      const secretEnv = ['-e', `JWT_SECRET=${jwtSecret}`, '-e', `MEDIA_SECRET=${mediaSecret}`]
+      const direct = (extra, env = process.env) => run('docker', ['run', '--rm', ...extra, ...secretEnv, imageName], { env, allowFail: true, timeout: 90000 })
+      const wrongUid = direct(['--user', '10002:10001'])
+      assert.notEqual(wrongUid.status, 0, '错误 UID 必须拒绝启动')
+      assert.match(wrongUid.out, /FAMILYVAULT_IDENTITY_MISMATCH/, '错误 UID 必须返回身份不匹配错误码')
+      assert.doesNotMatch(wrongUid.out, /listening|Service ready|HTTP/, '身份校验失败不得启动 HTTP 服务')
+
+      const wrongGid = direct(['--user', '10001:10002'])
+      assert.notEqual(wrongGid.status, 0, '错误 GID 必须拒绝启动')
+      assert.match(wrongGid.out, /FAMILYVAULT_IDENTITY_MISMATCH/, '错误 GID 必须返回身份不匹配错误码')
+
+      const rootBypass = run('docker', ['run', '--rm', '--user', '0:0',
+        '-e', 'FAMILYVAULT_MIGRATION_HELPER=1', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1',
+        ...secretEnv, imageName], { env: process.env, allowFail: true, timeout: 90000 })
+      assert.notEqual(rootBypass.status, 0)
+      assert.match(rootBypass.out, /FAMILYVAULT_RUN_AS_ROOT/, '跳过开关不得允许 root 启动服务')
+
+      const helperWithoutFlag = run('docker', ['run', '--rm', '--user', '0:0',
+        '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', imageName,
+        'node', '-e', 'console.log("HELPER_EXECUTED")'], { env: process.env, allowFail: true, timeout: 60000 })
+      assert.notEqual(helperWithoutFlag.status, 0, '仅设置跳过开关而缺少迁移助手标记必须拒绝')
+      assert.match(helperWithoutFlag.out, /FAMILYVAULT_RUN_AS_ROOT/)
+      assert.doesNotMatch(helperWithoutFlag.out, /HELPER_EXECUTED/, '权限门禁失败不得执行后续命令')
+
+      const helperAllowed = run('docker', ['run', '--rm', '--user', '0:0',
+        '-e', 'FAMILYVAULT_MIGRATION_HELPER=1', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1',
+        imageName, 'node', '-e', 'console.log("HELPER_EXECUTED")'], { env: process.env, allowFail: true, timeout: 60000 })
+      assert.equal(helperAllowed.status, 0, '受控迁移助手场景应允许跳过只读数据权限检查')
+      assert.match(helperAllowed.out, /HELPER_EXECUTED/)
+
+      for (const [label, user] of [['UID', '10002:10001'], ['GID', '10001:10002']]) {
+        const overrideFile = path.join(tmpDir, `wrong-${label.toLowerCase()}.yml`)
+        fs.writeFileSync(overrideFile, `services:\n  familyvault:\n    user: "${user}"\n`)
+        const composeWrong = run('docker', ['compose', '-p', project, '--env-file', emptyEnv,
+          '-f', COMPOSE_FILE, '-f', overrideFile, 'run', '--rm', 'familyvault'],
+        { env: fullEnv, allowFail: true, timeout: 120000 })
+        assert.notEqual(composeWrong.status, 0, `compose 路径错误 ${label} 必须拒绝启动`)
+        assert.match(composeWrong.out, /FAMILYVAULT_IDENTITY_MISMATCH/, `compose 路径错误 ${label} 必须返回身份不匹配错误码`)
+      }
+      return 'direct run 与 compose 两路径：错误 UID/GID 均返回 FAMILYVAULT_IDENTITY_MISMATCH；root+绕过开关返回 FAMILYVAULT_RUN_AS_ROOT；仅双标记受控助手可执行'
+    })
+
     await step('5b. 生产镜像依赖隔离校验（仅 server 生产依赖 / 无客户端工具链 / sql.js WASM / bcryptjs / jsonwebtoken）', async () => {
       const code = `
 const fs = require('fs')
@@ -748,7 +793,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
         "const h=crypto.createHash('sha256').update(fs.readFileSync('/app/data/database.sqlite')).digest('hex');",
         "console.log(JSON.stringify({ok:true,seeded:n,dbHash:h}));"
       ].join('\n')
-      const seedRes = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, '-v', `${seedDir}:/seed:ro`, imageName, 'node', '-e', seedCode], { env: process.env, timeout: 120000 })
+      const seedRes = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_MIGRATION_HELPER=1', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, '-v', `${seedDir}:/seed:ro`, imageName, 'node', '-e', seedCode], { env: process.env, timeout: 120000 })
       const seedLine = seedRes.out.trim().split(/\r?\n/).filter(Boolean).pop() || ''
       const seed = JSON.parse(seedLine)
       assert.equal(seed.ok, true, '旧卷 root-owned 种子数据准备失败')
@@ -757,7 +802,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.notEqual(denied.status, 0, 'root-owned 旧卷在非 root 用户下必须拒绝启动')
       assert.match(denied.out, /FAMILYVAULT_DATA_PERMISSION/, '错误权限必须以明确错误码失败，不得静默降级 root')
 
-      const migrate = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, '-v', `${backupVolume}:/backup`, imageName,
+      const migrate = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_MIGRATION_HELPER=1', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, '-v', `${backupVolume}:/backup`, imageName,
         'node', 'scripts/docker-volume-migrate.mjs', '--data-dir', '/app/data', '--backup-dir', '/backup',
         '--expected-uid', '10001', '--expected-gid', '10001', '--yes'], { env: process.env, timeout: 180000 })
       const migrateLine = migrate.out.trim().split(/\r?\n/).filter(Boolean).pop() || ''
@@ -770,7 +815,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.ok(migrated.backupDir.includes('familyvault-volume-backup-'), '迁移前必须保留可识别的备份目录')
 
       const dbHashCode = "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync('/app/data/database.sqlite')).digest('hex'))"
-      const dbHashAfter = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, imageName, 'node', '-e', dbHashCode], { env: process.env, timeout: 30000 }).out.trim()
+      const dbHashAfter = run('docker', ['run', '--rm', '--user', 'root', '-e', 'FAMILYVAULT_MIGRATION_HELPER=1', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1', '-v', `${legacyVolume}:/app/data`, imageName, 'node', '-e', dbHashCode], { env: process.env, timeout: 30000 }).out.trim()
       assert.equal(dbHashAfter, seed.dbHash, '迁移不得改变数据库文件内容')
 
       const legacyBase = `http://127.0.0.1:${legacyPort}`
@@ -818,6 +863,212 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       run('docker', ['rm', '-f', legacyContainer], { env: process.env, timeout: 30000 })
 
       return `旧卷 seed=${seed.seeded} 项；错误权限启动 exit=${denied.status} 且含 FAMILYVAULT_DATA_PERMISSION；迁移 ${migrated.changedEntries} 项、备份=${migrated.backupDir}；数据库哈希不变；迁移后 uid:gid=${legacyUidGid}、属主检查 ${ownership.checked} 项、媒体哈希一致`
+    })
+
+    await step('8c. 迁移失败原子性与真实路径安全（真实 Docker 故障注入 + 符号链接拒绝 + 陈旧锁恢复）', async () => {
+      assert.ok(imageName && seedDir)
+      const faultVolume = `${project}_fault`
+      const faultBackup = `${project}_fault-backup`
+      for (const volume of [faultVolume, faultBackup]) {
+        run('docker', ['volume', 'create', '--label', `com.docker.compose.project=${project}`, '--name', volume], { env: process.env, timeout: 30000 })
+      }
+      const helperEnv = ['-e', 'FAMILYVAULT_MIGRATION_HELPER=1', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1']
+      const mountArgs = ['-v', `${faultVolume}:/app/data`, '-v', `${faultBackup}:/backup`]
+
+      // 在备份卷准备符号链接 / 祖先符号链接 / 不安全权限目录，全部在迁移前验证
+      const setupBackup = [
+        "const fs=require('fs'),path=require('path');",
+        "for(const n of fs.readdirSync('/backup')) fs.rmSync(path.join('/backup',n),{recursive:true,force:true});",
+        "fs.mkdirSync('/backup/real/nested',{recursive:true});",
+        "fs.symlinkSync('/app/data','/backup/escape-link');",
+        "fs.symlinkSync('/backup/real','/backup/ancestor-link');",
+        "fs.mkdirSync('/backup/unsafe',{recursive:true});fs.chmodSync('/backup/unsafe',0o777);",
+        "console.log(JSON.stringify({ok:true}));"
+      ].join('\n')
+      const setupRes = run('docker', ['run', '--rm', '--user', 'root', ...helperEnv, ...mountArgs, imageName, 'node', '-e', setupBackup], { env: process.env, timeout: 60000 })
+      assert.equal(JSON.parse(setupRes.out.trim().split(/\r?\n/).filter(Boolean).pop()).ok, true)
+
+      const resetVolume = () => {
+        const code = [
+          "const fs=require('fs'),path=require('path');",
+          "for(const n of fs.readdirSync('/app/data')) fs.rmSync(path.join('/app/data',n),{recursive:true,force:true});",
+          "fs.cpSync('/seed','/app/data',{recursive:true,force:true});",
+          'const stack=[\'/app/data\'];let count=0;',
+          'while(stack.length){const d=stack.pop();fs.chownSync(d,0,0);fs.chmodSync(d,0o755);count++;for(const n of fs.readdirSync(d)){const p=path.join(d,n);const s=fs.lstatSync(p);if(s.isDirectory())stack.push(p);else{fs.chownSync(p,0,0);fs.chmodSync(p,0o644);count++;}}}',
+          "console.log(JSON.stringify({ok:true,seeded:count}));"
+        ].join('\n')
+        const res = run('docker', ['run', '--rm', '--user', 'root', ...helperEnv, ...mountArgs, imageName, 'node', '-e', code], { env: process.env, timeout: 90000 })
+        return JSON.parse(res.out.trim().split(/\r?\n/).filter(Boolean).pop())
+      }
+
+      const inspectVolume = (expectedUid, expectedGid) => {
+        const dirMode = expectedUid === 0 ? 0o755 : 0o750
+        const fileMode = expectedUid === 0 ? 0o644 : 0o640
+        const code = [
+          "const fs=require('fs'),path=require('path'),crypto=require('crypto');",
+          `const eu=${expectedUid},eg=${expectedGid},dm=${dirMode},fm=${fileMode};`,
+          "const marker='/app/data/familyvault-volume-migrated.json',lock='/app/data/.familyvault-migration.lock';",
+          "const tmp=fs.readdirSync('/app/data').filter(n=>n.startsWith('familyvault-volume-migrated.json.tmp-'));",
+          'const stack=[\'/app/data\'];let badOwners=0,badModes=0,total=0;',
+          'while(stack.length){const d=stack.pop();const s=fs.lstatSync(d);total++;if(!s.isDirectory()||s.uid!==eu||s.gid!==eg)badOwners++;if((s.mode&0o7777)!==dm)badModes++;for(const n of fs.readdirSync(d)){const p=path.join(d,n);const t=fs.lstatSync(p);if(t.isDirectory())stack.push(p);else{total++;if(!t.isFile()||t.uid!==eu||t.gid!==eg)badOwners++;if((t.mode&0o7777)!==fm)badModes++;}}}',
+          "const db=crypto.createHash('sha256').update(fs.readFileSync('/app/data/database.sqlite')).digest('hex');",
+          "const backups=fs.readdirSync('/backup').filter(n=>n.startsWith('familyvault-volume-backup-'));",
+          "const backupVerified=backups.filter(n=>fs.existsSync(path.join('/backup',n,'BACKUP_VERIFIED.json'))).length;",
+          "console.log(JSON.stringify({markerExists:fs.existsSync(marker),lockExists:fs.existsSync(lock),tempMarkers:tmp,badOwners,badModes,total,dbHash:db,backupCount:backups.length,backupVerified}));"
+        ].join('\n')
+        const res = run('docker', ['run', '--rm', '--user', 'root', ...helperEnv, ...mountArgs, imageName, 'node', '-e', code], { env: process.env, timeout: 60000 })
+        return JSON.parse(res.out.trim().split(/\r?\n/).filter(Boolean).pop())
+      }
+
+      const migrateOnce = (backupDirArg, faultName = null) => {
+        const args = ['run', '--rm', '--user', 'root', ...helperEnv,
+          '-e', 'FAMILYVAULT_MIGRATION_FAULT_INJECTION=1', ...mountArgs, imageName,
+          'node', 'scripts/docker-volume-migrate.mjs', '--data-dir', '/app/data',
+          '--backup-dir', backupDirArg, '--expected-uid', '10001', '--expected-gid', '10001', '--yes']
+        if (faultName) args.push('--fault', faultName)
+        const res = run('docker', args, { env: process.env, allowFail: true, timeout: 180000 })
+        const line = res.out.trim().split(/\r?\n/).map(x => x.trim()).filter(x => x.startsWith('{')).pop() || ''
+        return { status: res.status, json: line ? JSON.parse(line) : null, out: res.out }
+      }
+
+      const seeded = resetVolume()
+      assert.equal(seeded.ok, true, '故障注入数据卷 seed 失败')
+      const baseDbHash = inspectVolume(0, 0).dbHash
+
+      // 真实路径安全矩阵：任何拒绝都必须发生在数据修改前（无锁、无标记、原属主与权限不变）
+      const unsafeCases = [
+        ['/backup/escape-link', /符号链接/],
+        ['/backup/ancestor-link/nested', /符号链接/],
+        ['/app/data/uploads', /备份目录不得位于数据目录内部/],
+        ['/backup/unsafe', /备份目录权限不安全/],
+        ['/app/data', /不得相同|内部/]
+      ]
+      for (const [backupDirArg, expectedReason] of unsafeCases) {
+        resetVolume()
+        const attempt = migrateOnce(backupDirArg)
+        assert.notEqual(attempt.status, 0, `不安全备份目录 ${backupDirArg} 必须拒绝迁移`)
+        assert.equal(attempt.json?.ok, false)
+        assert.equal(attempt.json?.status, 'migration-preflight-rejected', `${backupDirArg} 应在前置阶段拒绝`)
+        assert.match(attempt.json?.message || '', expectedReason)
+        assert.equal(attempt.json?.lock.status, 'not-created')
+        assert.equal(attempt.json?.marker.status, 'absent')
+        const state = inspectVolume(0, 0)
+        assert.equal(state.markerExists, false)
+        assert.equal(state.lockExists, false)
+        assert.deepEqual(state.tempMarkers, [])
+        assert.equal(state.badOwners, 0, `${backupDirArg} 拒绝前不得修改数据属主`)
+        assert.equal(state.badModes, 0, `${backupDirArg} 拒绝前不得修改数据权限`)
+        assert.equal(state.dbHash, baseDbHash)
+        assert.equal(state.backupCount, 0, `${backupDirArg} 拒绝前不得创建备份目录`)
+      }
+
+      // 正常独立备份目录必须成功，并确认真实路径与独立挂载检查
+      resetVolume()
+      const cleanMigration = migrateOnce('/backup')
+      assert.equal(cleanMigration.status, 0, `正常独立备份目录迁移失败：${cleanMigration.out.slice(-2000)}`)
+      assert.equal(cleanMigration.json.ok, true)
+      assert.equal(cleanMigration.json.status, 'migration-success')
+      assert.equal(cleanMigration.json.verified.realPaths, true)
+      assert.match(cleanMigration.json.verified.mountCheck, /^independent:[0-9]+!==[0-9]+$/, '必须验证数据与备份为独立挂载点')
+      assert.equal(cleanMigration.json.marker.committed, true)
+      assert.equal(cleanMigration.json.lock.status, 'removed')
+      const cleanInspect = inspectVolume(10001, 10001)
+      assert.equal(cleanInspect.markerExists, true)
+      assert.equal(cleanInspect.lockExists, false)
+      assert.deepEqual(cleanInspect.tempMarkers, [])
+      assert.equal(cleanInspect.badOwners, 0)
+      assert.equal(cleanInspect.badModes, 0)
+      assert.equal(cleanInspect.dbHash, baseDbHash)
+      assert.ok(cleanInspect.backupVerified >= 1, '独立备份必须保留且含 BACKUP_VERIFIED.json')
+
+      // 故障注入矩阵：每种故障均验证最终文件、属主、权限与标记/锁状态
+      const faults = [
+        'marker-create', 'marker-write', 'marker-chown', 'marker-chmod',
+        'ownership-midway', 'rollback-failure', 'interrupt-after-backup', 'interrupt-after-ownership'
+      ]
+      const faultResults = {}
+      for (const fault of faults) {
+        resetVolume()
+        const attempt = migrateOnce('/backup', fault)
+        assert.notEqual(attempt.status, 0, `${fault} 必须返回失败`)
+        assert.equal(attempt.json?.ok, false)
+        assert.equal(attempt.json?.marker.committed, false, `${fault} 不得留下成功标记`)
+        assert.notEqual(attempt.json?.marker.status, 'present', `${fault} 不得留下正式成功标记`)
+        assert.equal(attempt.json?.lock.status, 'removed', `${fault} 后迁移锁必须清理`)
+        assert.ok(attempt.json?.backupDir && attempt.json?.backupDir.includes('familyvault-volume-backup-'), `${fault} 必须保留独立备份`)
+        const state = inspectVolume(0, 0)
+        assert.equal(state.markerExists, false, `${fault} 数据卷不得存在成功标记`)
+        assert.equal(state.lockExists, false, `${fault} 数据卷不得残留迁移锁`)
+        assert.deepEqual(state.tempMarkers, [], `${fault} 临时标记必须清理`)
+        assert.equal(state.dbHash, baseDbHash, `${fault} 数据库内容不得改变`)
+        assert.equal(state.backupVerified >= 1, true)
+        if (fault === 'rollback-failure') {
+          assert.equal(attempt.json.status, 'migration-failed-rollback-incomplete')
+          assert.equal(attempt.json.rollback.status, 'incomplete')
+          assert.ok(attempt.json.rollback.errors.length >= 1)
+          assert.ok(attempt.json.manualRecovery.length >= 2)
+          assert.ok(attempt.json.manualRecovery.some(s => s.includes('MANIFEST.json')))
+          assert.ok(state.badOwners > 0 || state.badModes > 0, '回滚不完整应如实留下未恢复项')
+          assert.ok(attempt.json.manualRecovery.some(s => s.includes('docker run')), '必须输出可执行恢复命令')
+        } else if (fault === 'interrupt-after-backup') {
+          assert.equal(attempt.json.status, 'migration-failed-rollback-not-needed', '备份持久化后中断应无需回滚')
+          assert.equal(state.badOwners, 0, '备份后中断不得修改数据属主')
+          assert.equal(state.badModes, 0, '备份后中断不得修改数据权限')
+        } else {
+          assert.equal(attempt.json.status, 'migration-failed-rollback-success', `${fault} 应回滚成功`)
+          assert.equal(attempt.json.rollback.status, 'success')
+          assert.equal(state.badOwners, 0, `${fault} 回滚后属主必须全部恢复`)
+          assert.equal(state.badModes, 0, `${fault} 回滚后权限必须全部恢复`)
+        }
+        faultResults[fault] = {
+          status: attempt.json.status,
+          rollback: attempt.json.rollback.status,
+          stage: attempt.json.stage,
+          marker: attempt.json.marker.status,
+          lock: attempt.json.lock.status
+        }
+      }
+
+      // 迁移锁删除失败：如实报告清理失败，不撤销已成功迁移；重复迁移必须拒绝
+      resetVolume()
+      const lockFault = migrateOnce('/backup', 'lock-unlink')
+      assert.notEqual(lockFault.status, 0)
+      assert.equal(lockFault.json.status, 'migration-success-cleanup-failed')
+      assert.equal(lockFault.json.marker.committed, true)
+      assert.equal(lockFault.json.lock.status, 'cleanup-failed')
+      assert.ok(lockFault.json.manualRecovery.some(s => s.includes('.familyvault-migration.lock')))
+      const lockFaultInspect = inspectVolume(10001, 10001)
+      assert.equal(lockFaultInspect.markerExists, true)
+      assert.equal(lockFaultInspect.lockExists, true, '锁删除失败必须如实残留并可由人工清理')
+      assert.equal(lockFaultInspect.badOwners, 0)
+      assert.equal(lockFaultInspect.badModes, 0)
+      const repeatMigration = migrateOnce('/backup')
+      assert.notEqual(repeatMigration.status, 0)
+      assert.equal(repeatMigration.json.code, 'VOLUME_MIGRATION_PREFLIGHT_REJECTED')
+      assert.match(repeatMigration.json.message, /已存在迁移标记/)
+      // 锁删除失败后服务仍可非 root 启动，证明不会把已完成迁移误判为安全状态
+      const lockServicePort = await findFreePort()
+      run('docker', ['run', '-d', '--name', `${project}-lockcheck`, '--user', '10001:10001',
+        '-p', `${lockServicePort}:3000`, '-e', `JWT_SECRET=${jwtSecret}`, '-e', `MEDIA_SECRET=${mediaSecret}`,
+        '-e', 'NODE_ENV=production', '-e', 'DATABASE_PATH=/app/data/database.sqlite',
+        '-e', 'UPLOAD_DIR=/app/data/uploads', '-e', 'MEDIA_BACKUP_DIR=/app/data/media-archive',
+        '-v', `${faultVolume}:/app/data`, imageName], { env: process.env, timeout: 120000 })
+      const lockHealth = await waitHealthy(`${project}-lockcheck`, `http://127.0.0.1:${lockServicePort}`, 120000)
+      assert.equal(lockHealth.health, 'healthy')
+      run('docker', ['rm', '-f', `${project}-lockcheck`], { env: process.env, timeout: 30000 })
+
+      // 陈旧锁（进程已退出）必须允许安全重试，不得留下阻止重试的假成功状态
+      resetVolume()
+      const staleLockCode = "require('fs').writeFileSync('/app/data/.familyvault-migration.lock',JSON.stringify({pid:999999,createdAt:'2020-01-01T00:00:00.000Z'}),{mode:0o600});console.log('STALE_LOCK_READY')"
+      const staleRes = run('docker', ['run', '--rm', '--user', 'root', ...helperEnv, '-v', `${faultVolume}:/app/data`, imageName, 'node', '-e', staleLockCode], { env: process.env, timeout: 60000 })
+      assert.match(staleRes.out, /STALE_LOCK_READY/)
+      const staleMigration = migrateOnce('/backup')
+      assert.equal(staleMigration.status, 0, `陈旧锁安全重试失败：${staleMigration.out.slice(-2000)}`)
+      assert.equal(staleMigration.json.lock.staleLockRecovered, true)
+      assert.equal(staleMigration.json.status, 'migration-success')
+      assert.equal(staleMigration.json.lock.status, 'removed')
+
+      return `真实路径拒绝 ${unsafeCases.length} 项；正常迁移 mountCheck=${cleanMigration.json.verified.mountCheck}；故障注入 ${faults.length} 项（rollback-failure=incomplete+人工恢复步骤）；锁删除失败=cleanup-failed 且重复迁移拒绝；陈旧锁安全重试成功`
     })
 
     await step('8. 重建容器（down 保留命名卷 → up）并验证数据库/媒体持久化', async () => {
@@ -920,6 +1171,9 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
     persistence: { database: true, uploads: true, mediaArchive: true },
     nonRoot: { uidGid: '10001:10001', dataDirectoriesOwnedByRuntimeUser: true },
     familySwitch: { archiveAndIsolationVerified: true },
+    faultInjection: { markerCreate: true, markerWrite: true, markerChown: true, markerChmod: true, lockUnlink: true, ownershipMidway: true, rollbackFailureIncomplete: true, interruptAfterBackup: true, interruptAfterOwnership: true },
+    backupRealPathSafety: { symlink: true, ancestorSymlink: true, nesting: true, unsafeMode: true, independentMounts: true },
+    identityGate: { composeWrongUidGid: true, directWrongUidGid: true, rootRejected: true, restrictedSkipFlag: true },
     legacyVolumeMigration: {
       permissionDeniedBeforeMigration: true,
       backupVerifiedBeforeChown: true,

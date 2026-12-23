@@ -148,7 +148,7 @@ ngrok http 5173
 
 ## Docker 部署（非 root 运行）
 
-镜像运行阶段已固定使用专用非 root 账户 `familyvault`（UID/GID `10001`）。`/app/data`、`/app/data/uploads`、`/app/data/media-archive` 必须属于该账户；容器启动时只做只读权限检查，不满足时明确失败，不会降级为 root，也不会自动递归 `chown`。
+镜像运行阶段已固定使用专用非 root 账户 `familyvault`（UID/GID `10001`）。`/app/data`、`/app/data/uploads`、`/app/data/media-archive` 必须属于该账户；容器启动时只做只读权限检查，进程 UID/GID 与预期不符返回 `FAMILYVAULT_IDENTITY_MISMATCH`，root 返回 `FAMILYVAULT_RUN_AS_ROOT`，目录权限不满足返回 `FAMILYVAULT_DATA_PERMISSION`，均明确失败、不会降级为 root，也不会自动递归 `chown`。控制跳过检查的 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` 仅在同时设置 `FAMILYVAULT_MIGRATION_HELPER=1` 且启动命令不是服务端时生效，不能用于绕过服务身份门禁。
 
 ### 首次部署（新卷）
 
@@ -169,7 +169,7 @@ docker compose exec familyvault node -p "process.getuid()+':'+process.getgid()" 
 docker compose down                    # 停止并保留卷，不使用 -v
 docker volume create familyvault-backup
 docker run --rm --user root \
-  -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1 \
+  -e FAMILYVAULT_MIGRATION_HELPER=1 -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1 \
   -v familyvault-data:/app/data -v familyvault-backup:/backup \
   <image> node scripts/docker-volume-migrate.mjs \
   --data-dir /app/data --backup-dir /backup \
@@ -177,7 +177,7 @@ docker run --rm --user root \
 docker compose up -d                    # 迁移成功后以非 root 重新启动
 ```
 
-迁移脚本会先复制全部文件到 `/backup/familyvault-volume-backup-*` 并逐文件校验 SHA-256，再逐项记录原 UID/GID/mode 后改权限；任一步失败按清单回滚并保留备份，不会删除原始数据。迁移完成后容器内应出现 `familyvault-volume-migrated.json` 标记。
+迁移脚本逐级以 `lstat`/`realpath` 校验数据与备份目录，拒绝符号链接、祖先符号链接、真实路径嵌套、不安全备份权限及与数据卷共享挂载点；随后复制全部文件到 `/backup/familyvault-volume-backup-*` 并逐文件校验 SHA-256，再逐项记录原 UID/GID/mode 后改权限。迁移标记以临时文件 + 属主/权限 + 原子 rename 提交；任一步失败按清单回滚并保留备份，不会删除原始数据。输出明确区分 `migration-success`、`migration-success-cleanup-failed`（如锁清理失败）、`migration-failed-rollback-success`、`migration-failed-rollback-incomplete`（附可执行人工恢复步骤）与 `migration-preflight-rejected`；异常中断残留的陈旧锁（死 PID）允许安全重试。迁移完成后容器内应出现 `familyvault-volume-migrated.json` 标记。
 
 ### 权限检查与失败回滚
 
@@ -185,12 +185,12 @@ docker compose up -d                    # 迁移成功后以非 root 重新启�
 # 只读检查（非 root 容器内执行）
 docker compose exec familyvault node /app/scripts/docker-permission-check.mjs
 
-# 权限不满足时启动会报 FAMILYVAULT_DATA_PERMISSION 并退出；此时按上面步骤显式迁移。
-# 若迁移后异常，使用备份目录离线恢复（示例）：
+# 权限不满足时启动会报 FAMILYVAULT_DATA_PERMISSION / FAMILYVAULT_IDENTITY_MISMATCH 并退出；此时按上面步骤显式迁移。
+# 若迁移后异常，使用备份目录离线恢复（示例，需同时核对 MANIFEST.json 属主/权限与 SHA-256）：
 docker run --rm --user root \
-  -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1 \
+  -e FAMILYVAULT_MIGRATION_HELPER=1 -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1 \
   -v familyvault-data:/app/data -v familyvault-backup:/backup \
-  <image> node -e "const fs=require('fs'),p=require('path');const b='/backup/familyvault-volume-backup-<时间戳>';fs.cpSync(b,'/app/data',{recursive:true,force:true})"
+  <image> node -e "const fs=require('fs'),p=require('path');const b='/backup/familyvault-volume-backup-<时间戳>';for(const n of fs.readdirSync(b))if(!['MANIFEST.json','BACKUP_VERIFIED.json'].includes(n))fs.cpSync(p.join(b,n),p.join('/app/data',n),{recursive:true,force:true})"
 ```
 
 不要使用 `docker compose down -v` 清理旧卷；迁移相关的备份卷也必须单独保留，直到确认数据库与媒体完整性通过。

@@ -1142,7 +1142,8 @@ node --test server/tests/media-handle-cleanup-safety.test.mjs
 - `Dockerfile` 运行阶段建立专用账户 `familyvault`（UID/GID `10001`），显式 `USER familyvault`；`docker-compose.yml` 同时固定 `user: "10001:10001"`。禁止删除该配置或改回 root 以规避权限检查。
 - 镜像构建阶段仅对空目录 `/app/data`、`/app/data/uploads`、`/app/data/media-archive` 设置属主 `familyvault:familyvault` 与 `0750`；新建卷会继承该属主。已有卷不会被镜像启动时递归 `chown`。
 - `ENTRYPOINT ["./scripts/docker-entrypoint.sh"]` 在启动服务端前调用 `scripts/docker-permission-check.mjs`：只读检查进程 UID/GID、数据目录及递归全部文件的属主与权限位。root 进程返回 `FAMILYVAULT_RUN_AS_ROOT`；权限不满足返回 `FAMILYVAULT_DATA_PERMISSION`，输出期望/实际 UID/GID 与迁移命令后退出，不启动服务。
-- 工具化容器可显式设置 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` 跳过门禁（仅用于 root 辅助容器/迁移脚本），服务端容器不得设置。
+- 工具化容器必须**同时**设置 `FAMILYVAULT_MIGRATION_HELPER=1` 与 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1`，且启动命令不是 `node server/src/app.js` 才允许跳过门禁（第二十九阶段收紧）；服务端容器无法通过跳过开关绕过身份/权限检查。
+- 第二十九阶段进一步在服务进程层面显式校验 `processUid === expectedUid && processGid === expectedGid`；错误 UID/GID 无论目录权限如何均返回 `FAMILYVAULT_IDENTITY_MISMATCH` 并拒绝启动 HTTP 服务。
 
 ### 21.2 旧 root-owned 卷迁移（显式、先备份、可回滚）
 
@@ -1178,3 +1179,68 @@ CI `docker-deploy-acceptance` 真实执行：镜像构建、非 root UID/GID、�
 - [ ] 依赖门禁 7 项 `plist` accepted 状态未调整；等待独立复核，不自行合并。
 
 **边界**：目录 TOCTOU（第二十七阶段）仍依赖部署目录权限边界；本阶段只解决容器运行 UID 与旧卷属主迁移，不等于消除同 UID 本地进程的竞态。备份卷需要独立容量与生命周期管理；迁移期间必须停服，避免并发写入。
+
+## 22. 第二十九阶段：数据卷迁移失败原子性与权限门禁加固
+
+### 22.1 迁移状态与故障语义
+
+`scripts/docker-volume-migrate.mjs` 输出结构化状态，明确区分：
+
+| status | code | 含义 | 标记/锁状态 |
+|---|---|---|---|
+| `migration-success` | `null` | 备份校验、权限迁移、哈希/属主复核、标记提交与锁清理全部成功 | 标记 `present`；锁 `removed` |
+| `migration-success-cleanup-failed` | `VOLUME_MIGRATION_CLEANUP_FAILED` | 数据与标记已持久化，但锁或临时标记清理失败；禁止当作干净成功 | 标记 `present`；锁 `cleanup-failed`（如残留） |
+| `migration-failed-rollback-success` | `VOLUME_MIGRATION_FAILED` | 权限迁移已开始但失败，按 `MANIFEST.json` 完整恢复原属主/权限与哈希 | 标记 `absent`；锁 `removed` |
+| `migration-failed-rollback-not-needed` | `VOLUME_MIGRATION_FAILED` | 权限迁移尚未开始（如备份持久化后中断），数据未被修改 | 标记 `absent`；锁 `removed` |
+| `migration-failed-rollback-incomplete` | `VOLUME_MIGRATION_ROLLBACK_INCOMPLETE` | 回滚过程再次失败，输出逐项 `rollback.errors` 与可执行人工恢复步骤 | 标记 `absent`；锁 `removed`（清理失败另报） |
+| `migration-preflight-rejected` | `VOLUME_MIGRATION_PREFLIGHT_REJECTED` | 前置身份/真实路径/权限/已有标记检查拒绝，未修改任何数据 | 标记 `absent`；锁 `not-created` |
+
+- **原子标记**：先写 `<MIGRATION_MARKER>.tmp-<随机>`（`wx` 0o600），再设置目标属主与 `0640`，最后 `renameSync` 为正式标记。创建、写入中途、chown、chmod 任一失败均清理临时标记并回滚属主，不留下会被误认为成功的标记。
+- **锁与陈旧锁**：锁文件记录 PID 与创建时间；活动进程持锁时拒绝并发迁移，进程已退出的陈旧锁允许安全接管重试；锁删除失败如实报告在 `cleanupErrors` 与 `lock.status`，并输出人工清理命令。
+- **独立备份**：备份目录始终保留，含 `MANIFEST.json`（原始元数据与 SHA-256）与 `BACKUP_VERIFIED.json`；迁移失败不自动删除原始数据或备份。
+- **信号中断**：关键持久化步骤间设置检查点；收到 SIGTERM/SIGINT 时触发回滚与锁清理（SIGKILL 无法捕获时由陈旧锁恢复机制处理，不会留下假成功标记）。
+
+### 22.2 备份目录真实路径安全
+
+迁移在任何数据修改前执行 `assertBackupRealPaths()`：
+
+1. 逐级 `lstatSync` 校验数据目录与备份目录的所有路径组件（含祖先），任一级为符号链接即拒绝；
+2. 用 `realpathSync.native` 比较真实路径，拒绝相同、相互嵌套或指向同一 inode；
+3. 拒绝备份目录存在组/其他写权限（`mode & 0o022`）或属主非当前迁移用户；
+4. Linux 容器内解析 `/proc/self/mountinfo`，要求数据目录与备份目录位于不同挂载点（输出 `verified.mountCheck=independent:<id>!==<id>`），保证独立备份卷而非同一卷的子目录。
+
+### 22.3 服务身份门禁与绕过开关边界
+
+- `scripts/docker-permission-check.mjs` 在 root 检查之后显式要求 `processUid === expectedUid && processGid === expectedGid`；错误 UID/GID 返回 `FAMILYVAULT_IDENTITY_MISMATCH`，权限检查失败绝不启动 HTTP 服务。
+- `scripts/docker-entrypoint.sh` 中 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` **仅在同时满足** `FAMILYVAULT_MIGRATION_HELPER=1` 且命令不是 `node server/src/app.js` 时生效；`docker compose` 与直接 `docker run` 两种启动路径均适用，不再允许普通服务容器借跳过开关绕过门禁。
+
+### 22.4 验收命令与故障注入
+
+```bash
+node --test server/tests/docker-volume-migration-safety.test.mjs
+node --test server/tests/ci-actions-docker-deps.test.mjs
+node --test "server/tests/*.test.mjs"
+node scripts/docker-acceptance.mjs
+```
+
+Linux 真实文件系统测试覆盖：备份目录符号链接、祖先符号链接、真实路径嵌套、不安全权限、正常独立目录；迁移成功、标记创建/写入中途/chown/chmod 失败、权限迁移中途失败、回滚再次失败、备份后与权限迁移后中断、锁删除失败、陈旧锁安全重试，逐项核验最终文件、属主、权限与标记/锁状态。
+
+受控故障注入仅在 CI 显式设置 `FAMILYVAULT_MIGRATION_FAULT_INJECTION=1` 与 `--fault <name>` 时启用；禁止在生产环境设置该变量。可用注入点：`marker-create`、`marker-write`、`marker-chown`、`marker-chmod`、`lock-unlink`、`ownership-midway`、`rollback-failure`、`interrupt-after-backup`、`interrupt-after-ownership`。
+
+### 22.5 人工恢复步骤（回滚不完整或清理失败时）
+
+1. 保持服务停止，确认 `BACKUP_VERIFIED.json` 与 `MANIFEST.json` 完整，**不要删除备份或数据卷**；
+2. 按 `rollback.errors` 定位未恢复项，使用备份目录离线恢复并按 `MANIFEST.json` 核对原 UID/GID/mode 与 SHA-256（迁移输出 `manualRecovery` 字段给出可执行命令）；
+3. 若 `lock.status=cleanup-failed`，确认无活动迁移进程后手工删除 `/app/data/.familyvault-migration.lock`；
+4. 复核数据库文件头与 `/api/upload/integrity` 后，重新执行显式迁移；
+5. 以固定 `10001:10001` 重启服务，确认日志无 `FAMILYVAULT_DATA_PERMISSION` / `FAMILYVAULT_IDENTITY_MISMATCH`。
+
+### 22.6 检查清单与未解决风险
+
+- [ ] 迁移成功、失败回滚成功、回滚不完整、清理失败四类状态均有真实故障注入证据；
+- [ ] 所有失败路径均无假成功标记，临时标记与锁清理结果如实报告；
+- [ ] 备份目录符号链接/祖先符号链接/路径嵌套/不安全权限/非独立挂载均在数据修改前拒绝；
+- [ ] `docker compose` 与直接 `docker run` 两路径的错误 UID/GID、root 与绕过开关均被拒绝；
+- [ ] 7 项 `plist` accepted 依赖告警未调整；等待独立技术复核，不自行合并。
+
+**未解决风险**：SIGKILL 或宿主机断电仍会残留迁移锁，需按陈旧锁机制或人工恢复处理；同 UID 进程竞态（第二十七阶段目录 TOCTOU）未改变；备份卷生命周期与容量需运维管理；故障注入开关仅靠环境变量与显式 `--fault` 约束，生产镜像仍需通过编排禁止设置该变量。

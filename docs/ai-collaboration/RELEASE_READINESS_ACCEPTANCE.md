@@ -1775,3 +1775,50 @@ PR #2，分支 `fix/family-switch-data-leak`；本阶段基线 `d6e72398a0d786ff
 5. 7 项 `plist` High 仍为 `accepted`（上游未迁移，未伪造 fixed/未删除/未 override/未调整门禁）；单实例、登录限流单进程内存等既有边界不变。
 
 请技术负责人独立复核：非 root 身份是否真实生效；旧卷迁移是否确实做到先备份校验、可回滚、不静默 chown；权限失败是否 fail-closed；Docker 验收与 Linux 全量结果是否可接受。等待复核意见，不自行宣布 PR 获批或合并。
+
+# 第二十九阶段：数据卷迁移失败原子性与权限门禁加固（2026-12-23）
+
+PR #2，分支 `fix/family-switch-data-leak`；本阶段基线 `30d0d95832542f32632669a14a70e33322732837`（第二十八阶段 HEAD）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged；未部署生产、未接触真实用户数据/真实备份、未删除任何数据卷、未调整 7 项 `plist` accepted 依赖告警。等待独立技术复核，不自行合并。
+
+## 1. 修改文件清单
+
+| 文件 | 变更 |
+|---|---|
+| `scripts/docker-volume-migrate.mjs` | 重写迁移状态机：原子标记（临时文件+chown/chmod+rename）、显式状态区分（成功/清理失败/回滚成功/无需回滚/回滚不完整/前置拒绝）、锁 PID 与陈旧锁安全恢复、逐级 `lstat` 与 `realpath` 真实路径校验、Linux `/proc/self/mountinfo` 独立挂载校验、回滚不完整人工恢复步骤、受控故障注入接口 |
+| `scripts/docker-permission-check.mjs` | 新增 `FAMILYVAULT_IDENTITY_MISMATCH`，显式校验服务进程 UID/GID 与预期一致；root 仍返回 `FAMILYVAULT_RUN_AS_ROOT`，目录权限不足返回 `FAMILYVAULT_DATA_PERMISSION` |
+| `scripts/docker-entrypoint.sh` | 收紧 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK`：仅当同时设置 `FAMILYVAULT_MIGRATION_HELPER=1` 且命令非 `node server/src/app.js` 时生效，服务启动命令始终执行门禁 |
+| `docker-compose.yml` | 注释同步显式迁移所需的双环境变量与禁止绕过说明 |
+| `scripts/docker-acceptance.mjs` | 新增 5d 服务身份门禁（compose 与直接 docker run 的错误 UID/GID、root、绕过开关）、8c 备份真实路径安全矩阵与 9 类故障注入/陈旧锁恢复；辅助容器补齐受控助手标记 |
+| `server/tests/docker-volume-migration-safety.test.mjs`（新增） | Linux 真实文件系统测试（符号链接、祖先符号链接、真实路径嵌套、不安全权限、正常独立目录；迁移成功、各类标记/权限/回滚/中断/锁清理故障、陈旧锁恢复）与身份门禁纯函数/入口脚本测试 |
+| `server/tests/ci-actions-docker-deps.test.mjs` | 静态门禁同步断言真实路径校验、状态语义、受限跳过开关、身份错误码与新增验收步骤 |
+| `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 更新第 21 节，新增第 22 节（状态语义、真实路径安全、身份门禁、故障注入与人工恢复步骤） |
+| `docs/QUICKSTART.md` | 更新 Docker 部署章节：双环境变量、状态语义、真实路径与人工恢复说明 |
+| `docs/ai-collaboration/RELEASE_READINESS_ACCEPTANCE.md` | 追加本阶段报告 |
+
+## 2. 迁移失败原子性与状态一致性
+
+- **标记原子提交**：`familyvault-volume-migrated.json` 先写同目录临时文件（`wx` 0o600），再 chown/chmod 到目标身份与 `0640`，最后原子 `renameSync`。创建、写入中途、chown、chmod 任一失败均清理临时标记并回滚属主，不留下正式成功标记。
+- **状态可区分**：输出 `status` 明确区分 `migration-success`、`migration-success-cleanup-failed`、`migration-failed-rollback-success`、`migration-failed-rollback-not-needed`、`migration-failed-rollback-incomplete`、`migration-preflight-rejected`；`marker`/`lock`/`rollback`/`cleanupErrors`/`manualRecovery` 字段如实报告最终状态。
+- **锁与重试**：锁文件记录 PID 与创建时间；活动进程持锁时拒绝并发迁移；死 PID 陈旧锁允许安全接管；锁或临时标记清理失败不以静默 `catch` 掩盖，而是输出清理失败状态与人工清理命令。
+- **回滚不完整**：逐项记录 `rollback.errors` 与失败阶段，给出基于 `MANIFEST.json` 与独立备份的可执行离线恢复命令；不自动删除原始数据与备份。
+
+## 3. 备份真实路径安全与服务身份门禁
+
+- 逐级 `lstatSync` 拒绝备份目录或任一祖先的符号链接；`realpathSync.native` 拒绝相同、相互嵌套与同一 inode；拒绝组/其他写权限与非当前迁移用户属主；Linux 容器内依据 `/proc/self/mountinfo` 要求数据与备份独立挂载点。任何不满足均在任何数据修改前拒绝。
+- `validateDataPermissions()` 显式校验 `processUid === expectedUid && processGid === expectedGid`，错误 UID/GID 返回 `FAMILYVAULT_IDENTITY_MISMATCH`，root 返回 `FAMILYVAULT_RUN_AS_ROOT`，目录权限不满足返回 `FAMILYVAULT_DATA_PERMISSION`；权限检查失败不启动 HTTP 服务。
+- `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` 必须配合 `FAMILYVAULT_MIGRATION_HELPER=1` 且非服务端命令；覆盖 `docker compose` 与直接 `docker run` 两种启动路径。
+
+## 4. 验证与结果
+
+- 本地（Windows 11 / Node v22.23.4，非 CI，仅静态与纯函数）：`node --check` 全部通过；`ci-actions-docker-deps.test.mjs` 7/7，`server/tests/*.test.mjs` 294/294 通过、1 项 Linux 专属入口脚本测试跳过；故障矩阵已通过等价虚拟属主真实文件系统诊断脚本逐项验证。Linux 真实文件系统测试与真实 Docker 故障注入以 CI 为准，不将本地结果冒充 CI。
+- 本阶段最终 CI Run、各 Job 结论与故障注入实测明细以 PR 完成评论和最终交付报告为准；不在文档内伪造尚未运行的结果。
+
+## 5. 未解决风险
+
+1. SIGKILL 或宿主机断电无法触发进程内回滚，可能残留迁移锁；陈旧锁安全恢复与人工恢复步骤已提供，但需运维确认无活动写者。
+2. 第二十七阶段目录 TOCTOU 仍依赖部署目录权限边界；非 root 运行缩小影响面但未消除同 UID 本地进程竞态。
+3. 故障注入开关依赖 `FAMILYVAULT_MIGRATION_FAULT_INJECTION=1` 与 `--fault` 双重显式开启，生产编排仍须禁止设置该变量。
+4. 备份卷容量、权限与生命周期由运维管理；仅实测 Linux 容器与 Docker Compose 命名卷，Windows 容器/Kubernetes/网络文件系统卷未覆盖。
+5. 7 项 `plist` High 仍为 `accepted`（未调整门禁）；单实例、登录限流单进程内存等既有边界不变。
+
+请技术负责人独立复核：每类故障注入后的标记/锁/属主/权限/哈希状态是否一致；备份真实路径与独立挂载校验是否阻断所有不安全情形；UID/GID 门禁与受限跳过开关是否不可绕过；CI 完整结果是否可接受。等待复核意见，不自行宣布 PR 获批或合并。

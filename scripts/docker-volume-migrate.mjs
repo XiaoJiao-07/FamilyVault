@@ -1,20 +1,27 @@
 #!/usr/bin/env node
 /**
- * FamilyVault 既有 root-owned 数据卷显式迁移（第二十八阶段）
+ * FamilyVault 既有 root-owned 数据卷显式迁移（第二十八/二十九阶段）
  *
  * 只能在服务停止后、由运维显式执行（容器内 root 用户）：
  *   docker run --rm --user root \
+ *     -e FAMILYVAULT_MIGRATION_HELPER=1 -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1 \
  *     -v familyvault-data:/app/data -v familyvault-backup:/backup \
  *     <image> node scripts/docker-volume-migrate.mjs \
  *     --data-dir /app/data --backup-dir /backup \
  *     --expected-uid 10001 --expected-gid 10001 --yes
  *
  * 安全约束：
- * - 不在容器启动时执行；启动脚本只做只读权限检查，权限不足直接失败；
+ * - 不在容器启动时执行；入口脚本只做只读权限检查，权限不足直接失败；
+ * - 迁移前以 realpath/lstat 逐级校验数据目录与备份目录（拒绝符号链接、祖先符号链接、
+ *   真实路径嵌套、不安全备份目录权限、与数据卷未独立挂载），任何不满足都在数据修改前拒绝；
  * - 迁移前复制全部数据到独立备份目录并逐文件校验 SHA-256；
- * - 仅迁移显式指定的数据目录，逐项记录原 UID/GID/mode，失败按清单回滚；
- * - 拒绝符号链接/特殊文件，拒绝备份目录位于数据目录内；
- * - 迁移后逐文件复核哈希、所有权与 mode，写入迁移标记。
+ * - 迁移标记以临时文件 + 属主/权限设置 + 原子 rename 提交，失败时清理临时标记并回滚属主；
+ * - 迁移锁记录 PID 与创建时间；异常中断残留的陈旧锁可被安全重试恢复；
+ * - 明确区分迁移成功、成功但清理失败、失败且回滚成功、失败且回滚不完整、前置拒绝；
+ * - 回滚不完整或清理失败时输出可执行人工恢复步骤；保留独立备份，不自动删除原始数据。
+ *
+ * 故障注入仅供 CI 验收：需同时设置环境变量 FAMILYVAULT_MIGRATION_FAULT_INJECTION=1
+ * 与显式 --fault <name>；生产环境不得设置该变量。
  */
 
 import fs from 'node:fs'
@@ -26,6 +33,28 @@ export const DEFAULT_UID = 10001
 export const DEFAULT_GID = 10001
 export const MIGRATION_MARKER = 'familyvault-volume-migrated.json'
 export const LOCK_FILE = '.familyvault-migration.lock'
+export const FAULT_INJECTION_ENV = 'FAMILYVAULT_MIGRATION_FAULT_INJECTION'
+
+export const MIGRATION_STATUS = {
+  SUCCESS: 'migration-success',
+  SUCCESS_CLEANUP_FAILED: 'migration-success-cleanup-failed',
+  FAILED_ROLLBACK_SUCCESS: 'migration-failed-rollback-success',
+  FAILED_ROLLBACK_NOT_NEEDED: 'migration-failed-rollback-not-needed',
+  FAILED_ROLLBACK_INCOMPLETE: 'migration-failed-rollback-incomplete',
+  PREFLIGHT_REJECTED: 'migration-preflight-rejected'
+}
+
+export const FAULT_NAMES = new Set([
+  'marker-create',
+  'marker-write',
+  'marker-chown',
+  'marker-chmod',
+  'lock-unlink',
+  'ownership-midway',
+  'rollback-failure',
+  'interrupt-after-backup',
+  'interrupt-after-ownership'
+])
 
 export function parseArgs(argv) {
   const options = {}
@@ -45,11 +74,18 @@ export function parseArgs(argv) {
   if (!options['data-dir']) throw new Error('必须提供 --data-dir')
   if (!options['backup-dir']) throw new Error('必须提供 --backup-dir')
   if (options.yes !== true) throw new Error('必须显式提供 --yes 确认已停止服务并了解迁移后果')
+  if (options.fault !== undefined) {
+    if (process.env[FAULT_INJECTION_ENV] !== '1') {
+      throw new Error('--fault 仅允许在受控故障注入验收环境使用')
+    }
+    if (!FAULT_NAMES.has(options.fault)) throw new Error(`未知的故障注入点：${options.fault}`)
+  }
   return {
     dataDir: path.resolve(options['data-dir']),
     backupDir: path.resolve(options['backup-dir']),
     expectedUid: numberOption(options['expected-uid'], DEFAULT_UID),
-    expectedGid: numberOption(options['expected-gid'], DEFAULT_GID)
+    expectedGid: numberOption(options['expected-gid'], DEFAULT_GID),
+    fault: options.fault || null
   }
 }
 
@@ -60,7 +96,7 @@ function numberOption(raw, fallback) {
   return value
 }
 
-function isInside(child, parent) {
+export function isInside(child, parent) {
   const rel = path.relative(parent, child)
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
@@ -69,6 +105,140 @@ export function assertBackupLocation(dataDir, backupDir) {
   if (isInside(backupDir, dataDir)) throw new Error('备份目录不得位于数据目录内部，否则迁移会污染备份')
   if (isInside(dataDir, backupDir)) throw new Error('数据目录不得位于备份目录内部')
   if (dataDir === backupDir) throw new Error('数据目录与备份目录不得相同')
+}
+
+/**
+ * 逐级 lstat 路径组件：任何祖先或末级为符号链接都记录，不能只依赖 path.resolve。
+ */
+export function inspectPathChain(targetPath, fsImpl = fs) {
+  const resolved = path.resolve(targetPath)
+  const root = path.parse(resolved).root
+  const rel = resolved.slice(root.length)
+  const segments = rel ? rel.split(path.sep).filter(Boolean) : []
+  const chain = [{ path: root, isRoot: true }]
+  let current = root
+  for (const segment of segments) {
+    current = path.join(current, segment)
+    chain.push({ path: current, isRoot: false })
+  }
+  const symlinks = []
+  const missing = []
+  for (const item of chain) {
+    let stat
+    try {
+      stat = fsImpl.lstatSync(item.path)
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        missing.push(item.path)
+        continue
+      }
+      throw error
+    }
+    if (stat.isSymbolicLink()) symlinks.push(item.path)
+  }
+  return { resolved, root, chain, symlinks, missing, exists: missing.length === 0 }
+}
+
+function realPathOf(targetPath, fsImpl) {
+  return typeof fsImpl.realpathSync?.native === 'function'
+    ? fsImpl.realpathSync.native(targetPath)
+    : fsImpl.realpathSync(targetPath)
+}
+
+/** Linux 挂载表解析：用于判断数据卷与备份卷是否真正是独立挂载点。 */
+export function parseMountInfo(text) {
+  const mounts = []
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const fields = line.trim().split(/\s+/)
+    // mountID parentID major:minor root mountPoint ...
+    if (fields.length < 5) continue
+    const id = Number(fields[0])
+    const mountPoint = fields[4].replace(/\\040/g, ' ')
+    if (Number.isInteger(id)) mounts.push({ id, mountPoint })
+  }
+  return mounts
+}
+
+function longestMount(mounts, realPath) {
+  let best = null
+  for (const mount of mounts) {
+    if (isInside(realPath, mount.mountPoint) && (!best || mount.mountPoint.length > best.mountPoint.length)) {
+      best = mount
+    }
+  }
+  return best
+}
+
+/**
+ * 备份目录真实路径安全检查：在任何数据修改前调用。
+ * 覆盖：末级/祖先符号链接、真实路径嵌套、不安全权限、非独立挂载（Linux 容器）。
+ */
+export function assertBackupRealPaths(dataDir, backupDir, fsImpl = fs, { requireIndependentMounts = null } = {}) {
+  assertBackupLocation(dataDir, backupDir)
+  const dataChain = inspectPathChain(dataDir, fsImpl)
+  const backupChain = inspectPathChain(backupDir, fsImpl)
+  if (backupChain.symlinks.length) {
+    throw new Error(`备份目录路径包含符号链接，拒绝迁移：${backupChain.symlinks.join(' -> ')}`)
+  }
+  if (dataChain.symlinks.length) {
+    throw new Error(`数据目录路径包含符号链接，拒绝迁移：${dataChain.symlinks.join(' -> ')}`)
+  }
+  if (!backupChain.exists) throw new Error(`备份目录不存在：${backupDir}`)
+  if (!dataChain.exists) throw new Error(`数据目录不存在：${dataDir}`)
+
+  const dataStat = fsImpl.lstatSync(dataDir)
+  const backupStat = fsImpl.lstatSync(backupDir)
+  if (!dataStat.isDirectory()) throw new Error('数据目录不是真实目录')
+  if (!backupStat.isDirectory()) throw new Error('备份目录不是真实目录')
+
+  const realData = realPathOf(dataDir, fsImpl)
+  const realBackup = realPathOf(backupDir, fsImpl)
+  if (realData === realBackup) throw new Error('数据目录与备份目录解析为同一真实路径')
+  if (isInside(realBackup, realData)) throw new Error('备份目录真实路径位于数据目录内部')
+  if (isInside(realData, realBackup)) throw new Error('数据目录真实路径位于备份目录内部')
+  if (dataStat.dev === backupStat.dev && dataStat.ino === backupStat.ino) {
+    throw new Error('备份目录与数据目录指向同一文件系统对象')
+  }
+
+  const backupMode = backupStat.mode & 0o7777
+  if ((backupMode & 0o022) !== 0) {
+    throw new Error(`备份目录权限不安全：0o${(backupMode & 0o777).toString(8)}（禁止组/其他写权限）`)
+  }
+  if (typeof process.getuid === 'function' && backupStat.uid !== process.getuid()) {
+    throw new Error(`备份目录属主非当前迁移用户：${backupStat.uid} != ${process.getuid()}`)
+  }
+
+  const needMountCheck = requireIndependentMounts === null
+    ? process.env.FAMILYVAULT_REQUIRE_INDEPENDENT_MOUNTS === '1' || fsImpl.existsSync('/.dockerenv')
+    : requireIndependentMounts
+  let mountCheck = 'unavailable'
+  if (needMountCheck) {
+    const mountInfoPath = '/proc/self/mountinfo'
+    if (fsImpl.existsSync(mountInfoPath)) {
+      const mounts = parseMountInfo(fsImpl.readFileSync(mountInfoPath, 'utf8'))
+      const mountData = longestMount(mounts, realData)
+      const mountBackup = longestMount(mounts, realBackup)
+      if (!mountData || !mountBackup) {
+        throw new Error('无法从挂载表确认数据目录与备份目录的独立挂载点')
+      }
+      if (mountData.id === mountBackup.id) {
+        throw new Error(`备份目录与数据目录共享同一挂载点（mountId=${mountData.id}），不是独立备份卷`)
+      }
+      mountCheck = `independent:${mountData.id}!==${mountBackup.id}`
+    } else if (requireIndependentMounts === true) {
+      throw new Error('要求独立挂载校验但当前系统无 /proc/self/mountinfo')
+    } else {
+      mountCheck = 'unavailable-non-linux'
+    }
+  }
+
+  return {
+    realData,
+    realBackup,
+    backupMode: `0o${(backupMode & 0o777).toString(8)}`,
+    backupUidGid: `${backupStat.uid}:${backupStat.gid}`,
+    mountCheck
+  }
 }
 
 export function hashFile(filePath, fsImpl = fs) {
@@ -132,7 +302,7 @@ function copyTreeForBackup(root, backupRoot, entries, fsImpl = fs) {
   }
 }
 
-function verifyBackup(root, backupRoot, entries, fsImpl = fs) {
+function verifyBackup(backupRoot, entries, fsImpl = fs) {
   for (const entry of entries) {
     if (entry.type !== 'file') continue
     const actual = hashFile(path.join(backupRoot, entry.rel), fsImpl)
@@ -140,47 +310,69 @@ function verifyBackup(root, backupRoot, entries, fsImpl = fs) {
   }
 }
 
-function applyOwnership(root, entries, uid, gid, fsImpl = fs) {
-  // 先文件后目录，避免父目录权限收紧后无法处理子项。
-  const ordered = [...entries.filter(e => e.type === 'file'), ...entries.filter(e => e.type === 'dir').reverse()]
-  for (const entry of ordered) {
-    const target = path.join(root, entry.rel)
-    const stat = fsImpl.lstatSync(target)
-    if (stat.isSymbolicLink()) throw new Error(`迁移期间出现符号链接：${entry.rel}`)
-    fsImpl.chownSync(target, uid, gid)
-    fsImpl.chmodSync(target, entry.type === 'dir' ? 0o750 : 0o640)
-  }
-  return ordered.length
+function targetFor(root, rel) {
+  return rel === '.' ? root : path.join(root, rel)
 }
 
-function rollbackOwnership(root, entries, fsImpl = fs) {
+function ownershipOrder(entries, reverseDirs = true) {
+  const dirs = entries.filter(e => e.type === 'dir')
+  if (reverseDirs) dirs.reverse()
+  return [...entries.filter(e => e.type === 'file'), ...dirs]
+}
+
+function applyOwnership(root, entries, uid, gid, state, io, faults = {}) {
+  const ordered = ownershipOrder(entries, true)
+  let index = 0
+  for (const entry of ordered) {
+    const target = targetFor(root, entry.rel)
+    const stat = io.lstatSync(target)
+    if (stat.isSymbolicLink()) throw new Error(`迁移期间出现符号链接：${entry.rel}`)
+    if (typeof faults.beforeOwnershipEntry === 'function') {
+      faults.beforeOwnershipEntry(entry, index, state)
+    }
+    io.chownSync(target, uid, gid)
+    io.chmodSync(target, entry.type === 'dir' ? 0o750 : 0o640)
+    state.changedEntries += 1
+    index += 1
+  }
+  return state.changedEntries
+}
+
+function rollbackOwnership(root, entries, state, io, faults = {}) {
   const restored = []
   const errors = []
-  for (const entry of entries) {
-    const target = path.join(root, entry.rel)
+  const ordered = ownershipOrder(entries, true)
+  let index = 0
+  for (const entry of ordered) {
+    const target = targetFor(root, entry.rel)
     try {
-      fsImpl.chownSync(target, entry.uid, entry.gid)
-      fsImpl.chmodSync(target, entry.mode)
+      if (typeof faults.beforeRollbackEntry === 'function') {
+        faults.beforeRollbackEntry(entry, index, state)
+      }
+      io.chownSync(target, entry.uid, entry.gid)
+      io.chmodSync(target, entry.mode)
       restored.push(entry.rel)
     } catch (error) {
-      errors.push({ rel: entry.rel, error: error.code || error.message })
+      errors.push({ rel: entry.rel, phase: 'ownership', error: error.code || error.message })
     }
+    index += 1
   }
   for (const entry of entries) {
     if (entry.type !== 'file') continue
     try {
-      if (hashFile(targetFor(root, entry.rel), fsImpl) !== entry.sha256) {
-        errors.push({ rel: entry.rel, error: 'hash-mismatch-after-rollback' })
+      if (hashFile(targetFor(root, entry.rel), io) !== entry.sha256) {
+        errors.push({ rel: entry.rel, phase: 'hash', error: 'hash-mismatch-after-rollback' })
       }
     } catch (error) {
-      errors.push({ rel: entry.rel, error: error.code || error.message })
+      errors.push({ rel: entry.rel, phase: 'hash', error: error.code || error.message })
     }
   }
-  return { restored: restored.length, errors }
-}
-
-function targetFor(root, rel) {
-  return rel === '.' ? root : path.join(root, rel)
+  return {
+    status: errors.length ? 'incomplete' : 'success',
+    restored: restored.length,
+    total: ordered.length,
+    errors
+  }
 }
 
 function assertSqliteHeader(filePath, fsImpl = fs) {
@@ -196,49 +388,169 @@ function assertSqliteHeader(filePath, fsImpl = fs) {
   }
 }
 
-function main() {
-  let options = null
-  let lockPath = null
-  let chownStarted = false
-  let originalEntries = []
-  let backupRoot = ''
+async function checkpoint(name, state, faults, isAborted) {
+  state.stage = name
+  if (typeof faults.beforeStep === 'function') {
+    await faults.beforeStep(name, state)
+  }
+  if (isAborted()) throw new Error(`迁移被信号中断：${name}`)
+  await new Promise(resolve => setImmediate(resolve))
+  if (isAborted()) throw new Error(`迁移被信号中断：${name}`)
+}
+
+function isPidAlive(pid, fsImpl) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
   try {
-    options = parseArgs(process.argv.slice(2))
-    if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+
+function acquireLock(lockPath, io, state) {
+  const payload = JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })
+  try {
+    const fd = io.openSync(lockPath, 'wx', 0o600)
+    try { io.writeSync(fd, Buffer.from(payload)) } finally { io.closeSync(fd) }
+    state.lockCreated = true
+    state.lockStatus = 'held'
+    return
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error
+  }
+  let existing = ''
+  try { existing = io.readFileSync(lockPath, 'utf8') } catch { /* treat as stale */ }
+  let meta = null
+  try { meta = JSON.parse(existing) } catch { /* treat as stale */ }
+  if (meta && isPidAlive(meta.pid)) {
+    throw new Error(`已有活动迁移进程持有锁（pid=${meta.pid}），拒绝并发迁移`)
+  }
+  if (typeof process.getuid === 'function' && io.lstatSync(lockPath).uid !== process.getuid()) {
+    throw new Error('迁移锁属主不是当前用户，拒绝接管')
+  }
+  io.unlinkSync(lockPath)
+  state.staleLockRecovered = true
+  const fd = io.openSync(lockPath, 'wx', 0o600)
+  try { io.writeSync(fd, Buffer.from(payload)) } finally { io.closeSync(fd) }
+  state.lockCreated = true
+  state.lockStatus = 'held'
+}
+
+export function buildManualRecoverySteps(state, options) {
+  const steps = []
+  const dataArg = options.dataDir === '/app/data' ? '<data-volume>:/app/data' : `${options.dataDir}:${options.dataDir}`
+  const backupArg = options.backupDir === '/backup' ? '<backup-volume>:/backup' : `${options.backupDir}:${options.backupDir}`
+  const helperEnv = '-e FAMILYVAULT_MIGRATION_HELPER=1 -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1'
+
+  if (state.rollback.status === 'incomplete') {
+    const failed = state.rollback.errors.map(e => `${e.rel}(${e.phase}:${e.error})`).join('、')
+    steps.push(`保持服务停止；独立备份已保留于 ${state.backupRoot || options.backupDir}（含 MANIFEST.json/BACKUP_VERIFIED.json），不得删除。`)
+    steps.push(`按 MANIFEST.json 逐文件恢复原属主/权限与内容；失败项：${failed || '见回滚输出'}`)
+    steps.push(`离线恢复示例：docker run --rm --user root ${helperEnv} -v ${dataArg} -v ${backupArg} <image> node -e "const fs=require('fs'),p=require('path');const b='${state.backupRoot || '/backup/<backup-dir>'}';for(const n of fs.readdirSync(b))if(!['MANIFEST.json','BACKUP_VERIFIED.json'].includes(n))fs.cpSync(p.join(b,n),p.join('/app/data',n),{recursive:true,force:true});"`)
+  }
+  if (state.lockStatus === 'cleanup-failed') {
+    steps.push(`手工清理残留迁移锁（确认无活动迁移进程后）：docker run --rm --user root ${helperEnv} -v ${dataArg} <image> node -e "require('fs').rmSync('/app/data/${LOCK_FILE}',{force:true})"`)
+  }
+  if (state.markerTempStatus === 'cleanup-failed' && state.markerTempPath) {
+    steps.push(`手工清理残留临时标记：${state.markerTempPath}`)
+  }
+  if (state.markerStatus === 'cleanup-failed') {
+    steps.push(`手工核查迁移标记：${state.markerPath}（不得在属主/内容未确认前保留为成功标记）`)
+  }
+  steps.push(`确认数据卷属主/权限与哈希后，重新显式执行迁移：docker run --rm --user root ${helperEnv} -v ${dataArg} -v ${backupArg} <image> node scripts/docker-volume-migrate.mjs --data-dir /app/data --backup-dir /backup --expected-uid ${options.expectedUid} --expected-gid ${options.expectedGid} --yes`)
+  steps.push('以固定 10001:10001 启动服务，确认日志无 FAMILYVAULT_DATA_PERMISSION / FAMILYVAULT_IDENTITY_MISMATCH，并复核 /api/upload/integrity')
+  return steps
+}
+
+/**
+ * 执行一次完整迁移；所有故障注入通过 faults 钩子（wrapFs / beforeStep /
+ * beforeOwnershipEntry / beforeRollbackEntry / markerWritePartial）进入。
+ */
+export async function runMigration(options, { fsImpl = fs, faults = {}, processUid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
+  const state = {
+    stage: 'preflight',
+    status: MIGRATION_STATUS.PREFLIGHT_REJECTED,
+    lockPath: null,
+    lockCreated: false,
+    lockStatus: 'not-created',
+    markerPath: path.join(options.dataDir, MIGRATION_MARKER),
+    markerTempPath: null,
+    markerTempStatus: 'not-created',
+    markerStatus: 'absent',
+    markerCommitted: false,
+    cleanupErrors: [],
+    backupRoot: '',
+    chownStarted: false,
+    changedEntries: 0,
+    realPaths: null,
+    staleLockRecovered: false,
+    rollback: { status: 'not-needed', restored: 0, total: 0, errors: [] },
+    manualRecovery: []
+  }
+  let originalEntriesForRollback = []
+  let baselineManifestHashForRollback = null
+  let postHashForResult = null
+  let sqliteVerified = false
+  let backupVerified = false
+  let hashesVerified = false
+  let ownershipVerified = false
+  const io = typeof faults.wrapFs === 'function' ? faults.wrapFs(fsImpl, state) : fsImpl
+  let aborted = false
+  const onSignal = () => { aborted = true }
+  const handleSignals = faults.handleSignals !== false
+  if (handleSignals) {
+    process.on('SIGTERM', onSignal)
+    process.on('SIGINT', onSignal)
+  }
+  let error = null
+  try {
+    if (processUid !== 0) {
       throw new Error('旧卷迁移必须以 root 显式执行（--user root），服务运行时不得使用 root')
     }
-    assertBackupLocation(options.dataDir, options.backupDir)
-    if (!fs.existsSync(options.dataDir)) throw new Error(`数据目录不存在：${options.dataDir}`)
-    if (!fs.existsSync(options.backupDir)) throw new Error(`备份目录不存在：${options.backupDir}`)
-    if (fs.existsSync(path.join(options.dataDir, MIGRATION_MARKER))) {
+    state.realPaths = assertBackupRealPaths(options.dataDir, options.backupDir, io)
+    await checkpoint('preflight-realpaths', state, faults, () => aborted)
+
+    if (fsImpl.existsSync(path.join(options.dataDir, MIGRATION_MARKER))) {
       throw new Error('该卷已存在迁移标记，拒绝重复迁移')
     }
-    lockPath = path.join(options.dataDir, LOCK_FILE)
-    fs.closeSync(fs.openSync(lockPath, 'wx', 0o600))
+    state.lockPath = path.join(options.dataDir, LOCK_FILE)
+    acquireLock(state.lockPath, io, state)
+    await checkpoint('lock-acquired', state, faults, () => aborted)
 
     const databasePath = path.join(options.dataDir, 'database.sqlite')
-    if (!fs.existsSync(databasePath)) throw new Error('缺少 database.sqlite，拒绝迁移空卷或不完整卷')
-    assertSqliteHeader(databasePath)
+    if (!io.existsSync(databasePath)) throw new Error('缺少 database.sqlite，拒绝迁移空卷或不完整卷')
+    assertSqliteHeader(databasePath, io)
     for (const rel of ['uploads', 'media-archive']) {
-      const stat = fs.lstatSync(path.join(options.dataDir, rel))
+      const stat = io.lstatSync(path.join(options.dataDir, rel))
       if (!stat.isDirectory()) throw new Error(`${rel} 不是真实目录，拒绝迁移`)
     }
 
-    originalEntries = inventoryTree(options.dataDir)
+    const originalEntries = inventoryTree(options.dataDir, io)
+    originalEntriesForRollback = originalEntries
     const baselineHash = manifestHash(normalizedForComparison(originalEntries, options.expectedUid, options.expectedGid))
+    baselineManifestHashForRollback = baselineHash
     const originalManifestHash = manifestHash(originalEntries)
+    await checkpoint('inventory', state, faults, () => aborted)
+
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
-    backupRoot = path.join(options.backupDir, `familyvault-volume-backup-${timestamp}-${crypto.randomBytes(4).toString('hex')}`)
-    fs.mkdirSync(backupRoot, { recursive: true, mode: 0o700 })
-    copyTreeForBackup(options.dataDir, backupRoot, originalEntries)
-    verifyBackup(options.dataDir, backupRoot, originalEntries)
-    fs.writeFileSync(path.join(backupRoot, 'MANIFEST.json'), JSON.stringify({
+    state.backupRoot = path.join(options.backupDir, `familyvault-volume-backup-${timestamp}-${crypto.randomBytes(4).toString('hex')}`)
+    io.mkdirSync(state.backupRoot, { recursive: true, mode: 0o700 })
+    const realBackupRoot = realPathOf(state.backupRoot, io)
+    if (isInside(realBackupRoot, state.realPaths.realData) || realBackupRoot === state.realPaths.realData) {
+      throw new Error('备份目标真实路径落入数据目录，拒绝继续')
+    }
+    copyTreeForBackup(options.dataDir, state.backupRoot, originalEntries, io)
+    verifyBackup(state.backupRoot, originalEntries, io)
+    backupVerified = true
+    const backupManifest = JSON.stringify({
       createdAt: new Date().toISOString(),
       source: options.dataDir,
       originalManifestHash,
       entries: originalEntries
-    }, null, 2), { mode: 0o600 })
-    fs.writeFileSync(path.join(backupRoot, 'BACKUP_VERIFIED.json'), JSON.stringify({
+    }, null, 2)
+    io.writeFileSync(path.join(state.backupRoot, 'MANIFEST.json'), backupManifest, { mode: 0o600 })
+    io.writeFileSync(path.join(state.backupRoot, 'BACKUP_VERIFIED.json'), JSON.stringify({
       ok: true,
       createdAt: new Date().toISOString(),
       source: options.dataDir,
@@ -246,61 +558,299 @@ function main() {
       originalManifestHash,
       entries: originalEntries.length
     }, null, 2), { mode: 0o600 })
+    await checkpoint('after-backup-verified', state, faults, () => aborted)
 
-    chownStarted = true
-    const changed = applyOwnership(options.dataDir, originalEntries, options.expectedUid, options.expectedGid)
+    state.chownStarted = true
+    applyOwnership(options.dataDir, originalEntries, options.expectedUid, options.expectedGid, state, io, faults)
+    await checkpoint('ownership-applied', state, faults, () => aborted)
 
-    const afterEntries = inventoryTree(options.dataDir)
+    const afterEntries = inventoryTree(options.dataDir, io)
     const postHash = manifestHash(normalizedForComparison(afterEntries, options.expectedUid, options.expectedGid))
+    postHashForResult = postHash
     if (postHash !== baselineHash) throw new Error('迁移后文件内容哈希与迁移前不一致')
+    hashesVerified = true
     for (const entry of afterEntries) {
       if (entry.uid !== options.expectedUid || entry.gid !== options.expectedGid) {
         throw new Error(`迁移后所有权不符：${entry.rel}`)
       }
     }
-    assertSqliteHeader(databasePath)
+    ownershipVerified = true
+    assertSqliteHeader(databasePath, io)
+    sqliteVerified = true
+    await checkpoint('verification', state, faults, () => aborted)
 
-    const markerPath = path.join(options.dataDir, MIGRATION_MARKER)
-    fs.writeFileSync(markerPath, JSON.stringify({
+    // 原子提交迁移标记：临时文件 → 属主/权限 → 原子 rename
+    state.markerTempPath = path.join(options.dataDir, `${MIGRATION_MARKER}.tmp-${crypto.randomBytes(6).toString('hex')}`)
+    const markerPayload = JSON.stringify({
       ok: true,
       migratedAt: new Date().toISOString(),
       fromUidGid: `${originalEntries[0].uid}:${originalEntries[0].gid}`,
       toUidGid: `${options.expectedUid}:${options.expectedGid}`,
       baselineManifestHash: baselineHash,
-      backupDir: backupRoot,
-      changedEntries: changed
-    }, null, 2), { mode: 0o640 })
-    fs.chownSync(markerPath, options.expectedUid, options.expectedGid)
-    fs.chmodSync(markerPath, 0o640)
-    fs.unlinkSync(lockPath)
+      backupDir: state.backupRoot,
+      changedEntries: state.changedEntries
+    }, null, 2)
+    const fd = io.openSync(state.markerTempPath, 'wx', 0o600)
+    state.markerTempStatus = 'created'
+    try {
+      if (faults.markerWritePartial === true) {
+        io.writeSync(fd, Buffer.from(markerPayload.slice(0, 12)))
+        throw new Error('FAULT:marker-write 模拟迁移标记写入中途失败')
+      }
+      io.writeSync(fd, Buffer.from(markerPayload))
+    } finally {
+      try { io.closeSync(fd) } catch (closeError) { state.cleanupErrors.push(`marker-close:${closeError.code || closeError.message}`) }
+    }
+    await checkpoint('marker-written', state, faults, () => aborted)
+    io.chownSync(state.markerTempPath, options.expectedUid, options.expectedGid)
+    io.chmodSync(state.markerTempPath, 0o640)
+    await checkpoint('marker-ownership-set', state, faults, () => aborted)
+    io.renameSync(state.markerTempPath, state.markerPath)
+    state.markerTempStatus = 'renamed'
+    state.markerStatus = 'present'
+    state.markerCommitted = true
+    await checkpoint('marker-committed', state, faults, () => aborted)
 
-    console.log(JSON.stringify({
-      ok: true,
-      code: null,
-      dataDir: options.dataDir,
-      backupDir: backupRoot,
-      baselineManifestHash: baselineHash,
-      postMigrationHash: postHash,
-      changedEntries: changed,
-      verified: { sqlite: true, backup: true, hashes: true, ownership: true },
-      marker: MIGRATION_MARKER
-    }))
+    if (state.lockCreated) {
+      try {
+        io.unlinkSync(state.lockPath)
+        state.lockStatus = 'removed'
+      } catch (lockError) {
+        state.lockStatus = 'cleanup-failed'
+        state.cleanupErrors.push(`lock-unlink:${lockError.code || lockError.message}`)
+      }
+    }
+  } catch (caught) {
+    error = caught
+  } finally {
+    if (handleSignals) {
+      process.off('SIGTERM', onSignal)
+      process.off('SIGINT', onSignal)
+    }
+  }
+
+  // 失败清理：临时标记、误提交标记、回滚与锁清理，全部如实记录
+  if (error && state.markerTempStatus === 'created' && state.markerTempPath) {
+    try {
+      io.unlinkSync(state.markerTempPath)
+      state.markerTempStatus = 'removed'
+    } catch (cleanupError) {
+      state.markerTempStatus = 'cleanup-failed'
+      state.cleanupErrors.push(`marker-temp-unlink:${cleanupError.code || cleanupError.message}`)
+    }
+  }
+  if (error && !state.markerCommitted) {
+    try {
+      if (io.existsSync(state.markerPath)) {
+        io.unlinkSync(state.markerPath)
+        state.markerStatus = 'removed'
+      }
+    } catch (cleanupError) {
+      state.markerStatus = 'cleanup-failed'
+      state.cleanupErrors.push(`marker-unlink:${cleanupError.code || cleanupError.message}`)
+    }
+  }
+  if (error && state.chownStarted && !state.markerCommitted) {
+    try {
+      state.rollback = rollbackOwnership(options.dataDir, originalEntriesForRollback, state, io, faults)
+    } catch (rollbackError) {
+      state.rollback = {
+        status: 'failed',
+        restored: 0,
+        total: 0,
+        errors: [{ rel: '<rollback>', phase: 'exception', error: rollbackError.code || rollbackError.message }]
+      }
+    }
+  }
+  if (error && state.lockCreated && state.lockStatus !== 'removed') {
+    try {
+      io.unlinkSync(state.lockPath)
+      state.lockStatus = 'removed'
+    } catch (cleanupError) {
+      state.lockStatus = 'cleanup-failed'
+      state.cleanupErrors.push(`lock-unlink:${cleanupError.code || cleanupError.message}`)
+    }
+  }
+
+  if (!error) {
+    state.status = state.lockStatus === 'cleanup-failed'
+      ? MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED
+      : MIGRATION_STATUS.SUCCESS
+  } else if (state.markerCommitted) {
+    state.status = MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED
+  } else if (state.chownStarted) {
+    state.status = state.rollback.status === 'success'
+      ? MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS
+      : MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE
+  } else {
+    state.status = state.lockCreated
+      ? MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED
+      : MIGRATION_STATUS.PREFLIGHT_REJECTED
+  }
+
+  const ok = state.status === MIGRATION_STATUS.SUCCESS
+  if (!ok) state.manualRecovery = buildManualRecoverySteps(state, options)
+
+  return {
+    ok,
+    status: state.status,
+    code: ok ? null : (
+      state.status === MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED ? 'VOLUME_MIGRATION_CLEANUP_FAILED'
+        : state.status === MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE ? 'VOLUME_MIGRATION_ROLLBACK_INCOMPLETE'
+          : state.status === MIGRATION_STATUS.PREFLIGHT_REJECTED ? 'VOLUME_MIGRATION_PREFLIGHT_REJECTED'
+            : 'VOLUME_MIGRATION_FAILED'
+    ),
+    stage: state.stage,
+    message: error ? error.message : (ok ? null : '迁移已完成但清理失败，需按人工恢复步骤处理残留'),
+    dataDir: options.dataDir,
+    backupDir: state.backupRoot || null,
+    baselineManifestHash: baselineManifestHashForRollback,
+    postMigrationHash: postHashForResult,
+    changedEntries: state.changedEntries,
+    verified: {
+      sqlite: sqliteVerified,
+      backup: backupVerified,
+      hashes: hashesVerified,
+      ownership: ownershipVerified,
+      realPaths: Boolean(state.realPaths),
+      mountCheck: state.realPaths?.mountCheck || 'unavailable'
+    },
+    marker: {
+      name: MIGRATION_MARKER,
+      status: state.markerStatus,
+      tempStatus: state.markerTempStatus,
+      committed: state.markerCommitted
+    },
+    lock: {
+      name: LOCK_FILE,
+      status: state.lockStatus,
+      staleLockRecovered: state.staleLockRecovered
+    },
+    rollback: state.rollback,
+    cleanupErrors: state.cleanupErrors,
+    manualRecovery: state.manualRecovery
+  }
+}
+
+export function createFaultHooks(faultName) {
+  const faults = {}
+  if (!faultName) return faults
+  if (faultName === 'marker-create') {
+    faults.wrapFs = (base, state) => ({
+      ...base,
+      openSync(target, flags, mode) {
+        if (target === state.markerTempPath) {
+          const err = new Error('FAULT:marker-create 模拟迁移标记创建失败')
+          err.code = 'EACCES'
+          throw err
+        }
+        return base.openSync(target, flags, mode)
+      }
+    })
+  } else if (faultName === 'marker-write') {
+    faults.markerWritePartial = true
+  } else if (faultName === 'marker-chown') {
+    faults.wrapFs = (base, state) => ({
+      ...base,
+      chownSync(target, uid, gid) {
+        if (target === state.markerTempPath) {
+          const err = new Error('FAULT:marker-chown 模拟标记 chown 失败')
+          err.code = 'EPERM'
+          throw err
+        }
+        return base.chownSync(target, uid, gid)
+      }
+    })
+  } else if (faultName === 'marker-chmod') {
+    faults.wrapFs = (base, state) => ({
+      ...base,
+      chmodSync(target, mode) {
+        if (target === state.markerTempPath) {
+          const err = new Error('FAULT:marker-chmod 模拟标记 chmod 失败')
+          err.code = 'EPERM'
+          throw err
+        }
+        return base.chmodSync(target, mode)
+      }
+    })
+  } else if (faultName === 'lock-unlink') {
+    faults.wrapFs = (base, state) => ({
+      ...base,
+      unlinkSync(target) {
+        if (target === state.lockPath) {
+          const err = new Error('FAULT:lock-unlink 模拟迁移锁删除失败')
+          err.code = 'EBUSY'
+          throw err
+        }
+        return base.unlinkSync(target)
+      }
+    })
+  } else if (faultName === 'ownership-midway') {
+    faults.beforeOwnershipEntry = (entry, index) => {
+      if (index === 2) {
+        const err = new Error('FAULT:ownership-midway 模拟权限迁移中途失败')
+        err.code = 'EIO'
+        throw err
+      }
+    }
+  } else if (faultName === 'rollback-failure') {
+    faults.beforeOwnershipEntry = (entry, index) => {
+      if (index === 2) {
+        const err = new Error('FAULT:rollback-failure 模拟权限迁移中途失败')
+        err.code = 'EIO'
+        throw err
+      }
+    }
+    faults.beforeRollbackEntry = (entry, index) => {
+      if (index === 1) {
+        const err = new Error('FAULT:rollback-failure 模拟回滚再次失败')
+        err.code = 'EIO'
+        throw err
+      }
+    }
+  } else if (faultName === 'interrupt-after-backup' || faultName === 'interrupt-after-ownership') {
+    const target = faultName === 'interrupt-after-backup' ? 'after-backup-verified' : 'ownership-applied'
+    faults.beforeStep = name => {
+      if (name !== target) return
+      if (typeof faults.onInterrupt === 'function') {
+        faults.onInterrupt()
+        return
+      }
+      const err = new Error(`FAULT:${faultName} 模拟信号中断`)
+      err.code = 'EINTR'
+      throw err
+    }
+  }
+  return faults
+}
+
+async function main() {
+  let options = null
+  try {
+    options = parseArgs(process.argv.slice(2))
+    const faultHooks = createFaultHooks(options.fault)
+    if (options.fault && options.fault.startsWith('interrupt-')) {
+      faultHooks.onInterrupt = () => process.kill(process.pid, 'SIGTERM')
+    }
+    const result = await runMigration(options, { faults: faultHooks })
+    const output = JSON.stringify(result)
+    if (result.ok) console.log(output)
+    else console.error(output)
+    if (!result.ok) process.exitCode = 1
   } catch (error) {
-    let rollback = null
-    if (chownStarted) {
-      try { rollback = rollbackOwnership(options.dataDir, originalEntries) } catch (e) { rollback = { error: e.message } }
-    }
-    if (lockPath) {
-      try { fs.unlinkSync(lockPath) } catch { /* 清理失败不覆盖主错误 */ }
-    }
     console.error(JSON.stringify({
       ok: false,
-      code: 'VOLUME_MIGRATION_FAILED',
-      stage: chownStarted ? 'ownership-or-verification' : 'preflight-or-backup',
+      status: MIGRATION_STATUS.PREFLIGHT_REJECTED,
+      code: 'VOLUME_MIGRATION_PREFLIGHT_REJECTED',
+      stage: 'preflight',
       message: error.message,
-      backupDir: backupRoot || null,
-      rollback,
-      guidance: '原数据未被删除；若回滚结果存在 errors，请使用备份目录离线恢复后重试。'
+      dataDir: options?.dataDir || null,
+      backupDir: null,
+      marker: { name: MIGRATION_MARKER, status: 'absent', tempStatus: 'not-created', committed: false },
+      lock: { name: LOCK_FILE, status: 'not-created', staleLockRecovered: false },
+      rollback: { status: 'not-needed', restored: 0, total: 0, errors: [] },
+      cleanupErrors: [],
+      manualRecovery: []
     }))
     process.exitCode = 1
   }

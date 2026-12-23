@@ -308,13 +308,17 @@ test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () =
   }
   assert.doesNotMatch(dockerignore, /^scripts$/m, '不得整体排除 scripts 目录导致运行脚本缺失')
   const entrypoint = read('scripts/docker-entrypoint.sh')
-  assert.match(entrypoint, /FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK/, '入口脚本应允许工具化跳过检查')
-  assert.match(entrypoint, /node \/app\/scripts\/docker-permission-check\.mjs/, '入口脚本必须执行只读权限检查')
+  assert.match(entrypoint, /FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK/, '入口脚本应允许受控工具化跳过检查')
+  assert.match(entrypoint, /FAMILYVAULT_MIGRATION_HELPER/, '跳过检查必须同时要求受控迁移助手标记')
+  assert.match(entrypoint, /SERVICE_CMD/, '服务启动命令不得被跳过开关绕过')
+  assert.match(entrypoint, /node "\$SCRIPT_DIR\/docker-permission-check\.mjs"/, '入口脚本必须执行只读权限检查')
   assert.doesNotMatch(entrypoint, /^\s*(chown|chmod)\b/m, '入口脚本不得修改数据目录权限')
 
   const permissionCheck = read('scripts/docker-permission-check.mjs')
   assert.match(permissionCheck, /FAMILYVAULT_DATA_PERMISSION/, '权限失败必须给出明确错误码')
   assert.match(permissionCheck, /FAMILYVAULT_RUN_AS_ROOT/, 'root 运行必须明确拒绝')
+  assert.match(permissionCheck, /FAMILYVAULT_IDENTITY_MISMATCH/, '错误 UID/GID 必须明确拒绝')
+  assert.match(permissionCheck, /processUid !== expectedUid \|\| processGid !== expectedGid/, '必须显式校验服务进程 UID/GID')
   assert.doesNotMatch(permissionCheck, /chownSync|chmodSync/, '权限检查脚本不得修改文件')
 
   const migration = read('scripts/docker-volume-migrate.mjs')
@@ -323,13 +327,26 @@ test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () =
   assert.match(migration, /rollbackOwnership/, '迁移失败必须有回滚清单')
   assert.match(migration, /MIGRATION_MARKER/, '迁移完成必须写标记')
   assert.match(migration, /assertSqliteHeader/, '迁移前必须验证 SQLite 文件头')
+  assert.match(migration, /inspectPathChain/, '必须逐级 lstat 校验路径祖先符号链接')
+  assert.match(migration, /assertBackupRealPaths/, '必须校验备份目录真实路径')
+  assert.match(migration, /parseMountInfo/, '必须校验数据卷与备份卷独立挂载')
+  assert.match(migration, /MIGRATION_STATUS/, '必须明确区分迁移成功/失败/回滚状态')
+  assert.match(migration, /buildManualRecoverySteps/, '回滚不完整或清理失败必须输出人工恢复步骤')
+  assert.match(migration, /staleLockRecovered/, '陈旧锁必须允许安全重试')
+  assert.match(migration, /markerWritePartial/, '必须覆盖迁移标记写入中途失败')
+  assert.match(migration, /FAMILYVAULT_MIGRATION_FAULT_INJECTION/, '故障注入必须显式受控开启')
 
   const acceptance = read('scripts/docker-acceptance.mjs')
   for (const needle of [
     '5c. 非 root 运行 UID/GID 与数据目录属主校验',
+    '5d. 服务身份门禁',
     '6b. 真实家庭切换',
     '8b. 旧 root-owned 卷显式迁移',
+    '8c. 迁移失败原子性与真实路径安全',
     'FAMILYVAULT_DATA_PERMISSION',
+    'FAMILYVAULT_IDENTITY_MISMATCH',
+    'migration-failed-rollback-incomplete',
+    'migration-success-cleanup-failed',
     'legacyVolumeMigration'
   ]) {
     assert.ok(acceptance.includes(needle), `Docker 验收脚本必须包含：${needle}`)
