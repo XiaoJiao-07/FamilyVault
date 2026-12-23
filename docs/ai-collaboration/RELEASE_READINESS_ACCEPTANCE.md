@@ -1778,7 +1778,7 @@ PR #2，分支 `fix/family-switch-data-leak`；本阶段基线 `d6e72398a0d786ff
 
 # 第二十九阶段：数据卷迁移失败原子性与权限门禁加固（2026-12-23）
 
-PR #2，分支 `fix/family-switch-data-leak`；本阶段基线 `30d0d95832542f32632669a14a70e33322732837`（第二十八阶段 HEAD）；`main` 保持 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507` 未修改，PR 保持 open/unmerged；未部署生产、未接触真实用户数据/真实备份、未删除任何数据卷、未调整 7 项 `plist` accepted 依赖告警。等待独立技术复核，不自行合并。
+PR #2，分支 `fix/family-switch-data-leak`；本阶段基线 `30d0d95832542f32632669a14a70e33322732837`（第二十八阶段 HEAD）；本阶段期间观察到 `main` 已由外部推进至 `ec936bc3eb3cc02c94bca4c9e8470c96413f5258`（PR base 仍为 `b72f0d97f8de4d5b52dbd36bfaa24af104f9d507`，GitHub 报告 `mergeable_state=dirty`），本阶段未修改 `main`、未合并或变基；PR 保持 open/unmerged；未部署生产、未接触真实用户数据/真实备份、未删除任何数据卷、未调整 7 项 `plist` accepted 依赖告警。等待独立技术复核，不自行合并。
 
 ## 1. 修改文件清单
 
