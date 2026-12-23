@@ -44,6 +44,15 @@ function makeVirtualFs() {
     },
     chmodSync(target, mode) {
       fs.chmodSync(target, mode)
+    },
+    renameSync(oldPath, newPath) {
+      const owner = owners.get(path.resolve(oldPath))
+      const result = fs.renameSync(oldPath, newPath)
+      if (owner) {
+        owners.delete(path.resolve(oldPath))
+        owners.set(path.resolve(newPath), owner)
+      }
+      return result
     }
   }
   return { io, owners }

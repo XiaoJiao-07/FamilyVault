@@ -898,7 +898,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
           'while(stack.length){const d=stack.pop();fs.chownSync(d,0,0);fs.chmodSync(d,0o755);count++;for(const n of fs.readdirSync(d)){const p=path.join(d,n);const s=fs.lstatSync(p);if(s.isDirectory())stack.push(p);else{fs.chownSync(p,0,0);fs.chmodSync(p,0o644);count++;}}}',
           "console.log(JSON.stringify({ok:true,seeded:count}));"
         ].join('\n')
-        const res = run('docker', ['run', '--rm', '--user', 'root', ...helperEnv, ...mountArgs, imageName, 'node', '-e', code], { env: process.env, timeout: 90000 })
+        const res = run('docker', ['run', '--rm', '--user', 'root', ...helperEnv, ...mountArgs, '-v', `${seedDir}:/seed:ro`, imageName, 'node', '-e', code], { env: process.env, timeout: 90000 })
         return JSON.parse(res.out.trim().split(/\r?\n/).filter(Boolean).pop())
       }
 
