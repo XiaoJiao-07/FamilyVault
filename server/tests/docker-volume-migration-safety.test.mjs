@@ -30,10 +30,19 @@ const ROOT = path.resolve(__dirname, '../..')
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'latin1')
 const IS_LINUX = process.platform === 'linux'
 
-function makeVirtualFs() {
+function makeVirtualFs(virtualUid = 0) {
   const owners = new Map()
   const io = {
     ...fs,
+    openSync(target, flags, ...rest) {
+      const fd = fs.openSync(target, flags, ...rest)
+      // 真实 Docker 迁移以 root 执行，独占创建（wx）的锁文件与临时标记属主为 root；
+      // CI runner 的 OS UID 可能是 1001，因此在虚拟文件系统中显式记录虚拟属主。
+      if (typeof flags === 'string' && flags.includes('x')) {
+        owners.set(path.resolve(target), { uid: virtualUid, gid: virtualUid })
+      }
+      return fd
+    },
     lstatSync(target) {
       const stat = fs.lstatSync(target)
       const owner = owners.get(path.resolve(target))
