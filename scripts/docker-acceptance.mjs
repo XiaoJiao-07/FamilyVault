@@ -1003,6 +1003,9 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
         'interrupt-after-ownership': 'migration-failed-rollback-success'
       }
       const faults = [...backupPersistenceFaults, ...markerPersistenceFaults, ...Object.keys(otherFaults)]
+      const backupHasVerified = backupDir => run('docker', ['run', '--rm', '--user', 'root', ...helperEnv, ...mountArgs, imageName,
+        'node', '-e', `console.log(require('fs').existsSync(${JSON.stringify(`${backupDir}/BACKUP_VERIFIED.json`)}))`],
+      { env: process.env, timeout: 60000 }).out.trim() === 'true'
       const faultResults = {}
       for (const fault of faults) {
         resetVolume()
@@ -1027,10 +1030,10 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
           assert.ok(attempt.json.manualRecovery.some(s => s.includes('未严格持久化')), `${fault} 必须提示备份不可用于恢复`)
           assert.equal(state.badOwners, 0, `${fault} 备份未持久化时严禁修改原始数据属主`)
           assert.equal(state.badModes, 0, `${fault} 备份未持久化时严禁修改原始数据权限`)
-          assert.equal(state.backupVerified, 0, `${fault} 备份未完成不得存在 BACKUP_VERIFIED.json`)
+          assert.equal(backupHasVerified(attempt.json.backupDir), false, `${fault} 本次备份未完成不得存在 BACKUP_VERIFIED.json`)
         } else {
           assert.equal(attempt.json.verified.durableBackup, true, `${fault} 备份应已严格持久化`)
-          assert.equal(state.backupVerified >= 1, true, `${fault} 备份必须含 BACKUP_VERIFIED.json`)
+          assert.equal(backupHasVerified(attempt.json.backupDir), true, `${fault} 本次备份必须含 BACKUP_VERIFIED.json`)
           if (markerPersistenceFaults.includes(fault) || otherFaults[fault] === 'migration-failed-rollback-success') {
             assert.equal(attempt.json.status, 'migration-failed-rollback-success', `${fault} 应回滚成功`)
             assert.equal(attempt.json.rollback.status, 'success')
