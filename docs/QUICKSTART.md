@@ -177,7 +177,7 @@ docker run --rm --user root \
 docker compose up -d                    # 迁移成功后以非 root 重新启动
 ```
 
-迁移脚本逐级以 `lstat`/`realpath` 校验数据与备份目录，拒绝符号链接、祖先符号链接、真实路径嵌套、不安全备份权限及与数据卷共享挂载点；随后复制全部文件到 `/backup/familyvault-volume-backup-*` 并逐文件校验 SHA-256，再逐项记录原 UID/GID/mode 后改权限。迁移标记以临时文件 + 属主/权限 + 原子 rename 提交；任一步失败按清单回滚并保留备份，不会删除原始数据。输出明确区分 `migration-success`、`migration-success-cleanup-failed`（如锁清理失败）、`migration-failed-rollback-success`、`migration-failed-rollback-incomplete`（附可执行人工恢复步骤）与 `migration-preflight-rejected`；异常中断残留的陈旧锁（死 PID）允许安全重试。迁移完成后容器内应出现 `familyvault-volume-migrated.json` 标记。
+迁移脚本逐级以 `lstat`/`realpath` 校验数据与备份目录，拒绝符号链接、祖先符号链接、真实路径嵌套、不安全备份权限及与数据卷共享挂载点；随后复制全部文件到 `/backup/familyvault-volume-backup-*`，每个文件严格 fsync 并检查 close 结果、备份目录及新建子目录严格 fsync、`MANIFEST.json` 与 `BACKUP_VERIFIED.json` 以「临时文件写入 → fsync → 严格 close → 原子 rename → 父目录 fsync」提交，全部持久化完成后才逐项记录原 UID/GID/mode 并改权限。迁移标记同样以完整写入 → fsync → 严格 close → 属主/权限 → 原子 rename → 父目录 fsync 提交；任一步失败按清单回滚并保留备份，不会删除原始数据。输出明确区分 `migration-success`、`migration-success-cleanup-failed`（如锁清理失败）、`migration-failed-rollback-success`、`migration-failed-rollback-incomplete`（附可执行人工恢复步骤）与 `migration-preflight-rejected`；异常中断残留的陈旧锁（死 PID）允许安全重试。迁移完成后容器内应出现 `familyvault-volume-migrated.json` 标记；仅当输出 `verified.durableBackup=true` 与 `verified.durableMarker=true` 且备份含 `BACKUP_VERIFIED.json` 时，才视为可靠备份与成功迁移。
 
 ### 权限检查与失败回滚
 

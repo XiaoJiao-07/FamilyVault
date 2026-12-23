@@ -16,7 +16,11 @@ import {
   parseMountInfo,
   parseArgs,
   runMigration,
-  createFaultHooks
+  createFaultHooks,
+  copyFileDurable,
+  durableWriteFile,
+  fsyncDirStrict,
+  mkdirDurable
 } from '../../scripts/docker-volume-migrate.mjs'
 import {
   validateDataPermissions,
@@ -94,6 +98,8 @@ function seedFixture(root, { dataDir, backupDir, io }) {
 }
 
 function snapshotVolume(dataDir, backupDir, io, expectedUid = 0) {
+  // Windows NTFS 不映射 POSIX mode 位（stat.mode 恒为 0o666），仅校验虚拟属主与内容哈希
+  const posixModes = process.platform !== 'win32'
   const dirMode = expectedUid === 0 ? 0o755 : 0o750
   const fileMode = expectedUid === 0 ? 0o644 : 0o640
   const marker = path.join(dataDir, MIGRATION_MARKER)
@@ -108,7 +114,7 @@ function snapshotVolume(dataDir, backupDir, io, expectedUid = 0) {
     const stat = io.lstatSync(current)
     total += 1
     if (stat.uid !== expectedUid || stat.gid !== expectedUid || !stat.isDirectory()) badOwners += 1
-    if ((stat.mode & 0o7777) !== dirMode) badModes += 1
+    if (posixModes && (stat.mode & 0o7777) !== dirMode) badModes += 1
     for (const name of fs.readdirSync(current)) {
       const full = path.join(current, name)
       const child = io.lstatSync(full)
@@ -116,7 +122,7 @@ function snapshotVolume(dataDir, backupDir, io, expectedUid = 0) {
       else {
         total += 1
         if (child.uid !== expectedUid || child.gid !== expectedUid || !child.isFile()) badOwners += 1
-        if ((child.mode & 0o7777) !== fileMode) badModes += 1
+        if (posixModes && (child.mode & 0o7777) !== fileMode) badModes += 1
       }
     }
   }
@@ -149,8 +155,13 @@ function baseOptions(dataDir, backupDir, extra = {}) {
 
 test('故障注入点清单与参数门禁', () => {
   assert.deepEqual([...FAULT_NAMES].sort(), [
-    'interrupt-after-backup', 'interrupt-after-ownership', 'lock-unlink', 'marker-chmod', 'marker-chown',
-    'marker-create', 'marker-write', 'ownership-midway', 'rollback-failure'
+    'backup-dir-fsync', 'backup-file-close', 'backup-file-fsync',
+    'backup-verified-close', 'backup-verified-fsync', 'backup-verified-write',
+    'interrupt-after-backup', 'interrupt-after-ownership', 'interrupt-before-marker-commit',
+    'lock-unlink', 'manifest-close', 'manifest-fsync', 'manifest-write',
+    'marker-chmod', 'marker-chown', 'marker-close', 'marker-create',
+    'marker-fsync', 'marker-parent-fsync', 'marker-write',
+    'ownership-midway', 'rollback-failure'
   ])
   assert.throws(() => parseArgs(['--data-dir', '/app/data', '--backup-dir', '/backup']), /--yes/)
   assert.throws(() => parseArgs(['--data-dir', '/app/data', '--backup-dir', '/backup', '--yes', '--fault', 'marker-create']), /受控故障注入验收环境/)
@@ -264,6 +275,59 @@ test('真实路径链与挂载表解析（纯函数）', () => {
   }), /内部/)
 })
 
+test('真实文件系统：严格目录 fsync、文件 fsync 与严格 close 失败判定', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-durable-primitives-'))
+  try {
+    const nested = path.join(root, 'a', 'b', 'c')
+    assert.equal(fsyncDirStrict(root).ok, true, '真实目录 fsync 必须成功（含 Windows NTFS O_RDWR）')
+    mkdirDurable(nested)
+    assert.equal(fs.lstatSync(nested).isDirectory(), true)
+    assert.equal(fsyncDirStrict(nested).ok, true)
+
+    const src = path.join(root, 'src.bin')
+    const dest = path.join(nested, 'dest.bin')
+    const payload = Buffer.concat([Buffer.from('familyvault-durable-'), Buffer.alloc(70 * 1024, 0x41)])
+    fs.writeFileSync(src, payload)
+    const fsyncCalls = []
+    const closeCalls = []
+    let fsyncFail = false
+    let closeFail = false
+    const trackingIo = {
+      ...fs,
+      fsyncSync(fd) {
+        fsyncCalls.push(fd)
+        if (fsyncFail) { const e = new Error('EIO'); e.code = 'EIO'; throw e }
+        return fs.fsyncSync(fd)
+      },
+      closeSync(fd) {
+        closeCalls.push(fd)
+        if (closeFail) { const e = new Error('EBADF'); e.code = 'EBADF'; throw e }
+        return fs.closeSync(fd)
+      }
+    }
+    copyFileDurable(src, dest, trackingIo)
+    assert.deepEqual(fs.readFileSync(dest), payload, '严格复制内容必须一致')
+    assert.equal(closeCalls.length, 2, '复制必须严格检查源与目标 fd 的 close 结果')
+
+    const target = path.join(nested, 'strict.json')
+    durableWriteFile(target, '{"ok":true}', trackingIo)
+    assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), { ok: true })
+    assert.equal(fsyncCalls.length, 2, '复制与写入各触发一次文件 fsync')
+
+    fsyncFail = true
+    const fsyncFailFile = path.join(nested, 'fsync-fail.json')
+    assert.throws(() => durableWriteFile(fsyncFailFile, 'x', trackingIo), /EIO/)
+    fs.rmSync(fsyncFailFile, { force: true })
+    fsyncFail = false
+    closeFail = true
+    const closeFailFile = path.join(nested, 'close-fail.json')
+    assert.throws(() => durableWriteFile(closeFailFile, 'x', trackingIo), /EBADF/, 'close 失败必须判定为写入失败')
+    fs.rmSync(closeFailFile, { force: true })
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 if (IS_LINUX) {
   test('Linux 真实文件系统：备份目录符号链接、祖先符号链接、真实路径嵌套、不安全权限与正常独立目录', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-realpath-test-'))
@@ -314,130 +378,189 @@ if (IS_LINUX) {
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
+}
 
-  test('Linux 真实文件系统：迁移成功、7 类故障注入、回滚不完整与清理失败、陈旧锁恢复', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-migration-fault-test-'))
-    const dataDir = path.join(root, 'data')
-    const backupDir = path.join(root, 'backup')
-    const reset = () => {
-      fs.rmSync(dataDir, { recursive: true, force: true })
-      fs.rmSync(backupDir, { recursive: true, force: true })
-      const { io, owners } = makeVirtualFs()
-      seedFixture(root, { dataDir, backupDir, io })
-      return { io, owners, options: baseOptions(dataDir, backupDir), snapshot: (uid = 0) => snapshotVolume(dataDir, backupDir, io, uid) }
+test('真实文件系统（Linux / Windows NTFS）：严格持久化迁移、22 类故障注入、回滚与陈旧锁恢复', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-migration-fault-test-'))
+  const dataDir = path.join(root, 'data')
+  const backupDir = path.join(root, 'backup')
+  const reset = () => {
+    fs.rmSync(dataDir, { recursive: true, force: true })
+    fs.rmSync(backupDir, { recursive: true, force: true })
+    const { io, owners } = makeVirtualFs()
+    seedFixture(root, { dataDir, backupDir, io })
+    return { io, owners, options: baseOptions(dataDir, backupDir), snapshot: (uid = 0) => snapshotVolume(dataDir, backupDir, io, uid) }
+  }
+
+  const backupPersistenceFaults = [
+    'backup-file-fsync', 'backup-file-close', 'backup-dir-fsync',
+    'manifest-write', 'manifest-fsync', 'manifest-close',
+    'backup-verified-write', 'backup-verified-fsync', 'backup-verified-close'
+  ]
+  const markerPersistenceFaults = [
+    'marker-create', 'marker-write', 'marker-fsync', 'marker-close',
+    'marker-chown', 'marker-chmod', 'marker-parent-fsync'
+  ]
+
+  try {
+    // 正常迁移：备份与标记均严格持久化，重复迁移不得误删既有成功标记
+    {
+      const { io, options, snapshot } = reset()
+      const before = snapshot()
+      const result = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
+      assert.equal(result.ok, true)
+      assert.equal(result.status, MIGRATION_STATUS.SUCCESS)
+      assert.equal(result.verified.durableBackup, true)
+      assert.equal(result.verified.durableMarker, true)
+      assert.equal(result.marker.committed, true)
+      assert.equal(result.lock.status, 'removed')
+      const after = snapshot(10001)
+      assert.equal(after.markerExists, true)
+      assert.equal(after.lockExists, false)
+      assert.deepEqual(after.tempMarkers, [])
+      assert.equal(after.badOwners, 0)
+      assert.equal(after.badModes, 0)
+      assert.equal(after.dbHash, before.dbHash)
+      assert.ok(after.backupCount >= 1)
+      assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, MIGRATION_MARKER), 'utf8')).ok, true)
+      const repeat = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
+      assert.equal(repeat.ok, false)
+      assert.equal(repeat.status, MIGRATION_STATUS.PREFLIGHT_REJECTED)
+      assert.match(repeat.message, /已存在迁移标记/)
+      assert.equal(repeat.marker.status, 'present')
+      assert.equal(snapshot(10001).markerExists, true, '重复迁移拒绝后既有成功标记必须保持')
     }
 
-    try {
-      // 正常迁移
-      {
-        const { io, options, snapshot } = reset()
-        const before = snapshot()
-        const result = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
-        assert.equal(result.ok, true)
-        assert.equal(result.status, MIGRATION_STATUS.SUCCESS)
-        assert.equal(result.marker.committed, true)
-        assert.equal(result.lock.status, 'removed')
-        const after = snapshot(10001)
-        assert.equal(after.markerExists, true)
-        assert.equal(after.lockExists, false)
-        assert.deepEqual(after.tempMarkers, [])
+    // 备份持久化失败：绝不修改原始数据卷属主/权限，明确报告失败阶段，不提交标记
+    for (const fault of backupPersistenceFaults) {
+      const { io, options, snapshot } = reset()
+      const before = snapshot()
+      const result = await runMigration(options, {
+        fsImpl: io,
+        processUid: 0,
+        faults: { ...createFaultHooks(fault), handleSignals: false }
+      })
+      const after = snapshot()
+      assert.equal(result.ok, false, `${fault} 必须失败`)
+      assert.equal(result.status, MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED, `${fault} 状态不符`)
+      assert.equal(result.verified.durableBackup, false, `${fault} 不得声明备份已持久化`)
+      assert.equal(result.verified.durableMarker, false, `${fault} 不得声明标记已持久化`)
+      assert.match(result.stage, /^(backup-|manifest:|backup-verified:)/, `${fault} 必须明确报告失败阶段：${result.stage}`)
+      assert.equal(result.marker.committed, false, `${fault} 不得提交成功标记`)
+      assert.equal(after.markerExists, false, `${fault} 不得留下成功标记文件`)
+      assert.deepEqual(after.tempMarkers, [], `${fault} 临时标记必须被清理`)
+      assert.equal(result.lock.status, 'removed')
+      assert.equal(after.lockExists, false)
+      assert.equal(after.dbHash, before.dbHash)
+      assert.equal(after.badOwners, 0, `${fault} 备份未持久化时严禁修改原始数据属主`)
+      assert.equal(after.badModes, 0, `${fault} 备份未持久化时严禁修改原始数据权限`)
+      assert.ok(result.manualRecovery.some(s => s.includes('未严格持久化')), `${fault} 必须提示未完成备份不可用于恢复`)
+    }
+
+    // 成功标记持久化失败及 rename 后父目录 fsync 失败：清理本次标记并回滚属主
+    for (const fault of markerPersistenceFaults) {
+      const { io, options, snapshot } = reset()
+      const before = snapshot()
+      const result = await runMigration(options, {
+        fsImpl: io,
+        processUid: 0,
+        faults: { ...createFaultHooks(fault), handleSignals: false }
+      })
+      const after = snapshot()
+      assert.equal(result.ok, false, `${fault} 必须失败`)
+      assert.equal(result.status, MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS, `${fault} 状态不符`)
+      assert.equal(result.verified.durableBackup, true, `${fault} 备份应已持久化`)
+      assert.equal(result.verified.durableMarker, false, `${fault} 不得伪报成功标记持久化`)
+      assert.equal(result.marker.committed, false)
+      assert.equal(after.markerExists, false, `${fault} 不得留下未严格持久化的成功标记`)
+      assert.deepEqual(after.tempMarkers, [])
+      assert.equal(after.lockExists, false)
+      assert.equal(after.dbHash, before.dbHash)
+      assert.equal(after.badOwners, 0, `${fault} 回滚后属主必须全部恢复`)
+      assert.equal(after.badModes, 0, `${fault} 回滚后权限必须全部恢复`)
+    }
+
+    // 权限迁移/回滚/中断类故障
+    const otherFaults = {
+      'ownership-midway': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
+      'rollback-failure': MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE,
+      'interrupt-after-backup': MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED,
+      'interrupt-before-marker-commit': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
+      'interrupt-after-ownership': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS
+    }
+    for (const fault of Object.keys(otherFaults)) {
+      const { io, options, snapshot } = reset()
+      const before = snapshot()
+      const result = await runMigration(options, {
+        fsImpl: io,
+        processUid: 0,
+        faults: { ...createFaultHooks(fault), handleSignals: false }
+      })
+      const after = snapshot()
+      assert.equal(result.ok, false, `${fault} 必须失败`)
+      assert.equal(result.status, otherFaults[fault], `${fault} 状态不符`)
+      assert.equal(result.verified.durableBackup, true, `${fault} 备份应已严格持久化`)
+      assert.equal(result.verified.durableMarker, false, `${fault} 不得提交成功标记`)
+      assert.equal(after.markerExists, false)
+      assert.deepEqual(after.tempMarkers, [])
+      assert.equal(after.lockExists, false)
+      assert.equal(after.dbHash, before.dbHash)
+      assert.ok(after.backupCount >= 1)
+      if (fault === 'rollback-failure') {
+        assert.equal(result.rollback.status, 'incomplete')
+        assert.ok(result.rollback.errors.length >= 1)
+        assert.ok(result.manualRecovery.some(s => s.includes('MANIFEST.json')))
+        assert.ok(result.manualRecovery.some(s => s.includes('docker run')))
+        assert.ok(after.badOwners > 0 || after.badModes > 0, '回滚不完整应保留未恢复项')
+      } else if (fault === 'interrupt-after-backup') {
+        assert.equal(result.rollback.status, 'not-needed', '备份持久化后中断无需回滚')
         assert.equal(after.badOwners, 0)
         assert.equal(after.badModes, 0)
-        assert.equal(after.dbHash, before.dbHash)
-        assert.ok(after.backupCount >= 1)
-        assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, MIGRATION_MARKER), 'utf8')).ok, true)
-        // 重复迁移拒绝且不得误删既有成功标记
-        const repeat = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
-        assert.equal(repeat.ok, false)
-        assert.equal(repeat.status, MIGRATION_STATUS.PREFLIGHT_REJECTED)
-        assert.match(repeat.message, /已存在迁移标记/)
-        assert.equal(repeat.marker.status, 'present')
-        assert.equal(snapshot(10001).markerExists, true, '重复迁移拒绝后既有成功标记必须保持')
+      } else {
+        assert.equal(result.rollback.status, 'success', `${fault} 应回滚成功`)
+        assert.equal(after.badOwners, 0)
+        assert.equal(after.badModes, 0)
       }
-
-      // 7 类故障：迁移标记创建/写入中途/chown/chmod、权限迁移中途、回滚再次失败、关键步骤信号中断
-      const expectedFaultStatus = {
-        'marker-create': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
-        'marker-write': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
-        'marker-chown': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
-        'marker-chmod': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
-        'ownership-midway': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
-        'rollback-failure': MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE,
-        'interrupt-after-backup': MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED,
-        'interrupt-after-ownership': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS
-      }
-      for (const fault of Object.keys(expectedFaultStatus)) {
-        const { io, options, snapshot } = reset()
-        const before = snapshot()
-        const result = await runMigration(options, {
-          fsImpl: io,
-          processUid: 0,
-          faults: { ...createFaultHooks(fault), handleSignals: false }
-        })
-        const after = snapshot()
-        assert.equal(result.ok, false, `${fault} 必须失败`)
-        assert.equal(result.status, expectedFaultStatus[fault], `${fault} 状态不符`)
-        assert.equal(result.marker.committed, false, `${fault} 不得提交成功标记`)
-        assert.equal(after.markerExists, false, `${fault} 不得留下成功标记文件`)
-        assert.deepEqual(after.tempMarkers, [], `${fault} 临时标记必须被清理`)
-        assert.equal(result.lock.status, 'removed')
-        assert.equal(after.lockExists, false, `${fault} 数据卷不得残留迁移锁`)
-        assert.equal(after.dbHash, before.dbHash, `${fault} 数据库内容必须不变`)
-        assert.ok(after.backupCount >= 1, `${fault} 必须保留独立备份`)
-        if (fault === 'rollback-failure') {
-          assert.equal(result.rollback.status, 'incomplete')
-          assert.ok(result.rollback.errors.length >= 1)
-          assert.ok(result.manualRecovery.some(s => s.includes('MANIFEST.json')))
-          assert.ok(result.manualRecovery.some(s => s.includes('docker run')))
-          assert.ok(after.badOwners > 0 || after.badModes > 0, '回滚不完整应保留未恢复项')
-        } else if (fault === 'interrupt-after-backup') {
-          assert.equal(result.rollback.status, 'not-needed', '备份持久化后中断无需回滚')
-          assert.equal(after.badOwners, 0, '备份后中断不得修改数据属主')
-          assert.equal(after.badModes, 0, '备份后中断不得修改数据权限')
-        } else {
-          assert.equal(result.rollback.status, 'success', `${fault} 应回滚成功`)
-          assert.equal(after.badOwners, 0, `${fault} 回滚后属主应全部恢复`)
-          assert.equal(after.badModes, 0, `${fault} 回滚后权限应全部恢复`)
-        }
-      }
-
-      // 锁删除失败：如实报告、保留成功标记但声明清理失败，并输出人工恢复步骤
-      {
-        const { io, options, snapshot } = reset()
-        const result = await runMigration(options, {
-          fsImpl: io,
-          processUid: 0,
-          faults: { ...createFaultHooks('lock-unlink'), handleSignals: false }
-        })
-        assert.equal(result.ok, false)
-        assert.equal(result.status, MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED)
-        assert.equal(result.marker.committed, true)
-        assert.equal(result.lock.status, 'cleanup-failed')
-        assert.ok(result.cleanupErrors.some(e => e.includes('lock-unlink')))
-        assert.ok(result.manualRecovery.some(s => s.includes('.familyvault-migration.lock')))
-        const after = snapshot(10001)
-        assert.equal(after.markerExists, true)
-        assert.equal(after.lockExists, true)
-        assert.equal(io.lstatSync(path.join(dataDir, 'database.sqlite')).uid, 10001, '数据库属主已迁移')
-        assert.equal(io.lstatSync(path.join(dataDir, MIGRATION_MARKER)).uid, 10001, '迁移标记属主已迁移')
-        assert.equal(io.lstatSync(path.join(dataDir, LOCK_FILE)).uid, 0, '残留锁仍为 root:root 并已如实报告')
-        assert.equal(after.dbHash, snapshot(10001).dbHash)
-      }
-
-      // 陈旧锁（死 PID）允许安全重试
-      {
-        const { io, options, snapshot } = reset()
-        fs.writeFileSync(path.join(dataDir, LOCK_FILE), JSON.stringify({ pid: 999999, createdAt: '2020-01-01T00:00:00.000Z' }), { mode: 0o600 })
-        const result = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
-        assert.equal(result.ok, true)
-        assert.equal(result.lock.staleLockRecovered, true)
-        assert.equal(result.lock.status, 'removed')
-        const after = snapshot(10001)
-        assert.equal(after.markerExists, true)
-        assert.equal(after.lockExists, false)
-      }
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true })
     }
-  })
-}
+
+    // 锁删除失败：如实报告、保留成功标记但声明清理失败，并输出人工恢复步骤
+    {
+      const { io, options, snapshot } = reset()
+      const result = await runMigration(options, {
+        fsImpl: io,
+        processUid: 0,
+        faults: { ...createFaultHooks('lock-unlink'), handleSignals: false }
+      })
+      assert.equal(result.ok, false)
+      assert.equal(result.status, MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED)
+      assert.equal(result.verified.durableBackup, true)
+      assert.equal(result.verified.durableMarker, true)
+      assert.equal(result.marker.committed, true)
+      assert.equal(result.lock.status, 'cleanup-failed')
+      assert.ok(result.cleanupErrors.some(e => e.includes('lock-unlink')))
+      assert.ok(result.manualRecovery.some(s => s.includes('.familyvault-migration.lock')))
+      const after = snapshot(10001)
+      assert.equal(after.markerExists, true)
+      assert.equal(after.lockExists, true)
+      assert.equal(io.lstatSync(path.join(dataDir, 'database.sqlite')).uid, 10001, '数据库属主已迁移')
+      assert.equal(io.lstatSync(path.join(dataDir, MIGRATION_MARKER)).uid, 10001, '迁移标记属主已迁移')
+      assert.equal(io.lstatSync(path.join(dataDir, LOCK_FILE)).uid, 0, '残留锁仍为 root:root 并已如实报告')
+      assert.equal(after.dbHash, snapshot(10001).dbHash)
+    }
+
+    // 陈旧锁（死 PID）允许安全重试
+    {
+      const { io, options, snapshot } = reset()
+      fs.writeFileSync(path.join(dataDir, LOCK_FILE), JSON.stringify({ pid: 999999, createdAt: '2020-01-01T00:00:00.000Z' }), { mode: 0o600 })
+      const result = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
+      assert.equal(result.ok, true)
+      assert.equal(result.lock.staleLockRecovered, true)
+      assert.equal(result.lock.status, 'removed')
+      const after = snapshot(10001)
+      assert.equal(after.markerExists, true)
+      assert.equal(after.lockExists, false)
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

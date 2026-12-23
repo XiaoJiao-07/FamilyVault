@@ -1822,3 +1822,38 @@ PR #2，分支 `fix/family-switch-data-leak`；本阶段基线 `30d0d95832542f32
 5. 7 项 `plist` High 仍为 `accepted`（未调整门禁）；单实例、登录限流单进程内存等既有边界不变。
 
 请技术负责人独立复核：每类故障注入后的标记/锁/属主/权限/哈希状态是否一致；备份真实路径与独立挂载校验是否阻断所有不安全情形；UID/GID 门禁与受限跳过开关是否不可绕过；CI 完整结果是否可接受。等待复核意见，不自行宣布 PR 获批或合并。
+
+# 第三十阶段：迁移备份与成功标记严格持久化（2026-12-23）
+
+PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `50ae04ca043dc8ee258add0f9987d2483c7a9397`。本阶段只修复迁移备份与成功标记的严格持久化，不重构 Docker 部署系统；不修改 `main`、不合并 PR、不部署生产、不接触真实用户数据/备份、不删除真实数据卷、不调整 7 项 `plist` accepted 依赖告警。等待独立技术复核，不自行合并。
+
+## 1. 修改文件
+
+| 文件 | 变更 |
+|---|---|
+| `scripts/docker-volume-migrate.mjs` | 严格持久化原语（durableWriteFile / copyFileDurable / fsyncDirStrict / mkdirDurable / commitDurableJson / instrumentFs），备份与标记全链路 fsync 与严格 close；22 类受控故障注入；未持久化备份禁止用于恢复 |
+| `server/tests/docker-volume-migration-safety.test.mjs` | 跨平台（Linux / Windows NTFS）真实文件系统严格持久化与 22 类故障注入测试，覆盖目录 fsync、文件 fsync/close、清单与标记原子提交 |
+| `scripts/docker-acceptance.mjs` | Docker 8c 扩展为 22 类故障注入矩阵，逐项验证 `verified.durableBackup`/`durableMarker`、失败阶段与原始数据属主/权限不变 |
+| `server/tests/ci-actions-docker-deps.test.mjs` | 静态门禁同步严格持久化原语与 CI 专项步骤断言 |
+| `.github/workflows/ci.yml` | Linux 与 Windows NTFS Job 显式新增迁移严格持久化专项测试步骤 |
+| `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 新增第 23 节；更新第 22.4 节故障注入清单 |
+| `docs/QUICKSTART.md` | 同步严格持久化顺序与 `durableBackup`/`durableMarker` 判据 |
+
+## 2. 实现要点
+
+- **备份**：新建目录逐级 fsync 并 fsync 父目录；每个备份文件完整写入 → fsync → 严格 close（源/目标 fd 均检查）→ fsync 所在目录；`MANIFEST.json` / `BACKUP_VERIFIED.json` 采用临时文件 → fsync → 严格 close → 原子 rename → 父目录 fsync；`state.backupPersisted=true` 之前禁止调用 `applyOwnership()`。
+- **成功标记**：完整写入 → fsync → 严格 close → 设置 UID/GID 与 0640 → 原子 rename（立即记录 `markerRenamedByThisRun`）→ 父目录 fsync；全部成功后才设置 `markerCommitted=true` 与 `verified.durableMarker=true`。rename 后任一失败均清理本次新建标记并回滚属主；既有成功标记绝不因重复迁移拒绝而被删除。
+- **平台**：目录 fsync 复用 `server/src/utils/durableDirectorySync.js`（POSIX `O_RDONLY|O_DIRECTORY`，Windows `O_RDWR` → `FlushFileBuffers`）；Windows NTFS 的 POSIX mode 位不映射，真实路径权限检查改为非只读/可写属性校验，Linux 安全断言未放宽。
+
+## 3. 验证与结果
+
+最终 CI Run、各 Job 结论与 22 类故障注入实测明细以 PR 完成评论及最终交付报告为准；本地 Windows NTFS 真实文件系统测试已执行并通过，不在文档内伪造尚未运行的 CI 结果。
+
+## 4. 未解决风险
+
+1. SIGKILL 或宿主机断电可能残留迁移锁；陈旧锁安全恢复与人工恢复步骤已提供，需运维确认无活动写者。
+2. 第二十七阶段目录 TOCTOU 仍依赖部署目录权限边界；非 root 运行缩小影响面但未消除同 UID 本地进程竞态。
+3. 备份卷容量与生命周期由运维管理；故障注入开关依赖 `FAMILYVAULT_MIGRATION_FAULT_INJECTION=1` 与 `--fault` 双重显式开启，生产编排须禁止设置该变量。
+4. 7 项 `plist` High 仍为 `accepted`（未调整门禁）；单实例、登录限流单进程内存等既有边界不变。
+
+请技术负责人独立复核：备份与标记每一步是否真正 fsync 并严格检查 close；失败场景是否均未修改原始数据且未伪报成功；Linux / Windows NTFS / Docker 全量结果是否可接受。等待复核意见，不自行宣布 PR 获批或合并。

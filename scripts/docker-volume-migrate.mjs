@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FamilyVault 既有 root-owned 数据卷显式迁移（第二十八/二十九阶段）
+ * FamilyVault 既有 root-owned 数据卷显式迁移（第二十八/二十九/三十阶段）
  *
  * 只能在服务停止后、由运维显式执行（容器内 root 用户）：
  *   docker run --rm --user root \
@@ -14,8 +14,11 @@
  * - 不在容器启动时执行；入口脚本只做只读权限检查，权限不足直接失败；
  * - 迁移前以 realpath/lstat 逐级校验数据目录与备份目录（拒绝符号链接、祖先符号链接、
  *   真实路径嵌套、不安全备份目录权限、与数据卷未独立挂载），任何不满足都在数据修改前拒绝；
- * - 迁移前复制全部数据到独立备份目录并逐文件校验 SHA-256；
- * - 迁移标记以临时文件 + 属主/权限设置 + 原子 rename 提交，失败时清理临时标记并回滚属主；
+ * - 备份严格持久化：每个备份文件写入后 fsync + 严格 close；备份目录及新建子目录 fsync；
+ *   MANIFEST.json 与 BACKUP_VERIFIED.json 采用「临时文件写入 → 文件 fsync → 严格 close →
+ *   原子 rename → 父目录 fsync」；全部持久化完成前禁止 applyOwnership() 修改原始数据；
+ * - 迁移标记严格持久化：完整写入 → fsync → 严格 close → 设置 UID/GID 与权限 → 原子 rename →
+ *   父目录 fsync；rename 后发生失败时清理本次新建标记并回滚属主，绝不误删既有成功标记；
  * - 迁移锁记录 PID 与创建时间；异常中断残留的陈旧锁可被安全重试恢复；
  * - 明确区分迁移成功、成功但清理失败、失败且回滚成功、失败且回滚不完整、前置拒绝；
  * - 回滚不完整或清理失败时输出可执行人工恢复步骤；保留独立备份，不自动删除原始数据。
@@ -28,6 +31,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { syncDirectoryStrict } from '../server/src/utils/durableDirectorySync.js'
 
 export const DEFAULT_UID = 10001
 export const DEFAULT_GID = 10001
@@ -45,14 +49,27 @@ export const MIGRATION_STATUS = {
 }
 
 export const FAULT_NAMES = new Set([
+  'backup-file-fsync',
+  'backup-file-close',
+  'backup-dir-fsync',
+  'manifest-write',
+  'manifest-fsync',
+  'manifest-close',
+  'backup-verified-write',
+  'backup-verified-fsync',
+  'backup-verified-close',
   'marker-create',
   'marker-write',
+  'marker-fsync',
+  'marker-close',
   'marker-chown',
   'marker-chmod',
+  'marker-parent-fsync',
   'lock-unlink',
   'ownership-midway',
   'rollback-failure',
   'interrupt-after-backup',
+  'interrupt-before-marker-commit',
   'interrupt-after-ownership'
 ])
 
@@ -94,6 +111,193 @@ function numberOption(raw, fallback) {
   const value = Number(raw)
   if (!Number.isInteger(value) || value < 0) throw new Error(`无效的 UID/GID：${raw}`)
   return value
+}
+
+/** 严格检查 close 结果：保留首个失败原因，close 失败同样视为持久化失败。 */
+function closeFdStrict(fsImpl, fd, primaryError = null) {
+  let closeError = null
+  try {
+    fsImpl.closeSync(fd)
+  } catch (error) {
+    closeError = error
+  }
+  if (primaryError) throw primaryError
+  if (closeError) throw closeError
+}
+
+function setStage(state, stage) {
+  if (state) state.stage = stage
+}
+
+function writeAllSync(fd, buffer, fsImpl) {
+  let offset = 0
+  while (offset < buffer.length) {
+    const written = fsImpl.writeSync(fd, buffer, offset, buffer.length - offset)
+    if (!Number.isInteger(written) || written <= 0) {
+      throw new Error('文件写入未推进，无法保证完整写入')
+    }
+    offset += written
+  }
+  if (offset !== buffer.length) throw new Error('文件写入不完整')
+}
+
+/**
+ * 严格持久化写入：完整写入 → fsync → 严格 close。
+ * 调用方应先建临时文件；任一步失败都抛出，绝不吞掉 close 失败。
+ */
+export function durableWriteFile(filePath, data, fsImpl = fs, { mode = 0o600, state = null, stage = 'durable-write' } = {}) {
+  const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data)
+  setStage(state, `${stage}:write`)
+  const fd = fsImpl.openSync(filePath, 'wx', mode)
+  let primary = null
+  try {
+    writeAllSync(fd, buffer, fsImpl)
+    setStage(state, `${stage}:fsync`)
+    fsImpl.fsyncSync(fd)
+    setStage(state, `${stage}:close`)
+  } catch (error) {
+    primary = error
+  }
+  closeFdStrict(fsImpl, fd, primary)
+}
+
+/** 严格持久化复制：分块读取 → 完整写入 → fsync → 严格 close；源 fd close 同样严格检查。 */
+export function copyFileDurable(src, dest, fsImpl = fs, { mode = 0o600, state = null, stage = 'backup-file' } = {}) {
+  const srcFd = fsImpl.openSync(src, 'r')
+  let primary = null
+  try {
+    const destFd = fsImpl.openSync(dest, 'wx', mode)
+    let destPrimary = null
+    try {
+      const chunk = Buffer.allocUnsafe(64 * 1024)
+      setStage(state, `${stage}:write`)
+      while (true) {
+        const read = fsImpl.readSync(srcFd, chunk, 0, chunk.length, null)
+        if (read === 0) break
+        if (read < 0) throw new Error(`备份文件读取异常：${src}`)
+        writeAllSync(destFd, chunk.subarray(0, read), fsImpl)
+      }
+      setStage(state, `${stage}:fsync`)
+      fsImpl.fsyncSync(destFd)
+      setStage(state, `${stage}:close`)
+    } catch (error) {
+      destPrimary = error
+    }
+    closeFdStrict(fsImpl, destFd, destPrimary)
+  } catch (error) {
+    primary = error
+  }
+  closeFdStrict(fsImpl, srcFd, primary)
+}
+
+/** 严格目录 fsync：POSIX 用 O_RDONLY|O_DIRECTORY，Windows 用 O_RDWR（FlushFileBuffers）。 */
+export function fsyncDirStrict(dirPath, fsImpl = fs, state = null, stage = 'dir-fsync') {
+  setStage(state, stage)
+  return syncDirectoryStrict(fsImpl, dirPath)
+}
+
+/** 创建缺失目录并逐级 fsync 新建目录及其父目录，确保目录项持久化。 */
+export function mkdirDurable(dirPath, fsImpl = fs, state = null, stage = 'mkdir') {
+  const chain = inspectPathChain(dirPath, fsImpl)
+  const missing = chain.missing.filter(item => item !== chain.root)
+  setStage(state, `${stage}:mkdir`)
+  fsImpl.mkdirSync(dirPath, { recursive: true, mode: 0o700 })
+  const targets = missing.length ? [path.dirname(missing[0]), ...missing] : []
+  for (const target of targets) {
+    fsyncDirStrict(target, fsImpl, state, `${stage}:fsync:${path.basename(target)}`)
+  }
+}
+
+/**
+ * 原子持久化 JSON 提交：临时文件写入 → 文件 fsync → 严格 close →
+ * 可选 chown/chmod → 原子 rename → 父目录 fsync。失败时清理本次临时文件。
+ */
+function commitDurableJson(filePath, payload, fsImpl, state, {
+  stage = 'durable-json',
+  mode = 0o600,
+  ownership = null,
+  tempPath = null
+} = {}) {
+  const targetTempPath = tempPath || `${filePath}.tmp-${crypto.randomBytes(6).toString('hex')}`
+  try {
+    durableWriteFile(targetTempPath, JSON.stringify(payload, null, 2), fsImpl, { mode, state, stage })
+    if (state && state.markerTempPath === targetTempPath) state.markerTempStatus = 'created'
+    if (ownership) {
+      setStage(state, `${stage}:chown`)
+      fsImpl.chownSync(targetTempPath, ownership.uid, ownership.gid)
+      setStage(state, `${stage}:chmod`)
+      fsImpl.chmodSync(targetTempPath, ownership.mode)
+    }
+    setStage(state, `${stage}:rename`)
+    fsImpl.renameSync(targetTempPath, filePath)
+    // rename 已发生但父目录尚未 fsync：立即记录真实文件状态，
+    // 使后续失败清理能够安全移除本次新建的正式标记并回滚属主。
+    if (state && state.markerTempPath === targetTempPath) {
+      state.markerRenamedByThisRun = true
+      state.markerStatus = 'present'
+      state.markerTempStatus = 'renamed'
+    }
+    fsyncDirStrict(path.dirname(filePath), fsImpl, state, `${stage}:parent-fsync`)
+    return targetTempPath
+  } catch (error) {
+    try {
+      fsImpl.unlinkSync(targetTempPath)
+    } catch (cleanupError) {
+      if (cleanupError.code !== 'ENOENT') {
+        state.cleanupErrors.push(`${stage}-temp-unlink:${cleanupError.code || cleanupError.message}`)
+      }
+    }
+    throw error
+  }
+}
+
+/** 构造可追踪 fd 与 stage 的虚拟 fs，用于受控故障注入（fsync / close / write）。 */
+function instrumentFs(fsImpl, faults, state) {
+  const base = typeof faults.wrapFs === 'function' ? faults.wrapFs(fsImpl, state) : fsImpl
+  if (typeof faults.beforeFsync !== 'function' &&
+      typeof faults.beforeClose !== 'function' &&
+      typeof faults.beforeWrite !== 'function') {
+    return base
+  }
+  const fdTargets = new Map()
+  return {
+    ...base,
+    openSync(target, flags, ...rest) {
+      const fd = base.openSync(target, flags, ...rest)
+      fdTargets.set(fd, { target: path.resolve(target), flags })
+      return fd
+    },
+    fsyncSync(fd) {
+      if (typeof faults.beforeFsync === 'function') {
+        faults.beforeFsync({ fd, ...(fdTargets.get(fd) || {}), stage: state.stage })
+      }
+      return base.fsyncSync(fd)
+    },
+    closeSync(fd) {
+      const meta = fdTargets.get(fd) || {}
+      if (typeof faults.beforeClose === 'function') {
+        try {
+          faults.beforeClose({ fd, ...meta, stage: state.stage })
+        } catch (error) {
+          fdTargets.delete(fd)
+          // 故障注入不泄漏 OS 句柄（尤其 Windows 文件锁），但向调用方报告 close 失败
+          try { base.closeSync(fd) } catch { /* 已保留注入错误 */ }
+          throw error
+        }
+      }
+      try {
+        return base.closeSync(fd)
+      } finally {
+        fdTargets.delete(fd)
+      }
+    },
+    writeSync(fd, buffer, offset, length, position) {
+      if (typeof faults.beforeWrite === 'function') {
+        faults.beforeWrite({ fd, ...(fdTargets.get(fd) || {}), stage: state.stage }, base)
+      }
+      return base.writeSync(fd, buffer, offset, length, position)
+    }
+  }
 }
 
 export function isInside(child, parent) {
@@ -201,11 +405,20 @@ export function assertBackupRealPaths(dataDir, backupDir, fsImpl = fs, { require
   }
 
   const backupMode = backupStat.mode & 0o7777
-  if ((backupMode & 0o022) !== 0) {
-    throw new Error(`备份目录权限不安全：0o${(backupMode & 0o777).toString(8)}（禁止组/其他写权限）`)
-  }
-  if (typeof process.getuid === 'function' && backupStat.uid !== process.getuid()) {
-    throw new Error(`备份目录属主非当前迁移用户：${backupStat.uid} != ${process.getuid()}`)
+  // Windows NTFS 不映射 POSIX 组/其他写位（stat.mode 恒为 0o666），改以可写属性与非只读校验；
+  // POSIX（Linux/macOS）仍严格禁止组/其他写权限。
+  if (process.platform === 'win32') {
+    if (backupMode & 0o111) {
+      throw new Error(`备份目录权限不安全：0o${(backupMode & 0o777).toString(8)}（禁止执行属性）`)
+    }
+    fsImpl.accessSync(backupDir, fsImpl.constants.W_OK)
+  } else {
+    if ((backupMode & 0o022) !== 0) {
+      throw new Error(`备份目录权限不安全：0o${(backupMode & 0o777).toString(8)}（禁止组/其他写权限）`)
+    }
+    if (typeof process.getuid === 'function' && backupStat.uid !== process.getuid()) {
+      throw new Error(`备份目录属主非当前迁移用户：${backupStat.uid} != ${process.getuid()}`)
+    }
   }
 
   const needMountCheck = requireIndependentMounts === null
@@ -289,17 +502,29 @@ export function normalizedForComparison(entries, uid, gid) {
   }))
 }
 
-function copyTreeForBackup(root, backupRoot, entries, fsImpl = fs) {
+/**
+ * 严格持久化备份整棵树：
+ * - 每个新建目录逐级 fsync 并 fsync 其父目录（目录项持久化）；
+ * - 每个文件复制后 fsync + 严格 close，并 fsync 所在目录（文件目录项持久化）；
+ * - 任一步失败立即抛出，调用方在 backupPersisted=true 之前绝不修改原始数据卷。
+ */
+function copyTreeForBackup(root, backupRoot, entries, fsImpl, state) {
   for (const entry of entries) {
-    const dest = path.join(backupRoot, entry.rel)
+    const dest = targetFor(backupRoot, entry.rel)
     if (entry.type === 'dir') {
-      fsImpl.mkdirSync(dest, { recursive: true })
+      mkdirDurable(dest, fsImpl, state, `backup-dir:${entry.rel}`)
       continue
     }
-    const src = path.join(root, entry.rel)
-    fsImpl.mkdirSync(path.dirname(dest), { recursive: true })
-    fsImpl.copyFileSync(src, dest)
+    const parent = path.dirname(dest)
+    mkdirDurable(parent, fsImpl, state, `backup-dir:${path.relative(backupRoot, parent) || '.'}`)
+    copyFileDurable(path.join(root, entry.rel), dest, fsImpl, {
+      mode: 0o600,
+      state,
+      stage: `backup-file:${entry.rel}`
+    })
+    fsyncDirStrict(parent, fsImpl, state, `backup-parent-dir-fsync:${entry.rel}`)
   }
+  fsyncDirStrict(backupRoot, fsImpl, state, 'backup-root-fsync')
 }
 
 function verifyBackup(backupRoot, entries, fsImpl = fs) {
@@ -443,6 +668,9 @@ export function buildManualRecoverySteps(state, options) {
   const backupArg = options.backupDir === '/backup' ? '<backup-volume>:/backup' : `${options.backupDir}:${options.backupDir}`
   const helperEnv = '-e FAMILYVAULT_MIGRATION_HELPER=1 -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1'
 
+  if (state.backupRoot && !state.backupPersisted) {
+    steps.push(`本次备份未严格持久化（失败阶段：${state.stage}），禁止将其作为恢复依据：${state.backupRoot}；确认后可由运维人工清理，脚本不会自动删除备份或原始数据。`)
+  }
   if (state.rollback.status === 'incomplete') {
     const failed = state.rollback.errors.map(e => `${e.rel}(${e.phase}:${e.error})`).join('、')
     steps.push(`保持服务停止；独立备份已保留于 ${state.backupRoot || options.backupDir}（含 MANIFEST.json/BACKUP_VERIFIED.json），不得删除。`)
@@ -480,8 +708,10 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     markerStatus: 'absent',
     markerCommitted: false,
     markerPreexisting: false,
+    markerRenamedByThisRun: false,
     cleanupErrors: [],
     backupRoot: '',
+    backupPersisted: false,
     chownStarted: false,
     changedEntries: 0,
     realPaths: null,
@@ -496,7 +726,7 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
   let backupVerified = false
   let hashesVerified = false
   let ownershipVerified = false
-  const io = typeof faults.wrapFs === 'function' ? faults.wrapFs(fsImpl, state) : fsImpl
+  const io = instrumentFs(fsImpl, faults, state)
   let aborted = false
   const onSignal = () => { aborted = true }
   const handleSignals = faults.handleSignals !== false
@@ -538,29 +768,30 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
     state.backupRoot = path.join(options.backupDir, `familyvault-volume-backup-${timestamp}-${crypto.randomBytes(4).toString('hex')}`)
-    io.mkdirSync(state.backupRoot, { recursive: true, mode: 0o700 })
+    mkdirDurable(state.backupRoot, io, state, 'backup-root-mkdir')
     const realBackupRoot = realPathOf(state.backupRoot, io)
     if (isInside(realBackupRoot, state.realPaths.realData) || realBackupRoot === state.realPaths.realData) {
       throw new Error('备份目标真实路径落入数据目录，拒绝继续')
     }
-    copyTreeForBackup(options.dataDir, state.backupRoot, originalEntries, io)
+    copyTreeForBackup(options.dataDir, state.backupRoot, originalEntries, io, state)
     verifyBackup(state.backupRoot, originalEntries, io)
     backupVerified = true
-    const backupManifest = JSON.stringify({
+    commitDurableJson(path.join(state.backupRoot, 'MANIFEST.json'), {
       createdAt: new Date().toISOString(),
       source: options.dataDir,
       originalManifestHash,
       entries: originalEntries
-    }, null, 2)
-    io.writeFileSync(path.join(state.backupRoot, 'MANIFEST.json'), backupManifest, { mode: 0o600 })
-    io.writeFileSync(path.join(state.backupRoot, 'BACKUP_VERIFIED.json'), JSON.stringify({
+    }, io, state, { stage: 'manifest' })
+    commitDurableJson(path.join(state.backupRoot, 'BACKUP_VERIFIED.json'), {
       ok: true,
       createdAt: new Date().toISOString(),
       source: options.dataDir,
       manifestHash: baselineHash,
       originalManifestHash,
       entries: originalEntries.length
-    }, null, 2), { mode: 0o600 })
+    }, io, state, { stage: 'backup-verified' })
+    fsyncDirStrict(state.backupRoot, io, state, 'backup-final-dir-fsync')
+    state.backupPersisted = true
     await checkpoint('after-backup-verified', state, faults, () => aborted)
 
     state.chownStarted = true
@@ -582,9 +813,12 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     sqliteVerified = true
     await checkpoint('verification', state, faults, () => aborted)
 
-    // 原子提交迁移标记：临时文件 → 属主/权限 → 原子 rename
+    await checkpoint('before-marker-commit', state, faults, () => aborted)
+
+    // 严格持久化迁移标记：临时文件完整写入 → fsync → 严格 close →
+    // 设置正确 UID/GID 与权限 → 原子 rename → 父目录 fsync
     state.markerTempPath = path.join(options.dataDir, `${MIGRATION_MARKER}.tmp-${crypto.randomBytes(6).toString('hex')}`)
-    const markerPayload = JSON.stringify({
+    commitDurableJson(state.markerPath, {
       ok: true,
       migratedAt: new Date().toISOString(),
       fromUidGid: `${originalEntries[0].uid}:${originalEntries[0].gid}`,
@@ -592,25 +826,12 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
       baselineManifestHash: baselineHash,
       backupDir: state.backupRoot,
       changedEntries: state.changedEntries
-    }, null, 2)
-    const fd = io.openSync(state.markerTempPath, 'wx', 0o600)
-    state.markerTempStatus = 'created'
-    try {
-      if (faults.markerWritePartial === true) {
-        io.writeSync(fd, Buffer.from(markerPayload.slice(0, 12)))
-        throw new Error('FAULT:marker-write 模拟迁移标记写入中途失败')
-      }
-      io.writeSync(fd, Buffer.from(markerPayload))
-    } finally {
-      try { io.closeSync(fd) } catch (closeError) { state.cleanupErrors.push(`marker-close:${closeError.code || closeError.message}`) }
-    }
-    await checkpoint('marker-written', state, faults, () => aborted)
-    io.chownSync(state.markerTempPath, options.expectedUid, options.expectedGid)
-    io.chmodSync(state.markerTempPath, 0o640)
-    await checkpoint('marker-ownership-set', state, faults, () => aborted)
-    io.renameSync(state.markerTempPath, state.markerPath)
-    state.markerTempStatus = 'renamed'
-    state.markerStatus = 'present'
+    }, io, state, {
+      stage: 'marker',
+      mode: 0o600,
+      tempPath: state.markerTempPath,
+      ownership: { uid: options.expectedUid, gid: options.expectedGid, mode: 0o640 }
+    })
     state.markerCommitted = true
     await checkpoint('marker-committed', state, faults, () => aborted)
 
@@ -632,8 +853,8 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     }
   }
 
-  // 失败清理：临时标记、误提交标记、回滚与锁清理，全部如实记录
-  if (error && state.markerTempStatus === 'created' && state.markerTempPath) {
+  // 失败清理：临时标记、rename 后失败的新建标记、回滚与锁清理，全部如实记录
+  if (error && state.markerTempStatus === 'created' && state.markerTempPath && io.existsSync(state.markerTempPath)) {
     try {
       io.unlinkSync(state.markerTempPath)
       state.markerTempStatus = 'removed'
@@ -643,11 +864,12 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     }
   }
   // 仅清理本次运行已 rename 的正式标记；既有成功标记绝不因重复迁移被拒绝而删除
-  if (error && !state.markerCommitted && !state.markerPreexisting && state.markerTempStatus === 'renamed') {
+  if (error && !state.markerCommitted && state.markerRenamedByThisRun && !state.markerPreexisting) {
     try {
       if (io.existsSync(state.markerPath)) {
         io.unlinkSync(state.markerPath)
         state.markerStatus = 'removed'
+        state.markerRenamedByThisRun = false
       }
     } catch (cleanupError) {
       state.markerStatus = 'cleanup-failed'
@@ -676,19 +898,20 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     }
   }
 
+  const cleanupIncomplete = state.cleanupErrors.length > 0
   if (!error) {
     state.status = state.lockStatus === 'cleanup-failed'
       ? MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED
       : MIGRATION_STATUS.SUCCESS
   } else if (state.markerCommitted) {
     state.status = MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED
-  } else if (state.chownStarted) {
-    state.status = state.rollback.status === 'success'
+  } else if (state.chownStarted || state.markerRenamedByThisRun || state.markerStatus === 'cleanup-failed') {
+    state.status = state.rollback.status === 'success' && !cleanupIncomplete
       ? MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS
       : MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE
   } else {
     state.status = state.lockCreated
-      ? MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED
+      ? (cleanupIncomplete ? MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE : MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED)
       : MIGRATION_STATUS.PREFLIGHT_REJECTED
   }
 
@@ -714,6 +937,8 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     verified: {
       sqlite: sqliteVerified,
       backup: backupVerified,
+      durableBackup: state.backupPersisted,
+      durableMarker: state.markerCommitted,
       hashes: hashesVerified,
       ownership: ownershipVerified,
       realPaths: Boolean(state.realPaths),
@@ -739,29 +964,62 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
 export function createFaultHooks(faultName) {
   const faults = {}
   if (!faultName) return faults
+  const inject = (code, label) => {
+    const err = new Error(`FAULT:${faultName} ${label}`)
+    err.code = code
+    return err
+  }
+  const stageStarts = (stage, prefixes) =>
+    typeof stage === 'string' && prefixes.some(prefix => stage.startsWith(prefix))
+
+  // 严格持久化各阶段（写入/fsync/close）的受控故障注入，按 state.stage 精确命中
+  const persistenceFaults = {
+    'backup-file-fsync': { hook: 'beforeFsync', prefixes: ['backup-file:'] },
+    'backup-file-close': { hook: 'beforeClose', prefixes: ['backup-file:'] },
+    'backup-dir-fsync': {
+      hook: 'beforeFsync',
+      prefixes: ['backup-dir:', 'backup-parent-dir-fsync:', 'backup-root-mkdir:fsync:', 'backup-root-fsync', 'backup-final-dir-fsync']
+    },
+    'manifest-write': { hook: 'beforeWrite', prefixes: ['manifest:write'] },
+    'manifest-fsync': { hook: 'beforeFsync', prefixes: ['manifest:fsync'] },
+    'manifest-close': { hook: 'beforeClose', prefixes: ['manifest:close'] },
+    'backup-verified-write': { hook: 'beforeWrite', prefixes: ['backup-verified:write'] },
+    'backup-verified-fsync': { hook: 'beforeFsync', prefixes: ['backup-verified:fsync'] },
+    'backup-verified-close': { hook: 'beforeClose', prefixes: ['backup-verified:close'] },
+    'marker-write': { hook: 'beforeWrite', prefixes: ['marker:write'] },
+    'marker-fsync': { hook: 'beforeFsync', prefixes: ['marker:fsync'] },
+    'marker-close': { hook: 'beforeClose', prefixes: ['marker:close'] },
+    'marker-parent-fsync': { hook: 'beforeFsync', prefixes: ['marker:parent-fsync'] }
+  }
+  if (persistenceFaults[faultName]) {
+    const { hook, prefixes } = persistenceFaults[faultName]
+    faults[hook] = (ctx, io) => {
+      if (!stageStarts(ctx.stage, prefixes)) return
+      if (hook === 'beforeWrite') {
+        // 真实写入部分内容后失败，模拟写入中途失败
+        try { io.writeSync(ctx.fd, Buffer.from('{"partial":')) } catch { /* 保留注入错误 */ }
+        throw inject('EIO', `模拟${faultName}写入中途失败（stage=${ctx.stage}）`)
+      }
+      throw inject('EIO', `模拟${faultName}失败（stage=${ctx.stage}）`)
+    }
+    return faults
+  }
+
   if (faultName === 'marker-create') {
     faults.wrapFs = (base, state) => ({
       ...base,
       openSync(target, flags, mode) {
         if (target === state.markerTempPath) {
-          const err = new Error('FAULT:marker-create 模拟迁移标记创建失败')
-          err.code = 'EACCES'
-          throw err
+          throw inject('EACCES', '模拟迁移标记创建失败')
         }
         return base.openSync(target, flags, mode)
       }
     })
-  } else if (faultName === 'marker-write') {
-    faults.markerWritePartial = true
   } else if (faultName === 'marker-chown') {
     faults.wrapFs = (base, state) => ({
       ...base,
       chownSync(target, uid, gid) {
-        if (target === state.markerTempPath) {
-          const err = new Error('FAULT:marker-chown 模拟标记 chown 失败')
-          err.code = 'EPERM'
-          throw err
-        }
+        if (target === state.markerTempPath) throw inject('EPERM', '模拟标记 chown 失败')
         return base.chownSync(target, uid, gid)
       }
     })
@@ -769,11 +1027,7 @@ export function createFaultHooks(faultName) {
     faults.wrapFs = (base, state) => ({
       ...base,
       chmodSync(target, mode) {
-        if (target === state.markerTempPath) {
-          const err = new Error('FAULT:marker-chmod 模拟标记 chmod 失败')
-          err.code = 'EPERM'
-          throw err
-        }
+        if (target === state.markerTempPath) throw inject('EPERM', '模拟标记 chmod 失败')
         return base.chmodSync(target, mode)
       }
     })
@@ -781,48 +1035,34 @@ export function createFaultHooks(faultName) {
     faults.wrapFs = (base, state) => ({
       ...base,
       unlinkSync(target) {
-        if (target === state.lockPath) {
-          const err = new Error('FAULT:lock-unlink 模拟迁移锁删除失败')
-          err.code = 'EBUSY'
-          throw err
-        }
+        if (target === state.lockPath) throw inject('EBUSY', '模拟迁移锁删除失败')
         return base.unlinkSync(target)
       }
     })
   } else if (faultName === 'ownership-midway') {
     faults.beforeOwnershipEntry = (entry, index) => {
-      if (index === 2) {
-        const err = new Error('FAULT:ownership-midway 模拟权限迁移中途失败')
-        err.code = 'EIO'
-        throw err
-      }
+      if (index === 2) throw inject('EIO', '模拟权限迁移中途失败')
     }
   } else if (faultName === 'rollback-failure') {
     faults.beforeOwnershipEntry = (entry, index) => {
-      if (index === 2) {
-        const err = new Error('FAULT:rollback-failure 模拟权限迁移中途失败')
-        err.code = 'EIO'
-        throw err
-      }
+      if (index === 2) throw inject('EIO', '模拟权限迁移中途失败')
     }
     faults.beforeRollbackEntry = (entry, index) => {
-      if (index === 1) {
-        const err = new Error('FAULT:rollback-failure 模拟回滚再次失败')
-        err.code = 'EIO'
-        throw err
-      }
+      if (index === 1) throw inject('EIO', '模拟回滚再次失败')
     }
-  } else if (faultName === 'interrupt-after-backup' || faultName === 'interrupt-after-ownership') {
-    const target = faultName === 'interrupt-after-backup' ? 'after-backup-verified' : 'ownership-applied'
+  } else if (faultName.startsWith('interrupt-')) {
+    const checkpointName = {
+      'interrupt-after-backup': 'after-backup-verified',
+      'interrupt-before-marker-commit': 'before-marker-commit',
+      'interrupt-after-ownership': 'ownership-applied'
+    }[faultName]
     faults.beforeStep = name => {
-      if (name !== target) return
+      if (name !== checkpointName) return
       if (typeof faults.onInterrupt === 'function') {
         faults.onInterrupt()
         return
       }
-      const err = new Error(`FAULT:${faultName} 模拟信号中断`)
-      err.code = 'EINTR'
-      throw err
+      throw inject('EINTR', '模拟信号中断')
     }
   }
   return faults

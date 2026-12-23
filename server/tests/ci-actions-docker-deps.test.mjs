@@ -120,6 +120,8 @@ test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 
   ]) {
     assert.ok(windowsJob.includes(testFile), `Windows Job 必须运行恢复持久化测试 ${testFile}`)
   }
+  assert.match(windowsJob, /Windows NTFS 数据卷迁移备份与成功标记严格持久化专项测试/, 'Windows NTFS Job 必须显式运行迁移严格持久化专项测试')
+  assert.match(windowsJob, /node --test server\/tests\/docker-volume-migration-safety\.test\.mjs/, 'Windows NTFS Job 必须运行 docker-volume-migration-safety 真实文件系统测试')
   assert.match(windowsJob, /node --test 'server\/tests\/\*\.test\.mjs'/, 'Windows Job 必须运行服务端全量测试回归')
 
   // 第二十五阶段：Linux 与 Windows CI 均显式运行媒体备份/恢复严格持久化专项测试
@@ -334,7 +336,13 @@ test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () =
   assert.match(migration, /MIGRATION_STATUS/, '必须明确区分迁移成功/失败/回滚状态')
   assert.match(migration, /buildManualRecoverySteps/, '回滚不完整或清理失败必须输出人工恢复步骤')
   assert.match(migration, /staleLockRecovered/, '陈旧锁必须允许安全重试')
-  assert.match(migration, /markerWritePartial/, '必须覆盖迁移标记写入中途失败')
+  assert.match(migration, /'marker-write'/, '必须覆盖迁移标记写入中途失败')
+  assert.match(migration, /写入中途失败/, '写入中途失败必须可注入')
+  assert.match(migration, /copyFileDurable/, '备份文件必须逐文件 fsync 与严格 close')
+  assert.match(migration, /durableWriteFile/, '清单与标记必须完整写入并 fsync/严格 close')
+  assert.match(migration, /syncDirectoryStrict/, '备份目录与父目录必须严格 fsync')
+  assert.match(migration, /state\.backupPersisted = true/, '备份严格持久化完成前禁止修改原始数据')
+  assert.match(migration, /marker-parent-fsync/, '标记 rename 后必须严格 fsync 父目录')
   assert.match(migration, /FAMILYVAULT_MIGRATION_FAULT_INJECTION/, '故障注入必须显式受控开启')
 
   const acceptance = read('scripts/docker-acceptance.mjs')
@@ -348,6 +356,9 @@ test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () =
     'FAMILYVAULT_IDENTITY_MISMATCH',
     'migration-failed-rollback-incomplete',
     'migration-success-cleanup-failed',
+    'backup-file-fsync',
+    'marker-parent-fsync',
+    'strictPersistence',
     'legacyVolumeMigration'
   ]) {
     assert.ok(acceptance.includes(needle), `Docker 验收脚本必须包含：${needle}`)

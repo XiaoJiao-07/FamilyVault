@@ -1223,9 +1223,9 @@ node --test "server/tests/*.test.mjs"
 node scripts/docker-acceptance.mjs
 ```
 
-Linux 真实文件系统测试覆盖：备份目录符号链接、祖先符号链接、真实路径嵌套、不安全权限、正常独立目录；迁移成功、标记创建/写入中途/chown/chmod 失败、权限迁移中途失败、回滚再次失败、备份后与权限迁移后中断、锁删除失败、陈旧锁安全重试，逐项核验最终文件、属主、权限与标记/锁状态。
+Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接、祖先符号链接、真实路径嵌套、不安全权限、正常独立目录；迁移成功、22 类受控故障注入（含备份文件 fsync/close、目录 fsync、MANIFEST/BACKUP_VERIFIED 写入/fsync/close、成功标记 fsync/close、rename 后父目录 fsync、备份持久化后与标记提交前中断）、回滚不完整、锁删除失败、陈旧锁安全重试，逐项核验最终文件、属主、权限与标记/锁状态。
 
-受控故障注入仅在 CI 显式设置 `FAMILYVAULT_MIGRATION_FAULT_INJECTION=1` 与 `--fault <name>` 时启用；禁止在生产环境设置该变量。可用注入点：`marker-create`、`marker-write`、`marker-chown`、`marker-chmod`、`lock-unlink`、`ownership-midway`、`rollback-failure`、`interrupt-after-backup`、`interrupt-after-ownership`。
+受控故障注入仅在 CI 显式设置 `FAMILYVAULT_MIGRATION_FAULT_INJECTION=1` 与 `--fault <name>` 时启用；禁止在生产环境设置该变量。全部 22 个注入点见 `FAULT_NAMES`（第三十阶段新增 13 项持久化故障注入）。
 
 ### 22.5 人工恢复步骤（回滚不完整或清理失败时）
 
@@ -1244,3 +1244,29 @@ Linux 真实文件系统测试覆盖：备份目录符号链接、祖先符号�
 - [ ] 7 项 `plist` accepted 依赖告警未调整；等待独立技术复核，不自行合并。
 
 **未解决风险**：SIGKILL 或宿主机断电仍会残留迁移锁，需按陈旧锁机制或人工恢复处理；同 UID 进程竞态（第二十七阶段目录 TOCTOU）未改变；备份卷生命周期与容量需运维管理；故障注入开关仅靠环境变量与显式 `--fault` 约束，生产镜像仍需通过编排禁止设置该变量。
+
+## 23. 迁移备份与成功标记严格持久化（第三十阶段）
+
+**验收原则**：备份没有严格持久化，绝不能修改原始数据；成功标记没有严格持久化，绝不能报告迁移成功。
+
+### 23.1 备份持久化顺序
+
+1. 备份根目录及每个新建子目录逐级 `mkdirDurable()`：创建后对新建目录逐一 `syncDirectoryStrict()` 并 fsync 其父目录；
+2. 每个备份文件通过 `copyFileDurable()` 分块完整写入 → 文件 `fsyncSync` → 严格检查 `closeSync` 结果（源 fd 与目标 fd 的 close 失败均判定为失败）；每个文件落位后再次 fsync 所在目录，最后 fsync 备份根目录；
+3. 逐文件 SHA-256 校验 `verifyBackup()`；
+4. `MANIFEST.json` 与 `BACKUP_VERIFIED.json` 分别通过 `commitDurableJson()` 提交：临时文件完整写入 → 文件 fsync → 严格 close → 原子 rename → 父目录 fsync；
+5. 仅当以上全部完成并设置 `state.backupPersisted=true` 后，才允许 `applyOwnership()` 修改原始数据卷属主/权限；任一步失败立即中止并报告 `stage`，`verified.durableBackup=false`，`manualRecovery` 明确提示该未完成备份目录不可用于恢复。
+
+### 23.2 成功标记持久化顺序
+
+1. 临时文件完整写入 → 文件 fsync → 严格 close；
+2. 设置目标 UID/GID（`10001:10001`）与文件权限（`0640`）；
+3. 原子 `renameSync` 为正式标记；rename 发生即记录 `markerRenamedByThisRun=true` 与 `markerStatus=present`；
+4. 严格 fsync 父目录（`/app/data`）；全部成功后才设置 `markerCommitted=true`、`verified.durableMarker=true` 并报告 `migration-success`；
+5. 若 fsync/close/chown/chmod/父目录 fsync 任一步失败，清理本次新建的临时标记或已 rename 的正式标记并回滚属主；既有成功标记绝不因重复迁移拒绝而被删除。
+
+### 23.3 平台差异与恢复
+
+- POSIX 目录 fsync 使用 `O_RDONLY|O_DIRECTORY`；Windows NTFS 使用 `O_RDWR`（映射 `FlushFileBuffers`），由 `server/src/utils/durableDirectorySync.js` 统一提供，open/fsync/close 任一步失败均 fail-closed。
+- Windows 不映射 POSIX 组/其他写位，`assertBackupRealPaths()` 在 Windows 改为非只读/可写属性校验；Linux 仍严格禁止 `0o022` 与符号链接。
+- 失败后恢复步骤沿用第 22.5 节；仅当 `BACKUP_VERIFIED.json` 与 `MANIFEST.json` 均存在且 `verified.durableBackup=true` 时，备份才可作为恢复依据。

@@ -970,6 +970,8 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(cleanMigration.status, 0, `正常独立备份目录迁移失败：${cleanMigration.out.slice(-2000)}`)
       assert.equal(cleanMigration.json.ok, true)
       assert.equal(cleanMigration.json.status, 'migration-success')
+      assert.equal(cleanMigration.json.verified.durableBackup, true)
+      assert.equal(cleanMigration.json.verified.durableMarker, true)
       assert.equal(cleanMigration.json.verified.realPaths, true)
       assert.match(cleanMigration.json.verified.mountCheck, /^independent:[0-9]+!==[0-9]+$/, '必须验证数据与备份为独立挂载点')
       assert.equal(cleanMigration.json.marker.committed, true)
@@ -983,49 +985,77 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(cleanInspect.dbHash, baseDbHash)
       assert.ok(cleanInspect.backupVerified >= 1, '独立备份必须保留且含 BACKUP_VERIFIED.json')
 
-      // 故障注入矩阵：每种故障均验证最终文件、属主、权限与标记/锁状态
-      const faults = [
-        'marker-create', 'marker-write', 'marker-chown', 'marker-chmod',
-        'ownership-midway', 'rollback-failure', 'interrupt-after-backup', 'interrupt-after-ownership'
+      // 故障注入矩阵：覆盖备份持久化、标记持久化、权限迁移/回滚/中断，逐项验证最终状态
+      const backupPersistenceFaults = [
+        'backup-file-fsync', 'backup-file-close', 'backup-dir-fsync',
+        'manifest-write', 'manifest-fsync', 'manifest-close',
+        'backup-verified-write', 'backup-verified-fsync', 'backup-verified-close'
       ]
+      const markerPersistenceFaults = [
+        'marker-create', 'marker-write', 'marker-fsync', 'marker-close',
+        'marker-chown', 'marker-chmod', 'marker-parent-fsync'
+      ]
+      const otherFaults = {
+        'ownership-midway': 'migration-failed-rollback-success',
+        'rollback-failure': 'migration-failed-rollback-incomplete',
+        'interrupt-after-backup': 'migration-failed-rollback-not-needed',
+        'interrupt-before-marker-commit': 'migration-failed-rollback-success',
+        'interrupt-after-ownership': 'migration-failed-rollback-success'
+      }
+      const faults = [...backupPersistenceFaults, ...markerPersistenceFaults, ...Object.keys(otherFaults)]
       const faultResults = {}
       for (const fault of faults) {
         resetVolume()
         const attempt = migrateOnce('/backup', fault)
         assert.notEqual(attempt.status, 0, `${fault} 必须返回失败`)
         assert.equal(attempt.json?.ok, false)
+        assert.equal(attempt.json?.verified.durableMarker, false, `${fault} 不得声明成功标记已持久化`)
         assert.equal(attempt.json?.marker.committed, false, `${fault} 不得留下成功标记`)
         assert.notEqual(attempt.json?.marker.status, 'present', `${fault} 不得留下正式成功标记`)
         assert.equal(attempt.json?.lock.status, 'removed', `${fault} 后迁移锁必须清理`)
         assert.ok(attempt.json?.backupDir && attempt.json?.backupDir.includes('familyvault-volume-backup-'), `${fault} 必须保留独立备份`)
+        assert.ok(attempt.json?.stage && attempt.json.stage !== 'preflight', `${fault} 必须明确报告失败阶段`)
         const state = inspectVolume(0, 0)
         assert.equal(state.markerExists, false, `${fault} 数据卷不得存在成功标记`)
         assert.equal(state.lockExists, false, `${fault} 数据卷不得残留迁移锁`)
         assert.deepEqual(state.tempMarkers, [], `${fault} 临时标记必须清理`)
         assert.equal(state.dbHash, baseDbHash, `${fault} 数据库内容不得改变`)
-        assert.equal(state.backupVerified >= 1, true)
-        if (fault === 'rollback-failure') {
-          assert.equal(attempt.json.status, 'migration-failed-rollback-incomplete')
-          assert.equal(attempt.json.rollback.status, 'incomplete')
-          assert.ok(attempt.json.rollback.errors.length >= 1)
-          assert.ok(attempt.json.manualRecovery.length >= 2)
-          assert.ok(attempt.json.manualRecovery.some(s => s.includes('MANIFEST.json')))
-          assert.ok(state.badOwners > 0 || state.badModes > 0, '回滚不完整应如实留下未恢复项')
-          assert.ok(attempt.json.manualRecovery.some(s => s.includes('docker run')), '必须输出可执行恢复命令')
-        } else if (fault === 'interrupt-after-backup') {
-          assert.equal(attempt.json.status, 'migration-failed-rollback-not-needed', '备份持久化后中断应无需回滚')
-          assert.equal(state.badOwners, 0, '备份后中断不得修改数据属主')
-          assert.equal(state.badModes, 0, '备份后中断不得修改数据权限')
+        if (backupPersistenceFaults.includes(fault)) {
+          assert.equal(attempt.json.status, 'migration-failed-rollback-not-needed', `${fault} 状态不符`)
+          assert.equal(attempt.json.verified.durableBackup, false, `${fault} 不得声明备份已持久化`)
+          assert.equal(attempt.json.rollback.status, 'not-needed')
+          assert.ok(attempt.json.manualRecovery.some(s => s.includes('未严格持久化')), `${fault} 必须提示备份不可用于恢复`)
+          assert.equal(state.badOwners, 0, `${fault} 备份未持久化时严禁修改原始数据属主`)
+          assert.equal(state.badModes, 0, `${fault} 备份未持久化时严禁修改原始数据权限`)
+          assert.equal(state.backupVerified, 0, `${fault} 备份未完成不得存在 BACKUP_VERIFIED.json`)
         } else {
-          assert.equal(attempt.json.status, 'migration-failed-rollback-success', `${fault} 应回滚成功`)
-          assert.equal(attempt.json.rollback.status, 'success')
-          assert.equal(state.badOwners, 0, `${fault} 回滚后属主必须全部恢复`)
-          assert.equal(state.badModes, 0, `${fault} 回滚后权限必须全部恢复`)
+          assert.equal(attempt.json.verified.durableBackup, true, `${fault} 备份应已严格持久化`)
+          assert.equal(state.backupVerified >= 1, true, `${fault} 备份必须含 BACKUP_VERIFIED.json`)
+          if (markerPersistenceFaults.includes(fault) || otherFaults[fault] === 'migration-failed-rollback-success') {
+            assert.equal(attempt.json.status, 'migration-failed-rollback-success', `${fault} 应回滚成功`)
+            assert.equal(attempt.json.rollback.status, 'success')
+            assert.equal(state.badOwners, 0, `${fault} 回滚后属主必须全部恢复`)
+            assert.equal(state.badModes, 0, `${fault} 回滚后权限必须全部恢复`)
+          } else if (fault === 'rollback-failure') {
+            assert.equal(attempt.json.status, 'migration-failed-rollback-incomplete')
+            assert.equal(attempt.json.rollback.status, 'incomplete')
+            assert.ok(attempt.json.rollback.errors.length >= 1)
+            assert.ok(attempt.json.manualRecovery.length >= 2)
+            assert.ok(attempt.json.manualRecovery.some(s => s.includes('MANIFEST.json')))
+            assert.ok(state.badOwners > 0 || state.badModes > 0, '回滚不完整应如实留下未恢复项')
+            assert.ok(attempt.json.manualRecovery.some(s => s.includes('docker run')), '必须输出可执行恢复命令')
+          } else {
+            assert.equal(attempt.json.status, 'migration-failed-rollback-not-needed', '备份持久化后中断应无需回滚')
+            assert.equal(state.badOwners, 0, '备份后中断不得修改数据属主')
+            assert.equal(state.badModes, 0, '备份后中断不得修改数据权限')
+          }
         }
         faultResults[fault] = {
           status: attempt.json.status,
           rollback: attempt.json.rollback.status,
           stage: attempt.json.stage,
+          durableBackup: attempt.json.verified.durableBackup,
+          durableMarker: attempt.json.verified.durableMarker,
           marker: attempt.json.marker.status,
           lock: attempt.json.lock.status
         }
@@ -1036,6 +1066,8 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       const lockFault = migrateOnce('/backup', 'lock-unlink')
       assert.notEqual(lockFault.status, 0)
       assert.equal(lockFault.json.status, 'migration-success-cleanup-failed')
+      assert.equal(lockFault.json.verified.durableBackup, true)
+      assert.equal(lockFault.json.verified.durableMarker, true)
       assert.equal(lockFault.json.marker.committed, true)
       assert.equal(lockFault.json.lock.status, 'cleanup-failed')
       assert.ok(lockFault.json.manualRecovery.some(s => s.includes('.familyvault-migration.lock')))
@@ -1090,7 +1122,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(staleMigration.json.status, 'migration-success')
       assert.equal(staleMigration.json.lock.status, 'removed')
 
-      return `真实路径拒绝 ${unsafeCases.length} 项；正常迁移 mountCheck=${cleanMigration.json.verified.mountCheck}；故障注入 ${faults.length} 项（rollback-failure=incomplete+人工恢复步骤）；锁删除失败=cleanup-failed、重复迁移拒绝且不误删既有成功标记、残留 root 锁触发 FAMILYVAULT_DATA_PERMISSION 拒绝启动，人工清理后可正常启动；陈旧锁安全重试成功`
+      return `真实路径拒绝 ${unsafeCases.length} 项；正常迁移 mountCheck=${cleanMigration.json.verified.mountCheck} 且 durableBackup/durableMarker=true；故障注入 ${faults.length} 项（备份持久化 ${backupPersistenceFaults.length} 项失败均不修改原始数据、标记持久化 ${markerPersistenceFaults.length} 项失败均清理标记并回滚、rollback-failure=incomplete+人工恢复步骤、中断 3 项）；锁删除失败=cleanup-failed、重复迁移拒绝且不误删既有成功标记、残留 root 锁触发 FAMILYVAULT_DATA_PERMISSION 拒绝启动，人工清理后可正常启动；陈旧锁安全重试成功`
     })
 
     await step('8. 重建容器（down 保留命名卷 → up）并验证数据库/媒体持久化', async () => {
@@ -1193,7 +1225,16 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
     persistence: { database: true, uploads: true, mediaArchive: true },
     nonRoot: { uidGid: '10001:10001', dataDirectoriesOwnedByRuntimeUser: true },
     familySwitch: { archiveAndIsolationVerified: true },
-    faultInjection: { markerCreate: true, markerWrite: true, markerChown: true, markerChmod: true, lockUnlink: true, ownershipMidway: true, rollbackFailureIncomplete: true, interruptAfterBackup: true, interruptAfterOwnership: true },
+    faultInjection: {
+      backupFileFsync: true, backupFileClose: true, backupDirFsync: true,
+      manifestWrite: true, manifestFsync: true, manifestClose: true,
+      backupVerifiedWrite: true, backupVerifiedFsync: true, backupVerifiedClose: true,
+      markerCreate: true, markerWrite: true, markerFsync: true, markerClose: true,
+      markerChown: true, markerChmod: true, markerParentFsync: true,
+      lockUnlink: true, ownershipMidway: true, rollbackFailureIncomplete: true,
+      interruptAfterBackup: true, interruptBeforeMarkerCommit: true, interruptAfterOwnership: true
+    },
+    strictPersistence: { backupFsyncAndCloseChecked: true, directoryFsync: true, durableManifestAndVerification: true, durableMarkerWithParentFsync: true },
     backupRealPathSafety: { symlink: true, ancestorSymlink: true, nesting: true, unsafeMode: true, independentMounts: true },
     identityGate: { composeWrongUidGid: true, directWrongUidGid: true, rootRejected: true, restrictedSkipFlag: true },
     legacyVolumeMigration: {

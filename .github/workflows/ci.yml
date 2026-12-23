@@ -27,6 +27,10 @@ jobs:
           node --test server/tests/*.test.mjs
           node --test client/tests/*.test.mjs
 
+      - name: 数据卷迁移备份与成功标记严格持久化专项测试（第三十阶段 / Linux 真实文件系统）
+        run: |
+          node --test server/tests/docker-volume-migration-safety.test.mjs
+
       - name: 媒体备份与恢复严格持久化与句柄/符号链接安全专项测试（第二十五/二十六阶段）
         run: |
           node --test server/tests/media-durability.test.mjs server/tests/media-backup.test.mjs server/tests/media-archive.test.mjs server/tests/media-switch-compat.test.mjs server/tests/media-handle-cleanup-safety.test.mjs
@@ -166,6 +170,12 @@ jobs:
         shell: pwsh
         run: |
           node --test server/tests/media-durability.test.mjs server/tests/media-backup.test.mjs server/tests/media-archive.test.mjs server/tests/media-switch-compat.test.mjs server/tests/media-handle-cleanup-safety.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Windows NTFS 数据卷迁移备份与成功标记严格持久化专项测试（第三十阶段 / 真实 NTFS 目录 fsync）
+        shell: pwsh
+        run: |
+          node --test server/tests/docker-volume-migration-safety.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Windows 服务端自动化测试全量回归
