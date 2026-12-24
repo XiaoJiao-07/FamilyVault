@@ -1315,15 +1315,27 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
     nonRoot: { uidGid: '10001:10001', dataDirectoriesOwnedByRuntimeUser: true },
     familySwitch: { archiveAndIsolationVerified: true },
     faultInjection: {
+      total: 35,
+      groups: { backupPersistence: 9, markerPersistence: 7, ownershipPersistence: 5, markerCleanup: 3, rollbackDurability: 6, other: 4, lockUnlink: 1 },
       backupFileFsync: true, backupFileClose: true, backupDirFsync: true,
       manifestWrite: true, manifestFsync: true, manifestClose: true,
       backupVerifiedWrite: true, backupVerifiedFsync: true, backupVerifiedClose: true,
       markerCreate: true, markerWrite: true, markerFsync: true, markerClose: true,
       markerChown: true, markerChmod: true, markerParentFsync: true,
       lockUnlink: true, ownershipMidway: true, rollbackFailureIncomplete: true,
-      interruptAfterBackup: true, interruptBeforeMarkerCommit: true, interruptAfterOwnership: true
+      interruptAfterBackup: true, interruptBeforeMarkerCommit: true, interruptAfterOwnership: true,
+      markerUnlink: true, markerUnlinkParentFsync: true, interruptDuringMarkerUnlink: true,
+      ownershipFileChownFsync: true, ownershipFileChmodFsync: true, ownershipFileClose: true,
+      ownershipDirFsync: true, ownershipDirClose: true,
+      rollbackFileFsync: true, rollbackFileClose: true, rollbackDirFsync: true, rollbackDirClose: true,
+      interruptDuringRollback: true
     },
-    strictPersistence: { backupFsyncAndCloseChecked: true, directoryFsync: true, durableManifestAndVerification: true, durableMarkerWithParentFsync: true },
+    strictPersistence: {
+      backupFsyncAndCloseChecked: true, directoryFsync: true,
+      durableManifestAndVerification: true, durableMarkerWithParentFsync: true,
+      ownershipMetadataFsync: true, rollbackFsync: true, markerUnlinkParentFsync: true,
+      cleanupFailureStateDistinction: true
+    },
     backupRealPathSafety: { symlink: true, ancestorSymlink: true, nesting: true, unsafeMode: true, independentMounts: true },
     identityGate: { composeWrongUidGid: true, directWrongUidGid: true, rootRejected: true, restrictedSkipFlag: true },
     legacyVolumeMigration: {
