@@ -9,6 +9,12 @@ services:
     # -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1 ... docker-volume-migrate.mjs），
     # 不得通过删除此 user、改回 root 或设置跳过开关来规避权限检查。
     user: "10001:10001"
+    # 第三十二阶段运行时加固：禁止提权（no-new-privileges）并丢弃全部 Linux capabilities；
+    # 服务仅监听 3000 端口、仅读写 /app/data 命名卷，不需要任何 capability。
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     # 默认容器名为 familyvault（兼容既有文档）；CI/多环境可用 CONTAINER_NAME 隔离
     container_name: ${CONTAINER_NAME:-familyvault}
     ports:

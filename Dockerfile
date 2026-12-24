@@ -16,7 +16,9 @@ RUN npm run build --workspace=client
 FROM node:24-alpine
 WORKDIR /app
 # 显式固定数据路径：SQLite、上传文件、媒体归档都在 /app/data 命名卷内
+# 第三十二阶段：应用层启动门禁（即使入口脚本被 --entrypoint 绕过也拒绝以 root/错误身份/错误数据权限运行服务）
 ENV NODE_ENV=production \
+    FAMILYVAULT_ENFORCE_DATA_GATE=1 \
     DATABASE_PATH=/app/data/database.sqlite \
     UPLOAD_DIR=/app/data/uploads \
     MEDIA_BACKUP_DIR=/app/data/media-archive

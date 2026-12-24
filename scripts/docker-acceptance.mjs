@@ -520,6 +520,44 @@ async function main() {
       return 'direct run 与 compose 两路径：错误 UID/GID 均返回 FAMILYVAULT_IDENTITY_MISMATCH；root+绕过开关返回 FAMILYVAULT_RUN_AS_ROOT；仅双标记受控助手可执行'
     })
 
+    await step('5e. 运行时安全硬化与应用层启动门禁（非 root/能力集/no-new-privileges/绕过入口脚本拒绝）', async () => {
+      assert.ok(imageName)
+      const hostConfig = dockerJson(['inspect', '--format', '{{json .HostConfig}}', container], process.env)
+      const containerCfg = dockerJson(['inspect', '--format', '{{json .Config}}', container], process.env)
+      assert.equal(containerCfg.User, '10001:10001', '容器 Config.User 必须固定为非 root 10001:10001')
+      assert.equal(hostConfig.Privileged, false, '容器不得启用 privileged')
+      const capDrop = (hostConfig.CapDrop || []).map(item => String(item).toUpperCase())
+      assert.ok(capDrop.includes('ALL'), `容器必须 CapDrop=ALL：${JSON.stringify(capDrop)}`)
+      assert.equal((hostConfig.CapAdd || []).length, 0, '容器不得额外添加 capabilities')
+      const securityOpt = hostConfig.SecurityOpt || []
+      assert.ok(securityOpt.some(item => /no-new-privileges/i.test(String(item))), `容器必须启用 no-new-privileges：${JSON.stringify(securityOpt)}`)
+      const mounts = dockerJson(['inspect', '--format', '{{json .Mounts}}', container], process.env)
+      assert.equal(mounts.some(m => /docker\.sock/.test(String(m.Source || ''))), false, '不得挂载宿主机 docker.sock')
+
+      // 覆盖入口脚本（--entrypoint node）：应用层启动门禁仍必须拒绝 root 与错误身份
+      const secretEnv = ['-e', `JWT_SECRET=${jwtSecret}`, '-e', `MEDIA_SECRET=${mediaSecret}`]
+      const bypassRoot = run('docker', ['run', '--rm', '--user', '0:0', '--entrypoint', 'node',
+        ...secretEnv, imageName, 'server/src/app.js'], { env: process.env, allowFail: true, timeout: 90000 })
+      assert.notEqual(bypassRoot.status, 0, '覆盖入口脚本后以 root 启动仍必须被应用层门禁拒绝')
+      assert.match(bypassRoot.out, /FAMILYVAULT_RUN_AS_ROOT/, '应用层门禁必须返回 FAMILYVAULT_RUN_AS_ROOT')
+      assert.doesNotMatch(bypassRoot.out, /FamilyVault Server running/, '被拒绝时不得监听端口')
+      const bypassWrongUid = run('docker', ['run', '--rm', '--user', '12345:12345', '--entrypoint', 'node',
+        ...secretEnv, imageName, 'server/src/app.js'], { env: process.env, allowFail: true, timeout: 90000 })
+      assert.notEqual(bypassWrongUid.status, 0, '覆盖入口脚本后错误 UID 启动仍必须被应用层门禁拒绝')
+      assert.match(bypassWrongUid.out, /FAMILYVAULT_IDENTITY_MISMATCH/, '应用层门禁必须返回 FAMILYVAULT_IDENTITY_MISMATCH')
+      assert.doesNotMatch(bypassWrongUid.out, /FamilyVault Server running/, '被拒绝时不得监听端口')
+
+      // 第三十二阶段入口脚本收紧：sh -c 等非 node 包装即使带双跳过开关也不得绕过权限检查
+      const shellWrapBypass = run('docker', ['run', '--rm', '--user', '0:0',
+        '-e', 'FAMILYVAULT_MIGRATION_HELPER=1', '-e', 'FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1',
+        ...secretEnv, imageName, 'sh', '-c', 'node server/src/app.js'], { env: process.env, allowFail: true, timeout: 90000 })
+      assert.notEqual(shellWrapBypass.status, 0, 'sh -c 包装不得借助跳过开关绕过入口门禁')
+      assert.match(shellWrapBypass.out, /FAMILYVAULT_RUN_AS_ROOT/, 'sh -c 包装必须落到权限门禁并被拒绝')
+      assert.doesNotMatch(shellWrapBypass.out, /FamilyVault Server running/, 'sh -c 包装被拒绝时不得启动服务')
+
+      return 'Config.User=10001:10001；Privileged=false；CapDrop=ALL 且 CapAdd 为空；SecurityOpt 含 no-new-privileges；未挂载 docker.sock；--entrypoint node 绕过入口后应用层门禁仍拒绝 root（FAMILYVAULT_RUN_AS_ROOT）与错误 UID（FAMILYVAULT_IDENTITY_MISMATCH）；sh -c 包装不得借跳过开关绕过'
+    })
+
     await step('5b. 生产镜像依赖隔离校验（仅 server 生产依赖 / 无客户端工具链 / sql.js WASM / bcryptjs / jsonwebtoken）', async () => {
       const code = `
 const fs = require('fs')
@@ -1335,6 +1373,11 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       durableManifestAndVerification: true, durableMarkerWithParentFsync: true,
       ownershipMetadataFsync: true, rollbackFsync: true, markerUnlinkParentFsync: true,
       cleanupFailureStateDistinction: true
+    },
+    runtimeHardening: {
+      nonRootUser: true, noNewPrivileges: true, capDropAll: true,
+      dockerSocketAbsent: true, appGateBypassBlocked: true,
+      entrypointShellWrapperBlocked: true
     },
     backupRealPathSafety: { symlink: true, ancestorSymlink: true, nesting: true, unsafeMode: true, independentMounts: true },
     identityGate: { composeWrongUidGid: true, directWrongUidGid: true, rootRejected: true, restrictedSkipFlag: true },

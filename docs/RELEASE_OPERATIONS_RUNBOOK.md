@@ -1309,3 +1309,40 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 - POSIX 普通文件可 `O_RDONLY`/`r+` fsync；Windows 只读句柄 FlushFileBuffers 返回 EPERM，因此 `fsyncFileStrict` 统一使用 `'r+'`（迁移以 root/属主显式执行）；
 - `ownership-dir-fsync` 与 `rollback-dir-fsync` 覆盖根目录 `.` 的同步，单元测试另有仅针对 `ownership-dir:.` 的定向断言；
 - SIGKILL 或宿主机断电仍无法捕获，可能残留迁移锁或未完成清理；依赖陈旧锁/不一致标记拒绝与 `manualRecovery` 处理；同 UID 目录 TOCTOU 仍依赖部署权限边界；故障注入开关必须在生产编排禁止设置。
+
+## 25. 路径安全、Docker 运行时硬化与竞争窗口（第三十二阶段）
+
+### 25.1 迁移路径与所有权修改（TOCTOU 收敛）
+
+1. **fd 级所有权修改（POSIX）**：`applyEntryOwnership` / `rollbackOwnership` 以 `open(O_RDONLY|O_NOFOLLOW[|O_DIRECTORY])` 获取句柄，`fstat` 校验 `dev/ino/类型` 与打开前 `lstat` 一致后再执行 `fchown`/`fchmod`/`fsync`/严格 `close`；类型/对象变化立即抛出「迁移期间条目被替换或类型改变」，符号链接因 `O_NOFOLLOW` 返回 `ELOOP` 失败；`fsyncFileStrict` 在 POSIX 同样使用 `O_NOFOLLOW`。失败阶段名保持 `ownership-file-chown:<rel>:fsync`、`ownership-file-chmod:<rel>:fsync`、`ownership-file-close:<rel>`、`ownership-dir:<rel>`（fsync）、`ownership-dir:<rel>:close`，回滚保持 `rollback-file:<rel>:fsync|:close`、`rollback-dir:<rel>:fsync|:close`。
+2. **标记临时文件权限**：`durableWriteFile` 的 `ownership` 选项在 `O_EXCL` 打开的 fd 上执行 `fchown` → `fchmod` → 追加元数据 `fsync` → 严格 `close`，随后才原子 `rename`；不再在 close 后按路径 chown/chmod。对应故障注入 `marker-chown` / `marker-chmod` 同时覆盖 `fchownSync`/`fchmodSync` 与路径调用。
+3. **Windows NTFS 回退**：`fdOwnershipSupported` 在 win32 返回 false，沿用 `lstat` 非符号链接校验 + 路径 `chown`/`chmod`/`fsync`；Windows 仅用于测试与本地开发，生产为 Linux 容器。
+
+### 25.2 备份卷隔离：挂载根重叠检测
+
+1. `parseMountInfo` 解析 `major:minor` 设备号与挂载根（含 `\040` 空格解码）；`assertBackupRealPaths` 在同一设备上拒绝：挂载根相同（非 `/`）或挂载根相互嵌套（父子路径，`/` 视为包含所有路径）。
+2. 两个挂载点同设备且挂载根均为 `/` 时不拒绝（无法与合法 Docker 命名卷区分）；生产迁移前应在宿主机用 `findmnt`/`stat` 核对备份卷挂载源独立。`/` 对任意挂载根视为嵌套关系，因此 `/app/data` 与 `/sub` 落在同一挂载根检查范围。
+
+### 25.3 迁移锁原子接管
+
+1. 锁内容为 `{pid, createdAt, nonce}`，写入后 `fsync` → 严格 `close` → 读回校验 PID+nonce，不一致报「迁移锁写入后校验失败」并拒绝继续。
+2. 陈旧锁接管：读旧内容 → 死 PID/属主检查 → `rename(lockPath, lockPath.stale-<pid>-<nonce>)` 隔离旧锁 → 读取隔离文件并比对是否为观察到的旧内容；若不同（并发的另一进程已创建新锁）则把隔离文件 `rename` 回原位并报「陈旧锁接管检测到并发迁移进程已创建新锁，拒绝继续」；一致则删除隔离文件、独占创建新锁，`EEXIST` 报「陈旧锁接管竞争失败」。成功接管置 `staleLockRecovered=true`。
+
+### 25.4 运行时硬化与启动门禁
+
+1. `docker-compose.yml`：`security_opt: [no-new-privileges:true]`、`cap_drop: [ALL]`、`user: "10001:10001"`；不得添加 `privileged`、`docker.sock` 或宿主目录挂载。
+2. `Dockerfile` 运行阶段 `ENV FAMILYVAULT_ENFORCE_DATA_GATE=1`；`startServer()` 首步 `await enforceRuntimeDataGate()`，未启用时跳过且不加载校验模块（Staging 独立发布目录不含 `scripts/` 因此采用动态 `import`），启用后复用 `scripts/docker-permission-check.mjs` 的 `validateDataPermissions`，失败输出结构化 JSON 并抛出错误码（`FAMILYVAULT_RUN_AS_ROOT` / `FAMILYVAULT_IDENTITY_MISMATCH` / `FAMILYVAULT_DATA_PERMISSION`），不监听端口。
+3. `docker-entrypoint.sh`：`HELPER_BYPASS=1` 需同时满足 `FAMILYVAULT_MIGRATION_HELPER=1`、`FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1`、`SERVICE_CMD=0`、`$# >= 2`、`$1 = node`；参数中任意一项包含 `server/src/app` 一律将 `HELPER_BYPASS` 置 0（拦截 `sh -c 'node server/src/app.js'`、`node -e "import('./server/src/app.js')"` 等包装）。
+4. Docker 验收步骤 5e：inspect 断言 `Config.User=10001:10001`、`Privileged=false`、`CapDrop` 含 `ALL`、`CapAdd` 为空、`SecurityOpt` 含 `no-new-privileges`、挂载不含 `docker.sock`；并以 `--entrypoint node --user 0:0`、`--user 12345:12345 --entrypoint node`、`sh -c 'node server/src/app.js'` 三种方式尝试绕过，均须非 0 退出、输出对应错误码且不出现 `FamilyVault Server running`。摘要新增 `runtimeHardening` 对象。
+
+### 25.5 残余竞争窗口（无法完全消除，需运维配合）
+
+1. **同 UID/共享卷写者（P2）**：fd+`O_NOFOLLOW`+inode 校验消除了路径劫持到其他对象，但无法阻止同 UID 进程或挂载同一卷的其他容器修改同一 inode 内容。缓解：迁移前停止服务、确认卷未被其他容器挂载；迁移后哈希复核不一致会中止提交成功标记并保留备份，但被改内容不自动还原，需从备份恢复。
+2. **同设备挂载根均为 `/` 的双卷（P2）**：容器内无法区分，依赖宿主机 `findmnt`/`stat` 核对与独立备份卷流程。
+3. **祖先路径替换（P3）**：POSIX `O_NOFOLLOW` 仅拦截末级组件；攻击前提是能在迁移容器内改写 `/app` 或挂载点父级（生产镜像 `/app` 为 root 所有且迁移容器仅挂载数据/备份卷）。缓解：迁移容器不挂载宿主任意目录、`/app/data` 为独立挂载点。
+4. **Windows 回退路径（P3）**：仅测试/本地开发；生产 Linux 容器使用 fd 路径。
+
+### 25.6 第三十二阶段新增测试与故障场景
+
+- `server/tests/docker-path-safety-r32.test.mjs`：挂载表同设备嵌套/相同挂载根拒绝与独立/兄弟挂载允许；锁异常（活动锁、损坏锁接管、接管竞争归还原锁、属主不符）；ENOSPC 备份写入失败与 EPERM 权限修改失败；真实子进程 `process.exit(9)` 中断后陈旧锁接管与重试；POSIX 符号链接/目录替换 TOCTOU 阻断（Linux）；启动期应用层门禁与 compose/Dockerfile/entrypoint 静态断言；入口脚本 `sh -c`/`node -e import` 绕过拦截（Linux）。
+- `docker-acceptance.mjs` 5e 运行时硬化与绕过实测；既有 35 项故障注入保持不变。

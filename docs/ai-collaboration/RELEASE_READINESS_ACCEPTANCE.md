@@ -1893,3 +1893,46 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `c1f62d122b9e55802d21
 4. 7 项 `plist` High 仍为 `accepted`（未调整门禁）；单实例、登录限流单进程内存等既有边界不变。
 
 请技术负责人独立复核：权限元数据与回滚是否逐项严格 fsync 且检查 close；标记删除父目录 fsync 失败是否必然报告清理失败；失败场景是否均未误报迁移/回滚成功、未删除备份、未误删既有标记且下次运行不误判；等待复核意见，不自行合并。
+
+# 第三十二阶段：路径安全、Docker 运行时硬化与 PR #2 全量安全审计（2026-12-24）
+
+审计基线：`f194e260d2b0909930aaa05708f26bb46001bac6`。完整审计报告见 `docs/ai-collaboration/SECURITY_AUDIT_STAGE32.md`（TOCTOU 分析、运行时检查表、A–F 分类审计、残余风险与无法验证事项）。
+
+## 1. 修改文件
+
+| 文件 | 变更 |
+|---|---|
+| `scripts/docker-volume-migrate.mjs` | POSIX fd/`O_NOFOLLOW` 所有权修改与回滚（`fdOwnershipSupported`、`openOwnedFd`，`fstat` inode 校验）；`fsyncFileStrict` POSIX 用 `O_NOFOLLOW`；`durableWriteFile` 支持 `ownership` 在 fd 上 `fchown`/`fchmod`/追加 fsync；`parseMountInfo` 解析设备与挂载根，同设备挂载根重叠/相同拒绝；迁移锁写入 fsync+读回校验，陈旧锁 `rename` 隔离、内容比对、并发接管拒绝；`marker-chown`/`marker-chmod` 故障注入覆盖 fd 与路径 |
+| `scripts/docker-entrypoint.sh` | 跳过开关仅允许 `$1=node` 且非 `server/src/app` 参数，拦截 `sh -c`/`node -e` 包装 |
+| `Dockerfile` | 运行阶段新增 `ENV FAMILYVAULT_ENFORCE_DATA_GATE=1` |
+| `server/src/utils/runtimeDataGate.js`（新增） | 启动期数据门禁：未启用跳过且不加载校验模块；启用后动态加载 `scripts/docker-permission-check.mjs` 执行 `validateDataPermissions` |
+| `server/src/app.js` | `startServer()` 首步 `await enforceRuntimeDataGate()`，失败输出结构化错误并拒绝启动 |
+| `docker-compose.yml` | 新增 `security_opt: no-new-privileges:true` 与 `cap_drop: ALL` |
+| `scripts/docker-acceptance.mjs` | 新增 5e 运行时硬化 inspect 与三种绕过实测（`--entrypoint node --user 0:0`、错误 UID、`sh -c` 包装）；摘要新增 `runtimeHardening` |
+| `server/tests/docker-volume-migration-safety.test.mjs` | 虚拟 fs 适配 `fchownSync`/`fchmodSync`/fd→path 映射 |
+| `server/tests/docker-path-safety-r32.test.mjs`（新增） | 7 个用例：挂载根重叠、锁异常与并发接管、ENOSPC/EPERM、真实子进程 exit 9 重启接管、Linux POSIX 符号链接/目录替换 TOCTOU 阻断、启动门禁与 compose/Dockerfile/entrypoint 静态断言、Linux 入口脚本绕过拦截 |
+| `docs/ai-collaboration/SECURITY_AUDIT_STAGE32.md`（新增） | 第三十二阶段安全审计报告（F1–F7 修复、F11/F12 仍存在、残余风险 1–4、A–F 133 文件分类审计） |
+| `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 新增第 25 节（fd 所有权、挂载根检测、锁原子接管、运行时硬化、残余窗口、新增测试） |
+| `docs/QUICKSTART.md` | 同步运行时硬化、应用层门禁、备份卷隔离、锁与残余窗口说明 |
+
+## 2. 实现要点
+
+- **TOCTOU**：POSIX 所有权修改/回滚/文件 fsync 全部走 `O_NOFOLLOW` fd 并经 `fstat` 校验 inode/类型；标记临时文件在 fd 上完成属主权限；Windows NTFS 保留路径回退。
+- **备份隔离**：同设备挂载根嵌套（含 `/` 包含关系）或相同非根挂载根拒绝；双卷挂载根均为 `/` 的不可区分场景作为残余风险记录。
+- **锁**：写入 fsync+读回校验；陈旧锁接管 `rename` 隔离后比对内容，发现并发新锁即归还原锁并拒绝。
+- **运行时**：compose 启用 `no-new-privileges` 与 `cap_drop: ALL`；镜像默认开启应用层数据门禁；入口脚本限制跳过开关组合与包装命令；Docker 验收实测三种绕过均被拒绝。
+- **审计发现**：F1–F7 已修复（F1/F2/F3 为 P1，F4/F5/F6 为 P2，F7 为 P1）；F11（`jwt.verify` 未显式固定 HS256，P3）与 F12（token 存 localStorage，P3 已接受）仍存在；残余风险 1–4 如审计报告所列。
+
+## 3. 验证与结果
+
+本地 Windows 全量与 Linux/Docker/Windows NTFS CI 结果以最终交付报告及 PR 完成评论为准；本文件不预写尚未运行的 CI 结论。
+
+## 4. 未解决风险
+
+1. 同 UID/共享卷写者仍可修改 inode 内容；哈希复核中止提交但不自动还原，需迁移前停服并独占卷。
+2. 同设备且挂载根均为 `/` 的双卷无法从容器内区分，需宿主机 `findmnt`/`stat` 核对。
+3. 祖先路径替换窗口（`O_NOFOLLOW` 仅拦截末级）依赖镜像只读 `/app` 与最小挂载范围缓解。
+4. Windows NTFS 无 POSIX 语义走回退路径，仅测试/本地开发使用。
+5. 审计报告第五节 4 项生产环境事项暂时无法在仓库内验证（宿主守护配置与 override、生产卷独立挂载源、备份卷容量与生命周期、反向代理/TLS/`TRUST_PROXY`/`CORS_ALLOWED_ORIGINS`）。
+
+请技术负责人独立复核：fd 所有权修改与回滚是否在所有失败阶段保持既有错误分类与回滚状态语义；锁原子接管是否不会删除并发进程的新锁；挂载根重叠检测是否不会误杀合法独立卷；应用层门禁与入口脚本收紧是否存在新的绕过或影响非镜像部署；等待复核意见，不自行合并。

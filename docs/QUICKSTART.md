@@ -148,7 +148,9 @@ ngrok http 5173
 
 ## Docker 部署（非 root 运行）
 
-镜像运行阶段已固定使用专用非 root 账户 `familyvault`（UID/GID `10001`）。`/app/data`、`/app/data/uploads`、`/app/data/media-archive` 必须属于该账户；容器启动时只做只读权限检查，进程 UID/GID 与预期不符返回 `FAMILYVAULT_IDENTITY_MISMATCH`，root 返回 `FAMILYVAULT_RUN_AS_ROOT`，目录权限不满足返回 `FAMILYVAULT_DATA_PERMISSION`，均明确失败、不会降级为 root，也不会自动递归 `chown`。控制跳过检查的 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` 仅在同时设置 `FAMILYVAULT_MIGRATION_HELPER=1` 且启动命令不是服务端时生效，不能用于绕过服务身份门禁。
+镜像运行阶段已固定使用专用非 root 账户 `familyvault`（UID/GID `10001`）。`/app/data`、`/app/data/uploads`、`/app/data/media-archive` 必须属于该账户；容器启动时只做只读权限检查，进程 UID/GID 与预期不符返回 `FAMILYVAULT_IDENTITY_MISMATCH`，root 返回 `FAMILYVAULT_RUN_AS_ROOT`，目录权限不满足返回 `FAMILYVAULT_DATA_PERMISSION`，均明确失败、不会降级为 root，也不会自动递归 `chown`。控制跳过检查的 `FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1` 仅在同时设置 `FAMILYVAULT_MIGRATION_HELPER=1`、启动命令为 `node` 且参数不包含服务入口 `server/src/app` 时生效（`sh -c`、`node -e` 等包装同样被拒绝），不能用于绕过服务身份门禁。
+
+镜像默认开启应用层数据门禁（`ENV FAMILYVAULT_ENFORCE_DATA_GATE=1`）：服务进程在监听端口前会再次执行同一套数据目录权限与进程身份校验，因此即使通过 `--entrypoint node --user 0:0` 绕过入口脚本直接启动服务，也会以 `FAMILYVAULT_RUN_AS_ROOT` / `FAMILYVAULT_IDENTITY_MISMATCH` / `FAMILYVAULT_DATA_PERMISSION` 拒绝启动。compose 同时启用 `no-new-privileges:true` 与 `cap_drop: ALL`，容器进程无法获取额外 capability 或通过 setuid 提权；不要在生产 compose 中覆盖这两项或开启 `privileged`、挂载 `docker.sock` 与宿主目录。
 
 ### 首次部署（新卷）
 
@@ -194,6 +196,13 @@ docker run --rm --user root \
 ```
 
 不要使用 `docker compose down -v` 清理旧卷；迁移相关的备份卷也必须单独保留，直到确认数据库与媒体完整性通过。
+
+### 迁移路径安全、备份隔离与竞争窗口（第三十二阶段）
+
+- **备份卷隔离**：备份卷必须是与数据卷独立的挂载源（`docker volume create familyvault-backup`），不要使用同一卷内子目录或同一设备的嵌套 bind mount。迁移脚本在 Linux 容器内除校验 `realpath` 嵌套与 `dev/ino` 外，还解析 `/proc/self/mountinfo` 拒绝「同设备且挂载根嵌套/相同」的挂载；若两个挂载点来自同一设备且挂载根均显示为 `/`（取决于存储驱动），容器内无法区分，需在宿主机用 `findmnt`/`stat` 确认两卷独立，否则不要执行迁移。
+- **原子所有权修改（POSIX）**：权限与回滚修改改为 `open(O_RDONLY|O_NOFOLLOW|O_DIRECTORY)` 获取 fd，`fstat` 校验 `dev/ino/类型` 与打开前 `lstat` 一致后再执行 `fchown`/`fchmod`/`fsync`/严格 `close`；符号链接、条目被替换或类型改变立即失败并按阶段回滚，不再「先 `lstat` 再按路径改权限」。迁移标记临时文件的属主/权限同样在已打开 fd 上完成。Windows NTFS 无 POSIX uid/mode 语义，回退为 `lstat` + 路径实现（仅用于测试与本地开发）。
+- **迁移锁**：锁文件写入 PID、时间与随机 nonce，写入后 `fsync`、严格 `close` 并读回校验；接管陈旧锁时先将旧锁 `rename` 到唯一隔离名并比对内容，若期间已有其他进程创建新锁则归还原锁并拒绝执行，避免并发迁移双写。
+- **仍无法消除的窗口**：① 同 UID 或共享同一卷写者仍可在迁移期间改写文件内容——迁移在所有权修改后会重新校验清单哈希，变化即中止提交成功标记并保留备份，但被改写内容不会自动还原，须从备份恢复；因此迁移前必须停止服务并确认无其他容器挂载该数据卷；② 迁移期间数据目录的祖先路径被替换仅能由部署权限边界与最小挂载范围缓解；③ 详见 RUNBOOK 第 25 节。
 
 ## 常见问题
 

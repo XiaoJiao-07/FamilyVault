@@ -21,6 +21,7 @@ import geoRoutes from './routes/geo.js'
 import { initDatabase } from './models/database.js'
 import { assertSecurityConfig } from './config/env.js'
 import { resolveTrustProxy, buildCorsOptions } from './config/httpPolicy.js'
+import { enforceRuntimeDataGate } from './utils/runtimeDataGate.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -127,6 +128,19 @@ export function createApp(options = {}) {
 const app = createApp()
 
 export async function startServer(port = process.env.PORT || 3000) {
+  // 第三十二阶段：启动期身份/数据权限门禁（Docker 镜像默认开启），
+  // 即使入口脚本被 --entrypoint 绕过也不得降级为 root/错误身份/错误数据权限运行。
+  const gate = await enforceRuntimeDataGate()
+  if (!gate.ok) {
+    console.error(JSON.stringify({
+      code: gate.code,
+      message: '启动期数据权限门禁拒绝启动（不能绕过入口脚本以 root、错误身份或错误数据目录权限运行服务）',
+      uid: gate.uid,
+      gid: gate.gid,
+      failures: gate.failures
+    }))
+    throw new Error(gate.code || 'FAMILYVAULT_DATA_PERMISSION')
+  }
   // 启动门禁：生产环境缺失/弱 JWT_SECRET 或 MEDIA_SECRET 时拒绝启动
   assertSecurityConfig()
   // Initialize database

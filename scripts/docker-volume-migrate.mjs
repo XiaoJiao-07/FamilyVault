@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FamilyVault 既有 root-owned 数据卷显式迁移（第二十八/二十九/三十/三十一阶段）
+ * FamilyVault 既有 root-owned 数据卷显式迁移（第二十八/二十九/三十/三十一/三十二阶段）
  *
  * 只能在服务停止后、由运维显式执行（容器内 root 用户）：
  *   docker run --rm --user root \
@@ -27,7 +27,12 @@
  *   rollback-incomplete；
  * - 迁移标记删除严格持久化（第三十一阶段）：unlink 后必须严格 fsync 父目录；unlink 成功但父目录
  *   fsync 失败必须报告清理失败，绝不报告成功；失败路径绝不误删既有成功标记；
- * - 迁移锁记录 PID 与创建时间；异常中断残留的陈旧锁可被安全重试恢复；
+ * - 迁移锁记录 PID、创建时间与随机 nonce，写入后 fsync 并校验读回内容；异常中断残留的陈旧锁可被安全重试恢复，
+ *   接管采用「rename 隔离 → 比对内容 → 独占创建」避免并发接管误删活动锁；
+ * - 路径与 TOCTOU 约束（第三十二阶段）：POSIX 上权限迁移/回滚通过 O_NOFOLLOW(+O_DIRECTORY) 打开 fd，
+ *   校验 fstat dev/ino 与 lstat 一致后使用 fchown/fchmod/fsync/close，阻断 lstat 与实际修改之间的符号链接/替换竞争；
+ *   Windows NTFS 无 POSIX 权限位仍保留路径实现（残余竞争见 RUNBOOK 第 25 节）；标记临时文件以 O_EXCL 创建并在
+ *   关闭前通过 fd 设置属主/权限；Linux 挂载表同时校验设备与挂载根路径，拒绝同设备嵌套挂载造成的备份/数据重叠；
  * - 明确区分迁移成功、成功但清理失败、失败清理失败、失败且回滚成功、失败且回滚不完整、前置拒绝；
  * - 回滚不完整或清理失败时输出可执行人工恢复步骤；保留独立备份，不自动删除原始数据。
  *
@@ -174,10 +179,12 @@ function writeAllSync(fd, buffer, fsImpl) {
 }
 
 /**
- * 严格持久化写入：完整写入 → fsync → 严格 close。
+ * 严格持久化写入：完整写入 → fsync →（可选）fd 级属主/权限 + 元数据 fsync → 严格 close。
  * 调用方应先建临时文件；任一步失败都抛出，绝不吞掉 close 失败。
+ * ownership 通过已打开的 fd 设置（避免 close 后按路径 chown 被符号链接替换劫持），
+ * 且仅在 fd 仍指向本次独占创建的文件时生效。
  */
-export function durableWriteFile(filePath, data, fsImpl = fs, { mode = 0o600, state = null, stage = 'durable-write' } = {}) {
+export function durableWriteFile(filePath, data, fsImpl = fs, { mode = 0o600, state = null, stage = 'durable-write', ownership = null } = {}) {
   const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data)
   setStage(state, `${stage}:write`)
   const fd = fsImpl.openSync(filePath, 'wx', mode)
@@ -186,6 +193,16 @@ export function durableWriteFile(filePath, data, fsImpl = fs, { mode = 0o600, st
     writeAllSync(fd, buffer, fsImpl)
     setStage(state, `${stage}:fsync`)
     fsImpl.fsyncSync(fd)
+    if (ownership) {
+      setStage(state, `${stage}:chown`)
+      if (typeof fsImpl.fchownSync === 'function') fsImpl.fchownSync(fd, ownership.uid, ownership.gid)
+      else fsImpl.chownSync(filePath, ownership.uid, ownership.gid)
+      setStage(state, `${stage}:chmod`)
+      if (typeof fsImpl.fchmodSync === 'function') fsImpl.fchmodSync(fd, ownership.mode)
+      else fsImpl.chmodSync(filePath, ownership.mode)
+      setStage(state, `${stage}:meta-fsync`)
+      fsImpl.fsyncSync(fd)
+    }
     setStage(state, `${stage}:close`)
   } catch (error) {
     primary = error
@@ -235,7 +252,11 @@ export function fsyncDirStrict(dirPath, fsImpl = fs, state = null, stage = 'dir-
  */
 export function fsyncFileStrict(filePath, fsImpl = fs, state = null, stage = 'file-fsync') {
   setStage(state, stage)
-  const fd = fsImpl.openSync(filePath, 'r+')
+  // POSIX 使用 O_NOFOLLOW 阻断末级符号链接替换；Windows 只读句柄 FlushFileBuffers 会 EPERM，保留 'r+'
+  const flags = process.platform === 'win32'
+    ? 'r+'
+    : ((fsImpl.constants || fs.constants).O_RDONLY | ((fsImpl.constants || fs.constants).O_NOFOLLOW || 0))
+  const fd = fsImpl.openSync(filePath, flags)
   let primary = null
   try {
     setStage(state, `${stage}:fsync`)
@@ -271,14 +292,8 @@ function commitDurableJson(filePath, payload, fsImpl, state, {
 } = {}) {
   const targetTempPath = tempPath || `${filePath}.tmp-${crypto.randomBytes(6).toString('hex')}`
   try {
-    durableWriteFile(targetTempPath, JSON.stringify(payload, null, 2), fsImpl, { mode, state, stage })
+    durableWriteFile(targetTempPath, JSON.stringify(payload, null, 2), fsImpl, { mode, state, stage, ownership })
     if (state && state.markerTempPath === targetTempPath) state.markerTempStatus = 'created'
-    if (ownership) {
-      setStage(state, `${stage}:chown`)
-      fsImpl.chownSync(targetTempPath, ownership.uid, ownership.gid)
-      setStage(state, `${stage}:chmod`)
-      fsImpl.chmodSync(targetTempPath, ownership.mode)
-    }
     setStage(state, `${stage}:rename`)
     fsImpl.renameSync(targetTempPath, filePath)
     // rename 已发生但父目录尚未 fsync：立即记录真实文件状态，
@@ -415,7 +430,11 @@ function realPathOf(targetPath, fsImpl) {
     : fsImpl.realpathSync(targetPath)
 }
 
-/** Linux 挂载表解析：用于判断数据卷与备份卷是否真正是独立挂载点。 */
+/**
+ * Linux 挂载表解析：用于判断数据卷与备份卷是否真正是独立挂载点。
+ * 第三十二阶段补充 dev（major:minor）与挂载根路径（mount root），
+ * 用于识别「同一设备上嵌套/相同的挂载根」导致的备份/数据重叠。
+ */
 export function parseMountInfo(text) {
   const mounts = []
   for (const line of String(text || '').split(/\r?\n/)) {
@@ -424,9 +443,21 @@ export function parseMountInfo(text) {
     if (fields.length < 5) continue
     const id = Number(fields[0])
     const mountPoint = fields[4].replace(/\\040/g, ' ')
-    if (Number.isInteger(id)) mounts.push({ id, mountPoint })
+    const dev = fields[2]
+    const mountRoot = fields[3].replace(/\\040/g, ' ')
+    if (Number.isInteger(id)) mounts.push({ id, dev, root: mountRoot, mountPoint })
   }
   return mounts
+}
+
+/** 判断两个挂载根路径是否相同或存在包含关系（同设备时意味着挂载视图重叠）。 */
+function mountRootsOverlap(a, b) {
+  if (!a || !b) return false
+  const isNested = (child, parent) => {
+    if (parent === '/') return true
+    return child === parent || child.startsWith(`${parent}/`)
+  }
+  return isNested(a, b) || isNested(b, a)
 }
 
 function longestMount(mounts, realPath) {
@@ -502,6 +533,18 @@ export function assertBackupRealPaths(dataDir, backupDir, fsImpl = fs, { require
       }
       if (mountData.id === mountBackup.id) {
         throw new Error(`备份目录与数据目录共享同一挂载点（mountId=${mountData.id}），不是独立备份卷`)
+      }
+      // 同设备且挂载根存在嵌套：典型为把数据卷内子目录 bind mount 成 /backup，
+      // 备份写入会落回数据卷被一同迁移/覆盖，必须在修改数据前拒绝。
+      // 同设备且挂载根完全相同（非根 '/'）：两个挂载点暴露同一文件系统子树，同样拒绝；
+      // 双方均为 '/' 时无法从挂载表进一步区分（记录为残余限制，见 RUNBOOK 第 25 节）。
+      if (mountData.dev && mountData.dev === mountBackup.dev) {
+        if (mountData.root !== mountBackup.root && mountRootsOverlap(mountData.root, mountBackup.root)) {
+          throw new Error(`备份目录与数据目录挂载根重叠（dev=${mountData.dev}, dataRoot=${mountData.root}, backupRoot=${mountBackup.root}）`)
+        }
+        if (mountData.root === mountBackup.root && mountData.root !== '/') {
+          throw new Error(`备份目录与数据目录挂载根相同（dev=${mountData.dev}, root=${mountData.root}）`)
+        }
       }
       mountCheck = `independent:${mountData.id}!==${mountBackup.id}`
     } else if (requireIndependentMounts === true) {
@@ -613,14 +656,66 @@ function ownershipOrder(entries, reverseDirs = true) {
 
 /**
  * 修改单个条目的属主/权限并严格同步其元数据：
- * - 普通文件：chown → 文件 fsync（严格 close）→ chmod → 文件 fsync（严格 close）；
- * - 目录：chown → chmod → 目录严格 fsync（含根目录 `.`）。
- * 任一步失败立即抛出并保留 stage，调用方进入回滚。
+ * - POSIX（第三十二阶段 TOCTOU 加固）：O_NOFOLLOW(+O_DIRECTORY) 打开真实目标 fd，
+ *   校验 fstat 的 dev/ino/类型与打开前 lstat 一致后，使用 fchown/fchmod/fsync/close；
+ *   符号链接替换（ELOOP）或文件被替换（inode 不一致）均立即失败，不会 chown/chmod 到目录外目标；
+ * - 普通文件：chown → fsync → chmod → fsync → 严格 close；目录：chown → chmod → fsync → 严格 close（含根目录 `.`）；
+ * - Windows NTFS：无 POSIX 属主语义，保留路径实现（fchown ENOSYS），见 RUNBOOK 第 25 节残余风险。
  */
+function fdOwnershipSupported(io) {
+  return process.platform !== 'win32' &&
+    typeof io.fchownSync === 'function' &&
+    typeof io.fchmodSync === 'function' &&
+    typeof io.fstatSync === 'function'
+}
+
+function openOwnedFd(target, isDir, io, state, stage) {
+  const constants = io.constants || fs.constants
+  const flags = (constants.O_RDONLY || 0) |
+    (constants.O_NOFOLLOW || 0) |
+    (isDir ? (constants.O_DIRECTORY || 0) : 0)
+  setStage(state, stage)
+  return io.openSync(target, flags)
+}
+
 function applyEntryOwnership(root, entry, uid, gid, state, io) {
   const target = targetFor(root, entry.rel)
   const stat = io.lstatSync(target)
   if (stat.isSymbolicLink()) throw new Error(`迁移期间出现符号链接：${entry.rel}`)
+  if (fdOwnershipSupported(io)) {
+    const isFile = entry.type === 'file'
+    const stage = isFile ? `ownership-file-chown:${entry.rel}` : `ownership-dir:${entry.rel}`
+    const fd = openOwnedFd(target, !isFile, io, state, stage)
+    let primary = null
+    try {
+      const opened = io.fstatSync(fd)
+      if (opened.dev !== stat.dev || opened.ino !== stat.ino ||
+          (isFile ? !opened.isFile() : !opened.isDirectory())) {
+        throw new Error(`迁移期间条目被替换或类型改变，拒绝修改：${entry.rel}`)
+      }
+      if (isFile) {
+        io.fchownSync(fd, uid, gid)
+        setStage(state, `ownership-file-chown:${entry.rel}:fsync`)
+        io.fsyncSync(fd)
+        setStage(state, `ownership-file-chmod:${entry.rel}`)
+        io.fchmodSync(fd, 0o640)
+        setStage(state, `ownership-file-chmod:${entry.rel}:fsync`)
+        io.fsyncSync(fd)
+        setStage(state, `ownership-file-close:${entry.rel}`)
+      } else {
+        io.fchownSync(fd, uid, gid)
+        io.fchmodSync(fd, 0o750)
+        // 保持阶段名 ownership-dir:<rel>（含根目录 .），覆盖定向故障注入
+        setStage(state, `ownership-dir:${entry.rel}`)
+        io.fsyncSync(fd)
+        setStage(state, `ownership-dir:${entry.rel}:close`)
+      }
+    } catch (error) {
+      primary = error
+    }
+    closeFdStrict(io, fd, primary)
+    return
+  }
   if (entry.type === 'file') {
     io.chownSync(target, uid, gid)
     fsyncFileStrict(target, io, state, `ownership-file-chown:${entry.rel}`)
@@ -717,12 +812,36 @@ async function rollbackOwnership(root, entries, state, io, faults = {}, isAborte
       if (typeof isAborted === 'function' && isAborted()) {
         throw newInterruptError(`回滚被中断：${entry.rel}`)
       }
-      io.chownSync(target, entry.uid, entry.gid)
-      io.chmodSync(target, entry.mode)
-      if (entry.type === 'file') {
-        fsyncFileStrict(target, io, state, `rollback-file:${entry.rel}`)
+      if (fdOwnershipSupported(io)) {
+        const isDir = entry.type !== 'file'
+        const stat = io.lstatSync(target)
+        if (stat.isSymbolicLink()) throw new Error(`回滚期间出现符号链接：${entry.rel}`)
+        const baseStage = `rollback-${kind}:${entry.rel}`
+        const fd = openOwnedFd(target, isDir, io, state, `${baseStage}:ownership`)
+        let primary = null
+        try {
+          const opened = io.fstatSync(fd)
+          if (opened.dev !== stat.dev || opened.ino !== stat.ino ||
+              (isDir ? !opened.isDirectory() : !opened.isFile())) {
+            throw new Error(`回滚期间条目被替换或类型改变，拒绝修改：${entry.rel}`)
+          }
+          io.fchownSync(fd, entry.uid, entry.gid)
+          io.fchmodSync(fd, entry.mode)
+          setStage(state, `${baseStage}:fsync`)
+          io.fsyncSync(fd)
+          setStage(state, `${baseStage}:close`)
+        } catch (error) {
+          primary = error
+        }
+        closeFdStrict(io, fd, primary)
       } else {
-        fsyncDirStrict(target, io, state, `rollback-dir:${entry.rel}`)
+        io.chownSync(target, entry.uid, entry.gid)
+        io.chmodSync(target, entry.mode)
+        if (entry.type === 'file') {
+          fsyncFileStrict(target, io, state, `rollback-file:${entry.rel}`)
+        } else {
+          fsyncDirStrict(target, io, state, `rollback-dir:${entry.rel}`)
+        }
       }
       restored.push(entry.rel)
     } catch (error) {
@@ -827,10 +946,26 @@ function isPidAlive(pid, fsImpl) {
 }
 
 function acquireLock(lockPath, io, state) {
-  const payload = JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })
-  try {
+  const nonce = crypto.randomBytes(8).toString('hex')
+  const payload = JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString(), nonce })
+  const createExclusive = () => {
     const fd = io.openSync(lockPath, 'wx', 0o600)
-    try { io.writeSync(fd, Buffer.from(payload)) } finally { io.closeSync(fd) }
+    let primary = null
+    try {
+      writeAllSync(fd, Buffer.from(payload), io)
+      io.fsyncSync(fd)
+    } catch (error) {
+      primary = error
+    }
+    closeFdStrict(io, fd, primary)
+    let readBack = null
+    try { readBack = JSON.parse(io.readFileSync(lockPath, 'utf8')) } catch { /* below */ }
+    if (!readBack || readBack.pid !== process.pid || readBack.nonce !== nonce) {
+      throw new Error('迁移锁写入后校验失败：锁文件内容与本次进程不一致，拒绝继续')
+    }
+  }
+  try {
+    createExclusive()
     state.lockCreated = true
     state.lockStatus = 'held'
     return
@@ -847,10 +982,33 @@ function acquireLock(lockPath, io, state) {
   if (typeof process.getuid === 'function' && io.lstatSync(lockPath).uid !== process.getuid()) {
     throw new Error('迁移锁属主不是当前用户，拒绝接管')
   }
-  io.unlinkSync(lockPath)
+  // 原子接管：先把观察到的陈旧锁 rename 到唯一隔离名并核对内容，
+  // 若 rename 得到的是别的进程刚创建的活动锁（内容不同），立即放回并拒绝，
+  // 避免「读陈旧内容 → 直接 unlink」窗口误删并发迁移进程的新锁。
+  const tomb = `${lockPath}.stale-${process.pid}-${nonce}`
+  try {
+    io.renameSync(lockPath, tomb)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  let moved = null
+  try { moved = io.readFileSync(tomb, 'utf8') } catch { /* ENOENT */ }
+  if (existing && moved !== null && moved !== existing) {
+    try {
+      if (!io.existsSync(lockPath)) io.renameSync(tomb, lockPath)
+    } catch { /* 保留现场并拒绝 */ }
+    throw new Error('陈旧锁接管检测到并发迁移进程已创建新锁，拒绝继续')
+  }
+  if (moved !== null) {
+    try { io.unlinkSync(tomb) } catch { /* 隔离文件清理由运维处理 */ }
+  }
+  try {
+    createExclusive()
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new Error('陈旧锁接管竞争失败：另一迁移进程已创建锁，拒绝并发迁移')
+    throw error
+  }
   state.staleLockRecovered = true
-  const fd = io.openSync(lockPath, 'wx', 0o600)
-  try { io.writeSync(fd, Buffer.from(payload)) } finally { io.closeSync(fd) }
   state.lockCreated = true
   state.lockStatus = 'held'
 }
@@ -1317,22 +1475,46 @@ export function createFaultHooks(faultName) {
         return base.openSync(target, flags, mode)
       }
     })
-  } else if (faultName === 'marker-chown') {
-    faults.wrapFs = (base, state) => ({
-      ...base,
-      chownSync(target, uid, gid) {
-        if (target === state.markerTempPath) throw inject('EPERM', '模拟标记 chown 失败')
-        return base.chownSync(target, uid, gid)
+  } else if (faultName === 'marker-chown' || faultName === 'marker-chmod') {
+    // 第三十二阶段：标记临时文件通过已打开 fd 设置属主/权限，故障注入同时覆盖 fd 与路径两种调用
+    const wantChown = faultName === 'marker-chown'
+    faults.wrapFs = (base, state) => {
+      const fdTargets = new Map()
+      const isMarkerTempPath = target => Boolean(state.markerTempPath) && path.resolve(target) === path.resolve(state.markerTempPath)
+      return {
+        ...base,
+        openSync(target, flags, ...rest) {
+          const fd = base.openSync(target, flags, ...rest)
+          fdTargets.set(fd, path.resolve(target))
+          return fd
+        },
+        closeSync(fd) {
+          fdTargets.delete(fd)
+          return base.closeSync(fd)
+        },
+        ...(wantChown ? {
+          chownSync(target, uid, gid) {
+            if (isMarkerTempPath(target)) throw inject('EPERM', '模拟标记 chown 失败')
+            return base.chownSync(target, uid, gid)
+          },
+          fchownSync(fd, uid, gid) {
+            const target = fdTargets.get(fd)
+            if (target && isMarkerTempPath(target)) throw inject('EPERM', '模拟标记 chown 失败')
+            return base.fchownSync(fd, uid, gid)
+          }
+        } : {
+          chmodSync(target, mode) {
+            if (isMarkerTempPath(target)) throw inject('EPERM', '模拟标记 chmod 失败')
+            return base.chmodSync(target, mode)
+          },
+          fchmodSync(fd, mode) {
+            const target = fdTargets.get(fd)
+            if (target && isMarkerTempPath(target)) throw inject('EPERM', '模拟标记 chmod 失败')
+            return base.fchmodSync(fd, mode)
+          }
+        })
       }
-    })
-  } else if (faultName === 'marker-chmod') {
-    faults.wrapFs = (base, state) => ({
-      ...base,
-      chmodSync(target, mode) {
-        if (target === state.markerTempPath) throw inject('EPERM', '模拟标记 chmod 失败')
-        return base.chmodSync(target, mode)
-      }
-    })
+    }
   } else if (faultName === 'marker-unlink') {
     // 标记 rename 后父目录 fsync 失败触发清理；清理阶段删除标记本身失败，标记残留为证据
     faults.beforeFsync = ctx => {

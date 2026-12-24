@@ -38,16 +38,22 @@ const IS_LINUX = process.platform === 'linux'
 
 function makeVirtualFs(virtualUid = 0) {
   const owners = new Map()
+  const fdPaths = new Map()
   const io = {
     ...fs,
     openSync(target, flags, ...rest) {
       const fd = fs.openSync(target, flags, ...rest)
+      fdPaths.set(fd, path.resolve(target))
       // 真实 Docker 迁移以 root 执行，独占创建（wx）的锁文件与临时标记属主为 root；
       // CI runner 的 OS UID 可能是 1001，因此在虚拟文件系统中显式记录虚拟属主。
       if (typeof flags === 'string' && flags.includes('x')) {
         owners.set(path.resolve(target), { uid: virtualUid, gid: virtualUid })
       }
       return fd
+    },
+    closeSync(fd) {
+      fdPaths.delete(fd)
+      return fs.closeSync(fd)
     },
     lstatSync(target) {
       const stat = fs.lstatSync(target)
@@ -57,8 +63,16 @@ function makeVirtualFs(virtualUid = 0) {
     chownSync(target, uid, gid) {
       owners.set(path.resolve(target), { uid, gid })
     },
+    fchownSync(fd, uid, gid) {
+      const target = fdPaths.get(fd)
+      if (!target) throw new Error(`虚拟文件系统未跟踪 fd=${fd}`)
+      owners.set(target, { uid, gid })
+    },
     chmodSync(target, mode) {
       fs.chmodSync(target, mode)
+    },
+    fchmodSync(fd, mode) {
+      fs.fchmodSync(fd, mode)
     },
     renameSync(oldPath, newPath) {
       const owner = owners.get(path.resolve(oldPath))
