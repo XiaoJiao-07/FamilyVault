@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FamilyVault 既有 root-owned 数据卷显式迁移（第二十八/二十九/三十阶段）
+ * FamilyVault 既有 root-owned 数据卷显式迁移（第二十八/二十九/三十/三十一阶段）
  *
  * 只能在服务停止后、由运维显式执行（容器内 root 用户）：
  *   docker run --rm --user root \
@@ -19,8 +19,16 @@
  *   原子 rename → 父目录 fsync」；全部持久化完成前禁止 applyOwnership() 修改原始数据；
  * - 迁移标记严格持久化：完整写入 → fsync → 严格 close → 设置 UID/GID 与权限 → 原子 rename →
  *   父目录 fsync；rename 后发生失败时清理本次新建标记并回滚属主，绝不误删既有成功标记；
+ * - 权限元数据严格持久化（第三十一阶段）：普通文件 chown/chmod 后分别严格 fsync 文件并检查
+ *   close；所有目录（含根目录）chown/chmod 后严格 fsync；全部文件与目录元数据同步完成前，
+ *   不得提交迁移成功标记；
+ * - 回滚严格持久化（第三十一阶段）：恢复每个文件/目录的 UID/GID/mode 后严格 fsync（含根目录），
+ *   fsync/close 失败一律报告 rollback-incomplete；区分 rollback-complete、cleanup-failed 与
+ *   rollback-incomplete；
+ * - 迁移标记删除严格持久化（第三十一阶段）：unlink 后必须严格 fsync 父目录；unlink 成功但父目录
+ *   fsync 失败必须报告清理失败，绝不报告成功；失败路径绝不误删既有成功标记；
  * - 迁移锁记录 PID 与创建时间；异常中断残留的陈旧锁可被安全重试恢复；
- * - 明确区分迁移成功、成功但清理失败、失败且回滚成功、失败且回滚不完整、前置拒绝；
+ * - 明确区分迁移成功、成功但清理失败、失败清理失败、失败且回滚成功、失败且回滚不完整、前置拒绝；
  * - 回滚不完整或清理失败时输出可执行人工恢复步骤；保留独立备份，不自动删除原始数据。
  *
  * 故障注入仅供 CI 验收：需同时设置环境变量 FAMILYVAULT_MIGRATION_FAULT_INJECTION=1
@@ -45,7 +53,16 @@ export const MIGRATION_STATUS = {
   FAILED_ROLLBACK_SUCCESS: 'migration-failed-rollback-success',
   FAILED_ROLLBACK_NOT_NEEDED: 'migration-failed-rollback-not-needed',
   FAILED_ROLLBACK_INCOMPLETE: 'migration-failed-rollback-incomplete',
+  FAILED_CLEANUP_FAILED: 'migration-failed-cleanup-failed',
   PREFLIGHT_REJECTED: 'migration-preflight-rejected'
+}
+
+/** 回滚状态：明确区分回滚完整、清理失败与回滚不完整。 */
+export const ROLLBACK_STATUS = {
+  NOT_NEEDED: 'not-needed',
+  COMPLETE: 'rollback-complete',
+  CLEANUP_FAILED: 'cleanup-failed',
+  INCOMPLETE: 'rollback-incomplete'
 }
 
 export const FAULT_NAMES = new Set([
@@ -65,12 +82,25 @@ export const FAULT_NAMES = new Set([
   'marker-chown',
   'marker-chmod',
   'marker-parent-fsync',
+  'marker-unlink',
+  'marker-unlink-parent-fsync',
   'lock-unlink',
   'ownership-midway',
+  'ownership-file-chown-fsync',
+  'ownership-file-chmod-fsync',
+  'ownership-file-close',
+  'ownership-dir-fsync',
+  'ownership-dir-close',
   'rollback-failure',
+  'rollback-file-fsync',
+  'rollback-file-close',
+  'rollback-dir-fsync',
+  'rollback-dir-close',
   'interrupt-after-backup',
   'interrupt-before-marker-commit',
-  'interrupt-after-ownership'
+  'interrupt-after-ownership',
+  'interrupt-during-marker-unlink',
+  'interrupt-during-rollback'
 ])
 
 export function parseArgs(argv) {
@@ -126,7 +156,9 @@ function closeFdStrict(fsImpl, fd, primaryError = null) {
 }
 
 function setStage(state, stage) {
-  if (state) state.stage = stage
+  if (!state) return
+  state.stage = stage
+  if (state.inCleanup) state.cleanupStage = stage
 }
 
 function writeAllSync(fd, buffer, fsImpl) {
@@ -196,6 +228,25 @@ export function fsyncDirStrict(dirPath, fsImpl = fs, state = null, stage = 'dir-
   return syncDirectoryStrict(fsImpl, dirPath)
 }
 
+/**
+ * 严格同步普通文件（权限元数据持久化）：
+ * open('r+'，Windows 只读句柄 FlushFileBuffers 会 EPERM) → fsync → 严格检查 close 结果。
+ * open/fsync/close 任一步失败均抛出，不吞错、不降级。
+ */
+export function fsyncFileStrict(filePath, fsImpl = fs, state = null, stage = 'file-fsync') {
+  setStage(state, stage)
+  const fd = fsImpl.openSync(filePath, 'r+')
+  let primary = null
+  try {
+    setStage(state, `${stage}:fsync`)
+    fsImpl.fsyncSync(fd)
+    setStage(state, `${stage}:close`)
+  } catch (error) {
+    primary = error
+  }
+  closeFdStrict(fsImpl, fd, primary)
+}
+
 /** 创建缺失目录并逐级 fsync 新建目录及其父目录，确保目录项持久化。 */
 export function mkdirDurable(dirPath, fsImpl = fs, state = null, stage = 'mkdir') {
   const chain = inspectPathChain(dirPath, fsImpl)
@@ -240,13 +291,28 @@ function commitDurableJson(filePath, payload, fsImpl, state, {
     fsyncDirStrict(path.dirname(filePath), fsImpl, state, `${stage}:parent-fsync`)
     return targetTempPath
   } catch (error) {
+    const failureStage = state ? state.stage : null
+    let unlinked = false
     try {
       fsImpl.unlinkSync(targetTempPath)
+      unlinked = true
     } catch (cleanupError) {
       if (cleanupError.code !== 'ENOENT') {
-        state.cleanupErrors.push(`${stage}-temp-unlink:${cleanupError.code || cleanupError.message}`)
+        if (state) state.cleanupErrors.push(`${stage}-temp-unlink:${cleanupError.code || cleanupError.message}`)
+        if (state && state.markerTempPath === targetTempPath) state.markerTempStatus = 'cleanup-failed'
       }
     }
+    if (unlinked) {
+      try {
+        // 删除临时文件后同样严格 fsync 父目录，确保删除持久化
+        fsyncDirStrict(path.dirname(targetTempPath), fsImpl, state, `${stage}-temp-unlink-parent-fsync`)
+        if (state && state.markerTempPath === targetTempPath) state.markerTempStatus = 'removed'
+      } catch (fsyncError) {
+        if (state) state.cleanupErrors.push(`${stage}-temp-unlink-parent-fsync:${fsyncError.code || fsyncError.message}`)
+        if (state && state.markerTempPath === targetTempPath) state.markerTempStatus = 'cleanup-failed'
+      }
+    }
+    if (state && failureStage) state.stage = failureStage
     throw error
   }
 }
@@ -545,40 +611,132 @@ function ownershipOrder(entries, reverseDirs = true) {
   return [...entries.filter(e => e.type === 'file'), ...dirs]
 }
 
+/**
+ * 修改单个条目的属主/权限并严格同步其元数据：
+ * - 普通文件：chown → 文件 fsync（严格 close）→ chmod → 文件 fsync（严格 close）；
+ * - 目录：chown → chmod → 目录严格 fsync（含根目录 `.`）。
+ * 任一步失败立即抛出并保留 stage，调用方进入回滚。
+ */
+function applyEntryOwnership(root, entry, uid, gid, state, io) {
+  const target = targetFor(root, entry.rel)
+  const stat = io.lstatSync(target)
+  if (stat.isSymbolicLink()) throw new Error(`迁移期间出现符号链接：${entry.rel}`)
+  if (entry.type === 'file') {
+    io.chownSync(target, uid, gid)
+    fsyncFileStrict(target, io, state, `ownership-file-chown:${entry.rel}`)
+    io.chmodSync(target, 0o640)
+    fsyncFileStrict(target, io, state, `ownership-file-chmod:${entry.rel}`)
+  } else {
+    io.chownSync(target, uid, gid)
+    io.chmodSync(target, 0o750)
+    fsyncDirStrict(target, io, state, `ownership-dir:${entry.rel}`)
+  }
+}
+
 function applyOwnership(root, entries, uid, gid, state, io, faults = {}) {
   const ordered = ownershipOrder(entries, true)
   let index = 0
   for (const entry of ordered) {
-    const target = targetFor(root, entry.rel)
-    const stat = io.lstatSync(target)
-    if (stat.isSymbolicLink()) throw new Error(`迁移期间出现符号链接：${entry.rel}`)
+    setStage(state, `ownership-entry:${entry.rel}`)
     if (typeof faults.beforeOwnershipEntry === 'function') {
       faults.beforeOwnershipEntry(entry, index, state)
     }
-    io.chownSync(target, uid, gid)
-    io.chmodSync(target, entry.type === 'dir' ? 0o750 : 0o640)
+    applyEntryOwnership(root, entry, uid, gid, state, io)
     state.changedEntries += 1
     index += 1
   }
   return state.changedEntries
 }
 
-function rollbackOwnership(root, entries, state, io, faults = {}) {
+function newInterruptError(message) {
+  const error = new Error(message)
+  error.code = 'EINTR'
+  error.cleanupInterrupted = true
+  return error
+}
+
+async function cleanupCheckpoint(name, state, faults, isAborted) {
+  if (typeof faults?.beforeCleanupStep === 'function') {
+    await faults.beforeCleanupStep(name, state)
+  }
+  await new Promise(resolve => setImmediate(resolve))
+  if (typeof isAborted === 'function' && isAborted()) {
+    throw newInterruptError(`清理被中断：${name}`)
+  }
+}
+
+/**
+ * 严格持久化删除文件：unlink → 严格 fsync 父目录。
+ * unlink 成功而父目录 fsync 失败必须抛出（cleanupFailure 标明失败标签），不得报告删除成功。
+ */
+async function unlinkDurableFile(filePath, fsImpl, state, {
+  stage,
+  unlinkLabel,
+  fsyncLabel,
+  faults = {},
+  isAborted = null
+}) {
+  setStage(state, `${stage}:unlink`)
+  try {
+    fsImpl.unlinkSync(filePath)
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      error.cleanupFailure = unlinkLabel
+      throw error
+    }
+  }
+  try {
+    await cleanupCheckpoint(`${stage}:parent-fsync`, state, faults, isAborted)
+    fsyncDirStrict(path.dirname(filePath), fsImpl, state, `${stage}:parent-fsync`)
+  } catch (error) {
+    error.cleanupFailure = fsyncLabel
+    throw error
+  }
+}
+
+/**
+ * 回滚权限：逐项恢复 UID/GID/mode 后严格 fsync（文件与目录，含根目录）。
+ * fsync/close 失败逐项记录并报告 rollback-incomplete；不把部分回滚报告为完整回滚。
+ */
+async function rollbackOwnership(root, entries, state, io, faults = {}, isAborted = () => false) {
   const restored = []
   const errors = []
   const ordered = ownershipOrder(entries, true)
   let index = 0
+  let interrupted = false
   for (const entry of ordered) {
+    if (interrupted) break
     const target = targetFor(root, entry.rel)
+    const kind = entry.type === 'file' ? 'file' : 'dir'
     try {
+      setStage(state, `rollback-${kind}:${entry.rel}:ownership`)
       if (typeof faults.beforeRollbackEntry === 'function') {
-        faults.beforeRollbackEntry(entry, index, state)
+        await faults.beforeRollbackEntry(entry, index, state)
+      }
+      await new Promise(resolve => setImmediate(resolve))
+      if (typeof isAborted === 'function' && isAborted()) {
+        throw newInterruptError(`回滚被中断：${entry.rel}`)
       }
       io.chownSync(target, entry.uid, entry.gid)
       io.chmodSync(target, entry.mode)
+      if (entry.type === 'file') {
+        fsyncFileStrict(target, io, state, `rollback-file:${entry.rel}`)
+      } else {
+        fsyncDirStrict(target, io, state, `rollback-dir:${entry.rel}`)
+      }
       restored.push(entry.rel)
     } catch (error) {
-      errors.push({ rel: entry.rel, phase: 'ownership', error: error.code || error.message })
+      const stage = state.stage || ''
+      let phase = 'ownership'
+      if (error.code === 'EINTR' || error.cleanupInterrupted) phase = 'interrupted'
+      else if (error.directorySyncFailed) phase = error.directorySyncStage === 'close' ? 'fsync-close' : 'fsync'
+      else if (/:close$/.test(stage)) phase = 'fsync-close'
+      else if (/:fsync$/.test(stage)) phase = 'fsync'
+      errors.push({ rel: entry.rel, phase, stage, error: error.code || error.message })
+      if (error.code === 'EINTR' || error.cleanupInterrupted) {
+        interrupted = true
+        state.cleanupInterrupted = true
+      }
     }
     index += 1
   }
@@ -593,11 +751,39 @@ function rollbackOwnership(root, entries, state, io, faults = {}) {
     }
   }
   return {
-    status: errors.length ? 'incomplete' : 'success',
+    status: errors.length ? ROLLBACK_STATUS.INCOMPLETE : ROLLBACK_STATUS.COMPLETE,
     restored: restored.length,
     total: ordered.length,
-    errors
+    errors,
+    interrupted
   }
+}
+
+/** 校验既有迁移标记与数据卷归属是否一致，避免失败清理残留的标记被误判为迁移已完成。 */
+function markerOwnershipConsistent(root, uid, gid, fsImpl) {
+  const stack = [root]
+  while (stack.length) {
+    const current = stack.pop()
+    let stat
+    try {
+      stat = fsImpl.lstatSync(current)
+    } catch {
+      return false
+    }
+    if (stat.isSymbolicLink()) return false
+    if (!stat.isDirectory() && !stat.isFile()) return false
+    if (stat.uid !== uid || stat.gid !== gid) return false
+    if (stat.isDirectory()) {
+      let names
+      try {
+        names = fsImpl.readdirSync(current)
+      } catch {
+        return false
+      }
+      for (const name of names) stack.push(path.join(current, name))
+    }
+  }
+  return true
 }
 
 function assertSqliteHeader(filePath, fsImpl = fs) {
@@ -669,22 +855,34 @@ export function buildManualRecoverySteps(state, options) {
   const helperEnv = '-e FAMILYVAULT_MIGRATION_HELPER=1 -e FAMILYVAULT_SKIP_DATA_PERMISSION_CHECK=1'
 
   if (state.backupRoot && !state.backupPersisted) {
-    steps.push(`本次备份未严格持久化（失败阶段：${state.stage}），禁止将其作为恢复依据：${state.backupRoot}；确认后可由运维人工清理，脚本不会自动删除备份或原始数据。`)
+    steps.push(`本次备份未严格持久化（失败阶段：${state.failureStage || state.stage}），禁止将其作为恢复依据：${state.backupRoot}；确认后可由运维人工清理，脚本不会自动删除备份或原始数据。`)
   }
-  if (state.rollback.status === 'incomplete') {
+  if (state.rollback.status === ROLLBACK_STATUS.INCOMPLETE) {
     const failed = state.rollback.errors.map(e => `${e.rel}(${e.phase}:${e.error})`).join('、')
     steps.push(`保持服务停止；独立备份已保留于 ${state.backupRoot || options.backupDir}（含 MANIFEST.json/BACKUP_VERIFIED.json），不得删除。`)
+    if (state.rollback.interrupted) steps.push('回滚过程曾被中断，后续条目未完成恢复；必须按备份逐项核对全部文件与目录。')
     steps.push(`按 MANIFEST.json 逐文件恢复原属主/权限与内容；失败项：${failed || '见回滚输出'}`)
     steps.push(`离线恢复示例：docker run --rm --user root ${helperEnv} -v ${dataArg} -v ${backupArg} <image> node -e "const fs=require('fs'),p=require('path');const b='${state.backupRoot || '/backup/<backup-dir>'}';for(const n of fs.readdirSync(b))if(!['MANIFEST.json','BACKUP_VERIFIED.json'].includes(n))fs.cpSync(p.join(b,n),p.join('/app/data',n),{recursive:true,force:true});"`)
+  } else if (state.rollback.status === ROLLBACK_STATUS.CLEANUP_FAILED) {
+    steps.push(`数据属主/权限回滚已完成，但清理未获得持久化确认（${state.cleanupErrors.join('；') || '见 cleanupErrors'}）；独立备份保留于 ${state.backupRoot || options.backupDir}（含 MANIFEST.json/BACKUP_VERIFIED.json），不得删除。`)
   }
   if (state.lockStatus === 'cleanup-failed') {
     steps.push(`手工清理残留迁移锁（确认无活动迁移进程后）：docker run --rm --user root ${helperEnv} -v ${dataArg} <image> node -e "require('fs').rmSync('/app/data/${LOCK_FILE}',{force:true})"`)
   }
   if (state.markerTempStatus === 'cleanup-failed' && state.markerTempPath) {
-    steps.push(`手工清理残留临时标记：${state.markerTempPath}`)
+    steps.push(`手工清理残留临时标记：${state.markerTempPath}（删除后需确认父目录已持久化）`)
   }
   if (state.markerStatus === 'cleanup-failed') {
-    steps.push(`手工核查迁移标记：${state.markerPath}（不得在属主/内容未确认前保留为成功标记）`)
+    const detail = state.markerFilePresent === true
+      ? '标记文件仍存在'
+      : (state.markerFilePresent === false ? '标记文件已删除但父目录 fsync 未确认' : '标记清理未确认')
+    steps.push(`迁移标记清理失败（${detail}）：${state.markerPath}；不得将其视为迁移完成标记，确认数据属主/权限与独立备份后手工清理并重新执行迁移。`)
+  }
+  if (state.markerStatus === 'inconsistent') {
+    steps.push(`检测到不一致迁移标记：${state.markerPath}（数据卷未处于迁移完成状态）；按 MANIFEST.json 与独立备份核对后手工移除该标记，再重新执行迁移。`)
+  }
+  if (state.cleanupInterrupted && state.markerStatus !== 'cleanup-failed' && state.rollback.status !== ROLLBACK_STATUS.INCOMPLETE) {
+    steps.push('清理阶段曾被中断：请确认无残留迁移锁、临时标记或不完整回滚后再启动服务。')
   }
   steps.push(`确认数据卷属主/权限与哈希后，重新显式执行迁移：docker run --rm --user root ${helperEnv} -v ${dataArg} -v ${backupArg} <image> node scripts/docker-volume-migrate.mjs --data-dir /app/data --backup-dir /backup --expected-uid ${options.expectedUid} --expected-gid ${options.expectedGid} --yes`)
   steps.push('以固定 10001:10001 启动服务，确认日志无 FAMILYVAULT_DATA_PERMISSION / FAMILYVAULT_IDENTITY_MISMATCH，并复核 /api/upload/integrity')
@@ -698,6 +896,10 @@ export function buildManualRecoverySteps(state, options) {
 export async function runMigration(options, { fsImpl = fs, faults = {}, processUid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
   const state = {
     stage: 'preflight',
+    failureStage: null,
+    cleanupStage: null,
+    inCleanup: false,
+    cleanupInterrupted: false,
     status: MIGRATION_STATUS.PREFLIGHT_REJECTED,
     lockPath: null,
     lockCreated: false,
@@ -706,6 +908,7 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     markerTempPath: null,
     markerTempStatus: 'not-created',
     markerStatus: 'absent',
+    markerFilePresent: null,
     markerCommitted: false,
     markerPreexisting: false,
     markerRenamedByThisRun: false,
@@ -716,7 +919,7 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     changedEntries: 0,
     realPaths: null,
     staleLockRecovered: false,
-    rollback: { status: 'not-needed', restored: 0, total: 0, errors: [] },
+    rollback: { status: ROLLBACK_STATUS.NOT_NEEDED, restored: 0, total: 0, errors: [], interrupted: false },
     manualRecovery: []
   }
   let originalEntriesForRollback = []
@@ -728,7 +931,12 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
   let ownershipVerified = false
   const io = instrumentFs(fsImpl, faults, state)
   let aborted = false
-  const onSignal = () => { aborted = true }
+  let cleanupAborted = false
+  let cleanupPhase = false
+  const onSignal = () => {
+    if (cleanupPhase) cleanupAborted = true
+    else aborted = true
+  }
   const handleSignals = faults.handleSignals !== false
   if (handleSignals) {
     process.on('SIGTERM', onSignal)
@@ -742,10 +950,13 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     state.realPaths = assertBackupRealPaths(options.dataDir, options.backupDir, io)
     await checkpoint('preflight-realpaths', state, faults, () => aborted)
 
-    if (fsImpl.existsSync(path.join(options.dataDir, MIGRATION_MARKER))) {
+    setStage(state, 'preflight-marker')
+    if (fsImpl.existsSync(state.markerPath)) {
       state.markerPreexisting = true
-      state.markerStatus = 'present'
-      throw new Error('该卷已存在迁移标记，拒绝重复迁移')
+      const consistent = markerOwnershipConsistent(options.dataDir, options.expectedUid, options.expectedGid, io)
+      state.markerStatus = consistent ? 'present' : 'inconsistent'
+      if (consistent) throw new Error('该卷已存在迁移标记，拒绝重复迁移')
+      throw new Error('该卷已存在迁移标记，但数据卷未处于迁移完成状态（可能为失败清理残留），拒绝误判为已完成迁移；请按人工恢复步骤核查后处理')
     }
     state.lockPath = path.join(options.dataDir, LOCK_FILE)
     acquireLock(state.lockPath, io, state)
@@ -833,85 +1044,128 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
       ownership: { uid: options.expectedUid, gid: options.expectedGid, mode: 0o640 }
     })
     state.markerCommitted = true
+    state.markerFilePresent = true
     await checkpoint('marker-committed', state, faults, () => aborted)
 
     if (state.lockCreated) {
       try {
-        io.unlinkSync(state.lockPath)
+        await unlinkDurableFile(state.lockPath, io, state, {
+          stage: 'lock-cleanup',
+          unlinkLabel: 'lock-unlink',
+          fsyncLabel: 'lock-unlink-parent-fsync',
+          faults
+        })
         state.lockStatus = 'removed'
       } catch (lockError) {
         state.lockStatus = 'cleanup-failed'
-        state.cleanupErrors.push(`lock-unlink:${lockError.code || lockError.message}`)
+        state.cleanupErrors.push(`${lockError.cleanupFailure || 'lock-unlink'}:${lockError.code || lockError.message}`)
       }
     }
   } catch (caught) {
     error = caught
+    if (!state.failureStage) state.failureStage = state.stage
+  }
+
+  // 失败清理：临时标记、rename 后失败的新建标记、回滚与锁清理，全部如实记录。
+  // 清理阶段的信号中断会被捕获为 cleanup-failed，绝不被误报为迁移或回滚成功。
+  state.inCleanup = true
+  cleanupPhase = true
+  try {
+    if (error && state.markerTempStatus === 'created' && state.markerTempPath && io.existsSync(state.markerTempPath)) {
+      try {
+        await unlinkDurableFile(state.markerTempPath, io, state, {
+          stage: 'marker-temp-cleanup',
+          unlinkLabel: 'marker-temp-unlink',
+          fsyncLabel: 'marker-temp-unlink-parent-fsync',
+          faults
+        })
+        state.markerTempStatus = 'removed'
+      } catch (cleanupError) {
+        state.markerTempStatus = 'cleanup-failed'
+        state.cleanupErrors.push(`${cleanupError.cleanupFailure || 'marker-temp-unlink'}:${cleanupError.code || cleanupError.message}`)
+      }
+    }
+    // 仅清理本次运行已 rename 的正式标记；既有成功标记绝不因重复迁移被拒绝而删除。
+    // 删除标记后必须严格 fsync 父目录；unlink 成功但父目录 fsync 失败按清理失败报告。
+    if (error && !state.markerCommitted && state.markerRenamedByThisRun && !state.markerPreexisting) {
+      try {
+        await unlinkDurableFile(state.markerPath, io, state, {
+          stage: 'marker-cleanup',
+          unlinkLabel: 'marker-unlink',
+          fsyncLabel: 'marker-unlink-parent-fsync',
+          faults,
+          isAborted: () => cleanupAborted
+        })
+        state.markerStatus = 'removed'
+        state.markerRenamedByThisRun = false
+      } catch (cleanupError) {
+        state.markerStatus = 'cleanup-failed'
+        state.cleanupErrors.push(`${cleanupError.cleanupFailure || 'marker-unlink'}:${cleanupError.code || cleanupError.message}`)
+        if (cleanupError.cleanupInterrupted || cleanupError.code === 'EINTR') {
+          state.cleanupInterrupted = true
+          cleanupAborted = false
+        }
+      }
+      state.markerFilePresent = io.existsSync(state.markerPath)
+    }
+    if (error && state.chownStarted && !state.markerCommitted) {
+      try {
+        state.rollback = await rollbackOwnership(options.dataDir, originalEntriesForRollback, state, io, faults, () => cleanupAborted)
+      } catch (rollbackError) {
+        state.rollback = {
+          status: ROLLBACK_STATUS.INCOMPLETE,
+          restored: 0,
+          total: 0,
+          errors: [{ rel: '<rollback>', phase: 'exception', stage: state.cleanupStage, error: rollbackError.code || rollbackError.message }],
+          interrupted: false
+        }
+      }
+      cleanupAborted = false
+    }
+    if (error && state.lockCreated && state.lockStatus !== 'removed') {
+      try {
+        await unlinkDurableFile(state.lockPath, io, state, {
+          stage: 'lock-cleanup',
+          unlinkLabel: 'lock-unlink',
+          fsyncLabel: 'lock-unlink-parent-fsync',
+          faults
+        })
+        state.lockStatus = 'removed'
+      } catch (cleanupError) {
+        state.lockStatus = 'cleanup-failed'
+        state.cleanupErrors.push(`${cleanupError.cleanupFailure || 'lock-unlink'}:${cleanupError.code || cleanupError.message}`)
+      }
+    }
   } finally {
+    cleanupPhase = false
+    state.inCleanup = false
     if (handleSignals) {
       process.off('SIGTERM', onSignal)
       process.off('SIGINT', onSignal)
     }
   }
 
-  // 失败清理：临时标记、rename 后失败的新建标记、回滚与锁清理，全部如实记录
-  if (error && state.markerTempStatus === 'created' && state.markerTempPath && io.existsSync(state.markerTempPath)) {
-    try {
-      io.unlinkSync(state.markerTempPath)
-      state.markerTempStatus = 'removed'
-    } catch (cleanupError) {
-      state.markerTempStatus = 'cleanup-failed'
-      state.cleanupErrors.push(`marker-temp-unlink:${cleanupError.code || cleanupError.message}`)
-    }
-  }
-  // 仅清理本次运行已 rename 的正式标记；既有成功标记绝不因重复迁移被拒绝而删除
-  if (error && !state.markerCommitted && state.markerRenamedByThisRun && !state.markerPreexisting) {
-    try {
-      if (io.existsSync(state.markerPath)) {
-        io.unlinkSync(state.markerPath)
-        state.markerStatus = 'removed'
-        state.markerRenamedByThisRun = false
-      }
-    } catch (cleanupError) {
-      state.markerStatus = 'cleanup-failed'
-      state.cleanupErrors.push(`marker-unlink:${cleanupError.code || cleanupError.message}`)
-    }
-  }
-  if (error && state.chownStarted && !state.markerCommitted) {
-    try {
-      state.rollback = rollbackOwnership(options.dataDir, originalEntriesForRollback, state, io, faults)
-    } catch (rollbackError) {
-      state.rollback = {
-        status: 'failed',
-        restored: 0,
-        total: 0,
-        errors: [{ rel: '<rollback>', phase: 'exception', error: rollbackError.code || rollbackError.message }]
-      }
-    }
-  }
-  if (error && state.lockCreated && state.lockStatus !== 'removed') {
-    try {
-      io.unlinkSync(state.lockPath)
-      state.lockStatus = 'removed'
-    } catch (cleanupError) {
-      state.lockStatus = 'cleanup-failed'
-      state.cleanupErrors.push(`lock-unlink:${cleanupError.code || cleanupError.message}`)
-    }
+  // 回滚状态明确区分：rollback-complete / cleanup-failed / rollback-incomplete
+  if (error && state.cleanupErrors.length > 0 &&
+      (state.rollback.status === ROLLBACK_STATUS.COMPLETE || state.rollback.status === ROLLBACK_STATUS.NOT_NEEDED)) {
+    state.rollback.status = ROLLBACK_STATUS.CLEANUP_FAILED
   }
 
-  const cleanupIncomplete = state.cleanupErrors.length > 0
   if (!error) {
     state.status = state.lockStatus === 'cleanup-failed'
       ? MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED
       : MIGRATION_STATUS.SUCCESS
   } else if (state.markerCommitted) {
     state.status = MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED
-  } else if (state.chownStarted || state.markerRenamedByThisRun || state.markerStatus === 'cleanup-failed') {
-    state.status = state.rollback.status === 'success' && !cleanupIncomplete
-      ? MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS
-      : MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE
+  } else if (state.rollback.status === ROLLBACK_STATUS.INCOMPLETE) {
+    state.status = MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE
+  } else if (state.rollback.status === ROLLBACK_STATUS.CLEANUP_FAILED) {
+    state.status = MIGRATION_STATUS.FAILED_CLEANUP_FAILED
+  } else if (state.rollback.status === ROLLBACK_STATUS.COMPLETE) {
+    state.status = MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS
   } else {
     state.status = state.lockCreated
-      ? (cleanupIncomplete ? MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE : MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED)
+      ? MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED
       : MIGRATION_STATUS.PREFLIGHT_REJECTED
   }
 
@@ -923,11 +1177,12 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     status: state.status,
     code: ok ? null : (
       state.status === MIGRATION_STATUS.SUCCESS_CLEANUP_FAILED ? 'VOLUME_MIGRATION_CLEANUP_FAILED'
-        : state.status === MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE ? 'VOLUME_MIGRATION_ROLLBACK_INCOMPLETE'
-          : state.status === MIGRATION_STATUS.PREFLIGHT_REJECTED ? 'VOLUME_MIGRATION_PREFLIGHT_REJECTED'
-            : 'VOLUME_MIGRATION_FAILED'
+        : state.status === MIGRATION_STATUS.FAILED_CLEANUP_FAILED ? 'VOLUME_MIGRATION_CLEANUP_FAILED'
+          : state.status === MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE ? 'VOLUME_MIGRATION_ROLLBACK_INCOMPLETE'
+            : state.status === MIGRATION_STATUS.PREFLIGHT_REJECTED ? 'VOLUME_MIGRATION_PREFLIGHT_REJECTED'
+              : 'VOLUME_MIGRATION_FAILED'
     ),
-    stage: state.stage,
+    stage: state.failureStage || state.stage,
     message: error ? error.message : (ok ? null : '迁移已完成但清理失败，需按人工恢复步骤处理残留'),
     dataDir: options.dataDir,
     backupDir: state.backupRoot || null,
@@ -948,7 +1203,8 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
       name: MIGRATION_MARKER,
       status: state.markerStatus,
       tempStatus: state.markerTempStatus,
-      committed: state.markerCommitted
+      committed: state.markerCommitted,
+      filePresent: state.markerFilePresent
     },
     lock: {
       name: LOCK_FILE,
@@ -956,6 +1212,11 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
       staleLockRecovered: state.staleLockRecovered
     },
     rollback: state.rollback,
+    cleanup: {
+      stage: state.cleanupStage,
+      interrupted: state.cleanupInterrupted,
+      errors: state.cleanupErrors
+    },
     cleanupErrors: state.cleanupErrors,
     manualRecovery: state.manualRecovery
   }
@@ -971,6 +1232,13 @@ export function createFaultHooks(faultName) {
   }
   const stageStarts = (stage, prefixes) =>
     typeof stage === 'string' && prefixes.some(prefix => stage.startsWith(prefix))
+  const triggerInterrupt = label => {
+    if (typeof faults.onInterrupt === 'function') {
+      faults.onInterrupt()
+      return
+    }
+    throw inject('EINTR', label)
+  }
 
   // 严格持久化各阶段（写入/fsync/close）的受控故障注入，按 state.stage 精确命中
   const persistenceFaults = {
@@ -989,7 +1257,34 @@ export function createFaultHooks(faultName) {
     'marker-write': { hook: 'beforeWrite', prefixes: ['marker:write'] },
     'marker-fsync': { hook: 'beforeFsync', prefixes: ['marker:fsync'] },
     'marker-close': { hook: 'beforeClose', prefixes: ['marker:close'] },
-    'marker-parent-fsync': { hook: 'beforeFsync', prefixes: ['marker:parent-fsync'] }
+    'marker-parent-fsync': { hook: 'beforeFsync', prefixes: ['marker:parent-fsync'] },
+    'ownership-file-chown-fsync': { hook: 'beforeFsync', prefixes: ['ownership-file-chown:'] },
+    'ownership-file-chmod-fsync': { hook: 'beforeFsync', prefixes: ['ownership-file-chmod:'] },
+    'ownership-file-close': { hook: 'beforeClose', prefixes: ['ownership-file-'] },
+    'ownership-dir-fsync': { hook: 'beforeFsync', prefixes: ['ownership-dir:'] },
+    'ownership-dir-close': { hook: 'beforeClose', prefixes: ['ownership-dir:'] },
+    'rollback-file-fsync': { hook: 'beforeFsync', prefixes: ['rollback-file:'] },
+    'rollback-file-close': { hook: 'beforeClose', prefixes: ['rollback-file:'] },
+    'rollback-dir-fsync': { hook: 'beforeFsync', prefixes: ['rollback-dir:'] },
+    'rollback-dir-close': { hook: 'beforeClose', prefixes: ['rollback-dir:'] }
+  }
+  const rollbackPersistenceFaults = new Set([
+    'rollback-file-fsync', 'rollback-file-close', 'rollback-dir-fsync', 'rollback-dir-close'
+  ])
+  if (rollbackPersistenceFaults.has(faultName)) {
+    const { hook, prefixes } = persistenceFaults[faultName]
+    faults.beforeOwnershipEntry = (entry, index) => {
+      if (index === 2) throw inject('EIO', '模拟权限迁移中途失败以触发回滚')
+    }
+    faults[hook] = (ctx, io) => {
+      if (!stageStarts(ctx.stage, prefixes)) return
+      if (hook === 'beforeWrite') {
+        try { io.writeSync(ctx.fd, Buffer.from('{"partial":')) } catch { /* 保留注入错误 */ }
+        throw inject('EIO', `模拟${faultName}写入中途失败（stage=${ctx.stage}）`)
+      }
+      throw inject('EIO', `模拟${faultName}失败（stage=${ctx.stage}）`)
+    }
+    return faults
   }
   if (persistenceFaults[faultName]) {
     const { hook, prefixes } = persistenceFaults[faultName]
@@ -1031,6 +1326,49 @@ export function createFaultHooks(faultName) {
         return base.chmodSync(target, mode)
       }
     })
+  } else if (faultName === 'marker-unlink') {
+    // 标记 rename 后父目录 fsync 失败触发清理；清理阶段删除标记本身失败，标记残留为证据
+    faults.beforeFsync = ctx => {
+      if (stageStarts(ctx.stage, ['marker:parent-fsync'])) {
+        throw inject('EIO', '模拟标记父目录 fsync 失败触发清理')
+      }
+    }
+    faults.wrapFs = (base, state) => ({
+      ...base,
+      unlinkSync(target) {
+        if (target === state.markerPath) throw inject('EBUSY', '模拟迁移标记删除失败')
+        return base.unlinkSync(target)
+      }
+    })
+  } else if (faultName === 'marker-unlink-parent-fsync') {
+    // 标记 rename 后父目录 fsync 失败触发清理；清理时 unlink 成功但父目录 fsync 失败
+    faults.beforeFsync = ctx => {
+      if (stageStarts(ctx.stage, ['marker:parent-fsync'])) {
+        throw inject('EIO', '模拟标记父目录 fsync 失败触发清理')
+      }
+      if (stageStarts(ctx.stage, ['marker-cleanup:parent-fsync'])) {
+        throw inject('EIO', '模拟标记删除后父目录 fsync 失败')
+      }
+    }
+  } else if (faultName === 'interrupt-during-marker-unlink') {
+    // 标记 rename 后父目录 fsync 失败触发清理；清理 unlink 成功后、父目录 fsync 前进程中断
+    faults.beforeFsync = ctx => {
+      if (stageStarts(ctx.stage, ['marker:parent-fsync'])) {
+        throw inject('EIO', '模拟标记父目录 fsync 失败触发清理')
+      }
+    }
+    faults.beforeCleanupStep = name => {
+      if (name !== 'marker-cleanup:parent-fsync') return
+      triggerInterrupt('模拟标记删除过程中进程中断')
+    }
+  } else if (faultName === 'interrupt-during-rollback') {
+    faults.beforeOwnershipEntry = (entry, index) => {
+      if (index === 2) throw inject('EIO', '模拟权限迁移中途失败以触发回滚')
+    }
+    faults.beforeRollbackEntry = (entry, index) => {
+      if (index !== 1) return
+      triggerInterrupt('模拟回滚过程中进程中断')
+    }
   } else if (faultName === 'lock-unlink') {
     faults.wrapFs = (base, state) => ({
       ...base,
@@ -1058,11 +1396,7 @@ export function createFaultHooks(faultName) {
     }[faultName]
     faults.beforeStep = name => {
       if (name !== checkpointName) return
-      if (typeof faults.onInterrupt === 'function') {
-        faults.onInterrupt()
-        return
-      }
-      throw inject('EINTR', '模拟信号中断')
+      triggerInterrupt('模拟信号中断')
     }
   }
   return faults

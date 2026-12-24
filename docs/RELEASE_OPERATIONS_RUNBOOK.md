@@ -1192,8 +1192,11 @@ CI `docker-deploy-acceptance` 真实执行：镜像构建、非 root UID/GID、�
 | `migration-success-cleanup-failed` | `VOLUME_MIGRATION_CLEANUP_FAILED` | 数据与标记已持久化，但锁或临时标记清理失败；禁止当作干净成功 | 标记 `present`；锁 `cleanup-failed`（如残留） |
 | `migration-failed-rollback-success` | `VOLUME_MIGRATION_FAILED` | 权限迁移已开始但失败，按 `MANIFEST.json` 完整恢复原属主/权限与哈希 | 标记 `absent`；锁 `removed` |
 | `migration-failed-rollback-not-needed` | `VOLUME_MIGRATION_FAILED` | 权限迁移尚未开始（如备份持久化后中断），数据未被修改 | 标记 `absent`；锁 `removed` |
-| `migration-failed-rollback-incomplete` | `VOLUME_MIGRATION_ROLLBACK_INCOMPLETE` | 回滚过程再次失败，输出逐项 `rollback.errors` 与可执行人工恢复步骤 | 标记 `absent`；锁 `removed`（清理失败另报） |
-| `migration-preflight-rejected` | `VOLUME_MIGRATION_PREFLIGHT_REJECTED` | 前置身份/真实路径/权限/已有标记检查拒绝，未修改任何数据 | 标记 `absent`（因已有标记拒绝时为 `present`，且绝不删除既有标记）；锁 `not-created` |
+| `migration-failed-rollback-incomplete` | `VOLUME_MIGRATION_ROLLBACK_INCOMPLETE` | 回滚过程再次失败/回滚同步失败/回滚中断，输出逐项 `rollback.errors` 与可执行人工恢复步骤 | 标记 `absent`（清理失败时见 `marker.status`）；锁 `removed`（清理失败另报） |
+| `migration-failed-cleanup-failed` | `VOLUME_MIGRATION_CLEANUP_FAILED` | 数据属主/权限已回滚，但标记删除或锁清理未获得持久化确认；`rollback.status=cleanup-failed`，不得视为回滚干净成功 | 标记 `cleanup-failed`/`removed`；锁 `removed`（清理失败另报） |
+| `migration-preflight-rejected` | `VOLUME_MIGRATION_PREFLIGHT_REJECTED` | 前置身份/真实路径/权限/已有标记检查拒绝，未修改任何数据 | 标记 `absent`（因已有标记拒绝时为 `present` 或 `inconsistent`，且绝不删除既有标记）；锁 `not-created` |
+
+- **回滚状态**：`rollback.status` 明确区分 `rollback-complete`（数据权限已完整恢复并严格同步）、`cleanup-failed`（数据回滚完整但标记/锁清理未持久确认）、`rollback-incomplete`（回滚本身有失败项或中断），以及无需回滚时的 `not-needed`。
 
 - **原子标记**：先写 `<MIGRATION_MARKER>.tmp-<随机>`（`wx` 0o600），再设置目标属主与 `0640`，最后 `renameSync` 为正式标记。创建、写入中途、chown、chmod 任一失败均清理临时标记并回滚属主，不留下会被误认为成功的标记；失败清理只处理本次运行创建的标记，重复迁移被拒绝时绝不删除上一次成功迁移的合法标记。
 - **锁与陈旧锁**：锁文件记录 PID 与创建时间；活动进程持锁时拒绝并发迁移，进程已退出的陈旧锁允许安全接管重试；锁删除失败如实报告在 `cleanupErrors` 与 `lock.status`，并输出人工清理命令。残留 root-owned 迁移锁会触发服务身份/权限门禁 `FAMILYVAULT_DATA_PERMISSION` 拒绝启动，须按人工恢复步骤清理锁后再启动服务，不得放宽权限检查。
@@ -1223,9 +1226,9 @@ node --test "server/tests/*.test.mjs"
 node scripts/docker-acceptance.mjs
 ```
 
-Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接、祖先符号链接、真实路径嵌套、不安全权限、正常独立目录；迁移成功、22 类受控故障注入（含备份文件 fsync/close、目录 fsync、MANIFEST/BACKUP_VERIFIED 写入/fsync/close、成功标记 fsync/close、rename 后父目录 fsync、备份持久化后与标记提交前中断）、回滚不完整、锁删除失败、陈旧锁安全重试，逐项核验最终文件、属主、权限与标记/锁状态。
+Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接、祖先符号链接、真实路径嵌套、不安全权限、正常独立目录；迁移成功、35 类受控故障注入（含备份文件 fsync/close、目录 fsync、MANIFEST/BACKUP_VERIFIED 写入/fsync/close、成功标记 fsync/close、rename 后父目录 fsync、标记删除后父目录 fsync、权限元数据文件/目录 fsync 与 close、回滚文件/目录 fsync 与 close、备份持久化后/标记提交前/标记删除中/回滚中/权限迁移后中断）、回滚不完整、清理失败、锁删除失败、陈旧锁安全重试，逐项核验最终文件、属主、权限与标记/锁状态。
 
-受控故障注入仅在 CI 显式设置 `FAMILYVAULT_MIGRATION_FAULT_INJECTION=1` 与 `--fault <name>` 时启用；禁止在生产环境设置该变量。全部 22 个注入点见 `FAULT_NAMES`（第三十阶段新增 13 项持久化故障注入）。
+受控故障注入仅在 CI 显式设置 `FAMILYVAULT_MIGRATION_FAULT_INJECTION=1` 与 `--fault <name>` 时启用；禁止在生产环境设置该变量。全部 35 个注入点见 `FAULT_NAMES`（第三十阶段 22 项，第三十一阶段新增 13 项）。
 
 ### 22.5 人工恢复步骤（回滚不完整或清理失败时）
 
@@ -1270,3 +1273,39 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 - POSIX 目录 fsync 使用 `O_RDONLY|O_DIRECTORY`；Windows NTFS 使用 `O_RDWR`（映射 `FlushFileBuffers`），由 `server/src/utils/durableDirectorySync.js` 统一提供，open/fsync/close 任一步失败均 fail-closed。
 - Windows 不映射 POSIX 组/其他写位，`assertBackupRealPaths()` 在 Windows 改为非只读/可写属性校验；Linux 仍严格禁止 `0o022` 与符号链接。
 - 失败后恢复步骤沿用第 22.5 节；仅当 `BACKUP_VERIFIED.json` 与 `MANIFEST.json` 均存在且 `verified.durableBackup=true` 时，备份才可作为恢复依据。
+
+## 24. 迁移权限元数据、回滚与标记清理严格持久化（第三十一阶段）
+
+**验收原则**：权限元数据没有严格持久化，不得提交成功标记；回滚没有严格持久化，不得报告回滚完成；标记删除没有父目录 fsync，不得报告清理成功。
+
+### 24.1 权限元数据严格持久化（`applyOwnership` / `fsyncFileStrict`）
+
+1. 普通文件：`chown` → `fsyncFileStrict`（`open('r+')` → 文件 `fsync` → 严格检查 `close`）→ `chmod 0640` → 再次 `fsyncFileStrict`；
+2. 目录：`chown` → `chmod 0750` → `fsyncDirStrict`（POSIX `O_RDONLY|O_DIRECTORY`，Windows `O_RDWR`→`FlushFileBuffers`）；根目录 `.` 与普通目录同等纳入同步范围；
+3. 所有文件与目录均按「文件优先、目录逆序（含根目录最后）」完成权限修改与严格同步后，才允许进入哈希复核与成功标记提交；任一 fsync 或 close 失败立即抛出并报告精确 `stage`，进入回滚且绝不写成功标记。
+
+### 24.2 回滚持久化（`rollbackOwnership`）
+
+1. 恢复每个条目 UID/GID/mode 后，文件调用 `fsyncFileStrict`、目录调用 `fsyncDirStrict`（含根目录）；fsync/close 失败逐项记录到 `rollback.errors`（含 `rel`、`phase`、`stage`、`error`）；
+2. 任一项失败或回滚过程被中断，`rollback.status=rollback-incomplete` 且顶层 `status=migration-failed-rollback-incomplete`，绝不报告回滚完成；`rollback.interrupted=true` 如实标记中断；
+3. 回滚失败时独立备份（`MANIFEST.json`、`BACKUP_VERIFIED.json` 与全部文件）始终保留，`manualRecovery` 输出逐项失败与离线恢复命令。
+
+### 24.3 迁移标记删除与父目录 fsync
+
+1. 删除临时标记或 rename 后本次新建的正式标记统一通过 `unlinkDurableFile()`：`unlink` → 严格 `fsync` 父目录（`/app/data`）；
+2. unlink 成功但父目录 fsync 失败时，`marker.status=cleanup-failed`、`marker.filePresent=false`、`cleanupErrors` 记录 `marker-unlink-parent-fsync:*`，`rollback.status=cleanup-failed`、顶层 `status=migration-failed-cleanup-failed`，绝不报告成功；
+3. `marker.status=removed` 仅在 unlink 与父目录 fsync 均成功时设置；既有成功标记（`markerPreexisting`）在失败路径绝不删除；若残留标记与数据卷归属不一致，下次迁移前置检查返回 `marker.status=inconsistent` 与 `migration-preflight-rejected`，明确拒绝误判为已完成迁移，并提示按人工步骤清理后再重试；
+4. 清理阶段收到中断信号时记录 `cleanup.interrupted=true` 与失败项，不吞掉中断仍可能进行的危险步骤；`cleanup.stage`/`cleanup.errors` 如实输出。
+
+### 24.4 第三十一阶段新增故障注入（共 35 项）
+
+- 标记清理：`marker-unlink`、`marker-unlink-parent-fsync`、`interrupt-during-marker-unlink`；
+- 权限元数据：`ownership-file-chown-fsync`、`ownership-file-chmod-fsync`、`ownership-file-close`、`ownership-dir-fsync`、`ownership-dir-close`；
+- 回滚持久化：`rollback-file-fsync`、`rollback-file-close`、`rollback-dir-fsync`、`rollback-dir-close`、`interrupt-during-rollback`；
+- 既有：`marker-parent-fsync` 现同时验证「标记删除成功 + 父目录 fsync 成功」路径（`marker.status=removed`）。
+
+### 24.5 平台差异与未解决风险
+
+- POSIX 普通文件可 `O_RDONLY`/`r+` fsync；Windows 只读句柄 FlushFileBuffers 返回 EPERM，因此 `fsyncFileStrict` 统一使用 `'r+'`（迁移以 root/属主显式执行）；
+- `ownership-dir-fsync` 与 `rollback-dir-fsync` 覆盖根目录 `.` 的同步，单元测试另有仅针对 `ownership-dir:.` 的定向断言；
+- SIGKILL 或宿主机断电仍无法捕获，可能残留迁移锁或未完成清理；依赖陈旧锁/不一致标记拒绝与 `manualRecovery` 处理；同 UID 目录 TOCTOU 仍依赖部署权限边界；故障注入开关必须在生产编排禁止设置。

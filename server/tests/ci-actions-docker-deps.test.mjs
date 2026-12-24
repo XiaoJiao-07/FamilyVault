@@ -120,7 +120,7 @@ test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 
   ]) {
     assert.ok(windowsJob.includes(testFile), `Windows Job 必须运行恢复持久化测试 ${testFile}`)
   }
-  assert.match(windowsJob, /Windows NTFS 数据卷迁移备份与成功标记严格持久化专项测试/, 'Windows NTFS Job 必须显式运行迁移严格持久化专项测试')
+  assert.match(windowsJob, /Windows NTFS 数据卷迁移[\s\S]*严格持久化专项测试/, 'Windows NTFS Job 必须显式运行迁移严格持久化专项测试')
   assert.match(windowsJob, /node --test server\/tests\/docker-volume-migration-safety\.test\.mjs/, 'Windows NTFS Job 必须运行 docker-volume-migration-safety 真实文件系统测试')
   assert.match(windowsJob, /node --test 'server\/tests\/\*\.test\.mjs'/, 'Windows Job 必须运行服务端全量测试回归')
 
@@ -344,6 +344,23 @@ test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () =
   assert.match(migration, /state\.backupPersisted = true/, '备份严格持久化完成前禁止修改原始数据')
   assert.match(migration, /marker-parent-fsync/, '标记 rename 后必须严格 fsync 父目录')
   assert.match(migration, /FAMILYVAULT_MIGRATION_FAULT_INJECTION/, '故障注入必须显式受控开启')
+  // 第三十一阶段：权限元数据/回滚/标记删除严格持久化
+  assert.match(migration, /ROLLBACK_STATUS/, '回滚状态必须明确区分 rollback-complete / cleanup-failed / rollback-incomplete')
+  assert.match(migration, /rollback-complete/, '必须使用 rollback-complete 状态')
+  assert.match(migration, /rollback-incomplete/, '必须使用 rollback-incomplete 状态')
+  assert.match(migration, /fsyncFileStrict/, '普通文件权限元数据变更后必须严格 fsync 与检查 close')
+  assert.match(migration, /unlinkDurableFile/, '标记删除后必须严格 fsync 父目录')
+  assert.match(migration, /marker-unlink-parent-fsync/, '必须覆盖标记删除后父目录 fsync 失败')
+  assert.match(migration, /ownership-file-chown-fsync/, '必须覆盖普通文件 chown 后 fsync 失败')
+  assert.match(migration, /ownership-file-chmod-fsync/, '必须覆盖普通文件 chmod 后 fsync 失败')
+  assert.match(migration, /ownership-file-close/, '必须覆盖普通文件 close 失败')
+  assert.match(migration, /ownership-dir-fsync/, '必须覆盖目录 fsync 失败')
+  assert.match(migration, /ownership-dir-close/, '必须覆盖目录 close 失败')
+  assert.match(migration, /rollback-file-fsync/, '必须覆盖回滚文件 fsync 失败')
+  assert.match(migration, /rollback-dir-fsync/, '必须覆盖回滚目录 fsync 失败')
+  assert.match(migration, /interrupt-during-marker-unlink/, '必须覆盖标记删除过程中进程中断')
+  assert.match(migration, /interrupt-during-rollback/, '必须覆盖回滚过程中进程中断')
+  assert.match(migration, /FAILED_CLEANUP_FAILED/, '失败且清理失败必须与回滚不完整区分')
 
   const acceptance = read('scripts/docker-acceptance.mjs')
   for (const needle of [
@@ -355,9 +372,17 @@ test('Docker 非 root 运行与旧卷迁移门禁（第二十八阶段）', () =
     'FAMILYVAULT_DATA_PERMISSION',
     'FAMILYVAULT_IDENTITY_MISMATCH',
     'migration-failed-rollback-incomplete',
+    'migration-failed-cleanup-failed',
     'migration-success-cleanup-failed',
     'backup-file-fsync',
     'marker-parent-fsync',
+    'marker-unlink-parent-fsync',
+    'ownership-file-chown-fsync',
+    'ownership-file-chmod-fsync',
+    'ownership-dir-fsync',
+    'rollback-file-fsync',
+    'rollback-dir-fsync',
+    'interrupt-during-rollback',
     'strictPersistence',
     'legacyVolumeMigration'
   ]) {

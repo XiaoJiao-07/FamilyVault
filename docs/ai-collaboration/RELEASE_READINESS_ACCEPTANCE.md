@@ -1857,3 +1857,39 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `50ae04ca043dc8ee258a
 4. 7 项 `plist` High 仍为 `accepted`（未调整门禁）；单实例、登录限流单进程内存等既有边界不变。
 
 请技术负责人独立复核：备份与标记每一步是否真正 fsync 并严格检查 close；失败场景是否均未修改原始数据且未伪报成功；Linux / Windows NTFS / Docker 全量结果是否可接受。等待复核意见，不自行宣布 PR 获批或合并。
+
+# 第三十一阶段：迁移权限元数据、回滚与标记清理严格持久化（2026-12-24）
+
+PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `c1f62d122b9e55802d219471060061e4de4b35a6`。本阶段仅处理迁移事务的持久化闭包、权限元数据同步、回滚可靠性与故障注入测试；不修改 `main`、不合并 PR、不部署生产、不接触真实用户数据/备份、不删除真实数据卷、不降低既有安全断言、不调整 7 项 `plist` accepted 依赖告警。等待独立技术复核，不自行合并。
+
+## 1. 修改文件
+
+| 文件 | 变更 |
+|---|---|
+| `scripts/docker-volume-migrate.mjs` | `ROLLBACK_STATUS` 与 `migration-failed-cleanup-failed`；`fsyncFileStrict`；`applyOwnership` 文件 chown/chmod 分别 fsync、目录（含根目录）fsync；`rollbackOwnership` 逐项持久化同步并区分 complete/cleanup-failed/incomplete；`unlinkDurableFile` 标记删除后父目录严格 fsync；失败路径保留既有标记与扰动证据；不一致残留标记前置拒绝；35 类故障注入 |
+| `server/tests/docker-volume-migration-safety.test.mjs` | 跨平台（Linux / Windows NTFS）真实文件系统 35 类故障注入测试；根目录 `ownership-dir:.` 定向断言；标记清理成功/失败/中断与下次运行不误判断言；回滚 fsync/close/中断与恢复证据断言 |
+| `scripts/docker-acceptance.mjs` | Docker 8c 扩展为 34 项循环故障注入 + `lock-unlink`（共 35），覆盖权限元数据、标记清理、回滚持久化与中断，并验证不一致标记下次拒绝与人工清理后重试 |
+| `server/tests/ci-actions-docker-deps.test.mjs` | 静态门禁同步第三十一阶段原语、状态与故障注入点及 CI 步骤 |
+| `.github/workflows/ci.yml` | Linux 与 Windows NTFS 迁移专项步骤标题更新为第三十一阶段（执行同一真实文件系统测试文件） |
+| `docs/RELEASE_OPERATIONS_RUNBOOK.md` | 第 22 节状态表与故障注入数量更新；新增第 24 节 |
+| `docs/QUICKSTART.md` | 同步权限元数据/回滚/标记清理严格持久化与状态语义 |
+
+## 2. 实现要点
+
+- **权限元数据**：普通文件 `chown → fsyncFileStrict('r+') → chmod → fsyncFileStrict`，目录 `chown → chmod → fsyncDirStrict`；`ownershipOrder` 逆序遍历目录使根目录 `.` 最后完成同步；全部成功后才允许提交成功标记；fsync/close 异常不吞掉。
+- **回滚**：`rollbackOwnership` 对文件/目录恢复 UID/GID/mode 后严格 fsync（含根目录），失败逐项记录 `{rel, phase, stage, error}` 并报 `rollback-incomplete`；回滚中断时停止后续条目并标记 `interrupted`；保留独立备份与 `MANIFEST.json`/`BACKUP_VERIFIED.json` 恢复步骤。
+- **标记清理**：临时标记与正式标记删除统一 `unlinkDurableFile`（unlink → 父目录严格 fsync）；unlink 成功但父目录 fsync 失败报告 `cleanup-failed`，不报告成功；既有成功标记在失败路径绝不删除；残留不一致标记下次运行输出 `marker.status=inconsistent` 与 `migration-preflight-rejected`。
+- **状态区分**：`rollback.status` 为 `rollback-complete` / `cleanup-failed` / `rollback-incomplete` / `not-needed`；顶层新增 `migration-failed-cleanup-failed`，`marker` 新增 `filePresent`，`cleanup` 新增 `stage`/`interrupted`/`errors`。
+
+## 3. 验证与结果
+
+最终 CI Run、各 Job 结论与 35 类故障注入实测明细以 PR 完成评论及最终交付报告为准；本地 Windows NTFS 真实文件系统测试与 Windows 服务端全量已执行并通过，不在文档内伪造尚未运行的 CI 结果。
+
+## 4. 未解决风险
+
+1. SIGKILL 或宿主机断电无法捕获，仍可能残留迁移锁或未持久化清理；由陈旧锁恢复、不一致标记拒绝与人工恢复步骤处理。
+2. 第二十七阶段目录 TOCTOU 仍依赖部署目录权限边界；非 root 运行缩小影响面但未消除同 UID 本地进程竞态。
+3. 备份卷容量与生命周期由运维管理；故障注入开关依赖 `FAMILYVAULT_MIGRATION_FAULT_INJECTION=1` 与 `--fault` 双重显式开启，生产编排须禁止设置该变量。
+4. 7 项 `plist` High 仍为 `accepted`（未调整门禁）；单实例、登录限流单进程内存等既有边界不变。
+
+请技术负责人独立复核：权限元数据与回滚是否逐项严格 fsync 且检查 close；标记删除父目录 fsync 失败是否必然报告清理失败；失败场景是否均未误报迁移/回滚成功、未删除备份、未误删既有标记且下次运行不误判；等待复核意见，不自行合并。

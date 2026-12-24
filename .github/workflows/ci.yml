@@ -27,7 +27,7 @@ jobs:
           node --test server/tests/*.test.mjs
           node --test client/tests/*.test.mjs
 
-      - name: 数据卷迁移备份与成功标记严格持久化专项测试（第三十阶段 / Linux 真实文件系统）
+      - name: 数据卷迁移权限元数据、回滚与标记清理严格持久化专项测试（第三十一阶段 / Linux 真实文件系统）
         run: |
           node --test server/tests/docker-volume-migration-safety.test.mjs
 
@@ -172,7 +172,7 @@ jobs:
           node --test server/tests/media-durability.test.mjs server/tests/media-backup.test.mjs server/tests/media-archive.test.mjs server/tests/media-switch-compat.test.mjs server/tests/media-handle-cleanup-safety.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Windows NTFS 数据卷迁移备份与成功标记严格持久化专项测试（第三十阶段 / 真实 NTFS 目录 fsync）
+      - name: Windows NTFS 数据卷迁移权限元数据、回滚与标记清理严格持久化专项测试（第三十一阶段 / 真实 NTFS 目录 fsync）
         shell: pwsh
         run: |
           node --test server/tests/docker-volume-migration-safety.test.mjs

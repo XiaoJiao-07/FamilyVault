@@ -10,6 +10,7 @@ import {
   MIGRATION_MARKER,
   LOCK_FILE,
   MIGRATION_STATUS,
+  ROLLBACK_STATUS,
   FAULT_NAMES,
   assertBackupRealPaths,
   inspectPathChain,
@@ -20,6 +21,7 @@ import {
   copyFileDurable,
   durableWriteFile,
   fsyncDirStrict,
+  fsyncFileStrict,
   mkdirDurable
 } from '../../scripts/docker-volume-migrate.mjs'
 import {
@@ -158,11 +160,18 @@ test('故障注入点清单与参数门禁', () => {
     'backup-dir-fsync', 'backup-file-close', 'backup-file-fsync',
     'backup-verified-close', 'backup-verified-fsync', 'backup-verified-write',
     'interrupt-after-backup', 'interrupt-after-ownership', 'interrupt-before-marker-commit',
+    'interrupt-during-marker-unlink', 'interrupt-during-rollback',
     'lock-unlink', 'manifest-close', 'manifest-fsync', 'manifest-write',
     'marker-chmod', 'marker-chown', 'marker-close', 'marker-create',
-    'marker-fsync', 'marker-parent-fsync', 'marker-write',
-    'ownership-midway', 'rollback-failure'
+    'marker-fsync', 'marker-parent-fsync', 'marker-unlink', 'marker-unlink-parent-fsync',
+    'marker-write',
+    'ownership-dir-close', 'ownership-dir-fsync',
+    'ownership-file-chmod-fsync', 'ownership-file-chown-fsync', 'ownership-file-close',
+    'ownership-midway',
+    'rollback-dir-close', 'rollback-dir-fsync', 'rollback-failure',
+    'rollback-file-close', 'rollback-file-fsync'
   ])
+  assert.equal(FAULT_NAMES.size, 35, '第三十一阶段后故障注入点应为 35 项')
   assert.throws(() => parseArgs(['--data-dir', '/app/data', '--backup-dir', '/backup']), /--yes/)
   assert.throws(() => parseArgs(['--data-dir', '/app/data', '--backup-dir', '/backup', '--yes', '--fault', 'marker-create']), /受控故障注入验收环境/)
   const prev = process.env.FAMILYVAULT_MIGRATION_FAULT_INJECTION
@@ -314,6 +323,16 @@ test('真实文件系统：严格目录 fsync、文件 fsync 与严格 close 失
     assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), { ok: true })
     assert.equal(fsyncCalls.length, 2, '复制与写入各触发一次文件 fsync')
 
+    // 普通文件严格 fsync：真实文件 fsync 成功；fsync/close 失败均必须抛出
+    fsyncFileStrict(target, trackingIo, null, 'test-file')
+    assert.equal(fsyncCalls.length, 3, 'fsyncFileStrict 必须对文件执行真实 fsync')
+    fsyncFail = true
+    assert.throws(() => fsyncFileStrict(target, trackingIo, null, 'test-file-fsync'), /EIO/, '文件 fsync 失败必须抛出')
+    fsyncFail = false
+    closeFail = true
+    assert.throws(() => fsyncFileStrict(target, trackingIo, null, 'test-file-close'), /EBADF/, '文件 close 失败必须抛出')
+    closeFail = false
+
     fsyncFail = true
     const fsyncFailFile = path.join(nested, 'fsync-fail.json')
     assert.throws(() => durableWriteFile(fsyncFailFile, 'x', trackingIo), /EIO/)
@@ -380,7 +399,7 @@ if (IS_LINUX) {
   })
 }
 
-test('真实文件系统（Linux / Windows NTFS）：严格持久化迁移、22 类故障注入、回滚与陈旧锁恢复', async () => {
+test('真实文件系统（Linux / Windows NTFS）：35 类故障注入、权限元数据与回滚严格持久化、标记清理与陈旧锁恢复', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-migration-fault-test-'))
   const dataDir = path.join(root, 'data')
   const backupDir = path.join(root, 'backup')
@@ -412,6 +431,7 @@ test('真实文件系统（Linux / Windows NTFS）：严格持久化迁移、22 
       assert.equal(result.status, MIGRATION_STATUS.SUCCESS)
       assert.equal(result.verified.durableBackup, true)
       assert.equal(result.verified.durableMarker, true)
+      assert.equal(result.rollback.status, ROLLBACK_STATUS.NOT_NEEDED)
       assert.equal(result.marker.committed, true)
       assert.equal(result.lock.status, 'removed')
       const after = snapshot(10001)
@@ -478,12 +498,19 @@ test('真实文件系统（Linux / Windows NTFS）：严格持久化迁移、22 
       assert.equal(after.dbHash, before.dbHash)
       assert.equal(after.badOwners, 0, `${fault} 回滚后属主必须全部恢复`)
       assert.equal(after.badModes, 0, `${fault} 回滚后权限必须全部恢复`)
+      assert.equal(result.rollback.status, ROLLBACK_STATUS.COMPLETE, `${fault} 回滚必须持久化完成`)
+      assert.equal(result.rollback.errors.length, 0)
+      if (fault === 'marker-parent-fsync') {
+        // marker rename 后失败 → 清理删除标记并严格 fsync 父目录成功，才可报告 removed
+        assert.equal(result.marker.status, 'removed', '标记删除及父目录 fsync 成功必须报告 removed')
+        assert.equal(result.marker.filePresent, false)
+        assert.equal(result.cleanupErrors.length, 0)
+      }
     }
 
-    // 权限迁移/回滚/中断类故障
+    // 权限迁移中途失败与既有中断类故障
     const otherFaults = {
       'ownership-midway': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
-      'rollback-failure': MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE,
       'interrupt-after-backup': MIGRATION_STATUS.FAILED_ROLLBACK_NOT_NEEDED,
       'interrupt-before-marker-commit': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS,
       'interrupt-after-ownership': MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS
@@ -506,20 +533,198 @@ test('真实文件系统（Linux / Windows NTFS）：严格持久化迁移、22 
       assert.equal(after.lockExists, false)
       assert.equal(after.dbHash, before.dbHash)
       assert.ok(after.backupCount >= 1)
-      if (fault === 'rollback-failure') {
-        assert.equal(result.rollback.status, 'incomplete')
-        assert.ok(result.rollback.errors.length >= 1)
-        assert.ok(result.manualRecovery.some(s => s.includes('MANIFEST.json')))
-        assert.ok(result.manualRecovery.some(s => s.includes('docker run')))
-        assert.ok(after.badOwners > 0 || after.badModes > 0, '回滚不完整应保留未恢复项')
-      } else if (fault === 'interrupt-after-backup') {
-        assert.equal(result.rollback.status, 'not-needed', '备份持久化后中断无需回滚')
+      if (fault === 'interrupt-after-backup') {
+        assert.equal(result.rollback.status, ROLLBACK_STATUS.NOT_NEEDED, '备份持久化后中断无需回滚')
         assert.equal(after.badOwners, 0)
         assert.equal(after.badModes, 0)
       } else {
-        assert.equal(result.rollback.status, 'success', `${fault} 应回滚成功`)
+        assert.equal(result.rollback.status, ROLLBACK_STATUS.COMPLETE, `${fault} 应回滚完成并持久化`)
+        assert.equal(result.rollback.errors.length, 0)
         assert.equal(after.badOwners, 0)
         assert.equal(after.badModes, 0)
+      }
+    }
+
+    // 权限元数据严格持久化失败：普通文件 chown/chmod 后 fsync、文件 close、目录 fsync/close
+    // 失败均必须回滚且回滚本身严格持久化；不得提交成功标记。
+    const ownershipDurabilityFaults = [
+      'ownership-file-chown-fsync', 'ownership-file-chmod-fsync', 'ownership-file-close',
+      'ownership-dir-fsync', 'ownership-dir-close'
+    ]
+    for (const fault of ownershipDurabilityFaults) {
+      const { io, options, snapshot } = reset()
+      const before = snapshot()
+      const result = await runMigration(options, {
+        fsImpl: io,
+        processUid: 0,
+        faults: { ...createFaultHooks(fault), handleSignals: false }
+      })
+      const after = snapshot()
+      assert.equal(result.ok, false, `${fault} 必须失败`)
+      assert.equal(result.status, MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS, `${fault} 应回滚成功`)
+      assert.match(result.stage, /^ownership-/, `${fault} 必须明确报告权限持久化失败阶段：${result.stage}`)
+      assert.equal(result.verified.durableBackup, true)
+      assert.equal(result.verified.durableMarker, false, `${fault} 不得提交成功标记`)
+      assert.equal(result.marker.committed, false)
+      assert.equal(result.rollback.status, ROLLBACK_STATUS.COMPLETE, `${fault} 回滚必须持久化完成`)
+      assert.equal(result.rollback.errors.length, 0)
+      assert.equal(result.cleanupErrors.length, 0)
+      assert.equal(after.markerExists, false)
+      assert.deepEqual(after.tempMarkers, [])
+      assert.equal(after.lockExists, false)
+      assert.equal(after.dbHash, before.dbHash)
+      assert.equal(after.badOwners, 0, `${fault} 回滚后属主必须全部恢复`)
+      assert.equal(after.badModes, 0, `${fault} 回滚后权限必须全部恢复`)
+      assert.ok(after.backupCount >= 1)
+    }
+
+    // 根目录必须纳入权限元数据同步范围：仅在 fsync('ownership-dir:.') 注入失败，
+    // 若根目录未同步则故障不会触发，迁移将错误成功。
+    {
+      const { io, options, snapshot } = reset()
+      const result = await runMigration(options, {
+        fsImpl: io,
+        processUid: 0,
+        faults: {
+          handleSignals: false,
+          beforeFsync: ctx => {
+            if (ctx.stage !== 'ownership-dir:.') return
+            const err = new Error('FAULT:root-dir-fsync 模拟根目录 fsync 失败')
+            err.code = 'EIO'
+            throw err
+          }
+        }
+      })
+      assert.equal(result.ok, false, '根目录 fsync 失败必须中止迁移')
+      assert.equal(result.stage, 'ownership-dir:.', '必须明确报告根目录同步失败阶段')
+      assert.equal(result.status, MIGRATION_STATUS.FAILED_ROLLBACK_SUCCESS)
+      assert.equal(result.rollback.status, ROLLBACK_STATUS.COMPLETE)
+      assert.equal(result.verified.durableMarker, false)
+      const after = snapshot(0)
+      assert.equal(after.markerExists, false)
+      assert.equal(after.badOwners, 0)
+      assert.equal(after.badModes, 0)
+    }
+
+    // 迁移标记删除与父目录 fsync：unlink 成功但父目录 fsync 失败/中断必须报告清理失败；
+    // 标记 unlink 本身失败时标记残留为证据，下次运行不得误判迁移已完成。
+    const markerCleanupFaults = {
+      'marker-unlink': { markerPresent: true, label: 'marker-unlink:', interrupted: false },
+      'marker-unlink-parent-fsync': { markerPresent: false, label: 'marker-unlink-parent-fsync:', interrupted: false },
+      'interrupt-during-marker-unlink': { markerPresent: false, label: 'marker-unlink-parent-fsync:', interrupted: true }
+    }
+    for (const fault of Object.keys(markerCleanupFaults)) {
+      const spec = markerCleanupFaults[fault]
+      const { io, options, snapshot } = reset()
+      const before = snapshot()
+      const result = await runMigration(options, {
+        fsImpl: io,
+        processUid: 0,
+        faults: { ...createFaultHooks(fault), handleSignals: false }
+      })
+      const after = snapshot()
+      assert.equal(result.ok, false, `${fault} 必须失败`)
+      assert.equal(result.status, MIGRATION_STATUS.FAILED_CLEANUP_FAILED, `${fault} 状态应为失败且清理失败`)
+      assert.notEqual(result.status, MIGRATION_STATUS.SUCCESS)
+      assert.equal(result.verified.durableBackup, true)
+      assert.equal(result.verified.durableMarker, false)
+      assert.equal(result.marker.committed, false)
+      assert.equal(result.marker.status, 'cleanup-failed', `${fault} 标记清理失败必须如实报告`)
+      assert.equal(result.marker.filePresent, spec.markerPresent, `${fault} 标记文件实际存在状态必须如实报告`)
+      assert.equal(result.rollback.status, ROLLBACK_STATUS.CLEANUP_FAILED, `${fault} 回滚状态应为 cleanup-failed`)
+      assert.equal(result.rollback.errors.length, 0, `${fault} 数据属主/权限回滚本身应完整`)
+      assert.ok(result.cleanupErrors.some(e => e.includes(spec.label)), `${fault} 必须报告清理失败阶段：${result.cleanupErrors}`)
+      assert.equal(result.cleanup.interrupted, spec.interrupted, `${fault} 清理中断标记不符`)
+      assert.ok(result.manualRecovery.some(s => s.includes('MANIFEST.json')), `${fault} 必须保留备份与恢复说明`)
+      assert.ok(result.manualRecovery.some(s => s.includes('迁移标记清理失败')), `${fault} 必须给出标记清理恢复步骤`)
+      assert.equal(after.markerExists, spec.markerPresent, `${fault} 标记最终文件状态不符`)
+      assert.deepEqual(after.tempMarkers, [])
+      assert.equal(after.lockExists, false)
+      assert.equal(after.dbHash, before.dbHash)
+      assert.equal(io.lstatSync(path.join(dataDir, 'database.sqlite')).uid, 0, `${fault} 数据属主必须回滚为原属主`)
+      assert.ok(after.backupCount >= 1, `${fault} 独立备份必须保留`)
+      const latestBackup = fs.readdirSync(backupDir).filter(n => n.startsWith('familyvault-volume-backup-')).sort().pop()
+      assert.equal(fs.existsSync(path.join(backupDir, latestBackup, 'BACKUP_VERIFIED.json')), true, `${fault} 备份证据必须保留`)
+
+      if (fault === 'marker-unlink') {
+        // 残留成功标记但数据未迁移完成：下次运行不得误判为已完成
+        const next = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
+        assert.equal(next.ok, false, '残留不一致标记时下次运行不得报告成功')
+        assert.equal(next.status, MIGRATION_STATUS.PREFLIGHT_REJECTED)
+        assert.equal(next.marker.status, 'inconsistent', '残留标记与数据状态不一致必须标记为 inconsistent')
+        assert.match(next.message, /未处于迁移完成状态/, '必须明确提示不得误判为已完成迁移')
+        assert.equal(fs.existsSync(path.join(dataDir, MIGRATION_MARKER)), true, '不得自动删除残留标记证据')
+        assert.equal(next.backupDir, null, '不一致标记拒绝时不得创建新备份或修改数据')
+        // 按人工恢复步骤清理残留标记后允许安全重试
+        fs.unlinkSync(path.join(dataDir, MIGRATION_MARKER))
+        const retry = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
+        assert.equal(retry.ok, true, '人工清理残留标记后应可安全重试成功')
+        assert.equal(retry.status, MIGRATION_STATUS.SUCCESS)
+      } else if (fault === 'interrupt-during-marker-unlink') {
+        // 标记已删除但父目录 fsync 未确认；数据已完整回滚，重试应从零重新迁移并成功
+        const retry = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
+        assert.equal(retry.ok, true, '清理失败且数据已回滚后必须允许安全重试')
+        assert.equal(retry.status, MIGRATION_STATUS.SUCCESS)
+      }
+    }
+
+    // 回滚严格持久化失败：文件/目录 fsync、close 失败及回滚中断均必须报告 rollback-incomplete，
+    // 不得错误报告回滚成功；保留独立备份与恢复步骤。
+    const rollbackDurabilityFaults = [
+      'rollback-failure', 'rollback-file-fsync', 'rollback-file-close',
+      'rollback-dir-fsync', 'rollback-dir-close', 'interrupt-during-rollback'
+    ]
+    for (const fault of rollbackDurabilityFaults) {
+      const { io, options, snapshot } = reset()
+      const before = snapshot()
+      const result = await runMigration(options, {
+        fsImpl: io,
+        processUid: 0,
+        faults: { ...createFaultHooks(fault), handleSignals: false }
+      })
+      const after = snapshot()
+      assert.equal(result.ok, false, `${fault} 必须失败`)
+      assert.equal(result.status, MIGRATION_STATUS.FAILED_ROLLBACK_INCOMPLETE, `${fault} 状态应为回滚不完整`)
+      assert.equal(result.verified.durableBackup, true, `${fault} 备份必须已严格持久化并保留`)
+      assert.equal(result.verified.durableMarker, false, `${fault} 不得提交成功标记`)
+      assert.equal(result.rollback.status, ROLLBACK_STATUS.INCOMPLETE, `${fault} 回滚不得报告完整`)
+      assert.ok(result.rollback.errors.length >= 1, `${fault} 必须逐项记录回滚失败`)
+      assert.ok(result.manualRecovery.some(s => s.includes('MANIFEST.json')), `${fault} 必须保留备份恢复说明`)
+      assert.ok(result.manualRecovery.some(s => s.includes('docker run')), `${fault} 必须输出可执行恢复命令`)
+      assert.equal(after.markerExists, false)
+      assert.deepEqual(after.tempMarkers, [])
+      assert.equal(after.lockExists, false)
+      assert.equal(after.dbHash, before.dbHash)
+      assert.ok(after.backupCount >= 1)
+      const latestBackup = fs.readdirSync(backupDir).filter(n => n.startsWith('familyvault-volume-backup-')).sort().pop()
+      assert.equal(fs.existsSync(path.join(backupDir, latestBackup, 'BACKUP_VERIFIED.json')), true, `${fault} 备份证据必须保留`)
+      if (fault === 'interrupt-during-rollback') {
+        assert.equal(result.rollback.interrupted, true, '回滚中断必须如实标记')
+        assert.equal(result.cleanup.interrupted, true)
+        assert.ok(result.rollback.errors.some(e => e.phase === 'interrupted'), '必须记录回滚中断项')
+        assert.ok(after.badOwners > 0, '回滚中断应保留未恢复条目')
+        // 下次启动：数据卷未恢复完成且无成功标记，非 root 服务权限门禁必须拒绝启动
+        const gate = validateDataPermissions({
+          databasePath: path.join(dataDir, 'database.sqlite'),
+          uploadDir: path.join(dataDir, 'uploads'),
+          mediaBackupDir: path.join(dataDir, 'media-archive'),
+          expectedUid: 10001,
+          expectedGid: 10001,
+          processUid: 10001,
+          processGid: 10001,
+          fsImpl: io
+        })
+        assert.equal(gate.ok, false, '回滚中断后的数据卷不得满足非 root 服务启动权限要求')
+        assert.equal(gate.code, PERMISSION_ERROR_CODE)
+      } else if (fault === 'rollback-failure') {
+        assert.ok(after.badOwners > 0 || after.badModes > 0, '回滚不完整应保留未恢复项')
+      } else {
+        // fsync/close 失败：磁盘属主可能已写回，但持久化未确认，必须报告 rollback-incomplete
+        const phases = result.rollback.errors.map(e => e.phase)
+        assert.ok(phases.some(p => p === 'fsync' || p === 'fsync-close'), `${fault} 必须记录 fsync/close 失败阶段：${phases}`)
+        if (fault === 'rollback-dir-fsync' || fault === 'rollback-dir-close') {
+          assert.ok(result.rollback.errors.some(e => e.rel === '.'), `${fault} 必须覆盖根目录回滚同步失败`)
+        }
       }
     }
 
