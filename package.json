@@ -13,7 +13,7 @@
     "dev:server": "npm run dev --workspace=server",
     "build": "npm run build --workspace=client",
     "start": "npm run start --workspace=server",
-    "test": "node --test tests/smoke.test.mjs tests/boundary.test.mjs"
+    "test": "node --test tests/smoke.test.mjs tests/boundary.test.mjs tests/plan-comparison.test.mjs"
   },
   "keywords": [
     "family",
