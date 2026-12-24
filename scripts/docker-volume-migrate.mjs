@@ -759,7 +759,11 @@ async function rollbackOwnership(root, entries, state, io, faults = {}, isAborte
   }
 }
 
-/** 校验既有迁移标记与数据卷归属是否一致，避免失败清理残留的标记被误判为迁移已完成。 */
+/**
+ * 校验既有迁移标记与数据卷归属是否一致，避免失败清理残留的标记被误判为迁移已完成。
+ * 根目录下的迁移锁与临时标记属于「清理失败」证据（由锁状态/清理错误单独报告），
+ * 残留 root 属主锁不应使一个数据已完整迁移的成功标记被误判为 inconsistent。
+ */
 function markerOwnershipConsistent(root, uid, gid, fsImpl) {
   const stack = [root]
   while (stack.length) {
@@ -780,7 +784,10 @@ function markerOwnershipConsistent(root, uid, gid, fsImpl) {
       } catch {
         return false
       }
-      for (const name of names) stack.push(path.join(current, name))
+      for (const name of names) {
+        if (current === root && (name === LOCK_FILE || name.startsWith(`${MIGRATION_MARKER}.tmp-`))) continue
+        stack.push(path.join(current, name))
+      }
     }
   }
   return true

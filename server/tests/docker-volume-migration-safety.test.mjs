@@ -751,6 +751,22 @@ test('真实文件系统（Linux / Windows NTFS）：35 类故障注入、权限
       assert.equal(io.lstatSync(path.join(dataDir, MIGRATION_MARKER)).uid, 10001, '迁移标记属主已迁移')
       assert.equal(io.lstatSync(path.join(dataDir, LOCK_FILE)).uid, 0, '残留锁仍为 root:root 并已如实报告')
       assert.equal(after.dbHash, snapshot(10001).dbHash)
+
+      // 残留 root 属主锁属清理失败证据，不得使已完整迁移的合法标记被误判为 inconsistent；
+      // 重复迁移必须先被标记前置检查拒绝，且不删除既有成功标记、不新建备份。
+      const backupCountBefore = snapshot(10001).backupCount
+      const repeat = await runMigration(options, { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
+      assert.equal(repeat.ok, false, '存在成功标记时重复迁移必须被拒绝')
+      assert.equal(repeat.status, MIGRATION_STATUS.PREFLIGHT_REJECTED)
+      assert.equal(repeat.code, 'VOLUME_MIGRATION_PREFLIGHT_REJECTED')
+      assert.equal(repeat.marker.status, 'present', '仅残留 root 锁时既有标记必须判定为 present 而非 inconsistent')
+      assert.match(repeat.message, /已存在迁移标记/)
+      assert.equal(repeat.backupDir, null, '重复迁移拒绝不得创建新备份')
+      const afterRepeat = snapshot(10001)
+      assert.equal(afterRepeat.markerExists, true, '重复迁移拒绝不得误删既有成功标记')
+      assert.equal(afterRepeat.lockExists, true, '残留锁须保留为证据交由人工清理')
+      assert.equal(afterRepeat.backupCount, backupCountBefore, '重复迁移拒绝不得新增备份目录')
+      assert.equal(afterRepeat.dbHash, after.dbHash, '重复迁移拒绝不得修改数据')
     }
 
     // 陈旧锁（死 PID）允许安全重试

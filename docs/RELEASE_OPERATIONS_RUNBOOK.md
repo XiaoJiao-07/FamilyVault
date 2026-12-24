@@ -1294,7 +1294,7 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 
 1. 删除临时标记或 rename 后本次新建的正式标记统一通过 `unlinkDurableFile()`：`unlink` → 严格 `fsync` 父目录（`/app/data`）；
 2. unlink 成功但父目录 fsync 失败时，`marker.status=cleanup-failed`、`marker.filePresent=false`、`cleanupErrors` 记录 `marker-unlink-parent-fsync:*`，`rollback.status=cleanup-failed`、顶层 `status=migration-failed-cleanup-failed`，绝不报告成功；
-3. `marker.status=removed` 仅在 unlink 与父目录 fsync 均成功时设置；既有成功标记（`markerPreexisting`）在失败路径绝不删除；若残留标记与数据卷归属不一致，下次迁移前置检查返回 `marker.status=inconsistent` 与 `migration-preflight-rejected`，明确拒绝误判为已完成迁移，并提示按人工步骤清理后再重试；
+3. `marker.status=removed` 仅在 unlink 与父目录 fsync 均成功时设置；既有成功标记（`markerPreexisting`）在失败路径绝不删除；若残留标记与数据卷归属不一致，下次迁移前置检查返回 `marker.status=inconsistent` 与 `migration-preflight-rejected`，明确拒绝误判为已完成迁移，并提示按人工步骤清理后再重试；归属一致性校验忽略根目录下的迁移锁与临时标记（二者属清理失败证据，由 `lock.status` / `cleanupErrors` 单独报告），因此仅 `lock-unlink` 清理失败而数据已完整迁移时，既有标记仍判定为 `present` 并返回「已存在迁移标记，拒绝重复迁移」；
 4. 清理阶段收到中断信号时记录 `cleanup.interrupted=true` 与失败项，不吞掉中断仍可能进行的危险步骤；`cleanup.stage`/`cleanup.errors` 如实输出。
 
 ### 24.4 第三十一阶段新增故障注入（共 35 项）
