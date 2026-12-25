@@ -1936,3 +1936,41 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `c1f62d122b9e55802d21
 5. 审计报告第五节 4 项生产环境事项暂时无法在仓库内验证（宿主守护配置与 override、生产卷独立挂载源、备份卷容量与生命周期、反向代理/TLS/`TRUST_PROXY`/`CORS_ALLOWED_ORIGINS`）。
 
 请技术负责人独立复核：fd 所有权修改与回滚是否在所有失败阶段保持既有错误分类与回滚状态语义；锁原子接管是否不会删除并发进程的新锁；挂载根重叠检测是否不会误杀合法独立卷；应用层门禁与入口脚本收紧是否存在新的绕过或影响非镜像部署；等待复核意见，不自行合并。
+
+# 第三十三阶段：认证安全收尾与残余风险专项整改（2026-12-24）
+
+PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `91c306162e9f3d1f3671579386e0efd5806bda79`。本阶段仅处理 JWT 算法与声明验证加固、认证/会话/媒体访问边界复核、同 UID 共享卷与并发迁移风险、依赖告警逐项复核及回归测试；不更换数据库或认证架构、不引入 Redis、不修改 `main`（`main` 已前进至 `bee2855532c630ecfc8e071cfac48dffe76e1e4c`，仅含文档/根级测试/`package.json` 脚本且不涉及认证代码）、不合并 PR、不部署生产、不接触真实数据/备份/卷、不删除既有测试、不降低安全标准。完整审计见 `docs/ai-collaboration/SECURITY_AUDIT_STAGE33.md`。等待独立技术复核，不自行合并。
+
+## 1. 修改文件
+
+| 文件 | 变更 |
+|---|---|
+| `server/src/routes/auth.js` | 新增 `TOKEN_ALGORITHM/TOKEN_TTL_SECONDS/TOKEN_ISSUER/TOKEN_AUDIENCE`；`signAuthToken` 固定 HS256+iss+aud+sid 校验；`verifyAuthToken` 固定 `algorithms:['HS256']`、校验 iss/aud/exp/iat/sub/sid 并区分 `expired`/`invalid`/`invalid-sid`/`missing`；`createAuthGuard` 验签后强制服务端会话有效；`/logout` 改用统一验签 |
+| `server/tests/auth-jwt-hardening-r33.test.mjs`（新增） | 6 个用例：HS256 与声明、算法混淆/无签名/错误签名/过期/缺声明 401、密钥轮换、未登录/跨家庭/切换家庭/媒体签名篡改拒绝、退出撤销/跨会话签名复用拒绝/备份异常明确失败、真实子进程 3 次重启会话保持 |
+| `server/tests/docker-shared-volume-r33.test.mjs`（新增） | 2 个用例：迁移期间共享写者篡改触发哈希复核失败、不完整回滚报告、不提交标记并保留原始内容备份；并发迁移进程活动锁互斥且不破坏锁/数据/备份 |
+| `scripts/docker-acceptance.mjs` | 步骤 6 容器内断言 JWT `alg=HS256`/`iss`/`aud`/`sid`，伪造 HS384 与 `alg:none` 令牌访问 `/api/auth/me` 均 401；摘要新增 `jwtHardening` |
+| `server/tests/auth-persistence.test.mjs` 等 6 个既有测试 | 手工签发 JWT 显式补 `algorithm:'HS256'`、`issuer`、`audience`，不改动既有断言 |
+| `server/package.json`、`client/package.json`、`package-lock.json` | `axios` 声明 `^1.6.7` → `^1.23.0`，锁文件 `node_modules/axios` 1.21.0 → 1.23.0（共用提升副本），移除 `proxy-from-env` |
+| `docs/ai-collaboration/SECURITY_AUDIT_STAGE33.md`（新增）、`docs/security/DEPENDENCY_SECURITY.md`、`docs/RELEASE_OPERATIONS_RUNBOOK.md`、`docs/QUICKSTART.md`、本文件 | 第三十三阶段审计报告、依赖复核、RUNBOOK 第 26 节与快速开始说明 |
+
+## 2. 实现要点
+
+- **JWT**：显式算法白名单 + 签发算法固定；`issuer`/`audience` 双向约束；令牌仅携带 `sid` 引用服务端会话；验证失败统一 fail-closed 401；保留既有错误文案与 Bearer/`X-Auth-Token` 兼容。
+- **会话与媒体边界**：每次登录独立会话、撤销持久化、重启保持；媒体签名 URL 在下载时仍校验签名→会话→文件归属→当前家庭成员关系，不依赖前端隐藏。
+- **共享卷并发**：验证既有实现可检测迁移期间内容篡改并回滚属主、报告 `rollback-incomplete`、保留备份且不提交标记；并发迁移锁互斥。单实例单写者、停服迁移、独立卷等宿主级约束写入 RUNBOOK 第 26 节与 QUICKSTART。
+- **依赖**：`axios` 升级到 `1.23.0` 修复 moderate 告警，门禁 `ok=true, errors=0, warnings=0`、审计 0 项；7 项 `plist` High 逐项复核，上游最新版本仍声明 `plist ^3.x` 且修复版为 ESM 主版本，维持 `accepted`，不伪造 fixed、不强制 override。
+
+## 3. 验证与结果
+
+- 本地（Windows 11 / Node v22.23.4，非 CI）：新增测试 8/8 通过；服务端全量 311 项，309 通过、2 项 Linux 专属跳过、0 失败；客户端 37/37 通过；依赖门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；依赖相关测试 24/24 通过；`node --check` 关键文件通过。
+- Linux、Windows NTFS、Docker 部署验收（含 `jwtHardening`）、Android 与 Node 24/26 运行时的最终 CI Run、各 Job 结论以 PR #2 完成评论与最终交付报告为准，本文件不预写尚未运行的 CI 结果。
+
+## 4. 未解决风险
+
+1. 前端登录令牌仍存储于 `localStorage`（F12，P3 已接受），改存储方案涉及客户端兼容性，不在本阶段范围。
+2. 同 UID/共享卷写者可在迁移后哈希复核与标记提交之间的短窗口改写内容（P3），应用无法阻止同 UID 写者，需按 RUNBOOK 第 26 节独占卷、停服迁移；若回滚后发现内容不一致会报告 `rollback-incomplete`。
+3. 单实例单写者约束（P2 架构约束）：`sql.js` 单进程写回不支持多副本，无跨进程写锁/重复写者检测；部署必须保持单实例。
+4. 7 项 `plist` 工具链 High（P2，仅构建/开发工具）维持 `accepted`；仅构建机解析不受信 `.plist` 时存在 DoS 风险。
+5. 生产宿主挂载/反向代理/TLS/卷容量与生命周期配置需部署方确认（暂时无法验证）。
+
+请技术负责人独立复核：HS256 白名单与声明校验是否完整覆盖算法混淆/无签名/过期/缺 sid 等路径；会话撤销与媒体下载时校验链是否真正 fail-closed 且不破坏客户端登录兼容；迁移并发篡改与双进程锁测试是否证明检测与拒绝行为；axios 升级与 7 项 plist accepted 处置是否如实、未降低门禁；等待复核意见，不自行合并。

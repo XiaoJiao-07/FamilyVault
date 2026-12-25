@@ -101,3 +101,25 @@ CI（`.github/workflows/ci.yml`）：
 - 运行时兼容：CI `node-runtime-compat` 矩阵同时验证 Node 24（Maintenance LTS，生产 Docker 与主构建固定）与 Node 26（当前 Active LTS）；未将生产 Docker 升级到 Node 26，亦未对 Node 26 做生产部署验证。
 - Android 真机人工验收与 iOS 构建、多架构镜像不在本阶段范围；Android 模拟器 API 26/34/36 真实安装与功能验收、Release APK/AAB（仅 CI 临时签名）校验见第十七阶段验收报告。
 - 依赖安全门禁依赖 `npm audit` 的在线 advisories 数据（CI 网络可用）；若 registry 不可达，门禁按失败处理（fail-closed），不跳过检查。
+
+## 7. 第三十三阶段复核与更新（2026-12-24）
+
+| 范围 | 复核结果 |
+|---|---|
+| `npm audit`（全部依赖） | **0 项**（critical 0 / high 0 / moderate 0 / low 0）；对应依赖门禁 `GATE_RESULT ok=true, errors=0, warnings=0` |
+| `npm audit --omit=dev` / `--omit=dev --workspace=server` | **0 项** |
+| server 生产依赖闭包 | **107 包、0 个安装脚本、0 critical / 0 high**（`axios` 由 `1.21.0` 升级至 `1.23.0`；`node_modules/axios` 为 workspace 共用提升副本，`proxy-from-env` 随 1.23.0 移除） |
+| 处置记录 | 仍为 26 条 = 基线 19 项 `fixed` + 7 项 `plist` 工具链 `accepted`（本阶段未将任何 `accepted` 改为 `fixed`） |
+
+### 7.1 axios（Moderate → 已修复）
+
+- 公告 `GHSA-26pv-57r2-4g6r`，影响 `axios 1.0.0 - 1.21.1`；基线锁文件为 `axios@1.21.0`，`server/package.json` 与 `client/package.json` 原声明 `^1.6.7`。
+- 处置：声明升级为 `^1.23.0`，`package-lock.json` 解析唯一 `axios@1.23.0`（`npm ls axios` 显示 client/server 均 dedupe 到 1.23.0）；`server/src/services/aiService.js` 与客户端调用方式不变，无需 override。
+- 验证：`npm audit --json` 全部范围 `total=0`；`node scripts/dependency-security-gate.mjs` `ok=true, errors=0, warnings=0`；`dependency-security-gate`/`dependency-upgrade-r16`/`ci-actions-docker-deps` 共 24 项测试通过；本地 `npm ci` 安装成功。
+
+### 7.2 7 项 plist High 复核（维持 accepted）
+
+- 2026-12-24 复核时 `npm audit` 未再报告 `GHSA-rwwr-mcmf-whxp`（审计输出 total=0），但实际依赖树仍为 `plist@3.1.1`（`@capacitor/cli@9.2.0 -> plist@3.1.1 / native-run@2.1.0 -> plist@3.1.1 / xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1`、`@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1 / xcode@4.0.0`），且公告影响范围仍覆盖该版本。
+- 上游最新版本复核：`plist@6.0.2`（`5.0.1` 与 `6.0.2` 均为 `"type":"module"` ESM）；`@capacitor/cli@9.2.1` 声明 `plist ^3.1.0`、`@capacitor/assets@4.0.0` 声明 `@trapezedev/project ^7.0.10`、`@trapezedev/project@7.1.13` 声明 `plist ^3.0.4` 与 `xcode ^4.0.0`、`native-run@2.1.0` 声明 `plist ^3.1.0`、`xcode@4.0.0` 声明 `simple-plist ^1.3.1`、`simple-plist@1.3.1` 声明 `plist ^3.0.5`。整条链路仍无可用的兼容升级版本。
+- 结论：维持 `docs/security/dependency-dispositions.json` 中 7 条 `accepted`（scope 为 `client-build` / `dev-tool`，不进入 server 生产闭包与客户端运行时产物）；**不将审计输出为空解读为已修复**，不强制 override 不兼容的 ESM `plist`；若审计数据重新报告，门禁按既有规则要求这 7 条 accepted 记录。待上游任一环节迁移到 `plist` 5.x 后实际升级相关包、验证 `cap sync`/资源生成并移除对应记录。
+- 2026-12-22 第 3 节与 4.1 的审计结果与复核记录为当时状态，保留作历史证据。

@@ -307,7 +307,12 @@ test('生成邀请码写盘失败：回滚不留下未落盘记录；重试成�
   const user = await seedUser(db, { username: 'alice', password: 'secret123' })
   const sid = 'a'.repeat(64)
   createAuthSession(db, user.id, { sid })
-  const token = jwt.sign({ sub: String(user.id), username: 'alice', role: 'member', sid }, getJwtSecret(), { expiresIn: '1h' })
+  const token = jwt.sign({ sub: String(user.id), username: 'alice', role: 'member', sid }, getJwtSecret(), {
+    algorithm: 'HS256',
+    expiresIn: '1h',
+    issuer: 'familyvault',
+    audience: 'familyvault-api'
+  })
   let failSave = true
   let saveCalls = 0
 

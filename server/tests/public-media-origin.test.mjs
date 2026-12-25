@@ -55,7 +55,12 @@ async function setup({ env = {}, trustProxy = false } = {}) {
   db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (1, 'A 家', 'AAAA1111', 1)")
   db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
   createAuthSession(db, 1, { sid: SID })
-  const token = jwt.sign({ sub: '1', username: 'u1', role: 'member', sid: SID }, getJwtSecret(), { expiresIn: '1h' })
+  const token = jwt.sign({ sub: '1', username: 'u1', role: 'member', sid: SID }, getJwtSecret(), {
+    algorithm: 'HS256',
+    expiresIn: '1h',
+    issuer: 'familyvault',
+    audience: 'familyvault-api'
+  })
 
   const calls = []
   const transcribeAudio = async input => {

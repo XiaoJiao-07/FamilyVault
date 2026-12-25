@@ -77,7 +77,12 @@ function tokenFor(userId = 1) {
   return jwt.sign(
     { sub: String(userId), username: `u${userId}`, role: 'member', sid: SID_U1 },
     getJwtSecret(),
-    { expiresIn: '1h' }
+    {
+      algorithm: 'HS256',
+      expiresIn: '1h',
+      issuer: 'familyvault',
+      audience: 'familyvault-api'
+    }
   )
 }
 

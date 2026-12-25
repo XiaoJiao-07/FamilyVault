@@ -1346,3 +1346,44 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 
 - `server/tests/docker-path-safety-r32.test.mjs`：挂载表同设备嵌套/相同挂载根拒绝与独立/兄弟挂载允许；锁异常（活动锁、损坏锁接管、接管竞争归还原锁、属主不符）；ENOSPC 备份写入失败与 EPERM 权限修改失败；真实子进程 `process.exit(9)` 中断后陈旧锁接管与重试；POSIX 符号链接/目录替换 TOCTOU 阻断（Linux）；启动期应用层门禁与 compose/Dockerfile/entrypoint 静态断言；入口脚本 `sh -c`/`node -e import` 绕过拦截（Linux）。
 - `docker-acceptance.mjs` 5e 运行时硬化与绕过实测；既有 35 项故障注入保持不变。
+
+## 26. 认证安全收尾、媒体访问边界与共享卷并发处置（第三十三阶段）
+
+### 26.1 JWT 算法与声明约束
+
+1. **签发（`signAuthToken`）**：显式 `algorithm:'HS256'`、`expiresIn:'7d'`、`issuer:'familyvault'`、`audience:'familyvault-api'`；载荷 `{ sub, username, role, sid }`，`sid` 必须为 64 位小写十六进制会话 ID。客户端仍以 `Authorization: Bearer <token>` 或 `X-Auth-Token` 传递，响应格式不变。
+2. **验证（`verifyAuthToken` + `createAuthGuard`）**：显式 `algorithms:['HS256']`，校验 `issuer`/`audience`/`exp`/`iat`、`sub` 为正整数、`sid` 格式；HS384/HS512、`alg:none`、错误签名、过期、畸形/截断令牌一律 401。验签通过后仍必须通过 `getAuthSession(db, sid, {userId})` 校验服务端会话存在、未撤销、未过期且属于该用户。
+3. **会话生命周期**：登录/注册创建会话并随业务事务持久化；退出登录撤销当前会话并持久化（写盘失败 503 `persistence-failed`，不报告成功）；会话与撤销状态保存在数据库快照中，服务重启后保持。撤销会话后旧 JWT 与旧媒体签名链接立即失效。
+4. **密钥**：生产 `JWT_SECRET` 缺失/弱密钥拒绝启动；轮换 `JWT_SECRET` 后旧令牌立即失效，用户需重新登录；不要把密钥写入日志或镜像。
+
+### 26.2 媒体签名 URL 的下载时校验链
+
+媒体签名（HMAC-SHA256，绑定 `filename:familyId:userId:sessionId:expires`，默认 1 小时）只在**生成时**绑定上下文，**实际下载时** `GET /api/upload/:filename` 仍通过 `authorizeMediaAccess` 依次校验：签名（403 `media-link-invalid`）→ 服务端会话（401 `media-session-revoked` / `media-session-invalid`）→ `media_files` 家庭/用户归属（404）→ 当前 `family_memberships`（403 `media-family-membership-required`）。媒体响应统一 `Cache-Control: private, no-store`、`Pragma: no-cache`。运维与前端不得把签名 URL 当作长期公开链接缓存或转发；退出登录、撤销会话、切换家庭后旧链接必须失效。备份/恢复接口要求登录且属于当前家庭；备份目录异常返回 503 `media-backup-failed`/`media-restore-failed`，不得静默忽略。
+
+### 26.3 单实例、共享卷与并发写入的部署要求
+
+应用层为单进程 `sql.js` 内存数据库 + 快照写回，**仅支持单实例单写者，不提供跨进程写锁或重复写者自动检测**；以下为部署方必须保证的宿主级约束（应用无法替代）：
+
+1. 每个数据卷只运行一个服务实例；不要使用多副本、多容器或横向扩容共享同一数据卷；若需高可用或多写者，须另行设计协调方案，不得在当前架构上直接叠加副本。
+2. 迁移必须在服务停止后执行（`docker compose down`，保留卷），迁移完成并以成功标记确认后再启动服务；禁止服务运行期间执行迁移或手工改动卷内文件。
+3. 数据卷与备份卷必须是独立挂载源（独立命名卷/独立设备），仅运行容器与迁移辅助容器挂载数据卷，且二者不同时运行；不要将同一数据卷同时挂载到其他容器、调试容器、备份代理或宿主机目录；不要共享宿主目录挂载。
+4. 生产环境不得启用 `privileged`、挂载 `docker.sock`、添加 capability 或覆盖 `cap_drop: ALL` / `no-new-privileges:true` / `user: "10001:10001"`；数据卷权限保持目录 `0750`、文件 `0640`、属主 `10001:10001`。
+5. 迁移前由运维确认无其他写者（`docker ps`/宿主 `findmnt`/`stat` 核对挂载源）；迁移后核对备份目录 `MANIFEST.json` 与 `BACKUP_VERIFIED.json`，必要时对业务数据抽检。
+
+### 26.4 并发场景的检测行为与残余窗口
+
+- **并发迁移进程**：活动锁存在时后续迁移在预检阶段拒绝（`已有活动迁移进程持有锁`），不破坏锁、数据与既有备份；锁持有进程成功完成后正常写入标记并删除锁。
+- **迁移期间文件被并发修改**：所有权修改后重新计算清单哈希，与迁移前基线不一致即报「迁移后文件内容哈希与迁移前不一致」，回滚属主、不提交成功标记并保留备份；若回滚后发现内容仍与基线不一致，`rollback.status=rollback-incomplete` 并记录 `hash-mismatch-after-rollback`，不会将回滚误报为完整成功；被改写内容需从备份恢复。
+- **备份期间源文件被改**：备份复制后逐文件哈希与基线比对，不一致在修改原始数据卷之前即失败退出。
+- **残余窗口（P3）**：迁移后哈希复核通过至原子提交成功标记之间的短窗口内，同 UID 写者若再次改写内容不会被迁移感知；应用无法阻止同 UID/共享卷写者直接修改文件。按 26.3 独占卷与停服迁移规避。
+
+### 26.5 依赖告警复核（第三十三阶段）
+
+- `axios`：影响范围 `1.0.0 - 1.21.1`（`GHSA-26pv-57r2-4g6r`，moderate）；`server`/`client` 声明升级到 `^1.23.0`，锁文件解析唯一 `axios@1.23.0`，`proxy-from-env` 随 1.23.0 移除；`npm audit` 与依赖安全门禁（`GATE_RESULT ok=true, errors=0, warnings=0`）通过，不再存在该告警。
+- `plist` 工具链 7 项 High（`GHSA-rwwr-mcmf-whxp`，`plist <5.0.1`）：仅存在于 Capacitor 构建/开发工具链；上游最新 `@capacitor/cli@9.2.1`、`@capacitor/assets@4.0.0`、`@trapezedev/project@7.1.13`、`native-run@2.1.0`、`simple-plist@1.3.1`、`xcode@4.0.0` 仍声明 `plist ^3.x`，修复版 `plist 5.0.1+/6.0.x` 为 ESM 主版本，不可安全 override。维持 7 条 `accepted` 记录（不改为 fixed）；如审计再次报告由门禁持续跟踪，上游发布兼容版本后再升级并移除记录。
+
+### 26.6 第三十三阶段新增测试与验收
+
+- `server/tests/auth-jwt-hardening-r33.test.mjs`：JWT 固定 HS256 与声明约束、算法混淆/无签名/错误签名/过期/缺声明 401、密钥轮换、未登录/跨家庭/切换家庭与媒体签名篡改拒绝、退出撤销与签名跨会话复用拒绝、备份目录异常明确失败、真实子进程 3 次重启后会话与撤销状态保持。
+- `server/tests/docker-shared-volume-r33.test.mjs`：迁移期间共享写者篡改的哈希复核失败与不完整回滚报告（保留备份证据、不提交标记）；多迁移进程并发互斥与锁/数据/备份完整性。
+- `scripts/docker-acceptance.mjs` 步骤 6：容器内断言 JWT `alg=HS256`、`iss`/`aud`/`sid`，伪造 HS384 与 `alg:none` 令牌访问 `/api/auth/me` 均 401；摘要新增 `jwtHardening`。

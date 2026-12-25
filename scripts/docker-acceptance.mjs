@@ -140,6 +140,17 @@ function dockerJson(args, env) {
   return JSON.parse(res.raw)
 }
 
+function forgeJwtWithAlgorithm(payload, secret, algorithm) {
+  const header = Buffer.from(JSON.stringify({ alg: algorithm, typ: 'JWT' })).toString('base64url')
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
+  const input = `${header}.${body}`
+  const hash = algorithm === 'HS384' ? 'sha384' : 'sha256'
+  const signature = algorithm === 'none'
+    ? ''
+    : crypto.createHmac(hash, secret).update(input).digest('base64url')
+  return `${input}.${signature}`
+}
+
 async function request(base, method, pathname, options = {}) {
   const headers = {}
   if (options.token) {
@@ -366,6 +377,7 @@ async function main() {
   const fullEnv = baseEnv({ jwt: jwtSecret, media: mediaSecret, adminUsername, adminPassword, inviteCode, container, port })
   let cleaned = false
   let cleanupResult = null
+  let jwtHardening = null
   let imageName = ''
   let containerId = ''
   let member = null
@@ -658,6 +670,21 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(login.status, 200, `登录失败：${login.status} ${login.text}`)
       assert.equal(login.json?.success, true)
       assert.ok(login.json?.token)
+      // 第三十三阶段：容器内运行时验证 JWT 固定 HS256 与声明约束
+      const tokenParts = String(login.json.token).split('.')
+      const jwtHeader = JSON.parse(Buffer.from(tokenParts[0], 'base64url').toString('utf8'))
+      const jwtPayload = JSON.parse(Buffer.from(tokenParts[1], 'base64url').toString('utf8'))
+      assert.equal(jwtHeader.alg, 'HS256', '签发 JWT 必须固定 HS256')
+      assert.equal(jwtPayload.iss, 'familyvault')
+      assert.equal(jwtPayload.aud, 'familyvault-api')
+      assert.match(String(jwtPayload.sid || ''), /^[a-f0-9]{64}$/)
+      const wrongAlgToken = forgeJwtWithAlgorithm(jwtPayload, jwtSecret, 'HS384')
+      const wrongAlgRes = await request(base, 'GET', '/api/auth/me', { token: wrongAlgToken })
+      assert.equal(wrongAlgRes.status, 401, 'HS384 算法混淆 Token 必须 401')
+      const unsignedToken = forgeJwtWithAlgorithm(jwtPayload, jwtSecret, 'none')
+      const unsignedRes = await request(base, 'GET', '/api/auth/me', { token: unsignedToken })
+      assert.equal(unsignedRes.status, 401, 'alg:none 无签名 Token 必须 401')
+      jwtHardening = { algorithmHS256: true, wrongAlgorithmRejected: true, unsignedRejected: true }
       const me = await request(base, 'GET', '/api/auth/me', { token: login.json.token })
       assert.equal(me.status, 200)
       const family = await request(base, 'GET', '/api/family', { token: login.json.token })
@@ -1379,6 +1406,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       dockerSocketAbsent: true, appGateBypassBlocked: true,
       entrypointShellWrapperBlocked: true
     },
+    jwtHardening: jwtHardening || { algorithmHS256: false, wrongAlgorithmRejected: false, unsignedRejected: false },
     backupRealPathSafety: { symlink: true, ancestorSymlink: true, nesting: true, unsafeMode: true, independentMounts: true },
     identityGate: { composeWrongUidGid: true, directWrongUidGid: true, rootRejected: true, restrictedSkipFlag: true },
     legacyVolumeMigration: {

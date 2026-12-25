@@ -122,7 +122,12 @@ async function withHttpDataRoute(db, save, fn) {
   const base = `http://127.0.0.1:${server.address().port}`
   const sid = '1'.repeat(64)
   createAuthSession(db, 1, { sid })
-  const token = jwt.sign({ sub: '1', username: 'u1', role: 'member', sid }, getJwtSecret(), { expiresIn: '1h' })
+  const token = jwt.sign({ sub: '1', username: 'u1', role: 'member', sid }, getJwtSecret(), {
+    algorithm: 'HS256',
+    expiresIn: '1h',
+    issuer: 'familyvault',
+    audience: 'familyvault-api'
+  })
   try {
     return await fn({ base, token })
   } finally {

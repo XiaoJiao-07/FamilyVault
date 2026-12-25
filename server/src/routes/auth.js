@@ -12,10 +12,15 @@ import {
 import {
   createAuthSession,
   getAuthSession,
-  revokeAuthSession
+  revokeAuthSession,
+  isSessionIdFormat
 } from '../services/authSessions.js'
 
+export const TOKEN_ALGORITHM = 'HS256'
 const TOKEN_TTL = '7d'
+export const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60
+export const TOKEN_ISSUER = 'familyvault'
+export const TOKEN_AUDIENCE = 'familyvault-api'
 const BCRYPT_ROUNDS = 10
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{4,20}$/
@@ -273,15 +278,67 @@ function queryOne(db, sql, params = []) {
   }
 }
 
-function signToken(user, sessionId) {
-  // 第二十阶段：JWT 仅携带随机会话 id（sid）声明，用于服务端会话撤销与媒体链接绑定；
-  // 完整 JWT 永不写入媒体 URL。缺少 sid 直接拒绝签发，避免产生不可撤销的无状态令牌。
-  if (!sessionId) throw new Error('signToken requires a session id')
+/**
+ * 签发登录令牌（第三十三阶段 JWT 安全加固）：
+ * - 显式固定 HS256，不依赖 jsonwebtoken 默认算法；
+ * - 显式声明 issuer / audience 与 7 天过期时间，验证端必须同时校验；
+ * - 仅携带随机会话 id（sid），完整 JWT 永不写入媒体 URL；缺少/非法 sid 拒绝签发。
+ */
+export function signAuthToken(user, sessionId) {
+  if (!user || !Number.isInteger(Number(user.id)) || Number(user.id) <= 0) {
+    throw new Error('signAuthToken requires a valid user')
+  }
+  if (!isSessionIdFormat(sessionId)) throw new Error('signAuthToken requires a valid session id')
   return jwt.sign(
     { sub: String(user.id), username: user.username, role: user.role || 'member', sid: sessionId },
     getJwtSecret(),
-    { expiresIn: TOKEN_TTL }
+    {
+      algorithm: TOKEN_ALGORITHM,
+      expiresIn: TOKEN_TTL,
+      issuer: TOKEN_ISSUER,
+      audience: TOKEN_AUDIENCE
+    }
   )
+}
+
+const signToken = signAuthToken
+
+/**
+ * 统一 JWT 验证（fail-closed）：
+ * - 显式固定允许算法仅 HS256（拒绝 HS384/HS512 与 alg:none，防止仅按 Token Header 选择算法）；
+ * - 校验 issuer / audience / exp / iat；
+ * - sid 必须为 64 位小写十六进制，sub 必须为正整数用户 id；
+ * - 任何异常（错误签名、畸形/无签名 Token、算法不允许、过期）均返回 { ok:false }。
+ * 返回的 payload 仍需由调用方按 sid 实时校验服务端会话（撤销/过期/归属）。
+ */
+export function verifyAuthToken(token) {
+  if (typeof token !== 'string' || !token.trim()) return { ok: false, reason: 'missing' }
+  let payload
+  try {
+    payload = jwt.verify(token.trim(), getJwtSecret(), {
+      algorithms: [TOKEN_ALGORITHM],
+      issuer: TOKEN_ISSUER,
+      audience: TOKEN_AUDIENCE
+    })
+  } catch (error) {
+    return { ok: false, reason: error?.name === 'TokenExpiredError' ? 'expired' : 'invalid' }
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { ok: false, reason: 'invalid' }
+  }
+  if (typeof payload.sub !== 'string' || !/^[1-9]\d{0,15}$/.test(payload.sub)) {
+    return { ok: false, reason: 'invalid' }
+  }
+  if (!Number.isSafeInteger(Number(payload.sub)) || Number(payload.sub) <= 0) {
+    return { ok: false, reason: 'invalid' }
+  }
+  if (typeof payload.sid !== 'string' || !isSessionIdFormat(payload.sid)) {
+    return { ok: false, reason: 'invalid-sid' }
+  }
+  if (!Number.isFinite(payload.exp) || !Number.isFinite(payload.iat)) {
+    return { ok: false, reason: 'invalid' }
+  }
+  return { ok: true, payload }
 }
 
 function publicUser(user) {
@@ -319,9 +376,9 @@ export function extractAuthToken(req) {
 }
 
 /**
- * 认证中间件工厂（第二十阶段）：
- * 除 JWT 验签外，必须校验 JWT 中 sid 对应的服务端会话仍存在、未撤销、未过期且属于同一用户。
- * 退出登录/会话失效后，旧令牌与旧媒体链接立即失效。
+ * 认证中间件工厂（第二十/三十三阶段）：
+ * 除统一 JWT 验签（固定 HS256 + issuer/audience/exp/iat/sid）外，必须校验 JWT 中 sid 对应的
+ * 服务端会话仍存在、未撤销、未过期且属于同一用户。退出登录/会话失效后，旧令牌与旧媒体链接立即失效。
  * 路由工厂可注入自己的 getDatabase（测试/内存库），确保会话校验使用同一数据库句柄。
  */
 export function createAuthGuard(resolveDb = getDatabase) {
@@ -330,17 +387,17 @@ export function createAuthGuard(resolveDb = getDatabase) {
     if (!token) {
       return res.status(401).json({ success: false, message: '请先登录' })
     }
-    let payload
-    try {
-      payload = jwt.verify(token, getJwtSecret())
-    } catch {
-      return res.status(401).json({ success: false, message: '登录已过期，请重新登录' })
+    const verified = verifyAuthToken(token)
+    if (!verified.ok) {
+      const expired = verified.reason === 'expired'
+      return res.status(401).json({
+        success: false,
+        message: expired ? '登录已过期，请重新登录' : '登录已失效，请重新登录'
+      })
     }
+    const payload = verified.payload
+    const sid = payload.sid
     try {
-      const sid = typeof payload?.sid === 'string' ? payload.sid : ''
-      if (!sid) {
-        return res.status(401).json({ success: false, message: '登录已失效，请重新登录' })
-      }
       const db = await resolveDb()
       const session = getAuthSession(db, sid, { userId: Number(payload.sub) })
       if (!session.ok) {
@@ -594,14 +651,10 @@ export function createAuthRouter(deps = {}) {
     try {
       const token = extractAuthToken(req)
       if (!token) return res.json({ success: true, revoked: false })
-      let payload
-      try {
-        payload = jwt.verify(token, getJwtSecret())
-      } catch {
-        return res.json({ success: true, revoked: false })
-      }
-      const sid = typeof payload?.sid === 'string' ? payload.sid : ''
-      if (!sid) return res.json({ success: true, revoked: false })
+      const verified = verifyAuthToken(token)
+      if (!verified.ok) return res.json({ success: true, revoked: false })
+      const payload = verified.payload
+      const sid = payload.sid
 
       const db = await resolveDb()
       const result = runPersistedMutation(db, () => {

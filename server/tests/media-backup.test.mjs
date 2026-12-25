@@ -520,7 +520,12 @@ test('HTTP 媒体备份/恢复接口：必须登录；成功返回摘要；源�
     const { port } = server.address()
     const base = `http://127.0.0.1:${port}`
     try {
-      const token = jwt.sign({ sub: '1', username: 'u1', role: 'member', sid }, getJwtSecret(), { expiresIn: '1h' })
+      const token = jwt.sign({ sub: '1', username: 'u1', role: 'member', sid }, getJwtSecret(), {
+        algorithm: 'HS256',
+        expiresIn: '1h',
+        issuer: 'familyvault',
+        audience: 'familyvault-api'
+      })
 
       const anon = await fetch(`${base}/api/upload/backup`, { method: 'POST' })
       assert.equal(anon.status, 401)
