@@ -18,10 +18,11 @@ import uploadRoutes from './routes/upload.js'
 import geoRoutes from './routes/geo.js'
 
 // Import database
-import { initDatabase } from './models/database.js'
+import { initDatabase, getPersistenceState } from './models/database.js'
 import { assertSecurityConfig } from './config/env.js'
 import { resolveTrustProxy, buildCorsOptions } from './config/httpPolicy.js'
 import { enforceRuntimeDataGate } from './utils/runtimeDataGate.js'
+import { MAX_JSON_BODY_BYTES, MAX_URLENCODED_BODY_BYTES, BODY_LIMIT_MESSAGES } from './config/limits.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -36,8 +37,13 @@ export function createApp(options = {}) {
   // 第十九阶段 P1/P2：只信任显式配置的反向代理；CORS 改为明确来源白名单（不使用默认通配）
   app.set('trust proxy', trustProxy)
   app.use(cors(options.corsOptions || buildCorsOptions(env, options.corsExtraOrigins ? { extraOrigins: options.corsExtraOrigins } : {})))
-  app.use(express.json())
-  app.use(express.urlencoded({ extended: true }))
+  // 第三十五阶段：统一且有明确上限的请求体契约（见 config/limits.js 与 docs/API_DATA_LIMITS.md）
+  // - JSON 4MiB 外层上限：单个家庭数据值业务上限 2MiB（为 JSON 字符串最坏 2 倍转义膨胀预留）；
+  // - 压缩请求（gzip/deflate）由解析器解压后按解压字节数受同一上限约束，不能靠压缩绕过；未知编码 415；
+  // - 错误 Content-Type 不会被解析为 JSON，数据写入路由另行 415 拒绝；
+  // - 不采用无限制放大：任何超过上限的请求在解析阶段 413，不进入业务与数据库。
+  app.use(express.json({ limit: MAX_JSON_BODY_BYTES, strict: true, inflate: true }))
+  app.use(express.urlencoded({ extended: true, limit: MAX_URLENCODED_BODY_BYTES }))
 
   // 媒体文件不再公开暴露：统一走 /api/upload 的签名校验访问（见 routes/upload.js）
 
@@ -52,12 +58,24 @@ export function createApp(options = {}) {
   app.use('/api/upload', uploadRoutes)
   app.use('/api/geo', geoRoutes)
 
-  // Health check
+  // Health check：健康状态必须反映持久化健康与只读降级（第三十五阶段）
+  // - 正常：200 {status:'ok', persistence:{healthy:true, degraded:false,...}}
+  // - 最近写盘失败或进入只读降级：503 {status:'degraded', ...}，Docker HEALTHCHECK 据此将容器标记为 unhealthy
   app.get('/api/health', (req, res) => {
-    res.json({
-      status: 'ok',
+    const ps = getPersistenceState()
+    const healthy = ps.healthy === true && ps.degraded !== true
+    res.set('Cache-Control', 'no-store')
+    res.status(healthy ? 200 : 503).json({
+      status: healthy ? 'ok' : 'degraded',
       timestamp: new Date().toISOString(),
-      version: '1.0.0'
+      version: '1.0.0',
+      persistence: {
+        healthy: ps.healthy === true,
+        degraded: ps.degraded === true,
+        failureCount: ps.failureCount,
+        lastSuccessAt: ps.lastSuccessAt || null,
+        lastFailureAt: ps.lastFailureAt || null
+      }
     })
   })
 
@@ -115,7 +133,26 @@ export function createApp(options = {}) {
   }
 
   // Error handling middleware
+  // 第三十五阶段：请求体边界错误显式分类（413/415/400），不进入业务与数据库；其余错误保持原样
   app.use((err, req, res, next) => {
+    const type = err && err.type
+    if (type === 'entity.too.large' || err?.status === 413) {
+      return res.status(413).json({
+        success: false,
+        reason: 'payload-too-large',
+        message: BODY_LIMIT_MESSAGES.bodyTooLarge,
+        error: BODY_LIMIT_MESSAGES.bodyTooLarge
+      })
+    }
+    if (type === 'encoding.unsupported') {
+      return res.status(415).json({ success: false, reason: 'unsupported-content-encoding', message: '不支持的请求体压缩编码' })
+    }
+    if (type === 'charset.unsupported') {
+      return res.status(415).json({ success: false, reason: 'unsupported-charset', message: '不支持的请求体字符集，请使用 UTF-8' })
+    }
+    if (type === 'entity.parse.failed') {
+      return res.status(400).json({ success: false, reason: 'invalid-json', message: '请求体不是有效的 JSON' })
+    }
     console.error('Error:', err)
     res.status(err.status || 500).json({
       error: err.message || 'Internal Server Error'

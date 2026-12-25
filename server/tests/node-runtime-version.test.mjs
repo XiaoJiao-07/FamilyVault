@@ -1,3 +1,10 @@
+// 配置/文档契约静态检查（第三十五阶段分类说明）
+//
+// 目的：核对 Node 运行时版本约束（.nvmrc、engines、Dockerfile 基础镜像、CI 版本矩阵、
+// 发布文档 LTS 描述与 Docker 验收脚本的版本断言）。这些是配置与文档一致性事实；
+// 真实运行时行为由 CI 的 Node 24/26 矩阵实际执行验证（服务端、客户端、根目录测试、构建）。
+// 本文件不包含业务行为断言，也不替代任何业务测试。
+
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

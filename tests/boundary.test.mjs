@@ -309,18 +309,28 @@ test('家庭数据写入边界：键长/体积/版本冲突 409/家庭作用域�
   assert.equal(otherAll.body.familyId, other.family.id)
   assert.equal(Object.prototype.hasOwnProperty.call(otherAll.body.data || {}, key), false)
 
-  // 键长超过 64 拒绝（400）；超大 body 413 且不落库
+  // 键长超过 64 拒绝（400）；值超 2MiB（413 value-too-large）与请求体超 4MiB（413 payload-too-large）均不落库
   const longKey = await put(writer.token, 'k'.repeat(65), { value: 1, baseVersion: null, expectedFamilyId: familyId })
   assert.equal(longKey.status, 400)
   assert.equal(longKey.body.message, '数据键无效')
 
   const oversized = await put(writer.token, 'r34_oversize', {
-    value: 'x'.repeat(120 * 1024),
+    value: 'x'.repeat(2 * 1024 * 1024 + 1),
     baseVersion: null,
     expectedFamilyId: familyId
   })
   assert.equal(oversized.status, 413)
+  assert.equal(oversized.body.reason, 'value-too-large')
   assert.equal((await get(writer.token, 'r34_oversize')).body.data, null)
+
+  const hugeBody = await put(writer.token, 'r34_huge_body', {
+    value: 'x'.repeat(4 * 1024 * 1024),
+    baseVersion: null,
+    expectedFamilyId: familyId
+  })
+  assert.equal(hugeBody.status, 413)
+  assert.equal(hugeBody.body.reason, 'payload-too-large')
+  assert.equal((await get(writer.token, 'r34_huge_body')).body.data, null)
 })
 
 test('家庭改名/重置邀请码仅创建者，家庭名长度校验（真实 HTTP）', async () => {

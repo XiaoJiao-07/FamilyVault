@@ -786,7 +786,7 @@
           "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
         }
       ],
-      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
       "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
@@ -813,7 +813,7 @@
           "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
         }
       ],
-      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
       "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
@@ -840,7 +840,7 @@
           "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
         }
       ],
-      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
       "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
@@ -867,7 +867,7 @@
           "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
         }
       ],
-      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
       "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
@@ -879,7 +879,7 @@
       "severity": "high",
       "scope": "client-build",
       "dependencyPath": [
-        "familyvault-client@1.0.0 (devDependency) -> @capacitor/cli@9.2.0",
+        "familyvault-client@1.0.0 (dependencies 中的构建 CLI 工具，非 Web 运行代码) -> @capacitor/cli@9.2.0",
         "@capacitor/cli@9.2.0 -> plist@3.1.1 / native-run@2.1.0 / xcode@4.0.0 -> simple-plist@1.3.1"
       ],
       "advisoryIds": [
@@ -894,8 +894,8 @@
           "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
         }
       ],
-      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
-      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：仅存在于客户端构建/开发工具链（Capacitor CLI/资源生成，不进入 server 生产镜像、不随客户端静态产物或 Android 应用发布）；最新 @capacitor/cli@9.2.1 仍声明 plist ^3.1.0，无兼容修复版本；不强制 override 到 ESM/主版本 plist 5.x/6.x，等待上游升级后移除。逐项评估见 docs/security/PLIST_DEPENDENCY_ASSESSMENT_STAGE35.md。",
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
       "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
@@ -921,8 +921,8 @@
           "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
         }
       ],
-      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
-      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：仅存在于客户端构建/开发工具链（资源生成 devDependency，不进入 server 生产镜像、不随客户端静态产物或 Android 应用发布）；最新 @capacitor/assets@4.0.0 仍经 @trapezedev/project 使用 plist ^3.x，无兼容修复版本；不强制 override，等待上游升级后移除。逐项评估见 docs/security/PLIST_DEPENDENCY_ASSESSMENT_STAGE35.md。",
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
       "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
@@ -948,7 +948,7 @@
           "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
         }
       ],
-      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游 @capacitor/cli@9.2.0、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
       "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
@@ -975,6 +975,19 @@
         "critical": 0,
         "high": 0
       },
+      "acceptedCount": 7,
+      "fixedCount": 19
+    },
+    {
+      "date": "2026-12-25",
+      "stage": "第三十五阶段",
+      "summary": "逐项复核 plist 工具链 7 项 accepted High（GHSA-rwwr-mcmf-whxp）：实际树仍 plist@3.1.1；2026-12-25 registry 核对最新 @capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x；修复版 plist@5.0.1/6.0.2 为 ESM 主版本且不兼容现有 CJS 工具链，无安全升级路径（强制 override 禁止）；确认服务端生产镜像（仅 server workspace 生产依赖）、Web 静态产物与 Android 应用均不含 plist，暴露面仅开发/CI 构建机解析不受信 plist 时的 DoS。7 项维持 accepted 并更正 @capacitor/cli 分类标注为“构建 CLI 工具（client dependencies）”；不改为 fixed、不删除记录。npm audit 全范围 total=0（不据此宣称已修复）；详见 docs/security/PLIST_DEPENDENCY_ASSESSMENT_STAGE35.md。",
+      "auditTotal": 0,
+      "actualTree": {
+        "plist": "3.1.1"
+      },
+      "prodRuntimeIncludes": false,
+      "upstreamLatestStillRequiresPlist3": true,
       "acceptedCount": 7,
       "fixedCount": 19
     }

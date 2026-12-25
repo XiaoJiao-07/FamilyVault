@@ -72,6 +72,24 @@ export function createDataRouter(deps = {}) {
 
   router.use(requireFamily)
 
+  /**
+   * 第三十五阶段：数据写入必须是 application/json（UTF-8）。
+   * 防止用 text/plain 等错误 Content-Type 绕过 JSON 请求体大小解析与校验：
+   * 解析器会跳过非 JSON 请求体，若继续进入写入逻辑会得到空对象或被误解的载荷。
+   */
+  function requireJsonContentType(req, res, next) {
+    const raw = String(req.headers['content-type'] || '')
+    const mime = raw.split(';')[0].trim().toLowerCase()
+    if (mime !== 'application/json') {
+      return res.status(415).json({
+        success: false,
+        reason: 'unsupported-media-type',
+        message: '数据写入请求必须使用 Content-Type: application/json'
+      })
+    }
+    return next()
+  }
+
   /** 全量拉取：登录后启动时一次拿全，作为本地缓存的权威来源 */
   router.get('/', async (req, res) => {
     try {
@@ -116,7 +134,7 @@ export function createDataRouter(deps = {}) {
   })
 
   /** 写入单条（带家庭作用域一致性校验与版本校验的 upsert） */
-  router.put('/:key', async (req, res) => {
+  router.put('/:key', requireJsonContentType, async (req, res) => {
     try {
       const result = writeFamilyDataPersisted(req.db, {
         // req.familyId 由 requireFamily 从 JWT 用户当前 membership 解析

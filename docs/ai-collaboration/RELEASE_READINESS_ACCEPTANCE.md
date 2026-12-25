@@ -2040,3 +2040,21 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `fc54ac37e2a2ec207a50
 - `axios@1.23.0` 维持 `fixed`；7 项 `plist` 工具链 High 维持 `accepted`（26 条记录 = 19 fixed + 7 accepted，`updatedAt=2026-12-25`，新增 `reviewLog`）；未伪装修复、未强制 override。
 - 剩余风险：根目录测试使用测试环境变量（P3）；Windows 2 项 Linux 专属跳过（P3）；`express.json()` 默认 100KB 早于路由 2MB 守卫触发 413（P4 信息，若需更大请求体应另行立项）；部分历史静态契约测试（P4）；第三十三阶段残余（前端 token 存 `localStorage` P3 已接受、单实例单写者 P2 架构约束、7 项 plist P2 仅构建/开发工具、共享卷迁移窗口 P3、生产宿主配置暂时无法验证）。
 - 第三十五阶段建议：逐步将剩余源码字符串型历史测试迁移为行为测试；评估合法大体积家庭数据的 body limit 与回归；跟进 `plist` 上游适配与 R33 残余风险；将根目录测试/CI 结果纳入发布验收清单。
+
+## 7. 第三十五阶段：API 数据边界与残余安全风险专项审计（2026-12-25）
+
+| 项 | 交付/结果 |
+|---|---|
+| 统一请求体上限 | 新建 `server/src/config/limits.js`：JSON 4 MiB、urlencoded 64 KiB、单值 2 MiB（UTF-8 字节）、键长 64；`app.js`/`familyData.js` 使用统一常量；超限 413 `payload-too-large`/`value-too-large` 且不落库 |
+| Content-Type 与压缩 | `PUT /api/data/:key` 仅接受 `application/json`（415 `unsupported-media-type`）；仅 `gzip`/`deflate`/`identity`，解压后按 4 MiB/2 MiB 限制拒绝，`br`/未知编码 415；错误分类不泄漏堆栈 |
+| 客户端契约 | `storage.js` 预检 `familyValueByteLength`，`performPush`/`uploadData`/`syncAllData` 超限不发请求；`docs/API_DATA_LIMITS.md` 统一文档 |
+| 健康检查 | `/api/health` 反映 `getPersistenceState()`：正常 200 `status:ok`，持久化失败/降级 503 `status:degraded`，`Cache-Control: no-store`，不泄漏错误详情；Dockerfile/compose 健康检查探测同一路径 |
+| 静态测试迁移 | `persistence-assessment`（6/6）与 `data-guard`（8/8）关键安全断言改为真实 HTTP/真实 SQLite/真实临时文件；配置类静态检查保留并加目的说明；未删测试、未降覆盖 |
+| 前端 Token | `docs/security/TOKEN_STORAGE_THREAT_MODEL.md`（T1–T12 理论威胁、方案 A/B/C、Cookie 迁移设计与 Capacitor 兼容性）；新增 `token-storage-r35` 3 项；本阶段未替换认证架构 |
+| `plist` 7 项 | `docs/security/PLIST_DEPENDENCY_ASSESSMENT_STAGE35.md` 逐项复核；维持 accepted，未伪装修复、未强制 override；dispositions 26 条（19 fixed + 7 accepted）门禁通过 |
+| 单实例部署 | `deployment-single-instance-r35` 4 项核查 compose 单服务/无多副本/非 root/单卷、Dockerfile 单进程、RUNBOOK 单实例约束；`docs/RELEASE_OPERATIONS_RUNBOOK.md` 新增第 27 节 |
+| 新增服务端测试 | `api-body-limits-r35` 5/5、`persistence-health-r35` 4/4、`deployment-single-instance-r35` 4/4；服务端合计 333 项（331 通过、2 项 Linux 专属跳过、0 失败） |
+| 本地其他验证 | 根目录 `npm test` 22/22（同步新边界契约）；客户端 40/40；依赖门禁 `ok=true, errors=0, warnings=0` |
+| 报告 | `docs/ai-collaboration/SECURITY_AUDIT_STAGE35.md`；CI 最终结果以对应 Run 与 PR #2 交付评论为准，不预写 |
+
+剩余风险：剩余配置/契约类静态断言（P4）；多标签页已渲染 DOM 残余与 CSP 缺失（P3 理论）；Cookie 迁移需真机验证（迁移前置）；`plist` 上游未适配（P2，accepted）；单实例/共享卷约束依赖运维执行（P2）。

@@ -143,3 +143,19 @@ CI（`.github/workflows/ci.yml`）：
 - 2026-12-25 `npm audit --json` 全部范围与 `--omit=dev` 均返回 `total=0`，但**不将审计输出为空解读为已修复**：公告影响范围仍覆盖实际安装的 `plist@3.1.1`，上游最新声明仍锁定 `plist ^3.x`，修复版 `plist 5.0.1+/6.0.x` 为 ESM 主版本，不兼容现有 CommonJS 工具链（`cap sync` / 资源生成）。
 - 7 条 `accepted` 记录（`plist`、`simple-plist`、`xcode`、`native-run`、`@capacitor/cli`、`@capacitor/assets`、`@trapezedev/project`）保留在 `docs/security/dependency-dispositions.json`，scope 为 `dev-tool`/`client-build`，不进入 server 生产闭包与客户端运行时产物；剩余风险仍为「仅构建/开发机解析不受信二进制 `.plist` 时可能递归耗尽/DoS」。若未来审计再次报告该 7 项，门禁按既有规则要求这些 accepted 记录存在；待上游适配 `plist` 5.x 后实际升级、验证并移除。
 - 第 7 节与 2026-12-22/24 的审计数据为当时状态，保留作历史证据。
+
+## 9. 第三十五阶段复核与更新（2026-12-25）
+
+| 范围 | 复核结果 |
+|---|---|
+| `npm audit`（全部依赖）与 `--omit=dev` | **0 项**（critical 0 / high 0 / moderate 0 / low 0）；门禁 `GATE_RESULT ok=true, errors=0, warnings=0` |
+| server 生产依赖闭包 | **107 包、0 个安装脚本、0 critical / 0 high**（`axios@1.23.0` 保持 `fixed`；无 `plist`/`capacitor`） |
+| 处置记录 | 26 条 = 19 项 `fixed` + 7 项 `plist` 工具链 `accepted`；未将 accepted 改为 fixed、未删除记录、未强制 override；更新 `@capacitor/cli` 分类说明（client `dependencies` 中的构建 CLI 工具，非 Web 运行代码）与 `reviewLog` |
+
+### 9.1 7 项 `plist` 工具链 High 逐项复核（维持 accepted）
+
+逐项评估见 `docs/security/PLIST_DEPENDENCY_ASSESSMENT_STAGE35.md`：实际安装仍为 `plist@3.1.1`（`@capacitor/cli@9.2.0`、`native-run@2.1.0`、`xcode@4.0.0 -> simple-plist@1.3.1`、`@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13`），公告 `GHSA-rwwr-mcmf-whxp` 仍覆盖；2026-12-25 registry 上 `@capacitor/cli@9.2.1`、`@capacitor/assets@4.0.0`、`@trapezedev/project@7.1.13`、`native-run@2.1.0`、`simple-plist@1.3.1`、`xcode@4.0.0` 声明范围仍为 `plist ^3.x`，`plist@5.0.1/6.0.2` 为 ESM，无兼容升级；不进入生产运行环境与客户端运行时产物。维持 7 项 accepted 并保留风险记录。
+
+### 9.2 与任务书路径差异
+
+任务书提及 `docs/RUNBOOK.md`，仓库实际运行手册为 `docs/RELEASE_OPERATIONS_RUNBOOK.md`（已在其中追加第 27 节复核 API 数据边界、健康语义与单实例部署边界），未新建重复手册。

@@ -1,3 +1,14 @@
+// 配置/依赖契约静态检查（第三十五阶段分类说明）
+//
+// 目的：核对 CI 工作流 Action 版本、步骤顺序、Dockerfile 多阶段构建、server 生产依赖闭包
+// 与锁文件安装脚本、非 root 运行与旧卷迁移参数等「配置事实」。这类事实不在 HTTP 运行时产生，
+// 适合以静态读取校验；它们不替代任何业务行为测试。
+// 对应的真实行为验证：
+// - 根目录测试接入 CI：ci-root-test-gate-r34.test.mjs + 实际 CI 运行结果（根目录 npm test 22 项）；
+// - 非 root/旧卷迁移与运行时加固：docker-path-safety-r32 / docker-volume-migration-safety /
+//   docker-shared-volume-r33.test.mjs 的真实文件系统与真实子进程测试；
+// - 依赖安装脚本与生产依赖闭包：仓库 dependency-security-gate 与依赖安全门禁测试。
+
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

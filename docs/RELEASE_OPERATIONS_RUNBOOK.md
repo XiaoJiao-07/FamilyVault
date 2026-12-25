@@ -1387,3 +1387,32 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 - `server/tests/auth-jwt-hardening-r33.test.mjs`：JWT 固定 HS256 与声明约束、算法混淆/无签名/错误签名/过期/缺声明 401、密钥轮换、未登录/跨家庭/切换家庭与媒体签名篡改拒绝、退出撤销与签名跨会话复用拒绝、备份目录异常明确失败、真实子进程 3 次重启后会话与撤销状态保持。
 - `server/tests/docker-shared-volume-r33.test.mjs`：迁移期间共享写者篡改的哈希复核失败与不完整回滚报告（保留备份证据、不提交标记）；多迁移进程并发互斥与锁/数据/备份完整性。
 - `scripts/docker-acceptance.mjs` 步骤 6：容器内断言 JWT `alg=HS256`、`iss`/`aud`/`sid`，伪造 HS384 与 `alg:none` 令牌访问 `/api/auth/me` 均 401；摘要新增 `jwtHardening`。
+
+## 27. API 数据边界、健康语义与单实例部署复核（第三十五阶段）
+
+### 27.1 统一请求体与家庭数据大小契约
+
+- 家庭数据单值上限：**2 MiB（2,097,152 字节，JSON 序列化后的 UTF-8 字节数）**；JSON 请求体（解压后）上限 **4 MiB**；表单 urlencoded 请求体上限 **64 KiB**。实现常量见 `server/src/config/limits.js`，完整契约见 `docs/API_DATA_LIMITS.md`。
+- 解析层（`express.json`，strict，inflate）→ 路由 Content-Type 边界（`PUT /api/data/:key` 必须 `application/json`，否则 415 `unsupported-media-type`，不写入）→ 业务层（`familyData.js` 按 UTF-8 字节校验 2 MiB，超限 413 `value-too-large`，不触发写盘）→ 客户端预检（`storage.js` 同常量，超限不发请求）。超限、畸形 JSON、错误字符集/编码一律不修改数据库。
+- 压缩请求：仅支持 `gzip` / `deflate`（body-parser 1.20 支持范围），限制作用于**解压后的字节流**，压缩炸弹不能绕过；`br` 或其他编码返回 415 `unsupported-content-encoding`。未启用 `br` 解压是明确拒绝而非静默接受。
+- 请求频率限制（登录失败限流、AI 采访每分钟 30 次）、认证/会话/家庭隔离/媒体权限校验保持不变。
+
+### 27.2 健康检查与持久化状态
+
+- `/api/health` 始终读取真实持久化状态：正常返回 `200 { status: 'ok', persistence: { healthy: true, degraded: false, failureCount, lastSuccessAt, lastFailureAt } }`；最近一次写盘失败（`healthy=false`）或回滚失败进入只读降级（`degraded=true`）时返回 `503 { status: 'degraded', persistence: {...} }`，响应带 `Cache-Control: no-store` 且不包含内部错误详情/路径。
+- Dockerfile 与 docker-compose 的 HEALTHCHECK 均访问 `/api/health`，因此持久化失败/只读降级会让容器被标记为 unhealthy；编排层可据此告警或重启（重启后若磁盘仍不可写，健康检查继续失败，不会伪装健康）。
+- 只读降级期间所有经 `runPersistedMutation` 的写操作在修改前直接返回 503 `persistence-failed`（`degraded: true`），数据保持写前状态；恢复需修复磁盘/权限后重启进程（状态在内存中，不宣称自动恢复）。
+
+### 27.3 SQLite/sql.js 单实例部署边界（复核结论）
+
+- 实际部署配置为单服务、单容器、单进程（`docker-compose.yml` 仅 `familyvault` 一个服务、无 `deploy.replicas`/`--scale`、单一命名卷 `familyvault-data:/app/data`、`user 10001:10001`；`Dockerfile` 运行阶段 `USER familyvault`、`VOLUME /app/data`、单一 `CMD node server/src/app.js`、无 pm2/cluster）。本阶段不更换数据库、不引入 Redis、不实现多实例。
+- 重复写者风险维持第 14 节与 26.3 的结论：应用不提供可靠的启动时重复写入检测；部署方必须保证同一数据卷仅一个写者（禁止副本、禁止多主机共享卷/NFS/SMB、禁止滚动更新期间新旧容器并行写入）。发布/回滚应采用「先停旧、再启新」策略。
+- 若同一数据卷被错误地并发写入，`sql.js` 整库快照写回可能互相覆盖；此类部署不属于受支持形态，健康检查无法识别外部写者，只能通过编排约束与 26.3 检查清单避免。
+
+### 27.4 第三十五阶段新增测试
+
+- `server/tests/api-body-limits-r35.test.mjs`：正常/接近 2 MiB/超限 1 字节/多字节超限、4 MiB 解析上限、错误 Content-Type 415、畸形 JSON 400、gzip/deflate 解压后超限 413 与压缩炸弹不落库、`br`/未知编码 415、客户端与服务端常量和文档一致。
+- `server/tests/persistence-health-r35.test.mjs`：健康检查正常 200、写盘失败 503 及成功写后恢复、只读降级 503 与写请求预检拒绝、响应不泄漏错误路径。
+- `server/tests/deployment-single-instance-r35.test.mjs`：compose/Dockerfile 单实例与单卷配置、健康检查接线、运行手册约束。
+- `client/tests/token-storage-r35.test.mjs`：退出清理、旧标签页失效、超限预检不发起请求（Token 威胁模型与 Cookie 迁移设计见 `docs/security/TOKEN_STORAGE_THREAT_MODEL.md`）。
+- `server/tests/persistence-assessment.test.mjs`：由源码字符串断言迁移为真实文件系统/真实 SQLite/真实 HTTP 落盘读回。

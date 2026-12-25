@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import { isStaleWrite, isFamilyScopeMismatch } from '../src/utils/dataGuard.js'
+import { createMemoryDatabase } from '../src/models/database.js'
+import { startRealServer } from '../../tests/helpers/real-server.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -57,31 +59,59 @@ test('家庭作用域校验：不匹配为 true，匹配（字符串/数字等�
   assert.equal(isFamilyScopeMismatch('2', 2), false)
 })
 
-test('data.js 委托给 familyData 服务，服务使用统一守卫且不使用 expectedFamilyId 作为授权/查询条件', () => {
-  const route = readFileSync(path.join(__dirname, '../src/routes/data.js'), 'utf8')
-  const service = readFileSync(path.join(__dirname, '../src/services/familyData.js'), 'utf8')
+// 第三十五阶段迁移：原第 7 项读取 data.js / familyData.js 源码字符串判断授权与写入目标，
+// 改为真实 HTTP 行为验证；原第 8 项读取 database.js 源码判断 PRAGMA，改为真实 SQLite 行为验证。
+test('真实 HTTP：写入目标只来自认证用户 membership，伪造 body.familyId/expectedFamilyId 不能越权写他家庭', async () => {
+  const srv = await startRealServer()
+  try {
+    const alice = await srv.register('guard_a')
+    const bob = await srv.register('guard_b')
+    const aliceFid = alice.family.id
+    const bobFid = bob.family.id
+    const key = 'r35_guard_scope'
 
-  assert.equal(route.includes('writeFamilyData'), true, 'data.js 应调用可测试的写入服务')
-  assert.equal(service.includes('isStaleWrite'), true, '写入服务应使用 isStaleWrite 守卫')
-  assert.equal(service.includes('isFamilyScopeMismatch'), true, '写入服务应校验 expectedFamilyId')
+    const put = async (user, body) => {
+      const res = await fetch(`${srv.base}/api/data/${key}`, {
+        method: 'PUT',
+        headers: srv.jsonHeaders(user.token),
+        body: JSON.stringify(body)
+      })
+      return { status: res.status, body: await res.json().catch(() => null) }
+    }
+    const get = async (user) => {
+      const res = await fetch(`${srv.base}/api/data/${key}`, { headers: srv.jsonHeaders(user.token) })
+      return { status: res.status, body: await res.json().catch(() => null) }
+    }
 
-  const oldSkip = 'current && baseVersion && baseVersion !== current.version'
-  assert.equal(route.includes(oldSkip), false, '旧写法在 baseVersion 缺失时跳过冲突检测，必须移除')
-  assert.equal(service.includes(oldSkip), false)
+    // 请求体伪造 familyId=bob 家庭，但 expectedFamilyId 与 alice 的 membership 一致：只能写入 alice 家庭
+    const ok = await put(alice, { value: { owner: 'alice' }, baseVersion: null, expectedFamilyId: aliceFid, familyId: bobFid })
+    assert.equal(ok.status, 200, JSON.stringify(ok.body))
+    assert.deepEqual((await get(alice)).body.data, { owner: 'alice' })
+    assert.equal((await get(bob)).body.data, null, '不得写入 bob 家庭')
 
-  // 授权仍来自 JWT membership：requireFamily 查询 family_memberships 并写入 req.familyId
-  assert.equal(/SELECT \* FROM family_memberships WHERE user_id = \?/.test(route), true)
-  assert.equal(/req\.familyId\s*=\s*Number\(membership\.family_id\)/.test(route), true)
-  // 写入目标只来自 req.familyId，绝不能取自请求体
-  assert.equal(/familyId:\s*req\.familyId/.test(route), true)
-  assert.equal(/familyId:\s*req\.body/.test(route), false)
-  // 服务中 SQL 查询使用传入的真实 actualFamilyId，而非 expectedFamilyId
-  assert.equal(/WHERE family_id = \?/.test(service), true)
-  assert.equal(/family_id\s*=\s*\?[^\n]*expectedFamilyId/.test(service), false)
+    // expectedFamilyId 指向 bob 家庭：409 拒绝，两个家庭均不新增数据
+    const cross = await put(alice, { value: { evil: true }, baseVersion: null, expectedFamilyId: bobFid })
+    assert.equal(cross.status, 409)
+    assert.equal(cross.body.reason, 'family-scope-mismatch')
+    assert.equal((await get(bob)).body.data, null)
+    assert.deepEqual((await get(alice)).body.data, { owner: 'alice' })
+
+    // 缺失 expectedFamilyId：fail-closed 409，不写入
+    const missing = await put(alice, { value: { noScope: true }, baseVersion: ok.body.version })
+    assert.equal(missing.status, 409)
+    assert.equal(missing.body.reason, 'family-scope-mismatch')
+    assert.deepEqual((await get(alice)).body.data, { owner: 'alice' })
+  } finally {
+    await srv.close()
+  }
 })
 
-test('database.js 显式启用 SQLite 外键约束', () => {
-  const src = readFileSync(path.join(__dirname, '../src/models/database.js'), 'utf8')
-  assert.equal(/PRAGMA\s+foreign_keys\s*=\s*ON/i.test(src), true,
-    'database.js 必须在初始化时执行 PRAGMA foreign_keys = ON')
+test('真实 SQLite：内存数据库打开即启用外键约束，孤儿 family_data 写入被拒绝', async () => {
+  const db = await createMemoryDatabase()
+  const fk = db.exec('PRAGMA foreign_keys')
+  assert.equal(fk[0].values[0][0], 1, 'createMemoryDatabase 必须显式启用 PRAGMA foreign_keys = ON')
+  assert.throws(() => {
+    db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (99999, 'orphan', '1', 'v-1', 1)")
+  }, /FOREIGN KEY constraint failed/i, '不存在的 family_id 不得写入 family_data')
+  assert.equal(db.exec("SELECT COUNT(*) FROM family_data WHERE data_key = 'orphan'")[0].values[0][0], 0)
 })

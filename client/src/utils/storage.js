@@ -20,6 +20,21 @@
 //    - 家庭切换屏障期间禁止旧作用域新上传进入，新编辑延后到切换结束后按当前作用域处理；
 //    - 每次 PUT 携带发起时的 expectedFamilyId，服务端据此拒绝跨家庭迟到写入。
 
+// 第三十五阶段：与服务端 server/src/config/limits.js 保持一致的单个家庭数据值上限（序列化后 UTF-8 字节）
+export const MAX_FAMILY_VALUE_BYTES = 2 * 1024 * 1024
+
+/** 计算单个数据值 JSON 序列化后的 UTF-8 字节数；无法序列化时视为超限（fail-closed，不发起上传） */
+export function familyValueByteLength(value) {
+  try {
+    const text = JSON.stringify(value === undefined ? null : value)
+    if (typeof text !== 'string') return Infinity
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).length
+    return unescape(encodeURIComponent(text)).length
+  } catch {
+    return Infinity
+  }
+}
+
 const PREFIX = 'familyvault_'
 const TOKEN_KEY = 'familyvault_auth_token'
 const USER_KEY = 'familyvault_current_user'
@@ -801,6 +816,11 @@ export class StorageManager {
 
   /** 执行单次上传（含 409 版本冲突合并重试）。本地写入始终绑定发起时的 fid。 */
   async performPush(key, value, retried, fid, token) {
+    // 客户端预检与服务端相同的 2MB 值上限：超限直接失败，不发请求、不改变服务端数据
+    if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
+      this.setStatus('error')
+      return pushResult(false, key, 'payload-too-large', 413)
+    }
     const meta = this.readMeta(fid)
     this.setStatus('syncing')
 

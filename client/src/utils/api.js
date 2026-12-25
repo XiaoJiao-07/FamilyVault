@@ -1,7 +1,7 @@
 // API 工具 - 认证与数据同步（对接 /api/auth 与 /api/data）
 import axios from 'axios'
 import { getSharecode } from './sharecode'
-import storage from './storage'
+import storage, { MAX_FAMILY_VALUE_BYTES, familyValueByteLength } from './storage'
 import {
   clearSessionWithGuard,
   persistSessionUserSafely,
@@ -214,6 +214,9 @@ export const authAPI = {
 // 数据同步 API
 export const syncAPI = {
   async uploadData(key, value) {
+    if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
+      return { success: false, reason: 'payload-too-large', message: '数据过大：单个数据值序列化后不能超过 2MB' }
+    }
     try {
       await request.put(`/data/${encodeURIComponent(key)}`, { value })
       return { success: true }
@@ -234,6 +237,9 @@ export const syncAPI = {
   async syncAllData(localData) {
     try {
       for (const [key, value] of Object.entries(localData)) {
+        if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
+          return { success: false, reason: 'payload-too-large', message: '数据过大：单个数据值序列化后不能超过 2MB' }
+        }
         await request.put(`/data/${encodeURIComponent(key)}`, { value })
       }
       return { success: true, remoteData: localData }

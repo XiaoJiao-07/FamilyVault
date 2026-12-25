@@ -11,6 +11,7 @@
 
 import { isStaleWrite, isFamilyScopeMismatch } from '../utils/dataGuard.js'
 import { runPersistedMutation } from '../models/database.js'
+import { MAX_FAMILY_VALUE_BYTES, MAX_FAMILY_KEY_LENGTH, BODY_LIMIT_MESSAGES } from '../config/limits.js'
 
 function queryOne(db, sql, params = []) {
   const stmt = db.prepare(sql)
@@ -35,7 +36,7 @@ function newVersion() {
  */
 export function writeFamilyData(db, { familyId, userId, key, body }) {
   const dataKey = String(key || '')
-  if (!dataKey || dataKey.length > 64) {
+  if (!dataKey || dataKey.length > MAX_FAMILY_KEY_LENGTH) {
     return { status: 400, body: { success: false, message: '数据键无效' } }
   }
 
@@ -59,8 +60,19 @@ export function writeFamilyData(db, { familyId, userId, key, body }) {
 
   const actualFamilyId = Number(familyId)
   const value = JSON.stringify(payload.value ?? null)
-  if (value.length > 2 * 1024 * 1024) {
-    return { status: 413, body: { success: false, message: '数据过大' } }
+  // 第三十五阶段：按序列化后的 UTF-8 字节数判断（不再按 UTF-16 字符数），与客户端、HTTP 解析上限统一
+  const valueBytes = Buffer.byteLength(value || '', 'utf8')
+  if (valueBytes > MAX_FAMILY_VALUE_BYTES) {
+    return {
+      status: 413,
+      body: {
+        success: false,
+        reason: 'value-too-large',
+        message: BODY_LIMIT_MESSAGES.valueTooLarge,
+        limitBytes: MAX_FAMILY_VALUE_BYTES,
+        actualBytes: valueBytes
+      }
+    }
   }
 
   const baseVersion = payload.baseVersion ?? null

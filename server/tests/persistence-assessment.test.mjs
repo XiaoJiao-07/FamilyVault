@@ -1,48 +1,127 @@
-// 持久化可靠性评估 —— 第四轮 P1-2 特征化测试
+// 持久化可靠性评估与验收 —— 第三十五阶段迁移为真实行为测试
 //
-// 运行：cd server && node --test tests/persistence-assessment.test.mjs
+// 运行：node --test server/tests/persistence-assessment.test.mjs
 //
-// 说明：本轮按要求只评估、不改动 database.js 持久化实现。
-// 以下测试如实记录当前实现的行为与已知风险（特征化测试），
-// 当 Phase 1/2 修复落地时应同步更新为验收测试。
+// 第三十五阶段说明：
+// - 原第 1–3 项通过读取 database.js / family.js / data.js 源码字符串断言业务行为，
+//   属于「静态源码代理行为」；本阶段改为真实文件系统、真实 SQLite、真实 HTTP 验证：
+//   1) 真实临时目录 + saveSnapshotToFile 验证原子写盘与 .bak 轮换；
+//   2) 真实内存 SQLite + writeFamilyDataPersisted 注入写盘失败，验证 503 与内存回滚；
+//   3) 真实 HTTP 服务写入后，用独立 SQLite 实例从磁盘数据库文件读回；
+// - 原第 4–6 项（整库导出/重载、截断损坏、foreign_keys 默认值）本就是真实 sql.js 行为，保留。
+// - 既有 join/restore 写盘失败 503 的真实测试位于 persistence-failure.test.mjs / release-persistence-failure.test.mjs。
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import initSqlJs from 'sql.js'
 
-import { createMemoryDatabase } from '../src/models/database.js'
+import {
+  createMemoryDatabase,
+  saveSnapshotToFile
+} from '../src/models/database.js'
+import { writeFamilyDataPersisted } from '../src/services/familyData.js'
+import { startRealServer } from '../../tests/helpers/real-server.mjs'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+function all(db, sql) {
+  const result = db.exec(sql)
+  if (!result.length) return []
+  const [first] = result
+  return first.values.map(row => {
+    const obj = {}
+    first.columns.forEach((col, i) => { obj[col] = row[i] })
+    return obj
+  })
+}
 
-test('第五轮已实施：持久化采用临时文件 + fsync + 备份轮换 + 原子 rename', () => {
-  const src = readFileSync(path.join(__dirname, '../src/models/database.js'), 'utf8')
-  assert.ok(src.includes('export function saveSnapshotToFile'))
-  assert.ok(src.includes('.tmp-'))
-  assert.ok(src.includes('fsImpl.fsyncSync'))
-  assert.ok(src.includes('fsImpl.renameSync'))
-  assert.ok(src.includes('.bak'))
-  assert.equal(/fs\.writeFileSync\(dbPath/.test(src), false, '不再直接覆盖正式数据库文件')
+test('真实文件系统：saveSnapshotToFile 原子写盘（临时文件 + 备份轮换 + rename），旧版本进入 .bak 且无临时残留', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-r35-persist-'))
+  const target = path.join(dir, 'database.sqlite')
+  try {
+    const v1 = Buffer.from('snapshot-version-1')
+    const v2 = Buffer.from('snapshot-version-2-longer')
+
+    saveSnapshotToFile(v1, target)
+    assert.deepEqual(fs.readFileSync(target), v1)
+    assert.equal(fs.readdirSync(dir).some(name => name.includes('.tmp-')), false, '成功后不得残留临时文件')
+
+    saveSnapshotToFile(v2, target)
+    assert.deepEqual(fs.readFileSync(target), v2, '正式文件必须是原子替换后的新快照')
+    assert.deepEqual(fs.readFileSync(`${target}.bak`), v1, '.bak 必须保留上一个有效版本')
+    assert.equal(fs.readdirSync(dir).some(name => name.includes('.tmp-')), false)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
-test('第五轮已实施：join/restore 不再吞掉 autoSave 异常，改走持久化边界', () => {
-  const route = readFileSync(path.join(__dirname, '../src/routes/family.js'), 'utf8')
-  assert.equal(/\bautoSave\s*\(/.test(route), false)
-  assert.ok(route.includes('joinFamilyPersisted'))
-  assert.ok(route.includes('restoreMembershipArchivePersisted'))
-  assert.ok(route.includes("res.status(result.status || 500).json"))
+test('真实 SQLite：writeFamilyDataPersisted 写盘失败返回 503 persistence-failed 并回滚内存，成功后才返回 200', async () => {
+  const db = await createMemoryDatabase()
+  db.run("INSERT INTO users (id, username, display_name, password_hash, role) VALUES (1, 'u1', '用户一', 'x', 'member')")
+  db.run("INSERT INTO families (id, name, invite_code, created_by) VALUES (1, 'A 家', 'AAAA1111', 1)")
+  db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (1, 1, 'owner')")
+  db.run("INSERT INTO family_data (family_id, data_key, value, version, updated_by) VALUES (1, 'family_members', '[{\"id\":1,\"name\":\"A家祖父\"}]', 'v-A-1', 1)")
+
+  const failed = writeFamilyDataPersisted(db, {
+    familyId: 1,
+    userId: 1,
+    key: 'family_members',
+    body: { value: [{ id: 1, name: '写盘失败不应生效' }], baseVersion: 'v-A-1', expectedFamilyId: '1' }
+  }, { save: () => { throw new Error('simulated disk full') } })
+
+  assert.equal(failed.status, 503)
+  assert.equal(failed.body.reason, 'persistence-failed')
+  assert.equal(failed.body.success, false)
+  assert.equal(failed.body.restored, true)
+  assert.equal(failed.body.degraded, false)
+  const rolledBack = all(db, "SELECT value, version FROM family_data WHERE family_id = 1 AND data_key = 'family_members'")
+  assert.equal(rolledBack[0].version, 'v-A-1', '写盘失败后内存必须回滚到写前版本')
+  assert.equal(JSON.parse(rolledBack[0].value)[0].name, 'A家祖父')
+
+  const ok = writeFamilyDataPersisted(db, {
+    familyId: 1,
+    userId: 1,
+    key: 'family_members',
+    body: { value: [{ id: 1, name: 'A家祖父（已落盘）' }], baseVersion: 'v-A-1', expectedFamilyId: '1' }
+  }, { save: () => {} })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.success, true)
+  const persisted = all(db, "SELECT value, version FROM family_data WHERE family_id = 1 AND data_key = 'family_members'")
+  assert.equal(persisted[0].version, ok.body.version)
+  assert.equal(JSON.parse(persisted[0].value)[0].name, 'A家祖父（已落盘）')
 })
 
-test('第五轮已实施：PUT /api/data 先落盘成功才返回 200，失败回滚并返回 503', () => {
-  const route = readFileSync(path.join(__dirname, '../src/routes/data.js'), 'utf8')
-  const service = readFileSync(path.join(__dirname, '../src/services/familyData.js'), 'utf8')
-  assert.ok(route.includes('writeFamilyDataPersisted'))
-  assert.equal(/\bautoSave\s*\(/.test(route), false)
-  assert.ok(service.includes('runPersistedMutation'))
-  assert.ok(service.includes('persistence-failed'))
-  assert.ok(readFileSync(path.join(__dirname, '../src/models/database.js'), 'utf8').includes('database.restoreSnapshot(before)'))
+test('真实 HTTP + 真实磁盘文件：PUT /api/data 写入后用独立 SQLite 实例从 database.sqlite 读回', async () => {
+  const srv = await startRealServer()
+  try {
+    const user = await srv.register('persist')
+    const key = 'r35_persist_http'
+    const put = await fetch(`${srv.base}/api/data/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      headers: srv.jsonHeaders(user.token),
+      body: JSON.stringify({ value: { note: 'HTTP 落盘验证', count: 3 }, baseVersion: null, expectedFamilyId: user.family.id })
+    })
+    const putBody = await put.json()
+    assert.equal(put.status, 200, JSON.stringify(putBody))
+
+    const dbFile = path.join(srv.root, 'database.sqlite')
+    assert.ok(fs.existsSync(dbFile), '真实数据库文件必须存在')
+    const SQL = await initSqlJs()
+    const diskDb = new SQL.Database(fs.readFileSync(dbFile))
+    try {
+      const res = diskDb.exec(`SELECT value, version, updated_by FROM family_data WHERE family_id = ${Number(user.family.id)} AND data_key = '${key}'`)
+      assert.equal(res.length, 1)
+      assert.equal(res[0].values.length, 1)
+      assert.equal(res[0].values[0][1], putBody.version)
+      assert.deepEqual(JSON.parse(res[0].values[0][0]), { note: 'HTTP 落盘验证', count: 3 })
+      assert.equal(res[0].values[0][2], Number(user.user.id))
+    } finally {
+      diskDb.close()
+    }
+  } finally {
+    await srv.close()
+  }
 })
 
 test('整库导出/重载往返数据保持一致', async () => {
