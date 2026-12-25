@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-22",
+  "updatedAt": "2026-12-25",
   "baseline": {
     "stage": "第十六阶段基线（head 84d07b79a76fe76642155d80d185c3717eb6daa8 的 npm audit --json）",
     "auditCounts": {
@@ -953,6 +953,30 @@
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
       "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    }
+  ],
+  "reviewLog": [
+    {
+      "date": "2026-12-24",
+      "stage": "第三十三阶段",
+      "summary": "axios 由 1.21.0 升级至 1.23.0 并固定为 fixed；7 项 plist 工具链 High 因上游最新版本仍声明 plist ^3.x、修复版为 ESM 主版本而维持 accepted。",
+      "auditTotal": 0,
+      "acceptedCount": 7,
+      "fixedCount": 19
+    },
+    {
+      "date": "2026-12-25",
+      "stage": "第三十四阶段",
+      "summary": "复核依赖树与上游声明未变化：npm audit 全部范围 total=0，依赖门禁 ok=true/errors=0/warnings=0；仍实际安装 plist@3.1.1，7 项 plist 工具链记录保持 accepted（不改为 fixed、不删除、不伪造修复）；若审计再次报告，门禁继续要求这 7 条记录存在；待上游适配 plist 5.x 后实际升级并移除。",
+      "auditTotal": 0,
+      "serverProdClosure": {
+        "packages": 107,
+        "installScripts": 0,
+        "critical": 0,
+        "high": 0
+      },
+      "acceptedCount": 7,
+      "fixedCount": 19
     }
   ]
 }

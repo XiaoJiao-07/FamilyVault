@@ -123,3 +123,23 @@ CI（`.github/workflows/ci.yml`）：
 - 上游最新版本复核：`plist@6.0.2`（`5.0.1` 与 `6.0.2` 均为 `"type":"module"` ESM）；`@capacitor/cli@9.2.1` 声明 `plist ^3.1.0`、`@capacitor/assets@4.0.0` 声明 `@trapezedev/project ^7.0.10`、`@trapezedev/project@7.1.13` 声明 `plist ^3.0.4` 与 `xcode ^4.0.0`、`native-run@2.1.0` 声明 `plist ^3.1.0`、`xcode@4.0.0` 声明 `simple-plist ^1.3.1`、`simple-plist@1.3.1` 声明 `plist ^3.0.5`。整条链路仍无可用的兼容升级版本。
 - 结论：维持 `docs/security/dependency-dispositions.json` 中 7 条 `accepted`（scope 为 `client-build` / `dev-tool`，不进入 server 生产闭包与客户端运行时产物）；**不将审计输出为空解读为已修复**，不强制 override 不兼容的 ESM `plist`；若审计数据重新报告，门禁按既有规则要求这 7 条 accepted 记录。待上游任一环节迁移到 `plist` 5.x 后实际升级相关包、验证 `cap sync`/资源生成并移除对应记录。
 - 2026-12-22 第 3 节与 4.1 的审计结果与复核记录为当时状态，保留作历史证据。
+
+## 8. 第三十四阶段复核与更新（2026-12-25）
+
+| 范围 | 复核结果 |
+|---|---|
+| `npm audit`（全部依赖） | **0 项**（critical 0 / high 0 / moderate 0 / low 0）；门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}` |
+| server 生产依赖闭包 | **107 包、0 个安装脚本、0 critical / 0 high**（`axios@1.23.0` 保持 `fixed`；无新增运行依赖） |
+| 处置记录 | `docs/security/dependency-dispositions.json` 仍为 26 条 = 19 项 `fixed` + 7 项 `plist` 工具链 `accepted`；新增 `reviewLog` 记录 2026-12-24/25 两次复核，**未将任何 accepted 改为 fixed，未删除记录** |
+
+### 8.1 `axios`（维持已修复）
+
+- 实际安装与锁文件解析唯一 `axios@1.23.0`（`server` 与 `client` 声明 `^1.23.0`），`npm audit` 不再报告 `GHSA-26pv-57r2-4g6r`；`server` 生产闭包包含 `axios@1.23.0`。
+- 本阶段未修改任何依赖版本、锁文件或 overrides；仅复核并记录。
+
+### 8.2 7 项 `plist` 工具链 High（维持 accepted，不冒充已修复）
+
+- 实际依赖树未变：`@capacitor/cli@9.2.0 -> plist@3.1.1 / native-run@2.1.0 -> plist@3.1.1 / xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1`、`@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1 / xcode@4.0.0`、`@capacitor/cli@9.2.0 -> xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1`；`npm ls plist simple-plist xcode native-run @capacitor/cli` 复核一致。
+- 2026-12-25 `npm audit --json` 全部范围与 `--omit=dev` 均返回 `total=0`，但**不将审计输出为空解读为已修复**：公告影响范围仍覆盖实际安装的 `plist@3.1.1`，上游最新声明仍锁定 `plist ^3.x`，修复版 `plist 5.0.1+/6.0.x` 为 ESM 主版本，不兼容现有 CommonJS 工具链（`cap sync` / 资源生成）。
+- 7 条 `accepted` 记录（`plist`、`simple-plist`、`xcode`、`native-run`、`@capacitor/cli`、`@capacitor/assets`、`@trapezedev/project`）保留在 `docs/security/dependency-dispositions.json`，scope 为 `dev-tool`/`client-build`，不进入 server 生产闭包与客户端运行时产物；剩余风险仍为「仅构建/开发机解析不受信二进制 `.plist` 时可能递归耗尽/DoS」。若未来审计再次报告该 7 项，门禁按既有规则要求这些 accepted 记录存在；待上游适配 `plist` 5.x 后实际升级、验证并移除。
+- 第 7 节与 2026-12-22/24 的审计数据为当时状态，保留作历史证据。

@@ -27,6 +27,9 @@ jobs:
           node --test server/tests/*.test.mjs
           node --test client/tests/*.test.mjs
 
+      - name: 根目录契约与安全边界测试（第三十四阶段：真实 HTTP 集成，Node 24）
+        run: npm test
+
       - name: 数据卷迁移权限元数据、回滚与标记清理严格持久化专项测试（第三十一阶段 / Linux 真实文件系统）
         run: |
           node --test server/tests/docker-volume-migration-safety.test.mjs
@@ -160,6 +163,12 @@ jobs:
       - name: 安装依赖
         run: npm ci --no-audit --no-fund
 
+      - name: 根目录契约与安全边界测试（第三十四阶段：真实 HTTP 集成，Windows NTFS）
+        shell: pwsh
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Windows NTFS 恢复标记持久化专项测试（真实目录 fsync / FlushFileBuffers）
         shell: pwsh
         run: |
@@ -217,6 +226,9 @@ jobs:
 
       - name: 客户端自动化测试
         run: node --test client/tests/*.test.mjs
+
+      - name: 根目录契约与安全边界测试（Node ${{ matrix.node-version }}）
+        run: npm test
 
       - name: 前端构建与 PWA 产物校验（Vite 8 / vite-plugin-pwa）
         run: |

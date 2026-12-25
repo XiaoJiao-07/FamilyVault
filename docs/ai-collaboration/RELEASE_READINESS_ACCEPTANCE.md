@@ -1974,3 +1974,69 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `91c306162e9f3d1f3671
 5. 生产宿主挂载/反向代理/TLS/卷容量与生命周期配置需部署方确认（暂时无法验证）。
 
 请技术负责人独立复核：HS256 白名单与声明校验是否完整覆盖算法混淆/无签名/过期/缺 sid 等路径；会话撤销与媒体下载时校验链是否真正 fail-closed 且不破坏客户端登录兼容；迁移并发篡改与双进程锁测试是否证明检测与拒绝行为；axios 升级与 7 项 plist accepted 处置是否如实、未降低门禁；等待复核意见，不自行合并。
+
+# 第三十四阶段：测试体系修复、CI 完善与认证安全回归（2026-12-25）
+
+PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `fc54ac37e2a2ec207a50aa0edb21118ee22ae80f`。本阶段修复根目录测试、将根目录测试接入 CI（Node 24/26 与 Windows）、完成认证/会话/家庭隔离/媒体授权回归与测试可信度审计、更新发布与依赖文档；不修改 `main`、不合并 PR、不部署生产、不操作真实数据/备份/卷、不删除测试、不降低安全标准、不更换 sql.js/SQLite 架构。完整报告见 `docs/ai-collaboration/SECURITY_AUDIT_STAGE34.md`。
+
+## 1. 修改文件清单
+
+| 文件 | 变更 |
+|---|---|
+| `tests/helpers/real-server.mjs`（新增） | 启动真实生产 `createApp()` + `initDatabase()`（临时目录/真实 sql.js），提供真实 HTTP 注册/登录/上传 helper；不 mock 服务端实现 |
+| `tests/smoke.test.mjs` | 健康检查/核心路由/媒体不公开暴露改为真实 HTTP；数据契约改为 `server/src/models/schema.js` 建表清单与 `docs/SCHEMA.md` 双向核对 |
+| `tests/boundary.test.mjs` | 删除过时源码字符串断言与空壳用例，改为真实 HTTP 安全边界：未登录 401、整组路由鉴权、上传/签名/删除与跨家庭、注册校验、登录限流、数据写入 409/413、家庭 owner 权限、AI 输入清洗与限流、实际建表字段、旧 capsule 410、JWT 攻击 401、退出后旧 Token/旧媒体失效（12 项，全部通过） |
+| `tests/plan-comparison.test.mjs` | 方案 A 改为真实 `writeFamilyData` + 真实 `createMemoryDatabase()` SQLite；修正错误预期：缺失 `baseVersion` 必须 409 `missing-base-version`，版本冲突 409 `version-mismatch`，缺失/错误 `expectedFamilyId` 409 `family-scope-mismatch`（5 项） |
+| `docs/SCHEMA.md` | 补充 `auth_sessions`、`family_join_archives`、`schema_migrations` 表与 `media_files` 字段；更正 schema 文件位置与 API/写入约束说明 |
+| `.github/workflows/ci.yml` | `build-and-smoke`（Node 24）、`windows-ntfs-recovery`、`node-runtime-compat`（Node 24/26 矩阵）新增 `npm test`；保留全部既有服务端/客户端/E2E/PWA/Staging/升级/Docker/Android 步骤与 `pull_request` 触发 |
+| `server/tests/auth-security-regression-r34.test.mjs`（新增） | 6 个真实 HTTP 安全回归用例：对应任务 3 十项（未登录/伪造过期算法攻击/家庭作用域与版本冲突/家庭切换/退出撤销/媒体签名篡改与过期/备份恢复失败 503） |
+| `server/tests/ci-root-test-gate-r34.test.mjs`（新增） | 3 个门禁测试：根目录测试存在且无 skip、CI 各 Job 真实执行且既有步骤未删、根目录测试保持真实 HTTP/真实实现 |
+| `docs/security/DEPENDENCY_SECURITY.md`、`docs/security/dependency-dispositions.json` | 追加第三十四阶段复核（axios 维持 fixed；7 项 plist 维持 accepted，不冒充修复）；`updatedAt` 更新并新增 `reviewLog` |
+| `docs/ai-collaboration/SECURITY_AUDIT_STAGE33.md`、`docs/ai-collaboration/SECURITY_AUDIT_STAGE34.md`（新增）、本文件 | 第三十三阶段补充更正、第三十四阶段审计报告与验收记录 |
+
+## 2. 根目录测试修复（原 6 项 + 同步后暴露 1 项）
+
+- **鉴权中间件/整组鉴权（2 项）**：旧断言绑定 `export function authRequired` 与旧字面量；现为 `createAuthGuard` 工厂（`requireAuth`/`authRequired`），改为真实 HTTP 未登录与畸形令牌 401 验证。
+- **上传/签名/删除媒体（1 项）**：旧断言绑定旧路由签名与 `upload.js` 内错误文案；现路由使用 `requireAuth, withFamily`、签名错误由 `mediaAccess.js` 返回。改为真实 HTTP 未登录 401、跨家庭不可签名/删除、篡改签名/路径/缺参数 403、合法签名下载 200 且不缓存。
+- **数据写入边界（1 项）**：旧断言在 `data.js` 查版本比较与 SQL；实际在 `services/familyData.js` + `utils/dataGuard.js`。改为真实 HTTP 验证 409 `missing-base-version`/`version-mismatch`/`family-scope-mismatch`、200 更新、键长 400、超大体积 413 且不落库、跨家庭隔离。
+- **数据契约字段/建表（2 项，含同步缺失文件后暴露的 smoke 用例）**：旧测试读 `database.js` 建表（已迁至 `schema.js`），且 `docs/SCHEMA.md` 未记录新增表/字段。修正测试路径与真实 `PRAGMA table_info` 核对，并补齐文档。
+- **时光胶囊（1 项）**：旧测试断言已因安全审计被有意下线的旧 `capsule.js` 解锁实现。改为真实 HTTP 验证 `/api/capsule` 全路径 410 `legacy-endpoint-disabled` 且不返回数据，`/api/data/time_capsules` 未登录 401。
+- **plan-comparison 缺失 baseVersion（1 项）**：旧测试自写模拟与生产相反并断言覆盖成功。改为真实生产服务与 SQLite，断言已存在记录缺失 baseVersion 必须 409 拒绝覆盖，首次创建允许，版本冲突 409 并返回服务端值；缺失/错误 expectedFamilyId 409。
+
+## 3. 本地验证结果
+
+- 根目录 `npm test`：**22/22 通过**（0 失败、0 跳过）。
+- 服务端全量：**320 项，318 通过、2 项 Linux 专属跳过、0 失败**（Windows 11 / Node v22.23.4，非 CI）。
+- 客户端全量：**37/37 通过**。
+- 依赖安全门禁：`GATE_RESULT={"ok":true,"errors":0,"warnings":0}`；`npm audit` 全部范围与 `--omit=dev` 均 0 项；server 生产闭包 107 包、0 安装脚本、0 critical/high。
+- 新增测试 9 项（安全回归 6 + CI 门禁 3）全部通过；`node --check` 通过。
+- Linux（Node 24/26）、Windows NTFS、Docker 部署验收、Android 与 E2E 的最终 CI 结果以本轮提交对应 CI Run 与 PR #2 完成评论为准，本文件不预写尚未运行的 CI 结论。
+
+## 4. 安全回归（任务 3 十项）
+
+| 项 | 结果 |
+|---|---|
+| 未登录 401 | 通过（root 真实 HTTP + r34 用例） |
+| 伪造 JWT/错误签名/过期 Token 401 | 通过（错误密钥/篡改/过期真实 HTTP 401） |
+| HS384/HS512/alg:none 401 | 通过（真实 HTTP + `verifyAuthToken` 拒绝） |
+| 已撤销 sid 无法访问 | 通过（退出后旧 JWT 401） |
+| 退出后旧 Token 失效 | 通过（logout `revoked:true`，旧 Token `/me`、`/api/data` 401） |
+| 退出后旧媒体链接失效 | 通过（401 `media-session-revoked`、`Cache-Control: private, no-store`） |
+| 跨家庭数据访问拒绝 | 通过（读取 null、全量无他人 key、备份/签名不含他人媒体、切换家庭后旧媒体 403、旧家庭写入 409） |
+| 缺失 expectedFamilyId 拒绝 | 通过（缺失/错误均 409 `family-scope-mismatch`，即使首次写入） |
+| 媒体签名篡改无法下载 | 通过（`s/f/u/sid/e`/路径/缺参数/过期均 403 `media-link-invalid`） |
+| 备份恢复失败不返回虚假成功 | 通过（备份根为普通文件时 503 `media-backup-failed`/`media-restore-failed`，原媒体仍可用） |
+
+## 5. 测试可信度审计结论
+
+- 根目录测试原为过时源码字符串断言与自写模拟（`makePlanA` 与生产 `isStaleWrite` 相反），且未接入 CI；已改为真实 HTTP 集成与真实生产服务/数据库，并新增 CI 静态门禁防止回退。
+- 故障注入类测试（`fsImpl`/持久化 save 注入失败）仅模拟 I/O 失败并执行真实业务逻辑，未发现 mock 替代认证/数据库语义的虚假通过；根目录模拟已移除。
+- 仅 2 项 Linux 专属 `skip` 用例（POSIX fd/O_NOFOLLOW、entrypoint 绕过检查），Linux CI 执行且本地 Windows 结果如实记为跳过，未将跳过描述为通过。
+- CI 原遗漏根目录测试，已补齐到 `build-and-smoke`、Windows 与 Node 24/26 矩阵；原有服务端/客户端/E2E/PWA/Staging/升级/Docker/Android 未减少。
+- 部分历史契约测试仍为静态断言（`persistence-assessment` 等），已在此记录为后续迁移项，本阶段未删除或放宽。
+
+## 6. 依赖与剩余风险
+
+- `axios@1.23.0` 维持 `fixed`；7 项 `plist` 工具链 High 维持 `accepted`（26 条记录 = 19 fixed + 7 accepted，`updatedAt=2026-12-25`，新增 `reviewLog`）；未伪装修复、未强制 override。
+- 剩余风险：根目录测试使用测试环境变量（P3）；Windows 2 项 Linux 专属跳过（P3）；`express.json()` 默认 100KB 早于路由 2MB 守卫触发 413（P4 信息，若需更大请求体应另行立项）；部分历史静态契约测试（P4）；第三十三阶段残余（前端 token 存 `localStorage` P3 已接受、单实例单写者 P2 架构约束、7 项 plist P2 仅构建/开发工具、共享卷迁移窗口 P3、生产宿主配置暂时无法验证）。
+- 第三十五阶段建议：逐步将剩余源码字符串型历史测试迁移为行为测试；评估合法大体积家庭数据的 body limit 与回归；跟进 `plist` 上游适配与 R33 残余风险；将根目录测试/CI 结果纳入发布验收清单。

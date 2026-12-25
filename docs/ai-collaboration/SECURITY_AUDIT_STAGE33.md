@@ -166,3 +166,11 @@ Docker 验收（`scripts/docker-acceptance.mjs` 步骤 6）新增容器内运行
 3. 持续跟随上游 Capacitor 工具链对 `plist` 5.x 的适配，上游发布兼容版本后实际升级并验证 `cap sync`/资源生成，再移除 7 条 accepted 记录。
 4. 如需支持多实例或多写者，单独设计数据库写协调与卷锁方案（需架构决策，不在现有 sql.js 单写者模型上叠加临时锁）。
 5. 评估迁移后最终哈希复核与标记提交之间窗口的进一步收敛（例如在标记提交前二次校验并在失败时清理标记），权衡 I/O 成本与收益。
+
+## 九、第三十四阶段补充更正与复核（2026-12-25）
+
+1. **根目录测试遗留问题已修复**：第三十三阶段交付时根目录测试因同步 `main` 合入的 `tests/` 与旧断言失败（本地缺 4 个远端文件时为 8/14 通过、6 失败；同步后为 12/19 通过、7 失败），且根目录测试此前未接入 CI。第三十四阶段已按当前真实实现重写为真实 HTTP/真实 SQLite 测试并接入 CI（Node 24/26 与 Windows），`npm test` 22/22 通过；详见 `docs/ai-collaboration/SECURITY_AUDIT_STAGE34.md`。
+2. **`docs/SCHEMA.md` 契约漂移已补齐**：新增 `auth_sessions`、`family_join_archives`、`schema_migrations` 三表及 `media_files` 字段说明，并更正建表定义位置为 `server/src/models/schema.js`；根目录冒烟与边界测试现对实际建表与文档做双向核对。
+3. **`plan-comparison` 错误预期已修正**：旧测试把「缺少 `baseVersion` 放行覆盖」记为已知弱点并断言成功，与生产 `isStaleWrite` 已拒绝的行为矛盾；第三十四阶段已改为调用真实 `writeFamilyData` + 真实 SQLite，并断言缺失 `baseVersion` 返回 409 `missing-base-version`、版本冲突返回 409 `version-mismatch`。
+4. **依赖复核维持原结论**：2026-12-25 复核 `npm audit` 全部范围 `total=0`、依赖门禁 `ok=true/errors=0/warnings=0`、server 生产闭包 107 包 0 安装脚本；实际依赖树仍为 `plist@3.1.1`，7 项 `plist` 工具链记录保持 `accepted`（不冒充 fixed），详见 `docs/security/DEPENDENCY_SECURITY.md` 第 8 节与 `docs/security/dependency-dispositions.json` 的 `reviewLog`。
+5. 第三十三阶段 CI Run `51780839668` 的 success 结论与本地 311 项（309 pass / 2 skipped / 0 fail）为该阶段历史记录，保留不变；第三十四阶段服务端测试增至 320 项（318 pass / 2 skipped / 0 fail，Linux CI 预期全部执行）。
