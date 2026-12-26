@@ -58,7 +58,7 @@ form-action 'self'
 ```
 
 - **约束说明**：
-  - `script-src` **不含 `unsafe-eval`，不含 `unsafe-inline`**；仅精确 hash 放行 Android 8 WebView（Chromium 69）的 `globalThis`/`Object.fromEntries` 内联 polyfill；无法计算 hash 时 fail-closed 抛错，不回退宽松策略。
+  - `script-src` **不含 `unsafe-eval`，不含 `unsafe-inline`**；仅精确 hash 放行 Android 8 WebView（Chromium 69）的 `globalThis`/`Object.fromEntries` 内联 polyfill；授权 hash 由 `KNOWN_INLINE_SCRIPT_HASHES` 白名单固定，磁盘上存在 `client/index.html` 或 `client/dist/index.html` 时必须与白名单完全一致，独立 Staging release 目录（无 client HTML）按白名单放行，出现未授权内联脚本或空 hash 时 fail-closed 抛错，不回退宽松策略。
   - `style-src` 保留 `'unsafe-inline'`：Vue `:style` 与 Vant Toast/Popup 内联样式属性无法用 hash 放行；脚本侧保持严格，这是有意且最小化的放宽，未放宽任何脚本规则。
   - 图片来源覆盖同源、`data:` 缩略图、`blob:` 预览、高德地图瓦片（`webrd1..4.is.autonavi.com`）与云存储签名链接；`connect-src` 覆盖同源 API、WorkBuddy 云服务与 OAuth 中继；`font-src` 覆盖 Vant 图标字体（`at.alicdn.com` 协议相对 URL）。
   - 未添加 `upgrade-insecure-requests`，以免破坏 Android 模拟器 `http://localhost:3100` 验收源；生产通过 HTTPS 托管与 `cleartext:false` 保证传输安全。

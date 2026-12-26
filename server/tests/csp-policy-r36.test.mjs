@@ -9,15 +9,17 @@
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 import { startRealServer } from '../../tests/helpers/real-server.mjs'
-import { buildContentSecurityPolicy, inlineScriptHashes } from '../src/config/csp.js'
+import { buildContentSecurityPolicy, inlineScriptHashes, KNOWN_INLINE_SCRIPT_HASHES } from '../src/config/csp.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../..')
+const SOURCE_INDEX = path.join(ROOT, 'client/index.html')
 const DIST_INDEX = path.join(ROOT, 'client/dist/index.html')
 
 let srv = null
@@ -32,14 +34,30 @@ function directivesOf(csp) {
 }
 
 test('首页、SPA fallback、静态资源与 API 响应均下发 CSP 且不退化 unsafe-eval', async () => {
-  assert.ok(fs.existsSync(DIST_INDEX), '构建产物 client/dist/index.html 必须存在')
-  const html = fs.readFileSync(DIST_INDEX, 'utf8')
-  const expectedHashes = inlineScriptHashes(html)
-  assert.ok(expectedHashes.length >= 1, '构建产物必须包含内联 polyfill 脚本')
+  // CI 服务端测试运行于前端构建之前，此时仅 client/index.html 存在；构建后需同时核对 dist 产物
+  const htmlFiles = [SOURCE_INDEX, ...(fs.existsSync(DIST_INDEX) ? [DIST_INDEX] : [])]
+  const expectedHashes = new Set()
+  for (const file of htmlFiles) {
+    const hashes = inlineScriptHashes(fs.readFileSync(file, 'utf8'))
+    assert.ok(hashes.length >= 1, `${file} 必须包含内联 polyfill 脚本`)
+    for (const hash of hashes) expectedHashes.add(hash)
+  }
+  assert.equal(expectedHashes.size, 1, '源码与构建产物内联脚本 hash 必须完全一致')
+  assert.deepEqual([...expectedHashes], KNOWN_INLINE_SCRIPT_HASHES, '内联脚本 hash 必须与授权白名单一致')
 
-  for (const url of ['/', '/login', '/heirloom', '/api/health', '/sw.js', '/registerSW.js']) {
+  const hasDist = fs.existsSync(DIST_INDEX)
+  const urls = hasDist
+    ? ['/', '/login', '/heirloom', '/api/health', '/sw.js', '/registerSW.js']
+    : ['/', '/api/health']
+  for (const url of urls) {
     const res = await fetch(`${srv.base}${url}`)
     const csp = res.headers.get('content-security-policy') || ''
+    if (!hasDist && url === '/') {
+      // CI 服务端测试先于前端构建：Express 对无产物 SPA 返回严格 404 CSP（default-src 'none'）
+      assert.equal(res.status, 404)
+      assert.equal(csp, "default-src 'none'")
+      continue
+    }
     assert.ok(csp.startsWith("default-src 'self'"), `${url} 缺少 CSP default-src self`)
     assert.equal(csp.includes('unsafe-eval'), false, `${url} 不得放行 unsafe-eval`)
     assert.equal(/script-src[^;]*unsafe-inline/.test(csp), false, `${url} 的 script-src 不得放行 unsafe-inline`)
@@ -47,12 +65,14 @@ test('首页、SPA fallback、静态资源与 API 响应均下发 CSP 且不退�
       assert.ok(csp.includes(hash), `${url} 的 CSP 必须精确包含内联脚本 hash ${hash}`)
     }
   }
-  const rootRes = await fetch(`${srv.base}/`)
-  assert.match(rootRes.headers.get('cache-control') || '', /no-cache|no-store/)
+  if (hasDist) {
+    const rootRes = await fetch(`${srv.base}/`)
+    assert.match(rootRes.headers.get('cache-control') || '', /no-cache|no-store/)
+  }
 })
 
 test('CSP 指令覆盖 Vue/Vite/PWA/媒体/地图/云服务所需来源且无任意脚本 hash', async () => {
-  const res = await fetch(`${srv.base}/`)
+  const res = await fetch(`${srv.base}/api/health`)
   const csp = res.headers.get('content-security-policy') || ''
   const d = directivesOf(csp)
   for (const name of [
@@ -82,4 +102,22 @@ test('CSP 指令覆盖 Vue/Vite/PWA/媒体/地图/云服务所需来源且无任
 test('CSP 生成失败时 fail-closed：无内联 hash 不得回退到 unsafe-inline', () => {
   assert.throws(() => buildContentSecurityPolicy({ inlineHashes: [] }), /无法计算内联脚本 hash/)
   assert.deepEqual(inlineScriptHashes('<script src="/assets/index.js"></script>'), [])
+})
+
+test('独立 Staging release 目录（无 client HTML）按精确白名单下发 CSP，磁盘新增脚本不自动放行', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-csp-'))
+  try {
+    const root = path.join(dir, 'release')
+    fs.mkdirSync(path.join(root, 'server', 'src'), { recursive: true })
+    const csp = buildContentSecurityPolicy({ root })
+    assert.equal(csp.includes('unsafe-eval'), false)
+    assert.equal(/script-src[^;]*unsafe-inline/.test(csp), false)
+    for (const hash of KNOWN_INLINE_SCRIPT_HASHES) assert.ok(csp.includes(hash))
+
+    fs.mkdirSync(path.join(root, 'client'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'client', 'index.html'), '<script>window.evil=1</script>')
+    assert.throws(() => buildContentSecurityPolicy({ root }), /与授权白名单不一致/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

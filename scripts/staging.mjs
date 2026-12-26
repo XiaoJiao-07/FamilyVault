@@ -278,6 +278,12 @@ export function prepareRelease(root, options = {}) {
   if (fs.existsSync(path.join(clientDist, 'index.html'))) {
     hasClientDist = copyDir(clientDist, path.join(releaseDir, 'client', 'dist'))
   }
+  // 第三十六阶段：release 同步携带 client/index.html，供 CSP 校验内联 polyfill hash（尚未构建前端时亦可用）
+  const clientSourceIndex = path.join(REPO_ROOT, 'client', 'index.html')
+  if (fs.existsSync(clientSourceIndex)) {
+    fs.mkdirSync(path.join(releaseDir, 'client'), { recursive: true })
+    fs.copyFileSync(clientSourceIndex, path.join(releaseDir, 'client', 'index.html'))
+  }
   const nodeModules = path.join(REPO_ROOT, 'node_modules')
   if (!fs.existsSync(nodeModules)) throw new Error('未找到 node_modules，请先执行 npm ci')
   fs.symlinkSync(nodeModules, path.join(releaseDir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')

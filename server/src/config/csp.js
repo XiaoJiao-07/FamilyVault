@@ -27,19 +27,36 @@ export function inlineScriptHashes(html) {
   return [...new Set(hashes)]
 }
 
-/** 读取源码与构建产物中的内联脚本 hash（构建产物优先，源码兜底） */
+/**
+ * 精确授权的内联脚本 SHA-256 hash 白名单（来源：client/index.html 与 client/dist/index.html
+ * 中的 Android 8 WebView 兼容 polyfill）。Staging 独立 release 目录仅拷贝服务端与 client/dist，
+ * 在尚未构建前端时两者均不存在；此时按本白名单精确放行，不回退 unsafe-inline/unsafe-eval。
+ * 只要磁盘上存在 client HTML，其内联脚本 hash 必须与本白名单完全一致，否则 fail-closed 抛错，
+ * 防止磁盘上被新增的内联脚本自动获得放行。修改 client/index.html 内联脚本必须同步更新本常量。
+ */
+export const KNOWN_INLINE_SCRIPT_HASHES = ["'sha256-fOSuFLb68a6HK5yIWMxlGRIQr9XS1YTHWSvN0/uKk2M='"]
+
+/** 读取源码与构建产物中的内联脚本 hash，并与授权白名单严格核对 */
 export function resolveInlineScriptHashes({ root = REPO_ROOT } = {}) {
   const paths = [
     path.join(root, 'client/dist/index.html'),
     path.join(root, 'client/index.html')
   ]
-  const hashes = []
+  const diskHashes = new Set()
   for (const file of paths) {
     try {
-      if (fs.existsSync(file)) hashes.push(...inlineScriptHashes(fs.readFileSync(file, 'utf8')))
+      if (fs.existsSync(file)) {
+        for (const hash of inlineScriptHashes(fs.readFileSync(file, 'utf8'))) diskHashes.add(hash)
+      }
     } catch { /* 读取失败时继续尝试下一个路径 */ }
   }
-  return [...new Set(hashes)]
+  if (diskHashes.size === 0) return [...KNOWN_INLINE_SCRIPT_HASHES]
+  for (const hash of diskHashes) {
+    if (!KNOWN_INLINE_SCRIPT_HASHES.includes(hash)) {
+      throw new Error(`CSP 内联脚本 hash 与授权白名单不一致：${hash}；请同步更新 KNOWN_INLINE_SCRIPT_HASHES`)
+    }
+  }
+  return [...diskHashes]
 }
 
 /**
@@ -56,8 +73,8 @@ export function resolveInlineScriptHashes({ root = REPO_ROOT } = {}) {
 export function buildContentSecurityPolicy(options = {}) {
   const hashes = options.inlineHashes || resolveInlineScriptHashes({ root: options.root })
   if (hashes.length === 0) {
-    // 未找到 index.html 时 fail-closed：不放行任何内联脚本，也不回退到 unsafe-inline
-    throw new Error('CSP 无法计算内联脚本 hash：缺少 client/index.html 或 client/dist/index.html')
+    // 无授权 hash 时 fail-closed：不放行任何内联脚本，也不回退到 unsafe-inline
+    throw new Error('CSP 无法计算内联脚本 hash：缺少授权白名单与 client/index.html')
   }
   const directives = [
     "default-src 'self'",

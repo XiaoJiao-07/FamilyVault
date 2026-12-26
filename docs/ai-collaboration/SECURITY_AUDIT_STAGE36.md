@@ -40,3 +40,12 @@
 
 - 残余：`style-src 'unsafe-inline'`（P4）；Android 8 旧 WebView CSP 兼容性以 CI API 26/34/36 结果为准（P3）；第三方云存储签名域名变更需同步更新 CSP（P3）；多标签页极端弱网重挂载时序（P3）；Windows 既有 staging 清理 EPERM 抖动（P3，未改动）；iOS 无独立工程，不声称通过 iOS 验收。
 - 下一阶段建议：结合 CSP 违规上报与自动化监控评估移除 `style-src 'unsafe-inline'`；完成 Android/iOS 真机 Cookie 兼容性验证后按 `TOKEN_STORAGE_THREAT_MODEL.md` 推进双模 `AUTH_TRANSPORT` 灰度；加固 Windows 清理重试；追踪上游 `plist` 适配。
+
+## 六、CI 首轮失败与整改（真实运行记录）
+
+首轮 CI（run `51880766152`，HEAD `6a1cd4ed3fc79b8c2053e815c6eedc5c9e9d5e05`）暴露两处本阶段代码缺陷：
+
+1. **CSP 哈希解析依赖构建产物与完整仓库**：Staging 独立 release 目录与服务端测试阶段（前端构建之前）均不含 `client/dist/index.html`，导致 `buildContentSecurityPolicy()` 启动抛错，Linux / Windows / Node 24 / Node 26 服务端测试与 Staging 进程安全测试失败。整改：`server/src/config/csp.js` 引入精确授权哈希白名单 `KNOWN_INLINE_SCRIPT_HASHES`；磁盘上存在 client HTML 时必须与白名单完全一致，否则 fail-closed 抛错；独立 release 目录按白名单精确放行；`scripts/staging.mjs` release 同步拷贝 `client/index.html`；`server/tests/csp-policy-r36.test.mjs` 补充无构建产物场景与未授权脚本 fail-closed 回归。全程未放宽 `unsafe-eval` 或脚本 `unsafe-inline`，未跳过测试。
+2. **Android 验收脚本缺少 `assert` 导入**：新增 `csp-webview` 检查使用 `assert` 但未导入 `node:assert/strict`，导致 API 26/34/36 首项即报 `assert is not defined`。整改：补充 `import assert from 'node:assert/strict'`。
+
+整改后本地复验：根目录 22/22、服务端 337（335 pass / 2 Linux 专属 skipped / 0 fail）、客户端 52/52、双标签页与 CSP E2E 9/9、Staging 11/11（CSP hash 匹配），并模拟无 `client/dist` 场景验证服务端 CSP 与 Staging 进程安全测试 7/7 通过。

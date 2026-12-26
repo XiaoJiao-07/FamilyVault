@@ -54,6 +54,7 @@ import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import assert from 'node:assert/strict'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
