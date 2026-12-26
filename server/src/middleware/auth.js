@@ -70,6 +70,7 @@ function requestSameOrigin(req) {
 /**
  * 校验单个 Origin 是否在统一可信来源内（与 CORS 共用 httpPolicy.parseTrustedOrigin/resolveTrustedOrigins）：
  * - capacitor://localhost 等受信任自定义 scheme 通过精确匹配与严格解析放行，不因 URL.origin 返回 null 而误判；
+ * - 生产环境仅信任 https://localhost 与 capacitor://localhost，明文 http://localhost 仅开发环境显式配置可用；
  * - 始终拒绝 Origin: null、逗号拼接、任意自定义 scheme、相似域名与不规范来源；
  * - 保留请求同源校验（protocol://Host）。
  */

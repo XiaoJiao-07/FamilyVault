@@ -76,7 +76,7 @@
 
 ### 3.3 Origin 白名单与 CSRF（不依赖 SameSite）
 
-- **Origin 来源（第四十阶段补修统一）**：CORS 与 Cookie Origin 校验共用 `httpPolicy.resolveTrustedOrigins` 唯一事实源与 `parseTrustedOrigin` 严格解析器：受信任移动端来源（`https://localhost`、`http://localhost`、`capacitor://localhost` 精确匹配）+ 显式 `CORS_ALLOWED_ORIGINS` + `PUBLIC_BASE_URL` 的 origin + 请求同源（`protocol://Host`，使用 `normalizeHostHeader`）；仅非生产额外允许 `DEV_ORIGINS`，生产绝不依赖开发环境白名单。拒绝 `null`、含逗号、非规范 origin、通配符 `*` 与任意自定义 scheme；`capacitor://localhost` 通过精确匹配而非 `URL.origin`（对自定义 scheme 返回 `null`）放行。
+- **Origin 来源（第四十阶段第三轮补修：生产最小信任边界）**：CORS 与 Cookie Origin 校验共用 `httpPolicy.resolveTrustedOrigins` 唯一事实源与 `parseTrustedOrigin` 严格解析器：生产默认仅含最小移动端可信来源（`https://localhost`、`capacitor://localhost` 精确匹配），**不信任明文 `http://localhost`**；仅非生产环境显式包含 `DEV_ORIGINS`（含 `http://localhost` 与本地 Vite 端口），生产绝不依赖开发环境白名单。另加显式 `CORS_ALLOWED_ORIGINS`、经 `parsePublicBaseUrl` 严格校验的 `PUBLIC_BASE_URL` origin（生产要求 https）与请求同源（`protocol://Host`，使用 `normalizeHostHeader`）；`PUBLIC_BASE_URL` 非法配置直接抛错拒绝启动/请求，不再静默忽略。拒绝 `null`、含逗号、非规范 origin、通配符 `*`、非法域名/凭据/路径/查询/片段与任意自定义 scheme；`capacitor://localhost` 通过精确匹配而非 `URL.origin`（对自定义 scheme 返回 `null`）放行。
 - **Origin 规则**：`cookie` 模式的登录/注册与 Cookie 认证的状态变更 `required=true`（缺失 → 403 `origin-required`）；`both` 模式登录/注册可选但出现非法即拒绝；安全方法携带 Origin 时同样校验合法性。非法 → 403 `origin-not-allowed`。
 - **CSRF 规则**：`verifyCsrfToken` 要求 `X-CSRF-Token` 头存在、与 `__Host-fv_csrf` Cookie 常量时间相等（`crypto.timingSafeEqual`，长度一致且 ≥32）；缺失 → 403 `csrf-token-missing`，不匹配 → 403 `csrf-token-invalid`。
 - **触发范围（`enforceCookieCsrf`）**：仅当请求**实际由 Cookie 认证**（`via === 'cookie'`）时，对 `POST/PUT/PATCH/DELETE` 强制 Origin + CSRF；仅 Bearer 认证的旧客户端在 `both` 模式下无需 CSRF，保持兼容；被拒请求不落库。

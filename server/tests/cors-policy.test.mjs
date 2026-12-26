@@ -3,10 +3,10 @@
 // 运行：node --test server/tests/cors-policy.test.mjs
 //
 // 覆盖：
-// - 生产默认只允许 Capacitor 移动端本地来源（https://localhost / http://localhost / capacitor://localhost），
-//   不默认允许开发来源；开发环境额外允许本地 Vite 预览来源；
+// - 生产默认仅允许最小移动端可信来源（https://localhost / capacitor://localhost），
+//   明文 http://localhost 与本地开发来源仅开发环境显式配置可用；
 // - CORS_ALLOWED_ORIGINS 显式追加跨域来源（规范化去重），拒绝通配符 *、非法 URL、带路径/凭据的来源；
-// - PUBLIC_BASE_URL 的 origin 自动允许；
+// - PUBLIC_BASE_URL 经严格校验后其 origin 自动允许，非法配置直接报错；
 // - 合法来源 GET/POST 回显精确 Origin；非法来源不回显任何 CORS 响应头；无 Origin（curl/同源/服务端）正常访问；
 // - 预检请求（OPTIONS）：白名单来源 204 + Allow-Origin/Methods/Headers/Max-Age；非法来源无 CORS 头且不返回 204；
 // - 移动端 Capacitor 来源预检与访问正常；生产配置不依赖通配；
@@ -65,10 +65,11 @@ test('来源解析：规范化去重；拒绝通配符、非法协议、带路�
   }
 })
 
-test('策略解析：生产默认仅移动端来源；开发额外允许本地来源；配置来源与 PUBLIC_BASE_URL 生效', () => {
+test('策略解析：生产仅最小移动端来源；开发额外允许本地来源；配置来源与 PUBLIC_BASE_URL 严格生效', () => {
   const prod = resolveCorsPolicy({ NODE_ENV: 'production' })
   assert.equal(prod.production, true)
   assert.deepEqual([...prod.allowedOrigins].sort(), [...DEFAULT_MOBILE_ORIGINS].sort())
+  assert.equal(prod.allowedOrigins.includes('http://localhost'), false, '生产不得默认信任明文 http://localhost')
   for (const devOrigin of DEV_ORIGINS) {
     assert.equal(prod.allowedOrigins.includes(devOrigin), false, `生产默认不得允许开发来源 ${devOrigin}`)
   }
@@ -82,7 +83,7 @@ test('策略解析：生产默认仅移动端来源；开发额外允许本地�
   const configured = resolveCorsPolicy({
     NODE_ENV: 'production',
     CORS_ALLOWED_ORIGINS: 'https://app.example.com,https://admin.example.com/',
-    PUBLIC_BASE_URL: 'https://vault.example.com/share?x=1'
+    PUBLIC_BASE_URL: 'https://vault.example.com'
   })
   assert.ok(configured.allowedOrigins.includes('https://app.example.com'))
   assert.ok(configured.allowedOrigins.includes('https://admin.example.com'))
@@ -90,6 +91,22 @@ test('策略解析：生产默认仅移动端来源；开发额外允许本地�
   assert.equal(configured.allowedOrigins.includes('https://evil.example'), false)
 
   assert.throws(() => resolveCorsPolicy({ NODE_ENV: 'production', CORS_ALLOWED_ORIGINS: '*' }), /通配符/)
+  for (const bad of [
+    'https://vault.example.com/share?x=1',
+    'https://vault.example.com/#frag',
+    'https://user:pass@vault.example.com',
+    'https://*.example.com',
+    'ftp://vault.example.com',
+    'http://localhost',
+    'https://bad..example.com',
+    'not-a-url'
+  ]) {
+    assert.throws(
+      () => resolveCorsPolicy({ NODE_ENV: 'production', PUBLIC_BASE_URL: bad }),
+      /PUBLIC_BASE_URL/,
+      `生产 PUBLIC_BASE_URL=${bad} 必须明确报错`
+    )
+  }
 })
 
 test('CORS 中间件：合法来源回显精确 Origin、非法来源不回显头、无 Origin 请求正常、POST 携带响应头', async () => {
@@ -160,8 +177,8 @@ test('预检请求：白名单/移动端来源 204 且返回方法头与允许�
     assert.match(preflight.headers.get('access-control-allow-headers') || '', /X-Auth-Token/i)
     assert.equal(preflight.headers.get('access-control-max-age'), '600')
 
-    // 移动端 Capacitor 来源预检（默认白名单）
-    for (const mobileOrigin of ['https://localhost', 'capacitor://localhost', 'http://localhost']) {
+    // 生产可信移动端来源预检（默认白名单）
+    for (const mobileOrigin of ['https://localhost', 'capacitor://localhost']) {
       const mobilePreflight = await fetch(`${base}/api/auth/login`, {
         method: 'OPTIONS',
         headers: {
@@ -174,6 +191,18 @@ test('预检请求：白名单/移动端来源 204 且返回方法头与允许�
       assert.equal(mobilePreflight.headers.get('access-control-allow-origin'), mobileOrigin)
       assert.match(mobilePreflight.headers.get('access-control-allow-methods') || '', /POST/)
     }
+
+    // 生产环境明文 http://localhost 不得获得 CORS 回显
+    const httpLocalPreflight = await fetch(`${base}/api/auth/login`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type,authorization'
+      }
+    })
+    assert.equal(httpLocalPreflight.headers.get('access-control-allow-origin'), null)
+    assert.notEqual(httpLocalPreflight.status, 204)
 
     // 非法来源预检
     const badPreflight = await fetch(`${base}/api/auth/login`, {

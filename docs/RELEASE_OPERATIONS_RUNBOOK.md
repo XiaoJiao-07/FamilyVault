@@ -44,7 +44,7 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
 | `ADMIN_PASSWORD` | 首次部署必填 | 无（缺失拒绝启动） | 数据库无用户时必须显式配置；生产至少 16 位且不得为弱/占位口令，缺失/过弱拒绝启动且不创建空库；不写入启动/错误日志，不随机生成打印；已有用户的数据库升级/重启可省略 |
 | `INITIAL_INVITATION_CODE` | 首次部署必填 | 无（缺失拒绝启动） | 数据库无用户时必须显式配置 6-64 位 `[A-Z0-9_-]`（自动转大写）；不写入日志，不随机生成打印；已有用户但无可用邀请码且未配置时仅告警并提示管理员登录后生成；已有用户数据库升级/重启可省略 |
 | `TRUST_PROXY` | 否 | `false` | Express `trust proxy` 配置。默认不信任 `X-Forwarded-For`（防伪造 IP 绕过登录限流）；仅当部署在明确反向代理后设置代理跳数（1-10）或逗号分隔 IP/CIDR；`true`/`*`/`on` 等全信任值及非法格式会被拒绝并导致启动失败（fail-closed，不会静默降级为全信任） |
-| `CORS_ALLOWED_ORIGINS` | 否 | 空 | 额外允许的跨域前端来源，逗号分隔完整 origin（如 `https://vault.example.com`）；不支持 `*`/通配主机/带路径或凭据的 URL；默认允许同源、Capacitor 来源（`https://localhost`、`http://localhost`、`capacitor://localhost`）及非生产环境 Vite 本地端口；`PUBLIC_BASE_URL` 的 origin 自动加入白名单 |
+| `CORS_ALLOWED_ORIGINS` | 否 | 空 | 额外允许的跨域前端来源，逗号分隔完整 origin（如 `https://vault.example.com`）；不支持 `*`/通配主机/带路径或凭据的 URL；默认允许同源与生产最小移动端来源（`https://localhost`、`capacitor://localhost`），明文 `http://localhost` 与 Vite 本地端口仅非生产环境允许；`PUBLIC_BASE_URL` 必须严格合法（生产要求 https），非法配置直接拒绝启动/请求，其 origin 自动加入白名单 |
 | `DOUBAO_API_KEY` / `DOUBAO_MODEL` | 否 | 空 / `doubao-pro-32k` | 豆包 AI 采访（可选） |
 | `QWEN_API_KEY` / `QWEN_MODEL` | 否 | 空 / `qwen-turbo` | 通义千问 AI 采访/ASR 复用（可选） |
 | `DASHSCOPE_API_KEY` | 否 | 空 | 通义 ASR 独立 Key（未填时可复用 `QWEN_API_KEY`） |
@@ -662,9 +662,9 @@ node scripts/android-api24-feasibility.mjs --root <独立工作树路径> --out-
 
 - **根因**：旧实现直接 `app.use(cors())`，默认反射任意请求 `Origin`，任意网站可用受害者浏览器读取 API 响应。
 - **现行策略**（`server/src/config/httpPolicy.js`）：
-  - 默认允许同源（单端口托管前端）与 Capacitor 移动端来源：`https://localhost`、`http://localhost`、`capacitor://localhost`。
-  - 非生产环境额外允许 Vite 本地开发端口（`http://localhost:5173`、`http://127.0.0.1:5173`、`http://localhost:4173`、`http://127.0.0.1:4173`）；生产环境不包含这些开发来源。
-  - 显式配置 `CORS_ALLOWED_ORIGINS`（逗号分隔完整 origin）可追加部署来源；`PUBLIC_BASE_URL` 的 origin 自动加入。拒绝 `*`、通配主机名、非 `http/https` 协议、带路径/查询/凭据的 URL。
+  - 默认允许同源（单端口托管前端）与生产最小移动端来源：`https://localhost`、`capacitor://localhost`；生产环境不默认信任明文 `http://localhost`。
+  - 非生产环境额外允许明文 `http://localhost` 与 Vite 本地开发端口（`http://localhost:5173`、`http://127.0.0.1:5173`、`http://localhost:4173`、`http://127.0.0.1:4173`）；生产环境不包含这些开发来源。
+  - 显式配置 `CORS_ALLOWED_ORIGINS`（逗号分隔完整 origin）可追加部署来源；`PUBLIC_BASE_URL` 必须严格合法（生产要求 https，非法配置直接拒绝启动/请求），其 origin 自动加入。拒绝 `*`、通配主机名、非 `http/https` 协议、带路径/查询/凭据/非法域名的 URL。
   - 只回显命中白名单的精确 `Origin`；预检 `OPTIONS` 返回 204，允许方法 `GET/POST/PUT/DELETE/OPTIONS`，允许请求头 `Content-Type/Authorization/X-Auth-Token`，暴露 `X-Media-SHA256/X-Media-Integrity`；不启用 `credentials`。
 - 运维含义：若通过独立前端域名/反向代理域名访问 API，请将该前端 origin 配置到 `CORS_ALLOWED_ORIGINS`（不要配置通配符）；移动 App 无需额外配置，已默认包含 Capacitor 来源。
 - 验收测试：`node --test server/tests/cors-policy.test.mjs`（合法/非法来源、预检请求、移动端来源、开发与生产来源差异、配置解析拒绝通配符）。

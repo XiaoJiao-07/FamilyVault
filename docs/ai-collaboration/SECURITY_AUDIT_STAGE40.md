@@ -86,3 +86,11 @@
 - **P1 双轨退出竞态**（`server/src/routes/auth.js`）：`both` 模式同时出现 Bearer 与 Cookie 时，原先在 Bearer 验签失败后回退使用 Cookie 凭证，导致无效/过期 Bearer 可撤销 Cookie B 的会话。补修后对两者均执行 JWT 验签 + `getAuthSession` 实时数据库校验，要求同一用户、同一 `sid`；任一不满足即 401 `auth-credential-invalid` / `auth-credential-conflict`，不撤销任何会话、不下发清除 Cookie，绝不降级到 Cookie。仅 Cookie 请求仍强制 Origin + CSRF，仅 Bearer 请求保持兼容；`cookie` 模式 `X-Session-Tag` 与第三十九阶段 `sessionEpoch` 保护未改动。
 - **P1 Capacitor Origin 白名单不一致**（`server/src/config/httpPolicy.js`、`server/src/config/authTransport.js`、`server/src/middleware/auth.js`）：新增唯一事实源 `resolveTrustedOrigins` 与严格解析器 `parseTrustedOrigin`，CORS 与 Cookie Origin 校验共用同一集合；`capacitor://localhost` 通过精确匹配与严格解析放行（不因 `URL.origin` 返回 `null` 误判），`https://localhost` 覆盖 Android WebView；生产不依赖 `DEV_ORIGINS`；拒绝 `*`、任意自定义 scheme、相似域名、带端口/路径变体与真实 `Origin: null`；保留同源校验与 HTTPS/Secure/`__Host-` 要求。
 - **新增真实 HTTP 测试**（`server/tests/auth-cookie-security-r40.test.mjs` 第 10、11 项）：第 10 项覆盖 8 类退出竞态并直接检查 `auth_sessions` 表撤销状态（含拒绝后重放 Cookie B 读写）；第 11 项以生产配置验证 Android `https://localhost` 登录/写入、iOS `capacitor://localhost` 精确匹配与 CORS 预检、未授权/`null`/相似域名/恶意自定义 Scheme/开发来源拒绝、CSRF 错误拒绝与凭证冲突拒绝。HTTP 集成测试仅证明服务端策略，不替代 Android/iOS 真机验收。
+
+## 9. 第四十阶段第三轮补修：生产 Cookie Origin 最小信任边界
+
+基线 `2d4a9abd3f6aac28b43a8ea191d54110e5fbe0c6`。
+
+- **生产明文 localhost 信任收敛**（`server/src/config/httpPolicy.js`、`server/src/middleware/auth.js`、`server/src/config/authTransport.js`）：`DEFAULT_MOBILE_ORIGINS` 收窄为 `https://localhost` 与 `capacitor://localhost`；`http://localhost` 移入仅非生产生效的 `DEV_MOBILE_ORIGINS` / `DEV_ORIGINS`。CORS 与 Cookie Origin 继续共用 `resolveTrustedOrigins` 唯一事实源与 `parseTrustedOrigin` 严格解析器，并保留同源校验、`__Host-` Cookie、Secure 与 CSRF 双提交机制；不使用 `*` 或宽松正则扩大来源。
+- **PUBLIC_BASE_URL 严格校验**：`resolveTrustedOrigins` 改为调用 `parsePublicBaseUrl`（严格协议、域名/IPv4/IPv6、禁止凭据/通配符/路径/查询/片段），非法配置明确抛错（拒绝启动/请求），生产额外要求 `https://`，不静默放行或忽略；正常 HTTPS 生产部署不受影响。
+- **真实 HTTP 与 P1 回归**（`server/tests/auth-cookie-security-r40.test.mjs` 第 12、13 项，`server/tests/cors-policy.test.mjs` 收紧）：生产配置验证 `https://localhost` 与 `capacitor://localhost` 放行，`http://localhost`、`http://localhost:5173`、`https://localhost.evil.example`、`capacitor://localhost.evil`、`capacitor://localhost:1337`、`Origin: null` 与未授权 HTTPS 域名全部拒绝，且每次拒绝均校验 Cookie 登录拒绝、数据写入拒绝、CORS 不回显、无数据库写入与已有会话不被撤销；并回归第二轮两个 P1 的全部退出竞态场景。

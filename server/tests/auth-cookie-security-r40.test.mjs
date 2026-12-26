@@ -32,7 +32,12 @@ import { createUploadRouter } from '../src/routes/upload.js'
 import { resolveAuthTransportConfig } from '../src/config/authTransport.js'
 import { hashSessionId, deriveSessionTag } from '../src/services/authSessions.js'
 import { getJwtSecret } from '../src/config/env.js'
-import { buildCorsOptions, resolveTrustedOrigins, DEV_ORIGINS } from '../src/config/httpPolicy.js'
+import {
+  buildCorsOptions,
+  resolveTrustedOrigins,
+  parsePublicBaseUrl,
+  DEV_ORIGINS
+} from '../src/config/httpPolicy.js'
 
 const INVITE = 'R40INVITE'
 const PASSWORD = 'R40-pass-12345'
@@ -1080,7 +1085,283 @@ test('11. 第四十阶段补修：生产配置下移动端 Origin 真实 HTTP �
     assert.equal(isAuthSessionActive(bothCtx.db, regA.body.token), true)
     assert.equal(isAuthSessionActive(bothCtx.db, regB.body.token), true)
     assert.equal((await sessionB.request('/api/auth/me', { origin: 'capacitor://localhost' })).status, 200)
+    assert.equal(bothCtx.config.allowedOrigins.includes('http://localhost'), false, '生产不得默认信任明文 http://localhost')
   } finally {
     await bothCtx.close()
+  }
+})
+
+function dbCount(db, table) {
+  const stmt = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`)
+  try {
+    stmt.step()
+    return Number(stmt.getAsObject().n)
+  } finally {
+    stmt.free()
+  }
+}
+
+test('12. 第四十阶段第三轮补修：生产 Cookie Origin 最小信任边界与 PUBLIC_BASE_URL 严格校验（真实 HTTP）', async () => {
+  // PUBLIC_BASE_URL 严格校验：合法 HTTPS 生产部署不受影响，非法配置明确报错
+  assert.deepEqual(parsePublicBaseUrl('https://vault.example.com'), { ok: true, base: 'https://vault.example.com' })
+  assert.deepEqual(parsePublicBaseUrl('https://vault.example.com:8443/'), { ok: true, base: 'https://vault.example.com:8443' })
+  assert.deepEqual(parsePublicBaseUrl('http://127.0.0.1:3000'), { ok: true, base: 'http://127.0.0.1:3000' })
+  const prodWithPublic = resolveTrustedOrigins({ NODE_ENV: 'production', PUBLIC_BASE_URL: 'https://vault.example.com' })
+  assert.ok(prodWithPublic.allowedOrigins.includes('https://vault.example.com'))
+  for (const bad of [
+    'http://localhost',
+    'http://vault.example.com',
+    'https://vault.example.com/path?x=1',
+    'https://vault.example.com/#frag',
+    'https://user:pass@vault.example.com',
+    'https://*.example.com',
+    'ftp://vault.example.com',
+    'https://bad..example.com',
+    'https://-bad.example.com',
+    'not-a-url'
+  ]) {
+    assert.throws(
+      () => resolveTrustedOrigins({ NODE_ENV: 'production', PUBLIC_BASE_URL: bad }),
+      /PUBLIC_BASE_URL/,
+      `生产 PUBLIC_BASE_URL=${bad} 必须明确报错`
+    )
+  }
+  // 开发环境允许显式配置 http://localhost，生产环境绝不默认信任
+  assert.equal(resolveTrustedOrigins({ NODE_ENV: 'development' }).allowedOrigins.includes('http://localhost'), true)
+  assert.equal(resolveTrustedOrigins({ NODE_ENV: 'production' }).allowedOrigins.includes('http://localhost'), false)
+
+  const prodEnv = {
+    NODE_ENV: 'production',
+    AUTH_TRANSPORT: 'cookie',
+    AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true',
+    PUBLIC_BASE_URL: 'https://vault.example.com'
+  }
+  const ctx = await setup('cookie', prodEnv)
+  try {
+    assert.deepEqual(ctx.config.allowedOrigins, resolveTrustedOrigins(prodEnv).allowedOrigins)
+    assert.ok(ctx.config.allowedOrigins.includes('https://localhost'))
+    assert.ok(ctx.config.allowedOrigins.includes('capacitor://localhost'))
+    assert.ok(ctx.config.allowedOrigins.includes('https://vault.example.com'))
+    assert.equal(ctx.config.allowedOrigins.includes('http://localhost'), false)
+    assert.equal(ctx.config.allowedOrigins.includes('http://localhost:5173'), false)
+    for (const devOrigin of DEV_ORIGINS) {
+      assert.equal(ctx.config.allowedOrigins.includes(devOrigin), false, `生产不得放行开发来源 ${devOrigin}`)
+    }
+    assert.equal(ctx.config.secure, true)
+    assert.ok(ctx.config.sessionCookieName.startsWith('__Host-'))
+    assert.ok(ctx.config.csrfCookieName.startsWith('__Host-'))
+
+    // 放行来源：Android https://localhost 与 iOS capacitor://localhost 真实 Cookie 登录与数据写入
+    const allowedOrigins = ['https://localhost', 'capacitor://localhost']
+    const established = []
+    for (const origin of allowedOrigins) {
+      const session = ctx.createSession()
+      const { res: reg } = await ctx.register(session, `allow${established.length}`, { origin })
+      assert.equal(reg.status, 200, `${origin} 应放行 Cookie 登录：${JSON.stringify(reg.body)}`)
+      const sessionCookie = reg.setCookies.find(c => c.name === ctx.config.sessionCookieName)
+      assert.ok(sessionCookie)
+      assert.equal(sessionCookie.hasFlag('Secure'), true)
+      assert.equal(sessionCookie.hasFlag('HttpOnly'), true)
+      const familyId = reg.body.family?.id ?? reg.body.user.familyId
+      const key = `prod-allowed-${established.length}`
+      const write = await session.request(`/api/data/${key}`, {
+        method: 'PUT',
+        origin,
+        body: { value: { origin }, baseVersion: null, expectedFamilyId: familyId }
+      })
+      assert.equal(write.status, 200, `${origin} 应放行数据写入：${JSON.stringify(write.body)}`)
+      assert.deepEqual((await session.request(`/api/data/${key}`, { origin })).body.data, { origin })
+      const preflight = await fetch(`${ctx.base}/api/auth/login`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: origin,
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'content-type,x-csrf-token'
+        }
+      })
+      assert.equal(preflight.status, 204)
+      assert.equal(preflight.headers.get('access-control-allow-origin'), origin)
+      assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true')
+      established.push({ origin, session, familyId, cookie: sessionCookie.value })
+    }
+
+    // 已建立的有效会话用于校验拒绝请求不撤销会话
+    const victim = established[0]
+    const victimCookie = victim.cookie
+    assert.equal(isAuthSessionActive(ctx.db, victimCookie), true)
+    const victimUsername = (await victim.session.request('/api/auth/me', { origin: victim.origin })).body.user.username
+
+    const rejectedOrigins = [
+      'http://localhost',
+      'http://localhost:5173',
+      'https://localhost.evil.example',
+      'capacitor://localhost.evil',
+      'capacitor://localhost:1337',
+      'null',
+      'https://evil.example'
+    ]
+    for (const [index, origin] of rejectedOrigins.entries()) {
+      const beforeUsers = dbCount(ctx.db, 'users')
+      const beforeSessions = dbCount(ctx.db, 'auth_sessions')
+      const beforeData = dbCount(ctx.db, 'family_data')
+
+      // 1. Cookie 登录接口拒绝
+      const rejectedLogin = await ctx.createSession().request('/api/auth/login', {
+        method: 'POST',
+        origin,
+        body: { username: victimUsername, password: PASSWORD }
+      })
+      assert.equal(rejectedLogin.status, 403, `Origin ${origin} 的 Cookie 登录必须拒绝`)
+      assert.equal(rejectedLogin.body.reason, 'origin-not-allowed')
+      assert.equal(rejectedLogin.setCookies.length, 0, `Origin ${origin} 不得签发 Cookie`)
+
+      // 2. 数据写入接口拒绝（携带有效 Cookie 与 CSRF，仍须拒绝）
+      const rejectedWrite = await victim.session.request(`/api/data/prod-evil-${index}`, {
+        method: 'PUT',
+        origin,
+        body: { value: { evil: origin }, baseVersion: null, expectedFamilyId: victim.familyId }
+      })
+      assert.equal(rejectedWrite.status, 403, `Origin ${origin} 的数据写入必须拒绝`)
+      assert.equal(rejectedWrite.body.reason, 'origin-not-allowed')
+
+      // 3. CORS 不回显恶意来源
+      const preflight = await fetch(`${ctx.base}/api/auth/login`, {
+        method: 'OPTIONS',
+        headers: { Origin: origin, 'Access-Control-Request-Method': 'POST' }
+      })
+      assert.equal(preflight.headers.get('access-control-allow-origin'), null, `Origin ${origin} 不得获得 CORS 回显`)
+      assert.notEqual(preflight.status, 204)
+
+      // 4. 不产生数据库写入
+      assert.equal(dbCount(ctx.db, 'users'), beforeUsers, `Origin ${origin} 不得写入 users`)
+      assert.equal(dbCount(ctx.db, 'auth_sessions'), beforeSessions, `Origin ${origin} 不得创建会话`)
+      assert.equal(dbCount(ctx.db, 'family_data'), beforeData, `Origin ${origin} 不得写入 family_data`)
+      assert.equal(
+        (await victim.session.request(`/api/data/prod-evil-${index}`, { origin: victim.origin })).body.data,
+        null,
+        `Origin ${origin} 的恶意数据不得落库`
+      )
+
+      // 5. 不撤销已有会话
+      assert.equal(isAuthSessionActive(ctx.db, victimCookie), true, `Origin ${origin} 不得撤销已有会话`)
+      assert.equal((await victim.session.request('/api/auth/me', { origin: victim.origin })).status, 200)
+    }
+  } finally {
+    await ctx.close()
+  }
+})
+
+test('13. 第四十阶段第三轮补修：生产 both 模式认证竞态回归（不因 Origin 整改而省略两个原 P1）', async () => {
+  const prodBothEnv = {
+    NODE_ENV: 'production',
+    AUTH_TRANSPORT: 'both',
+    AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true',
+    PUBLIC_BASE_URL: 'https://vault.example.com'
+  }
+  const ctx = await setup('both', prodBothEnv)
+  try {
+    const originA = 'https://localhost'
+    const originB = 'capacitor://localhost'
+    const sessionA = ctx.createSession()
+    const { res: regA } = await ctx.register(sessionA, 'prodRaceA', { origin: originA })
+    const sessionB = ctx.createSession()
+    const { res: regB } = await ctx.register(sessionB, 'prodRaceB', { origin: originB })
+    assert.equal(regA.status, 200)
+    assert.equal(regB.status, 200)
+    const tokenA = regA.body.token
+    const cookieB = ctx.sessionTokenFromCookie(sessionB)
+    assert.equal(isAuthSessionActive(ctx.db, tokenA), true)
+    assert.equal(isAuthSessionActive(ctx.db, cookieB), true)
+
+    // 无效 Bearer A + Cookie B：拒绝，不撤销 B、不清 Cookie
+    const invalidBearer = await sessionB.request('/api/auth/logout', {
+      method: 'POST',
+      origin: originB,
+      bearer: `${tokenA}tampered`
+    })
+    assert.equal(invalidBearer.status, 401)
+    assert.equal(invalidBearer.body.reason, 'auth-credential-invalid')
+    assert.equal(invalidBearer.setCookies.length, 0)
+    assert.equal(isAuthSessionActive(ctx.db, cookieB), true)
+    assert.equal(sessionB.getCookie(ctx.config.sessionCookieName), cookieB)
+
+    // 已撤销 Bearer A + Cookie B：拒绝，不撤销 B、不清 Cookie
+    const logoutA = await sessionA.request('/api/auth/logout', {
+      method: 'POST',
+      origin: originA,
+      bearer: tokenA
+    })
+    assert.equal(logoutA.status, 200)
+    assert.equal(isAuthSessionActive(ctx.db, tokenA), false)
+    const revokedBearer = await sessionB.request('/api/auth/logout', {
+      method: 'POST',
+      origin: originB,
+      bearer: tokenA
+    })
+    assert.equal(revokedBearer.status, 401)
+    assert.equal(revokedBearer.body.reason, 'auth-credential-invalid')
+    assert.equal(revokedBearer.setCookies.length, 0)
+    assert.equal(isAuthSessionActive(ctx.db, cookieB), true)
+    assert.equal(sessionB.getCookie(ctx.config.sessionCookieName), cookieB)
+    assert.equal((await sessionB.request('/api/auth/me', { origin: originB })).status, 200)
+
+    // 不同用户凭证冲突：新建活跃 A2 的 Bearer 与 B 的 Cookie 组合必须拒绝
+    const sessionA2 = ctx.createSession()
+    const { res: regA2 } = await ctx.register(sessionA2, 'prodRaceA2', { origin: originA })
+    const crossUser = await sessionB.request('/api/auth/logout', {
+      method: 'POST',
+      origin: originB,
+      bearer: regA2.body.token
+    })
+    assert.equal(crossUser.status, 401)
+    assert.equal(crossUser.body.reason, 'auth-credential-conflict')
+    assert.equal(crossUser.setCookies.length, 0)
+    assert.equal(isAuthSessionActive(ctx.db, regA2.body.token), true)
+    assert.equal(isAuthSessionActive(ctx.db, cookieB), true)
+
+    // 同一用户不同 sid：A2 新登录会话的 Bearer + A2 Cookie 冲突必须拒绝
+    const loginA2Again = await sessionA2.request('/api/auth/login', {
+      method: 'POST',
+      origin: originA,
+      body: { username: regA2.body.user.username, password: PASSWORD }
+    })
+    assert.equal(loginA2Again.status, 200)
+    const sidDiff = await sessionA2.request('/api/auth/logout', {
+      method: 'POST',
+      origin: originA,
+      bearer: regA2.body.token
+    })
+    assert.equal(sidDiff.status, 401)
+    assert.equal(sidDiff.body.reason, 'auth-credential-conflict')
+    assert.equal(sidDiff.setCookies.length, 0)
+    assert.equal(isAuthSessionActive(ctx.db, cookieB), true)
+
+    // Cookie-only 退出：必须先通过 Origin + CSRF
+    const noCsrf = await sessionB.request('/api/auth/logout', { method: 'POST', origin: originB, withCsrf: false })
+    assert.equal(noCsrf.status, 403)
+    assert.equal(noCsrf.body.reason, 'csrf-token-missing')
+    const badOrigin = await sessionB.request('/api/auth/logout', { method: 'POST', origin: 'http://localhost' })
+    assert.equal(badOrigin.status, 403)
+    assert.equal(badOrigin.body.reason, 'origin-not-allowed')
+    assert.equal(isAuthSessionActive(ctx.db, cookieB), true)
+    assert.equal(sessionB.getCookie(ctx.config.sessionCookieName), cookieB)
+    const cookieOnlyLogout = await sessionB.request('/api/auth/logout', { method: 'POST', origin: originB })
+    assert.equal(cookieOnlyLogout.status, 200)
+    assert.equal(cookieOnlyLogout.body.revoked, true)
+    assert.equal(isAuthSessionActive(ctx.db, cookieB), false)
+
+    // Bearer-only 退出兼容
+    const bearerOnlySession = ctx.createSession()
+    const { res: regC } = await ctx.register(bearerOnlySession, 'prodRaceC', { origin: originA })
+    const bearerOnly = await ctx.createSession().request('/api/auth/logout', {
+      method: 'POST',
+      origin: originA,
+      bearer: regC.body.token
+    })
+    assert.equal(bearerOnly.status, 200)
+    assert.equal(bearerOnly.body.revoked, true)
+    assert.equal(isAuthSessionActive(ctx.db, regC.body.token), false)
+  } finally {
+    await ctx.close()
   }
 })

@@ -7,20 +7,28 @@
 
 import net from 'node:net'
 
-/** Capacitor 本地 WebView 来源（androidScheme: https -> https://localhost；iOS -> capacitor://localhost） */
-export const DEFAULT_MOBILE_ORIGINS = [
+/**
+ * 生产环境可信移动端 WebView 来源（精确匹配）：
+ * - Android Capacitor androidScheme: https -> https://localhost；
+ * - iOS Capacitor WebView -> capacitor://localhost；
+ * - 生产环境绝不默认信任明文 http://localhost。
+ */
+export const DEFAULT_MOBILE_ORIGINS = Object.freeze([
   'https://localhost',
-  'http://localhost',
   'capacitor://localhost'
-]
+])
+
+/** 明文 HTTP 回环来源：仅开发环境显式配置可用，生产环境不得默认放行 */
+export const DEV_MOBILE_ORIGINS = Object.freeze(['http://localhost'])
 
 /** 本地开发/预览前端来源（仅非生产环境默认允许；开发态通常经 Vite 代理同源访问，无需 CORS） */
-export const DEV_ORIGINS = [
+export const DEV_ORIGINS = Object.freeze([
+  ...DEV_MOBILE_ORIGINS,
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://localhost:4173',
   'http://127.0.0.1:4173'
-]
+])
 
 /**
  * 可信自定义 scheme 来源（精确匹配）：
@@ -142,10 +150,11 @@ export function parseOriginList(raw, name = 'CORS_ALLOWED_ORIGINS') {
 
 /**
  * 统一可信来源定义（唯一事实源）：CORS 白名单与 Cookie Origin 校验共用同一集合与解析器。
- * - 始终包含移动端受信任来源（https://localhost、http://localhost、capacitor://localhost，精确匹配）；
- * - 非生产环境额外允许本地开发/预览来源（DEV_ORIGINS）；生产环境绝不依赖开发环境白名单；
+ * - 生产环境仅包含最小移动端可信来源（https://localhost、capacitor://localhost，精确匹配）；
+ * - 非生产环境额外允许本地明文 HTTP 回环与开发/预览来源（DEV_ORIGINS）；生产环境绝不依赖开发环境白名单；
  * - CORS_ALLOWED_ORIGINS 显式追加跨域来源（禁止 * 与任意自定义 scheme）；
- * - PUBLIC_BASE_URL 的规范化 origin 自动允许（同源部署本身不依赖 CORS，但便于反向代理/外部客户端）。
+ * - PUBLIC_BASE_URL 必须经 parsePublicBaseUrl 严格校验；生产环境还要求 https，
+ *   非法配置直接抛错（拒绝启动/请求），绝不静默忽略或放宽信任范围。
  */
 export function resolveTrustedOrigins(env = process.env) {
   const production = isProductionEnv(env)
@@ -159,12 +168,16 @@ export function resolveTrustedOrigins(env = process.env) {
   if (!production) {
     for (const origin of DEV_ORIGINS) allowed.add(origin)
   }
-  const publicBase = String(env.PUBLIC_BASE_URL || '').trim()
-  if (publicBase) {
-    try {
-      const origin = new URL(publicBase).origin
-      if (origin && origin !== 'null') allowed.add(origin)
-    } catch { /* 非法 PUBLIC_BASE_URL 不影响启动，仅忽略 */ }
+  const publicBaseRaw = String(env.PUBLIC_BASE_URL ?? '').trim()
+  if (publicBaseRaw) {
+    const publicBase = parsePublicBaseUrl(publicBaseRaw)
+    if (!publicBase.ok) {
+      throw new Error('PUBLIC_BASE_URL 配置非法：仅允许规范化的 http/https origin（禁止凭据、通配符、路径、查询与片段）')
+    }
+    if (production && !publicBase.base.startsWith('https://')) {
+      throw new Error('生产环境 PUBLIC_BASE_URL 必须使用 https:// 协议')
+    }
+    allowed.add(publicBase.base)
   }
   return {
     production,
@@ -208,10 +221,24 @@ export function buildCorsOptions(env = process.env, options = {}) {
   }
 }
 
+/** 严格校验主机名/IPv4/IPv6：拒绝通配、空标签、非法字符与尾点 */
+function isStrictHostname(hostname) {
+  const host = String(hostname || '').toLowerCase()
+  if (!host || host.length > 253) return false
+  if (host.startsWith('[') && host.endsWith(']')) {
+    return net.isIP(host.slice(1, -1)) === 6
+  }
+  if (net.isIP(host)) return true
+  if (host.endsWith('.') || host.includes('..')) return false
+  const labels = host.split('.')
+  if (labels.length > 127) return false
+  return labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+}
+
 /**
- * 严格校验 PUBLIC_BASE_URL（第二十阶段 P2）：
- * - 仅接受 http/https，禁止凭据、路径（根路径除外）、查询串、片段与通配主机；
- * - 返回规范化 origin（无尾部斜杠），供第三方 ASR 拉取媒体 URL 使用。
+ * 严格校验 PUBLIC_BASE_URL（第二十阶段 P2 / 第四十阶段第三轮补修）：
+ * - 仅接受 http/https，禁止凭据、通配符、非法域名、路径（根路径除外）、查询串与片段；
+ * - 返回规范化 origin（无尾部斜杠），供第三方 ASR 拉取媒体 URL 与可信来源白名单使用。
  */
 export function parsePublicBaseUrl(raw) {
   const text = String(raw ?? '').trim()
@@ -228,7 +255,7 @@ export function parsePublicBaseUrl(raw) {
   if (url.username || url.password) return { ok: false, reason: 'invalid-public-base-url' }
   if (url.pathname && url.pathname !== '/') return { ok: false, reason: 'invalid-public-base-url' }
   if (url.search || url.hash) return { ok: false, reason: 'invalid-public-base-url' }
-  if (!url.hostname || url.hostname.includes('*')) return { ok: false, reason: 'invalid-public-base-url' }
+  if (!isStrictHostname(url.hostname)) return { ok: false, reason: 'invalid-public-base-url' }
   return { ok: true, base: url.origin }
 }
 
