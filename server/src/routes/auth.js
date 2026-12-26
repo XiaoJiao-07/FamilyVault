@@ -819,8 +819,10 @@ export function createAuthRouter(deps = {}) {
     }
   })
 
-  // 退出登录（第二十/四十阶段）：撤销当前会话并持久化，清除 Cookie，旧媒体签名链接与旧令牌立即失效。
-  // 幂等：无令牌、令牌无效或会话已撤销时直接返回成功（revoked=false），不泄露任何信息。
+  // 退出登录（第二十/四十阶段及补修）：撤销当前会话并持久化，清除 Cookie，旧媒体签名链接与旧令牌立即失效。
+  // 幂等：无凭证或单凭证无效/已撤销时返回成功（revoked=false），不泄露任何信息。
+  // 第四十阶段补修：both 模式同时提供 Bearer 与 Cookie 时必须两者均有效（含 auth_sessions）、
+  // 同一用户且同一 sid；任一不满足即 401 拒绝，不撤销任何会话、不清除 Cookie，禁止降级到 Cookie。
   // Cookie 模式：校验 Origin + CSRF；cookie/both 模式清除会话与 CSRF Cookie；
   // 若请求携带 X-Session-Tag 且与当前 Cookie 会话不一致（另一标签页已切换账号），不得撤销新会话也不清除 Cookie。
   router.post('/logout', async (req, res) => {
@@ -859,31 +861,45 @@ export function createAuthRouter(deps = {}) {
         chosenToken = cookie
         via = 'cookie'
       } else if (bearer && cookie) {
-        const bearerVerified = verifyAuthToken(bearer)
-        const cookieVerified = verifyAuthToken(cookie)
-        if (bearerVerified.ok && cookieVerified.ok) {
-          if (
-            String(bearerVerified.payload.sub) !== String(cookieVerified.payload.sub) ||
-            bearerVerified.payload.sid !== cookieVerified.payload.sid
-          ) {
-            return res.status(401).json({
-              success: false,
-              reason: 'auth-credential-conflict',
-              message: 'Cookie 与 Bearer 凭证身份不一致，已拒绝退出请求'
-            })
-          }
-          chosenToken = bearer
-          via = 'bearer'
-        } else if (bearerVerified.ok) {
-          chosenToken = bearer
-          via = 'bearer'
-        } else if (cookieVerified.ok) {
-          chosenToken = cookie
-          via = 'cookie'
-        } else {
-          chosenToken = ''
-          via = 'cookie'
+        // 第四十阶段补修：both 模式同时提供 Bearer 与 Cookie 时，必须同时验证两者，
+        // 且均须为有效 Token + 服务端 auth_sessions 有效、同一用户、同一 sid；
+        // 绝不因 Bearer 无效/过期/已撤销而自动降级到 Cookie，避免旧账号退出撤销新账号会话。
+        const db = await resolveDb()
+        const authenticateLogoutCredential = (token) => {
+          const verified = verifyAuthToken(token)
+          if (!verified.ok) return { ok: false, reason: verified.reason }
+          const session = getAuthSession(db, verified.payload.sid, { userId: Number(verified.payload.sub) })
+          if (!session.ok) return { ok: false, reason: session.reason }
+          return { ok: true, payload: verified.payload }
         }
+        const bearerResult = authenticateLogoutCredential(bearer)
+        if (!bearerResult.ok) {
+          return res.status(401).json({
+            success: false,
+            reason: 'auth-credential-invalid',
+            message: 'Bearer 凭证无效，已拒绝退出请求'
+          })
+        }
+        const cookieResult = authenticateLogoutCredential(cookie)
+        if (!cookieResult.ok) {
+          return res.status(401).json({
+            success: false,
+            reason: 'auth-credential-invalid',
+            message: 'Cookie 凭证无效，已拒绝退出请求'
+          })
+        }
+        if (
+          String(bearerResult.payload.sub) !== String(cookieResult.payload.sub) ||
+          bearerResult.payload.sid !== cookieResult.payload.sid
+        ) {
+          return res.status(401).json({
+            success: false,
+            reason: 'auth-credential-conflict',
+            message: 'Cookie 与 Bearer 凭证身份不一致，已拒绝退出请求'
+          })
+        }
+        chosenToken = bearer
+        via = 'bearer'
       } else if (bearer) {
         chosenToken = bearer
         via = 'bearer'

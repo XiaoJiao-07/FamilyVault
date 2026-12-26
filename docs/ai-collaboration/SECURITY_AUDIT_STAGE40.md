@@ -78,3 +78,11 @@
 
 - **未解决风险**：Cookie 模式设备级验收缺失（Android WebView 模拟器/真机、Android Chrome、macOS 实机、iOS），由生产默认 `bearer` 与 `AUTH_COOKIE_ROLLOUT_ACCEPTED` 门禁控制；`both` 过渡期客户端仍保存 JWT；Cookie 模式下桌面浏览器 E2E 未执行；`mediaAPI` multipart 与 Service Worker 离线恢复下的 Cookie 行为未专项覆盖。
 - **第四十一阶段建议**：在 Android 模拟器验收新增 `cookie-session-webview` 必需项（API 26/34/36，Cookie 持久化/重启/退出清除/旧 Cookie 401）并以 `AUTH_TRANSPORT=cookie` 跑通完整 UI；在 CI 增加 `both`/`cookie` 浏览器 E2E 与 macOS 补验；为 `both → cookie` 生产迁移制定发布窗口与回滚演练；补 `mediaAPI` multipart、Service Worker 离线恢复、CSRF 令牌轮换与多标签页并发测试；若新增 iOS 工程按威胁模型 10.7 验收后再启用 Cookie。
+
+## 8. 第四十阶段补修：双轨退出竞态与 Capacitor Origin 兼容性
+
+基线 `8b1bb04180505a2d456088ed2116c92366dfe743`。
+
+- **P1 双轨退出竞态**（`server/src/routes/auth.js`）：`both` 模式同时出现 Bearer 与 Cookie 时，原先在 Bearer 验签失败后回退使用 Cookie 凭证，导致无效/过期 Bearer 可撤销 Cookie B 的会话。补修后对两者均执行 JWT 验签 + `getAuthSession` 实时数据库校验，要求同一用户、同一 `sid`；任一不满足即 401 `auth-credential-invalid` / `auth-credential-conflict`，不撤销任何会话、不下发清除 Cookie，绝不降级到 Cookie。仅 Cookie 请求仍强制 Origin + CSRF，仅 Bearer 请求保持兼容；`cookie` 模式 `X-Session-Tag` 与第三十九阶段 `sessionEpoch` 保护未改动。
+- **P1 Capacitor Origin 白名单不一致**（`server/src/config/httpPolicy.js`、`server/src/config/authTransport.js`、`server/src/middleware/auth.js`）：新增唯一事实源 `resolveTrustedOrigins` 与严格解析器 `parseTrustedOrigin`，CORS 与 Cookie Origin 校验共用同一集合；`capacitor://localhost` 通过精确匹配与严格解析放行（不因 `URL.origin` 返回 `null` 误判），`https://localhost` 覆盖 Android WebView；生产不依赖 `DEV_ORIGINS`；拒绝 `*`、任意自定义 scheme、相似域名、带端口/路径变体与真实 `Origin: null`；保留同源校验与 HTTPS/Secure/`__Host-` 要求。
+- **新增真实 HTTP 测试**（`server/tests/auth-cookie-security-r40.test.mjs` 第 10、11 项）：第 10 项覆盖 8 类退出竞态并直接检查 `auth_sessions` 表撤销状态（含拒绝后重放 Cookie B 读写）；第 11 项以生产配置验证 Android `https://localhost` 登录/写入、iOS `capacitor://localhost` 精确匹配与 CORS 预检、未授权/`null`/相似域名/恶意自定义 Scheme/开发来源拒绝、CSRF 错误拒绝与凭证冲突拒绝。HTTP 集成测试仅证明服务端策略，不替代 Android/iOS 真机验收。

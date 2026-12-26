@@ -7,7 +7,7 @@
  */
 
 import crypto from 'node:crypto'
-import { normalizeHostHeader } from '../config/httpPolicy.js'
+import { normalizeHostHeader, parseTrustedOrigin } from '../config/httpPolicy.js'
 import { resolveAuthTransportConfig } from '../config/authTransport.js'
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -67,18 +67,19 @@ function requestSameOrigin(req) {
   return `${protocol}://${host}`
 }
 
-/** 校验单个 Origin 是否在白名单内（显式配置来源 + 同源；生产不默认放行移动端本地来源） */
+/**
+ * 校验单个 Origin 是否在统一可信来源内（与 CORS 共用 httpPolicy.parseTrustedOrigin/resolveTrustedOrigins）：
+ * - capacitor://localhost 等受信任自定义 scheme 通过精确匹配与严格解析放行，不因 URL.origin 返回 null 而误判；
+ * - 始终拒绝 Origin: null、逗号拼接、任意自定义 scheme、相似域名与不规范来源；
+ * - 保留请求同源校验（protocol://Host）。
+ */
 export function isOriginAllowed(req, config, originHeader) {
-  const raw = String(originHeader || '').trim()
-  if (!raw || raw === 'null' || raw.includes(',')) return false
-  let parsed
-  try { parsed = new URL(raw) } catch { return false }
-  if (parsed.origin !== raw) return false
-  if (parsed.origin === 'null') return false
+  const canonical = parseTrustedOrigin(originHeader)
+  if (!canonical) return false
   const allowed = new Set(config.allowedOrigins || [])
   const sameOrigin = requestSameOrigin(req)
   if (sameOrigin) allowed.add(sameOrigin)
-  return allowed.has(raw)
+  return allowed.has(canonical)
 }
 
 /**

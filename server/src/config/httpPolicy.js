@@ -22,6 +22,39 @@ export const DEV_ORIGINS = [
   'http://127.0.0.1:4173'
 ]
 
+/**
+ * 可信自定义 scheme 来源（精确匹配）：
+ * - iOS Capacitor WebView 的 Origin 为 capacitor://localhost，其 URL.origin 在 Node/浏览器中返回 'null'；
+ * - 因此不得依赖 URL.origin 判定，须以精确白名单 + 严格解析处理；
+ * - 其他任意自定义 scheme（含相似域名、带端口/路径变体）一律拒绝。
+ */
+export const TRUSTED_CUSTOM_SCHEME_ORIGINS = Object.freeze(['capacitor://localhost'])
+
+/**
+ * 严格解析单个可信 Origin（CORS 与 Cookie Origin 校验共用的唯一解析器）：
+ * - 拒绝 null、逗号、空白、路径/查询/片段、凭据、通配符；
+ * - http/https 要求 URL.origin 与规范化输入完全一致；
+ * - 仅精确放行 TRUSTED_CUSTOM_SCHEME_ORIGINS 中的自定义 scheme 来源。
+ */
+export function parseTrustedOrigin(raw) {
+  const token = String(raw ?? '').trim()
+  if (!token || token === 'null' || token.includes(',') || /[\s?#@\\*]/.test(token)) return null
+  if (TRUSTED_CUSTOM_SCHEME_ORIGINS.includes(token)) return token
+  const schemeMatch = token.match(/^([a-z][a-z0-9+.-]*):\/\/([^/]+)$/i)
+  if (schemeMatch && !['http', 'https'].includes(schemeMatch[1].toLowerCase())) {
+    const canonical = `${schemeMatch[1].toLowerCase()}://${schemeMatch[2].toLowerCase()}`
+    return TRUSTED_CUSTOM_SCHEME_ORIGINS.includes(canonical) ? canonical : null
+  }
+  let url
+  try { url = new URL(token) } catch { return null }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (url.username || url.password) return null
+  if ((url.pathname && url.pathname !== '/') || url.search || url.hash) return null
+  if (url.origin === 'null' || url.origin !== token) return null
+  if (url.hostname.includes('*')) return null
+  return url.origin
+}
+
 function isProductionEnv(env) {
   return String(env?.NODE_ENV || '').trim().toLowerCase() === 'production'
 }
@@ -75,6 +108,12 @@ export function parseOriginList(raw, name = 'CORS_ALLOWED_ORIGINS') {
     if (token === '*') {
       throw new Error(`${name} 不允许使用通配符 *：请显式列出来源（如 https://app.example.com）`)
     }
+    // 精确匹配受信任的自定义 scheme 来源（如 capacitor://localhost）；其余自定义 scheme 继续走下方严格拒绝流程
+    const trusted = parseTrustedOrigin(token)
+    if (trusted) {
+      origins.push(trusted)
+      continue
+    }
     let url
     try {
       url = new URL(token)
@@ -102,20 +141,24 @@ export function parseOriginList(raw, name = 'CORS_ALLOWED_ORIGINS') {
 }
 
 /**
- * 解析 CORS 白名单策略：
- * - 始终允许 Capacitor 本地移动端来源；
- * - 非生产环境额外允许本地开发/预览来源；
- * - CORS_ALLOWED_ORIGINS 显式追加跨域来源；
- * - PUBLIC_BASE_URL 的 origin 自动允许（同源部署本身不依赖 CORS，但便于反向代理/外部客户端）。
+ * 统一可信来源定义（唯一事实源）：CORS 白名单与 Cookie Origin 校验共用同一集合与解析器。
+ * - 始终包含移动端受信任来源（https://localhost、http://localhost、capacitor://localhost，精确匹配）；
+ * - 非生产环境额外允许本地开发/预览来源（DEV_ORIGINS）；生产环境绝不依赖开发环境白名单；
+ * - CORS_ALLOWED_ORIGINS 显式追加跨域来源（禁止 * 与任意自定义 scheme）；
+ * - PUBLIC_BASE_URL 的规范化 origin 自动允许（同源部署本身不依赖 CORS，但便于反向代理/外部客户端）。
  */
-export function resolveCorsPolicy(env = process.env) {
+export function resolveTrustedOrigins(env = process.env) {
   const production = isProductionEnv(env)
+  const allowed = new Set()
+  for (const origin of DEFAULT_MOBILE_ORIGINS) {
+    const canonical = parseTrustedOrigin(origin)
+    if (canonical) allowed.add(canonical)
+  }
   const configured = parseOriginList(env.CORS_ALLOWED_ORIGINS)
-  const allowed = new Set(DEFAULT_MOBILE_ORIGINS)
+  for (const origin of configured) allowed.add(origin)
   if (!production) {
     for (const origin of DEV_ORIGINS) allowed.add(origin)
   }
-  for (const origin of configured) allowed.add(origin)
   const publicBase = String(env.PUBLIC_BASE_URL || '').trim()
   if (publicBase) {
     try {
@@ -130,12 +173,18 @@ export function resolveCorsPolicy(env = process.env) {
   }
 }
 
-/** 生成 express cors 中间件选项：仅对白名单来源回显精确 Origin，其余不回显 CORS 响应头 */
+/** 解析 CORS 白名单策略：与 Cookie Origin 校验共用 resolveTrustedOrigins */
+export function resolveCorsPolicy(env = process.env) {
+  return resolveTrustedOrigins(env)
+}
+
+/** 生成 express cors 中间件选项：仅对统一可信来源回显精确 Origin，其余不回显 CORS 响应头 */
 export function buildCorsOptions(env = process.env, options = {}) {
   const policy = resolveCorsPolicy(env)
   const allowed = new Set(policy.allowedOrigins)
   for (const origin of options.extraOrigins || []) {
-    if (typeof origin === 'string' && origin) allowed.add(origin)
+    const canonical = parseTrustedOrigin(origin)
+    if (canonical) allowed.add(canonical)
   }
   // 第四十阶段：Cookie/双轨模式下跨域请求需要 credentials + CSRF 自定义头；
   // 默认 bearer 模式保持原样（不启用 credentials，不新增允许头）。
@@ -145,8 +194,8 @@ export function buildCorsOptions(env = process.env, options = {}) {
   return {
     origin(origin, callback) {
       if (!origin) return callback(null, false)
-      const normalized = String(origin).trim()
-      return callback(null, allowed.has(normalized) ? normalized : false)
+      const canonical = parseTrustedOrigin(origin)
+      return callback(null, canonical && allowed.has(canonical) ? canonical : false)
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: cookieTransport

@@ -76,7 +76,7 @@
 
 ### 3.3 Origin 白名单与 CSRF（不依赖 SameSite）
 
-- **Origin 来源**：显式 `CORS_ALLOWED_ORIGINS`（复用 `parseOriginList`）+ `PUBLIC_BASE_URL` 的 origin + 请求同源（`protocol://Host`，使用 `normalizeHostHeader`）；仅非生产额外允许 `DEV_ORIGINS`。拒绝 `null`、含逗号、非规范 origin；生产不默认放行移动端本地来源，需要时显式配置。
+- **Origin 来源（第四十阶段补修统一）**：CORS 与 Cookie Origin 校验共用 `httpPolicy.resolveTrustedOrigins` 唯一事实源与 `parseTrustedOrigin` 严格解析器：受信任移动端来源（`https://localhost`、`http://localhost`、`capacitor://localhost` 精确匹配）+ 显式 `CORS_ALLOWED_ORIGINS` + `PUBLIC_BASE_URL` 的 origin + 请求同源（`protocol://Host`，使用 `normalizeHostHeader`）；仅非生产额外允许 `DEV_ORIGINS`，生产绝不依赖开发环境白名单。拒绝 `null`、含逗号、非规范 origin、通配符 `*` 与任意自定义 scheme；`capacitor://localhost` 通过精确匹配而非 `URL.origin`（对自定义 scheme 返回 `null`）放行。
 - **Origin 规则**：`cookie` 模式的登录/注册与 Cookie 认证的状态变更 `required=true`（缺失 → 403 `origin-required`）；`both` 模式登录/注册可选但出现非法即拒绝；安全方法携带 Origin 时同样校验合法性。非法 → 403 `origin-not-allowed`。
 - **CSRF 规则**：`verifyCsrfToken` 要求 `X-CSRF-Token` 头存在、与 `__Host-fv_csrf` Cookie 常量时间相等（`crypto.timingSafeEqual`，长度一致且 ≥32）；缺失 → 403 `csrf-token-missing`，不匹配 → 403 `csrf-token-invalid`。
 - **触发范围（`enforceCookieCsrf`）**：仅当请求**实际由 Cookie 认证**（`via === 'cookie'`）时，对 `POST/PUT/PATCH/DELETE` 强制 Origin + CSRF；仅 Bearer 认证的旧客户端在 `both` 模式下无需 CSRF，保持兼容；被拒请求不落库。

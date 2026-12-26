@@ -17,7 +17,7 @@
  */
 
 import crypto from 'node:crypto'
-import { parseOriginList, parsePublicBaseUrl, DEV_ORIGINS } from './httpPolicy.js'
+import { resolveTrustedOrigins } from './httpPolicy.js'
 
 export const AUTH_TRANSPORT_MODES = Object.freeze(['bearer', 'cookie', 'both'])
 export const SESSION_COOKIE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
@@ -43,19 +43,12 @@ function isProduction(env) {
   return String(env?.NODE_ENV || '').trim().toLowerCase() === 'production'
 }
 
+/**
+ * 第四十阶段补修：Cookie Origin 白名单与 CORS 共用 httpPolicy.resolveTrustedOrigins 唯一事实源，
+ * 修复此前 CORS 默认允许 capacitor://localhost/https://localhost，而 Cookie Origin 校验拒绝的来源不一致问题。
+ */
 function buildAllowedOrigins(env) {
-  const origins = new Set()
-  const configuredRaw = String(env?.CORS_ALLOWED_ORIGINS || '').trim()
-  if (configuredRaw) {
-    for (const item of parseOriginList(configuredRaw)) origins.add(item)
-  }
-  const production = isProduction(env)
-  if (!production) {
-    for (const item of DEV_ORIGINS) origins.add(item)
-  }
-  const publicBase = parsePublicBaseUrl(env?.PUBLIC_BASE_URL)
-  if (publicBase.ok) origins.add(publicBase.base)
-  return [...origins].sort()
+  return resolveTrustedOrigins(env).allowedOrigins
 }
 
 /**
