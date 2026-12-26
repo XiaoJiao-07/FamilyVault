@@ -131,7 +131,14 @@ export class StorageManager {
     this.activeControllers = new Set()
     this.lifecycleBound = false
     this.lifecycleDisposer = null
+    // 【第三十八阶段】跨标签页极端故障兜底：
+    // - resumeHooks：标签页可见性恢复 / bfcache 恢复时触发会话复核（由 sessionSync 注册服务端复核）；
+    // - lastObservedSession：记录本标签页上次确认的 Token 与阻断状态，休眠期间漏收 storage 事件时
+    //   在恢复可见时比对共享存储，发现 Token 缺失/替换或持久化阻断标记后立即失效旧页面。
+    this.resumeHooks = new Set()
+    this.lastObservedSession = null
     this.bindLifecycle()
+    this.lastObservedSession = this.captureSessionState()
   }
 
   /* ---------------- 状态订阅（供 UI 显示同步状态） ---------------- */
@@ -168,6 +175,18 @@ export class StorageManager {
     this.activeControllers.clear()
   }
 
+  /** 登记/移除由其他同步入口发起的在途请求控制器，使其同样纳入会话失效取消机制 */
+  trackInFlightController(controller) {
+    if (!controller) return null
+    this.activeControllers.add(controller)
+    return controller
+  }
+
+  untrackInFlightController(controller) {
+    if (!controller) return
+    this.activeControllers.delete(controller)
+  }
+
   /** 会话失效核心：取消定时上传、待推送写入与在途请求，递增代数并通知页面 */
   emitSessionInvalidation(detail = {}) {
     this.sessionEpoch += 1
@@ -181,7 +200,50 @@ export class StorageManager {
     this.sessionListeners.forEach(fn => {
       try { fn(event) } catch { /* 忽略监听器异常 */ }
     })
+    this.lastObservedSession = this.captureSessionState()
     return event
+  }
+
+  /** 捕获当前共享存储中的会话事实（Token 是否存在、阻断状态）用于休眠恢复比对 */
+  captureSessionState() {
+    let token = ''
+    try { token = this.store.getItem(TOKEN_KEY) || '' } catch { token = '' }
+    const block = this.isIsolationBlocked() ? (this.getIsolationBlock()?.reason || 'blocked') : ''
+    return { token, block }
+  }
+
+  /** 标签页恢复可见 / bfcache 恢复时比对共享存储；仅在与上次确认状态不同时触发失效 */
+  revalidateSessionState() {
+    const current = this.captureSessionState()
+    const prev = this.lastObservedSession
+    this.lastObservedSession = current
+    if (!prev) return null
+    if (current.block && current.block !== prev.block) {
+      this.emitSessionInvalidation({ source: 'resume', reason: 'isolation-blocked' })
+      return 'isolation-blocked'
+    }
+    if (current.token !== prev.token) {
+      const reason = current.token ? 'token-replaced' : 'token-deleted'
+      this.emitSessionInvalidation({ source: 'resume', reason })
+      return reason
+    }
+    return null
+  }
+
+  /** 注册恢复可见时的会话复核钩子（例如向服务端校验旧 Token 是否已被撤销） */
+  onResume(fn) {
+    if (typeof fn !== 'function') return () => {}
+    this.resumeHooks.add(fn)
+    return () => this.resumeHooks.delete(fn)
+  }
+
+  runResumeHooks(source = 'resume') {
+    this.resumeHooks.forEach(fn => {
+      try {
+        const result = fn(source)
+        if (result && typeof result.catch === 'function') result.catch(() => {})
+      } catch { /* 忽略复核钩子异常 */ }
+    })
   }
 
   /**
@@ -214,6 +276,25 @@ export class StorageManager {
       return { handled: true, reason: 'isolation-blocked' }
     }
     return { handled: false }
+  }
+
+  /**
+   * 【第三十八阶段】采纳其他标签页通过 BroadcastChannel 广播的阻断态。
+   * 当本标签页 localStorage 写满导致阻断标记无法持久化、Token 也无法移除时，
+   * 该内存副本仍使本标签页立即 fail-closed（拒绝数据读写与上传并跳转阻断页）。
+   */
+  adoptRemoteIsolationBlock(detail = {}) {
+    const previous = this.isolationBlockMemory || this.readIsolationBlockFromStore()
+    const block = {
+      ...(previous || {}),
+      ...(detail && typeof detail === 'object' ? detail : {}),
+      source: detail?.source || 'remote-tab',
+      blockedAt: new Date().toISOString()
+    }
+    if (block.familyId == null) block.familyId = this.getActiveFamilyId()
+    this.isolationBlockMemory = block
+    this.lastObservedSession = this.captureSessionState()
+    return block
   }
 
   /* ---------------- 身份 / 家庭作用域 ---------------- */
@@ -393,6 +474,7 @@ export class StorageManager {
    * 调用方仍不得继续进入业务页面（活动旧作用域与 hydrate 校验会继续兜底）。
    */
   markIsolationBlock(detail = {}) {
+    const wasBlocked = this.isIsolationBlocked()
     const previous = this.isolationBlockMemory || this.readIsolationBlockFromStore()
     const block = {
       ...(previous || {}),
@@ -401,17 +483,25 @@ export class StorageManager {
     }
     if (block.familyId == null) block.familyId = this.getActiveFamilyId()
     this.isolationBlockMemory = block
+    let result
     try {
       this.store.setItem(ISOLATION_BLOCK_KEY, JSON.stringify(block))
-      return { ok: true, persisted: true, block }
+      result = { ok: true, persisted: true, block }
     } catch (error) {
-      return { ok: false, persisted: false, block, error }
+      result = { ok: false, persisted: false, block, error }
     }
+    this.lastObservedSession = this.captureSessionState()
+    // 第三十八阶段：首次进入阻断态即广播失效事件，本标签页跳转阻断页并通知其他标签页
+    if (!wasBlocked) {
+      this.emitSessionInvalidation({ source: 'isolation-block', reason: 'isolation-blocked' })
+    }
+    return result
   }
 
   clearIsolationBlock() {
     this.isolationBlockMemory = null
     try { this.store.removeItem(ISOLATION_BLOCK_KEY) } catch { /* 清除标记失败不影响已归档数据 */ }
+    this.lastObservedSession = this.captureSessionState()
   }
 
   /**
@@ -1292,7 +1382,13 @@ export class StorageManager {
       })
     }
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flush()
+      if (document.visibilityState === 'hidden') {
+        flush()
+        return
+      }
+      // 第三十八阶段：休眠/后台标签页恢复可见时，先比对共享存储，再触发服务端会话复核
+      this.revalidateSessionState()
+      this.runResumeHooks('visibility')
     }
     const onOnline = () => {
       if (this.isIsolationBlocked()) return
@@ -1307,7 +1403,11 @@ export class StorageManager {
       if (!event.persisted) this.unbindLifecycle()
     }
     const onPageShow = (event) => {
-      if (event.persisted) this.bindLifecycle()
+      if (event.persisted) {
+        this.bindLifecycle()
+        this.revalidateSessionState()
+        this.runResumeHooks('pageshow')
+      }
     }
     window.addEventListener('pagehide', onPageHide)
     window.addEventListener('pageshow', onPageShow)

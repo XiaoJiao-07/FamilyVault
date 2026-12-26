@@ -108,7 +108,12 @@ const router = createRouter({
 })
 
 // 第三十六阶段：跨标签页会话同步（storage 事件由 storage 单例注册，本模块仅订阅失效广播）
-installSessionSync({ router, storageImpl: storage })
+// 第三十八阶段：恢复可见时向服务端复核当前 Token 是否仍有效（覆盖休眠漏收事件 + 旧 Token 已被撤销）
+installSessionSync({
+  router,
+  storageImpl: storage,
+  verifySession: () => authAPI.checkAuth()
+})
 
 router.beforeEach(async (to, from, next) => {
   document.title = `${to.meta.title || 'FamilyVault'} · 家史馆`

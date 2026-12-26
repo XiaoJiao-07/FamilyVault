@@ -98,3 +98,12 @@ form-action 'self'
 | CSP 外部字体来源 | P4 | 第三十七阶段已将 `font-src` 收紧为仅 `https://at.alicdn.com`；若 Vant 更换字体 CDN 需同步更新 `client/vite.config.js` 改写规则与 `font-src` |
 | 多标签页已渲染页面在极端弱网下的重挂载时序 | P3 | 主动失效与 epoch 校验已覆盖；复杂页面仍有渲染瞬态，需要持续 E2E 观测 |
 | Windows 既有 staging 清理时序 EPERM 抖动 | P3 | 第三十五阶段已记录，本阶段未改动既有测试/脚本 |
+
+## 8. 后续状态（第三十八阶段，2026-12-26）
+
+本文档记录第三十六阶段当时的策略与结论，其中已被后续阶段更新的部分如下（以 `docs/security/SESSION_ISOLATION_CSP_STAGE38.md` 为准）：
+
+- 第 3 节与第 7 节中的 `style-src 'self' 'unsafe-inline'` 已于第三十八阶段移除：模板内联样式迁移为全局 class/CSS 变量，`style-src` 改为 `'self'` + `client/src/utils/archive.js` 家族档案 iframe 静态 `<style>` 精确 SHA-256 hash；
+- `img-src` 地图瓦片域名由 `webrd1..4.is.autonavi.com` 修正为实际使用的 `webrd01..04.is.autonavi.com`；
+- 第三十七阶段已将 `font-src` 收紧为 `'self' data: https://at.alicdn.com`、`connect-src` 移除 `https://www.workbuddy.cn`。
+

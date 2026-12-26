@@ -15,7 +15,7 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 import { startRealServer } from '../../tests/helpers/real-server.mjs'
-import { buildContentSecurityPolicy, inlineScriptHashes, KNOWN_INLINE_SCRIPT_HASHES } from '../src/config/csp.js'
+import { buildContentSecurityPolicy, inlineScriptHashes, KNOWN_INLINE_SCRIPT_HASHES, archiveStyleHashes, KNOWN_INLINE_STYLE_HASHES } from '../src/config/csp.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../..')
@@ -88,9 +88,17 @@ test('CSP 指令覆盖 Vue/Vite/PWA/媒体/地图/云服务所需来源且无任
   assert.deepEqual(d.get('form-action'), ["'self'"])
   assert.ok(d.get('script-src').some(v => v.startsWith("'sha256-")))
   assert.ok(d.get('img-src').includes('data:') && d.get('img-src').includes('blob:'))
-  assert.ok(d.get('img-src').includes('https://webrd1.is.autonavi.com'))
+  // 第三十八阶段：高德地图瓦片实际子域为两位零填充 webrd01..04，必须逐个精确放行
+  for (const host of ['webrd01', 'webrd02', 'webrd03', 'webrd04']) {
+    assert.ok(d.get('img-src').includes(`https://${host}.is.autonavi.com`), `img-src 缺少 ${host}`)
+  }
+  assert.equal(d.get('img-src').includes('https://webrd1.is.autonavi.com'), false)
   assert.ok(d.get('img-src').includes('https://familyvault.app.workbuddy.host'))
   assert.ok(d.get('connect-src').includes('https://familyvault.app.workbuddy.host'))
+  // 第三十八阶段：style-src 移除 unsafe-inline，仅精确放行家族档案静态样式 hash
+  assert.equal(csp.includes('style-src') && /style-src[^;]*unsafe-inline/.test(csp), false, 'style-src 不得放行 unsafe-inline')
+  assert.deepEqual(d.get('style-src'), ["'self'", ...KNOWN_INLINE_STYLE_HASHES])
+  assert.deepEqual(archiveStyleHashes(), KNOWN_INLINE_STYLE_HASHES, '档案样式 hash 必须与白名单一致')
   // 第三十七阶段：来源最小化，移除明文 HTTP 字体与未实际使用的 OAuth/Google Fonts connect-src
   assert.ok(d.get('font-src').includes('https://at.alicdn.com'))
   assert.equal(csp.includes('http://at.alicdn.com'), false, 'CSP 不得放行明文 HTTP 字体来源')
@@ -121,6 +129,7 @@ test('第三十七阶段 CSP 最小权限：构建产物不含协议相对/明�
 
 test('CSP 生成失败时 fail-closed：无内联 hash 不得回退到 unsafe-inline', () => {
   assert.throws(() => buildContentSecurityPolicy({ inlineHashes: [] }), /无法计算内联脚本 hash/)
+  assert.throws(() => buildContentSecurityPolicy({ styleHashes: [] }), /无法计算内联样式 hash/)
   assert.deepEqual(inlineScriptHashes('<script src="/assets/index.js"></script>'), [])
 })
 
@@ -132,11 +141,19 @@ test('独立 Staging release 目录（无 client HTML）按精确白名单下发
     const csp = buildContentSecurityPolicy({ root })
     assert.equal(csp.includes('unsafe-eval'), false)
     assert.equal(/script-src[^;]*unsafe-inline/.test(csp), false)
+    assert.equal(/style-src[^;]*unsafe-inline/.test(csp), false)
     for (const hash of KNOWN_INLINE_SCRIPT_HASHES) assert.ok(csp.includes(hash))
+    for (const hash of KNOWN_INLINE_STYLE_HASHES) assert.ok(csp.includes(hash))
 
     fs.mkdirSync(path.join(root, 'client'), { recursive: true })
     fs.writeFileSync(path.join(root, 'client', 'index.html'), '<script>window.evil=1</script>')
     assert.throws(() => buildContentSecurityPolicy({ root }), /与授权白名单不一致/)
+
+    // 档案源码被注入未授权内联 <style> 时同样 fail-closed，不自动放行
+    fs.rmSync(path.join(root, 'client', 'index.html'))
+    fs.mkdirSync(path.join(root, 'client', 'src', 'utils'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'client', 'src', 'utils', 'archive.js'), 'const html = `<style>body{background:red}</style>`')
+    assert.throws(() => buildContentSecurityPolicy({ root }), /内联样式 hash 与授权白名单不一致/)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

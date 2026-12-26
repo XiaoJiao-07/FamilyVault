@@ -67,11 +67,11 @@
       v-model:show="showMemberDetail"
       position="bottom"
       round
-      :style="{ height: '76%' }"
+      class="fv-popup-h76"
     >
       <div v-if="selectedMember" class="member-detail">
         <div class="detail-header">
-          <div class="member-avatar" :style="{ background: selectedMember.color }">
+          <div class="member-avatar" :style="{ '--fv-avatar-bg': selectedMember.color }">
             <span class="avatar-text">{{ selectedMember.name.charAt(0) }}</span>
           </div>
           <div class="detail-info">
@@ -144,7 +144,7 @@
       v-model:show="showAddMember"
       position="bottom"
       round
-      :style="{ height: '72%' }"
+      class="fv-popup-h72"
     >
       <div class="add-member-form">
         <h3>{{ editingId ? '编辑成员' : '添加家族成员' }}</h3>
@@ -240,7 +240,7 @@
               <van-icon name="cross" class="event-del" @click="newMember.events.splice(i, 1)" />
             </div>
           </div>
-          <div style="margin: 16px">
+          <div class="fv-form-actions">
             <van-button round block type="primary" native-type="submit">
               {{ editingId ? '保存修改' : '添加' }}
             </van-button>
@@ -254,7 +254,7 @@
       v-model:show="showAddRelation"
       position="bottom"
       round
-      :style="{ height: '48%' }"
+      class="fv-popup-h48"
     >
       <div class="add-relation-form">
         <h3>添加关系</h3>
@@ -280,7 +280,7 @@
             @click="showMemberPicker = true"
           />
         </van-cell-group>
-        <div style="margin: 16px">
+        <div class="fv-form-actions">
           <van-button round block type="primary" @click="onSaveRelation">
             保存关系
           </van-button>
@@ -1505,6 +1505,7 @@ onUnmounted(() => {
 .member-avatar {
   width: 56px;
   height: 56px;
+  background: var(--fv-avatar-bg, var(--fv-primary));
   border-radius: 16px;
   display: flex;
   align-items: center;

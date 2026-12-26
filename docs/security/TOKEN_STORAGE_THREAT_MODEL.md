@@ -140,3 +140,105 @@
 - **数据层上传硬门禁**：隔离阻断或 `sessionEpoch`/Token/家庭 ID 变化时，`storage.js` 与 `api.js` 所有上传、下载、hydrate、flush 入口 fail-closed，在途请求经 `AbortController` 尽力中止，不依赖页面跳转。
 - **CSP 最小权限**：`font-src` 移除明文 `http://at.alicdn.com` 与未使用的 `fonts.gstatic.com`（Vite 构建期改写为 HTTPS），`connect-src` 移除无需授权的 `https://www.workbuddy.cn`；`script-src` 保持无 `unsafe-eval`/脚本 `unsafe-inline` 与精确内联 hash。
 - **残余**：`style-src 'unsafe-inline'`（P4）待重构内联样式后移除；Cookie 迁移（方案 B）仍以 Android/iOS 真机验证为前置条件。
+
+## 10. 第三十八阶段威胁模型更新与双模 AUTH_TRANSPORT 方案细化（2026-12-26）
+
+本节只更新威胁模型、兼容性评估与迁移/回滚方案；**本阶段未迁移 Cookie、未修改认证传输架构、未修改 Token 格式/有效期/签名**，客户端 Token 仍存 `localStorage`（`familyvault_auth_token`）。
+
+### 10.1 localStorage Token 的 XSS 风险现状与已落地缓解
+
+| 项 | 现状 | 评估 |
+|---|---|---|
+| Token 存储位置 | `localStorage` 明文（键 `familyvault_auth_token`），所有同源脚本可读 | 同源 XSS 一旦执行即可窃取 Token，风险等级维持**中（P3 已接受）**；`HttpOnly` Cookie 才能从脚本读取面移除 Token |
+| 脚本执行面 | `script-src 'self'` + 精确内联 polyfill SHA-256 hash，无 `unsafe-eval`、无脚本 `unsafe-inline` | 降低内联/外链未授权脚本执行面；不代表消除 XSS（同源打包脚本、第三方依赖、DOM XSS 仍需代码审计、转义与依赖门禁） |
+| 样式执行面 | 第三十八阶段移除 `style-src 'unsafe-inline'`，仅精确放行家族档案 iframe `<style>` SHA-256 hash；Vue/Vant 动态样式走 CSSOM/CSS 变量 | 降低通过 CSS 注入/数据外泄（`background:url(...)`）面；新增内联样式必须改为 class/CSS 变量，未授权 `<style>`/style 属性被拦截 |
+| 其他存储键 | `familyvault_current_user`、`familyvault__active_family`、家庭数据作用域键与归档键同为同源可读明文 | 与 Token 同级风险；共用设备残留见 R35-T4，退出/切换必须归档并清理活动会话（已在第三十六~三十八阶段加固） |
+| 客户端数据层 | 隔离阻断/会话代数/Token/家庭 ID 门禁覆盖 `StorageManager` 与 `syncAPI`；同步请求携带 `expectedFamilyId`/`baseVersion` 并在失效时中止 | 降低 Token 被旧页面/迟到请求复用面；不改变 Token 可被同源脚本读取的事实 |
+
+**结论**：CSP 样式收紧与跨标签页兜底是纵深防御，不替代 Cookie 迁移。要真正从读取面移除 Token，必须完成 10.8 的双模 Cookie 迁移并在 Web/Android/iOS 验证通过后切换。
+
+### 10.2 Cookie 方案使用条件（供后续阶段执行）
+
+若未来切换为 Cookie，必须同时满足下列条件，否则不得上线：
+
+1. **HttpOnly**：会话 Cookie 必须 `HttpOnly`（禁止 JS 读取）；CSRF 令牌可放独立非 HttpOnly Cookie 或登录响应体，两者不得混用同一 Cookie。
+2. **Secure**：仅通过 HTTPS 传输；`Secure` 在生产为强制项，本地 HTTP 开发环境须通过显式非生产开关例外处理，不得在生产关闭。
+3. **SameSite**：默认 `SameSite=Lax`（或 `Strict`）；状态变更接口不得使用顶层 GET 导航绕过。若需要跨站嵌入/第三方场景才评估 `SameSite=None; Secure`，且须重新评估 CSRF 与隐私影响（当前产品无该需求）。
+4. **作用域与命名**：`Path=/`（或 `/api`）、`Domain` 不设置（主机专属）；优先 `__Host-` 前缀（要求 `Secure`、`Path=/`、无 `Domain`）防止子域覆盖。
+5. **有效期与刷新**：`Max-Age` 与服务端 `auth_sessions.expires_at` 一致；当前无刷新令牌，会话过期/撤销后服务端必须立即 401（与现有 `revokeAuthSession` 语义一致）。
+6. **清除**：退出、会话撤销、归档失败阻断等路径必须同时 `Set-Cookie` 过期清除并撤销服务端 `sid`；不得只清客户端。
+7. **媒体下载**：继续使用签名 URL + `sid` 服务端校验，不依赖 Cookie 授权媒体访问，避免 `<img>`/下载场景扩大 Cookie 暴露面。
+
+### 10.3 CSRF 防护要求
+
+Cookie 会随同源及部分跨站请求自动携带，必须引入完整 CSRF 防护（当前 Header 模式天然免疫，但迁移后必须补齐）：
+
+- **不依赖单一手段**：`SameSite` 为第一层；叠加 `Origin`/`Referer` 白名单校验（仅允许显式配置的来源，缺失时按策略拒绝状态变更）；再叠加双提交 CSRF 令牌（随机 256bit，`X-CSRF-Token` 请求头，服务端常量时间比较）或同步器令牌。
+- **接口方法约束**：所有状态变更必须为 `POST/PUT/PATCH/DELETE`，禁止用 GET 变更状态；写接口继续要求 `Content-Type: application/json`（multipart 上传单独校验 Origin + CSRF 头）。
+- **登录/注册/退出 CSRF**：登录与注册需防「登录 CSRF」（攻击者让受害者登录攻击者账号），退出需 CSRF 令牌（低危但应防护）；`/api/auth/logout`、`/api/auth/login`、`/api/auth/register` 全部纳入。
+- **文件上传/下载**：`/api/upload/*` 校验 Origin + CSRF 头；下载签名 URL 不依赖 Cookie，无需 CSRF 豁免。
+- **失败语义**：CSRF 校验失败返回 403 明确原因，不执行任何状态变更；测试需覆盖缺头、错头、跨源 Origin、多标签页并发刷新令牌。
+
+### 10.4 跨域请求与 CORS 约束
+
+- 默认**同源部署**（Vite/PWA 与 API 同源，Staging/Docker 同源），Cookie 不跨域；`fetch`/axios 使用默认同源凭证即可。
+- 若未来前后端不同源：服务端 CORS 必须显式白名单来源、`Access-Control-Allow-Credentials: true`，禁止 `Access-Control-Allow-Origin: *` 与反射任意 Origin；预检需允许 `X-CSRF-Token`/`X-Auth-Token`；客户端 `withCredentials` 仅在核实 CORS 后开启。
+- 第三方云服务（WorkBuddy/高德/字体）不共享认证 Cookie；CSP `connect-src`/`img-src`/`font-src` 白名单保持最小化（第三十七/三十八阶段已收紧并核实真实请求）。
+- 登录 OAuth 中继为整页导航，不携带应用会话 Cookie 到第三方；回调后由同源服务端重新签发会话。
+
+### 10.5 登录、退出、会话撤销与跨标签页一致性
+
+- **登录**：服务端创建 `auth_sessions` 记录（`sid` 绑定 JWT）；Header 模式返回 token；Cookie 模式同时 `Set-Cookie` + 返回 CSRF 令牌（不返回可读会话凭据或按双模兼容返回 token）。
+- **退出**：`POST /api/auth/logout` 撤销当前 `sid`（幂等：无令牌/无效/已撤销返回成功不泄露信息）；清除 Cookie 与客户端本地会话；媒体签名链接因 `sid` 撤销立即 401。
+- **会话撤销**：媒体访问、`/auth/me`、数据接口均实时校验 `auth_sessions`（未撤销、未过期）；第三十八阶段在归档失败+Token 清理失败的极端路径上增加**显式旧 Token 服务端撤销**兜底，确保其他标签页后续请求 401。
+- **跨标签页**：`storage` 事件 + `BroadcastChannel` 即时通知（仅通知，不当作唯一事实来源）+ 恢复可见/bfcache 时共享存储比对与服务端 `/auth/me` 复核 + 服务端撤销；即使休眠漏收消息、标记无法落盘，旧会话也无法继续使用。Cookie 迁移后应改为服务端会话复核驱动，不依赖浏览器存储事件传播 Cookie 变化。
+
+### 10.6 Android WebView Cookie 持久化评估
+
+- 当前 Capacitor 配置加载远程 HTTPS 同源站点（`androidScheme: 'https'`），Android WebView 使用系统 `CookieManager`；HttpOnly/Secure 同源 Cookie 预期可持久化，但**必须实测**：
+  - API 26/34/36 模拟器安装应用 → 登录 → 杀进程/重启设备 → 重新打开是否仍登录；
+  - 退出登录后 Cookie 是否立即清除、WebView 重启后不复活；
+  - `SameSite=Lax/Strict` 在 WebView 内 fetch/XHR 的携带行为；
+  - 离线 Service Worker 缓存与 Cookie 会话过期后的恢复路径（无网络时不误判已登录）；
+  - WebView 数据清理/多进程场景下 Cookie 丢失后的降级为重新登录，不得泄露旧账号数据。
+- 在当前 CI 的 `android-emulator-acceptance` 基础上，迁移阶段应新增 `cookie-session-webview` 必需项；未验证前不得声称 Android Cookie 模式可用。
+
+### 10.7 iOS 未来工程要求
+
+- 仓库当前**无 `client/ios` 工程**，本阶段及此前均不声称 iOS 验收；若未来新增 iOS 工程：
+  - WKWebView 使用 `WKWebsiteDataStore` 持久化 Cookie，需验证应用重启/升级后登录态、退出清除与 ITP 对第三方 Cookie 的限制；
+  - 远程 HTTPS 同源加载时 Cookie 预期可用，但 `Secure`/`__Host-`/`SameSite` 行为与 `capacitor://localhost` 自定义 scheme 场景必须单独验证；若使用自定义 scheme 需评估代理/域名映射方案；
+  - 必须补充真机/模拟器 Cookie 持久化、退出清除、媒体签名 URL 与深链回调测试，并在迁移方案阶段 3 中作为放行门槛。
+
+### 10.8 双模 `AUTH_TRANSPORT` 迁移方案（设计，不在本阶段实施）
+
+- **模式**：环境变量 `AUTH_TRANSPORT=header|cookie|both`（默认 `header` 保持现状；`both` 为迁移过渡与回滚窗口；`cookie` 为最终态）。
+- **服务端读取优先级**：`both` 下先校验 `Authorization`/`X-Auth-Token`，否则读取 HttpOnly 会话 Cookie；二者指向同一 `auth_sessions` 校验逻辑；Cookie 模式仅读 Cookie（禁止隐式回退 Header 以防策略漂移，或按发布开关显式允许）。
+- **登录/注册响应**：`header` 返回 token 不设 Cookie；`both` 同时返回 token 并 `Set-Cookie`（HttpOnly/Secure/SameSite=Lax）+ 返回 CSRF 令牌；`cookie` 不返回 token，仅 Cookie + CSRF 令牌。
+- **退出/撤销**：所有模式均撤销 `sid`，Cookie 模式额外清除 Cookie；`both` 两者皆做。
+- **客户端改造**：`api.js` 支持 `withCredentials`（同源默认即可）；Header 模式下保持现有拦截器与跨标签页逻辑；Cookie 模式下移除对 `localStorage` Token 的读取依赖，改为依赖 Cookie + `X-CSRF-Token`；`sessionGuard`/`storage` 的会话标识改为服务端 `/auth/me` 结果与本地隔离阻断状态，不存会话凭据。
+- **分阶段落地**：
+  - 阶段 0（已完成）：威胁模型、Cookie 属性/CSRF/CORS/WebView 评估基线、CSP 与跨标签页兜底完成；
+  - 阶段 1：服务端新增 CSRF 令牌签发/校验、`AUTH_TRANSPORT` 开关与 Cookie 下发读取中间件（默认 `header`，CI 增加 `both`/`cookie` 真实 HTTP 测试）；
+  - 阶段 2：客户端支持双模与 `withCredentials`、CSRF 头注入、去掉 Cookie 模式下的本地 Token 依赖；发布支持双模的客户端版本并保留一个发版周期；
+  - 阶段 3：Android API 26/34/36 WebView Cookie 持久化/退出清除/重启回归；若新增 iOS 工程完成 10.7 验证；Staging 切 `both`/`cookie` 验收；
+  - 阶段 4：生产默认切 `cookie`，停止写 `localStorage` Token 并清理旧键；保留 `header` 回滚路径与开关。
+- **验收前置**：阶段 3 的 WebView/真机验证未通过，不得将生产默认切至 `cookie`。
+
+### 10.9 回滚方案
+
+1. **开关回滚**：`AUTH_TRANSPORT` 可随时从 `cookie` 切回 `both` 或 `header`（服务端滚动重启/配置热更新按部署流程）；切换后旧客户端仍可用 Header 模式。
+2. **客户端兼容**：迁移阶段发布的客户端同时支持 `both`/`cookie` 读取（优先 Cookie，兼容返回 token），避免服务端回滚后客户端无法认证。
+3. **Cookie 清理**：回滚到 `header` 后服务端仍应清除已下发 Cookie（或在 `both` 下忽略 Cookie），防止残留 Cookie 被其他路径误用；服务端继续校验 `auth_sessions` 撤销。
+4. **数据与阻断**：回滚不得删除本地家庭数据/归档；若遇阻断态，沿用隔离恢复页归档→重试→重新登录流程。
+5. **验证门槛**：回滚演练需纳入 Staging 升级/回滚验收脚本与真实浏览器/Android 回归，证明旧 Token/旧 Cookie 撤销后均 401 且正常登录可用。
+
+### 10.10 第三十八阶段结论与残余风险
+
+| 项 | 等级 | 说明 |
+|---|---|---|
+| `localStorage` Token 同源 XSS 可读 | 中（接受/待迁移） | 维持 R35-T1；CSP 严格化降低执行面但不消除，需按 10.8 迁移 Cookie |
+| 双模迁移与 CSRF/Cookie 实现 | 中（计划） | 本阶段仅威胁模型与方案，未写代码；阶段 1 起需专项测试（CSRF/Origin/回滚/WebView） |
+| Android WebView Cookie 持久化 | 中（待实测） | 远程 HTTPS 同源预期可用，但必须 API 26/34/36 实测；当前仍 Header 模式无此依赖 |
+| iOS 工程缺失 | 中（范围外） | 无 `client/ios`，不声称验收；新增前必须完成 10.7 清单 |
+| 跨标签页极端故障 | 低（已加固） | 第三十八阶段补齐 BroadcastChannel 通知、恢复复核、服务端撤销兜底与真实浏览器回归 |

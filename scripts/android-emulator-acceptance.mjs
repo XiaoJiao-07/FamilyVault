@@ -1502,7 +1502,9 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     assert.ok(cspInfo.csp.includes('sha256-'), 'CSP 必须包含内联 polyfill 的 hash')
     assert.ok(!cspInfo.csp.includes('unsafe-eval'), 'CSP 不得包含 unsafe-eval')
     assert.ok(!/script-src[^;]*unsafe-inline/.test(cspInfo.csp), 'CSP script-src 不得包含 unsafe-inline')
-    return `CSP hash 放行、无 unsafe-eval/脚本 unsafe-inline，首屏挂载=${cspInfo.mounted} API=${cspInfo.healthOk}`
+    assert.ok(!/style-src[^;]*unsafe-inline/.test(cspInfo.csp), 'CSP style-src 不得包含 unsafe-inline')
+    assert.ok(/style-src[^;]*sha256-/.test(cspInfo.csp), 'CSP style-src 必须包含档案样式精确 hash')
+    return `CSP hash 放行、无 unsafe-eval/脚本与样式 unsafe-inline，首屏挂载=${cspInfo.mounted} API=${cspInfo.healthOk}`
   })
 
   let familyAId = null

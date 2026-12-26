@@ -73,7 +73,7 @@
       v-model:show="showCreate"
       position="bottom"
       round
-      :style="{ height: '65%' }"
+      class="fv-popup-h65"
     >
       <div class="create-form">
         <h3>创建时光胶囊</h3>
@@ -122,7 +122,7 @@
             />
           </van-cell-group>
 
-          <div style="margin: 16px">
+          <div class="fv-form-actions">
             <van-button round block type="primary" native-type="submit">
               创建胶囊
             </van-button>

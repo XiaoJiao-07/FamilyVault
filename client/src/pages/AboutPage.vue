@@ -165,7 +165,7 @@
           如果您有任何问题或建议，欢迎通过 GitHub Issues 反馈。
         </p>
         <van-button type="primary" plain block round @click="openGitHub">
-          <van-icon name="github" style="margin-right: 6px" />
+          <van-icon name="github" class="fv-icon-gap" />
           前往 GitHub
         </van-button>
       </div>
@@ -182,7 +182,7 @@
           ref="fileInput"
           type="file"
           accept=".json"
-          style="display: none"
+          class="fv-file-input-hidden"
           @change="handleFileSelect"
         />
       </div>

@@ -391,7 +391,9 @@ test('10. 第三十七阶段 CSP 来源最小化：HTTP 字体与 OAuth 中继�
   assert.equal(csp.includes('https://fonts.gstatic.com'), false)
   assert.equal(csp.includes('unsafe-eval'), false)
   assert.equal(/script-src[^;]*unsafe-inline/.test(csp), false)
+  assert.equal(/style-src[^;]*unsafe-inline/.test(csp), false, 'style-src 不得再放行 unsafe-inline')
   assert.ok(csp.includes('sha256-'))
+  assert.ok(/style-src[^;]*sha256-/.test(csp), 'style-src 必须精确放行档案静态样式 hash')
   const userA = await registerUser('csp_min')
   await loginUI(page, userA)
   await page.goto(`${base}/heirloom`)
@@ -399,4 +401,83 @@ test('10. 第三十七阶段 CSP 来源最小化：HTTP 字体与 OAuth 中继�
   const violations = await page.evaluate(() => window.__cspViolations)
   assert.deepEqual(externalRequests, [], '不得产生明文 HTTP 字体或对 OAuth 中继域名的网络请求')
   assert.deepEqual(violations, [], '最小化 CSP 下正常业务页面零违规')
+})
+
+test('11. 第三十八阶段严格样式 CSP：档案 iframe、动态样式、Popup、Toast 与地图页零违规，未授权内联样式被拦截', async () => {
+  const userA = await registerUser('csp_style')
+  const { page, pageErrors } = await newPage()
+  const dialogToastViolations = []
+  page.on('console', msg => {
+    if (/Content Security Policy|Refused to apply inline style/i.test(msg.text())) dialogToastViolations.push(msg.text())
+  })
+  await loginUI(page, userA)
+
+  // 档案页：iframe srcdoc 内联 <style> 由精确 hash 放行，必须零 style-src 违规且渲染完成
+  await page.goto(`${base}/archive`)
+  await page.locator('.arch-frame').waitFor({ state: 'visible', timeout: 15000 })
+  await page.waitForTimeout(600)
+  const archiveViolations = await page.evaluate(() => window.__cspViolations)
+  assert.deepEqual(archiveViolations.filter(v => /style-src/.test(v.violatedDirective)), [], '档案页样式不得触发 CSP 违规')
+
+  // 动态样式：CSSOM 与 CSS 变量在无 unsafe-inline 时仍生效；未授权 <style> 与 style 属性必须被拦截
+  const styleProbe = await page.evaluate(async () => {
+    const box = document.createElement('div')
+    box.className = 'fv-icon-gap'
+    document.body.appendChild(box)
+    box.style.setProperty('--fv-avatar-bg', 'rgb(10, 20, 30)')
+    box.style.backgroundColor = 'rgb(1, 2, 3)'
+    const cssomBg = getComputedStyle(box).backgroundColor
+    const varBg = getComputedStyle(box).getPropertyValue('--fv-avatar-bg').trim()
+
+    const attrTarget = document.createElement('div')
+    attrTarget.setAttribute('style', 'background-color: rgb(9, 9, 9)')
+    document.body.appendChild(attrTarget)
+    const attrApplied = getComputedStyle(attrTarget).backgroundColor === 'rgb(9, 9, 9)'
+
+    const tag = document.createElement('style')
+    tag.textContent = '.arch-frame { display: none !important; }'
+    document.head.appendChild(tag)
+    await new Promise(resolve => setTimeout(resolve, 250))
+    const unauthorizedStyleApplied = getComputedStyle(document.querySelector('.arch-frame')).display === 'none'
+    return {
+      cssomBg, varBg, attrApplied, unauthorizedStyleApplied,
+      violations: window.__cspViolations.filter(v => /style-src/.test(v.violatedDirective))
+    }
+  })
+  assert.equal(styleProbe.cssomBg, 'rgb(1, 2, 3)', 'CSSOM 动态样式必须生效')
+  assert.equal(styleProbe.varBg, 'rgb(10, 20, 30)', 'CSS 变量动态样式必须生效')
+  assert.equal(styleProbe.attrApplied, false, '未授权 style 属性必须被 CSP 拦截')
+  assert.equal(styleProbe.unauthorizedStyleApplied, false, '未授权内联 <style> 必须被 CSP 拦截')
+  assert.ok(styleProbe.violations.length >= 2, '应产生 style-src 违规记录')
+
+  // 弹窗 / Picker / Toast：新增交互期间不得产生新的 style-src 违规
+  dialogToastViolations.length = 0
+  await page.goto(`${base}/heirloom`)
+  const heirloomBaseline = (await page.evaluate(() => window.__cspViolations)).length
+  await page.locator('.fab').click()
+  await page.locator('.add-form').waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.add-form input[name="category"]').click()
+  await page.locator('.van-picker__confirm').waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.van-picker__confirm').click()
+  await page.waitForTimeout(200)
+  const heirloomViolations = await page.evaluate(() => window.__cspViolations)
+  assert.equal(heirloomViolations.length, heirloomBaseline, '弹窗与 Picker 交互不得新增 CSP 违规')
+
+  await page.goto(`${base}/about`)
+  const aboutBaseline = (await page.evaluate(() => window.__cspViolations)).length
+  const copyBtn = page.getByRole('button', { name: /复制/ }).first()
+  if (await copyBtn.count()) {
+    await copyBtn.click().catch(() => {})
+    await page.waitForTimeout(300)
+  }
+  const aboutViolations = await page.evaluate(() => window.__cspViolations)
+  assert.equal(aboutViolations.length, aboutBaseline, 'Toast 交互不得新增 CSP 违规')
+
+  // 地图页：实际瓦片域名 webrd01..04 必须被 img-src 放行，零 img-src 违规
+  await page.goto(`${base}/map`)
+  await page.waitForTimeout(900)
+  const mapViolations = await page.evaluate(() => window.__cspViolations)
+  assert.deepEqual(mapViolations.filter(v => /img-src/.test(v.violatedDirective)), [], '地图瓦片不得被 img-src 拦截')
+  assert.deepEqual(dialogToastViolations, [], '控制台不得出现 CSP 拒绝记录')
+  assert.deepEqual(pageErrors, [])
 })

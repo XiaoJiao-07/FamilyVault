@@ -159,3 +159,19 @@ CI（`.github/workflows/ci.yml`）：
 ### 9.2 与任务书路径差异
 
 任务书提及 `docs/RUNBOOK.md`，仓库实际运行手册为 `docs/RELEASE_OPERATIONS_RUNBOOK.md`（已在其中追加第 27 节复核 API 数据边界、健康语义与单实例部署边界），未新建重复手册。
+
+## 10. 第三十八阶段复核与更新（2026-12-26）
+
+| 范围 | 复核结果 |
+|---|---|
+| `npm audit`（全部依赖）与 `--omit=dev` | **0 项**（critical 0 / high 0 / moderate 0 / low 0）；门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}` |
+| server 生产依赖闭包 | **107 包、0 个安装脚本、0 critical / 0 high**（`axios@1.23.0` 保持 `fixed`；无 `plist`/`capacitor`） |
+| 处置记录 | `docs/security/dependency-dispositions.json` 仍为 26 条 = 19 项 `fixed` + 7 项 `plist` 工具链 `accepted`；`updatedAt=2026-12-26`，追加第三十八阶段 `reviewLog`；未将 accepted 改为 fixed、未删除记录、未强制 override |
+| 依赖分类 | 服务端生产依赖：无 `plist` 链路；客户端运行时/Android 静态产物：无 `plist` 链路；构建工具链：`@capacitor/cli`（client `dependencies` 中的构建 CLI）与 `@capacitor/assets`（devDependencies 资源生成）经 `native-run`/`xcode -> simple-plist`/`@trapezedev/project` 实际使用 `plist@3.1.1` |
+
+### 10.1 7 项 `plist` High 复核（维持 accepted）
+
+- 实际安装树（`npm ls plist simple-plist xcode native-run @capacitor/cli @capacitor/assets @trapezedev/project`）：`plist@3.1.1`（`@capacitor/cli@9.2.0 -> plist@3.1.1 / native-run@2.1.0 -> plist@3.1.1 / xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1`、`@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1 / xcode@4.0.0`）。
+- 2026-12-26 registry 最新声明：`@capacitor/cli@9.2.1` 声明 `plist ^3.1.0`；`native-run@2.1.0` 声明 `plist ^3.1.0`；`simple-plist@1.3.1` 声明 `plist ^3.0.5`；`@trapezedev/project@7.1.13` 声明 `plist ^3.0.4`；`xcode@4.0.0` 声明 `simple-plist ^1.3.1`；`@capacitor/assets@4.0.0`；`plist` 最新 `6.0.2`（`5.0.1`/`6.0.2` 均为 ESM 主版本），与现有 CommonJS 工具链不兼容，无上游兼容安全修复版本。
+- 结论：维持 `plist`、`simple-plist`、`xcode`、`native-run`、`@capacitor/cli`、`@capacitor/assets`、`@trapezedev/project` 7 项 `accepted`；`npm audit` 全范围 total=0 **不解读为已修复**；不强制 override。待上游任一环节迁移到 `plist 5.x` 后实际升级、验证 `cap sync`/资源生成并移除对应记录。
+- 第 7–9 节及更早的审计数据为当时状态，保留作历史证据。

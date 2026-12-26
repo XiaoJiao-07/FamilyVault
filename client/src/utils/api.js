@@ -26,7 +26,9 @@ request.interceptors.request.use((config) => {
     error.isolationBlocked = true
     return Promise.reject(error)
   }
-  const token = localStorage.getItem(TOKEN_KEY)
+  // 第三十八阶段：允许调用方显式指定待撤销的旧 Token（无需依赖当前 localStorage 状态）
+  const explicitToken = config.__explicitToken
+  const token = explicitToken !== undefined ? explicitToken : localStorage.getItem(TOKEN_KEY)
   if (token) {
     // X-Auth-Token：部分托管网关会改写 Authorization，自定义头可稳定透传
     config.headers['X-Auth-Token'] = token
@@ -73,7 +75,38 @@ function makeIsolationError(result) {
   return error
 }
 
-function saveSession({ token, user, reason = 'login' }) {
+function readStoredTokenSafely() {
+  try { return localStorage.getItem(TOKEN_KEY) } catch { return null }
+}
+
+/**
+ * 第三十八阶段：显式使用旧 Token 调用服务端退出接口撤销会话。
+ * 即使本标签页 localStorage 清理失败（removeItem 抛错 / 配额异常），
+ * 服务端撤销也能让其他标签页与残留 Token 的后续请求立即 401，不依赖单次广播或存储事件。
+ */
+async function revokeTokenBestEffort(token) {
+  if (!token) return false
+  try {
+    await request.post('/auth/logout', {}, { __explicitToken: token, timeout: 5000 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 隔离阻断且旧 Token 仍残留时：服务端撤销旧会话并重试清除，形成跨标签页兜底屏障 */
+async function containResidualToken(priorToken) {
+  if (!priorToken) return false
+  const remaining = readStoredTokenSafely()
+  if (remaining !== priorToken) return false
+  const revoked = await revokeTokenBestEffort(priorToken)
+  try {
+    if (readStoredTokenSafely() === priorToken) localStorage.removeItem(TOKEN_KEY)
+  } catch { /* 仍无法清理时旧 Token 已在服务端撤销 */ }
+  return revoked
+}
+
+async function saveSession({ token, user, reason = 'login', priorToken = null }) {
   const result = persistSessionUserSafely({
     storage,
     storageImpl: localStorage,
@@ -81,7 +114,12 @@ function saveSession({ token, user, reason = 'login' }) {
     user,
     reason
   })
-  if (!result.ok) throw makeIsolationError(result)
+  if (!result.ok) {
+    if (result.isolationBlocked && priorToken) {
+      await containResidualToken(priorToken)
+    }
+    throw makeIsolationError(result)
+  }
   return result
 }
 
@@ -92,9 +130,10 @@ function errorMessage(error, fallback) {
 export const authAPI = {
   // 登录
   async login(username, password) {
+    const priorToken = readStoredTokenSafely()
     try {
       const data = await request.post('/auth/login', { username, password })
-      saveSession({ token: data.token, user: data.user, reason: 'login' })
+      await saveSession({ token: data.token, user: data.user, reason: 'login', priorToken })
       return { success: true, user: data.user }
     } catch (error) {
       if (error?.code === 'isolation-blocked') {
@@ -111,6 +150,7 @@ export const authAPI = {
 
   // 注册（成功后直接返回 token，免二次登录）
   async register({ username, displayName, password, invitationCode }) {
+    const priorToken = readStoredTokenSafely()
     try {
       const data = await request.post('/auth/register', {
         username,
@@ -118,7 +158,7 @@ export const authAPI = {
         password,
         invitationCode
       })
-      saveSession({ token: data.token, user: data.user, reason: 'register' })
+      await saveSession({ token: data.token, user: data.user, reason: 'register', priorToken })
       return { success: true, user: data.user }
     } catch (error) {
       if (error?.code === 'isolation-blocked') {
@@ -135,13 +175,20 @@ export const authAPI = {
 
   // 登出
   async logout() {
+    const priorToken = readStoredTokenSafely()
+    let serverRevoked = false
     try {
-      await request.post('/auth/logout')
+      await request.post('/auth/logout', {}, priorToken ? { __explicitToken: priorToken } : {})
+      serverRevoked = true
     } catch {
       // 忽略网络异常；本地会话仍需按归档结果安全清理
     }
     const cleared = clearSession('logout')
     if (!cleared.ok) {
+      // 第三十八阶段：本地清理失败且服务端退出未成功时，立即用显式旧 Token 重试撤销
+      if (!serverRevoked && cleared.tokenCleared !== true && priorToken) {
+        await revokeTokenBestEffort(priorToken)
+      }
       return {
         success: false,
         isolationBlocked: true,
@@ -188,7 +235,11 @@ export const authAPI = {
           return { loggedIn: true, user: storedUser, networkError: true }
         }
       }
+      const priorToken = readStoredTokenSafely()
       const cleared = clearSession('auth-check-failed')
+      if (!cleared.ok && cleared.tokenCleared !== true && priorToken) {
+        await revokeTokenBestEffort(priorToken)
+      }
       return {
         loggedIn: false,
         isolationBlocked: !cleared.ok || storage.isIsolationBlocked(),
@@ -238,6 +289,36 @@ function syncGuardMessage(reason) {
 }
 
 // 数据同步 API
+//
+// 第三十八阶段同步 API 完整性修复：
+// - 写入请求严格携带服务端契约要求的 expectedFamilyId 与 baseVersion（与 StorageManager.performPush 一致），
+//   并按响应 version 更新作用域元数据，不再发送缺少作用域/版本的裸 { value } 请求；
+// - 在途请求登记到 StorageManager.activeControllers，会话失效/退出/阻断时与数据层上传一并中止；
+// - 每次请求前后均执行 syncGuard（阻断态/会话代数/Token/家庭 ID 一致性）硬门禁；
+// - 当前 client/src 业务代码无调用方（仅测试引用），保留接口以兼容既有调用约定与审计可追溯性。
+
+function cancelledBySession(controller, error) {
+  if (controller?.signal?.aborted) return true
+  if (error?.code === 'ERR_CANCELED') return true
+  if (error?.name === 'CanceledError' || error?.name === 'AbortError') return true
+  return false
+}
+
+async function requestWithSessionCancel(configFactory) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  if (controller && typeof storage.trackInFlightController === 'function') {
+    storage.trackInFlightController(controller)
+  }
+  try {
+    const config = configFactory(controller)
+    return await request(config)
+  } finally {
+    if (controller && typeof storage.untrackInFlightController === 'function') {
+      storage.untrackInFlightController(controller)
+    }
+  }
+}
+
 export const syncAPI = {
   async uploadData(key, value) {
     const token = localStorage.getItem(TOKEN_KEY)
@@ -248,14 +329,31 @@ export const syncAPI = {
     if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
       return { success: false, reason: 'payload-too-large', message: '数据过大：单个数据值序列化后不能超过 2MB' }
     }
+    const meta = storage.readMeta(fid)
+    const baseVersion = meta[key] || null
     try {
-      await request.put(`/data/${encodeURIComponent(key)}`, { value })
+      const data = await requestWithSessionCancel((controller) => ({
+        method: 'put',
+        url: `/data/${encodeURIComponent(key)}`,
+        data: { value, baseVersion, expectedFamilyId: fid },
+        ...(controller ? { signal: controller.signal } : {})
+      }))
       const after = syncGuard(token, fid, epoch)
       if (after) return { success: false, reason: after, message: syncGuardMessage(after) }
-      return { success: true }
+      if (data?.version != null) {
+        const nextMeta = storage.readMeta(fid)
+        nextMeta[key] = data.version
+        if (!storage.writeMeta(fid, nextMeta)) {
+          return { success: false, reason: 'meta-write-failed', message: '写入同步元数据失败，下次上传需先同步' }
+        }
+      }
+      return { success: true, version: data?.version ?? null }
     } catch (error) {
       if (error?.code === 'isolation-blocked') {
         return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
+      }
+      if (cancelledBySession(null, error)) {
+        return { success: false, reason: 'session-invalidated', message: syncGuardMessage('session-invalidated') }
       }
       return { success: false, message: errorMessage(error, '上传失败') }
     }
@@ -268,13 +366,25 @@ export const syncAPI = {
     const guard = syncGuard(token, fid, epoch)
     if (guard) return { success: false, reason: guard, message: syncGuardMessage(guard) }
     try {
-      const data = await request.get(`/data/${encodeURIComponent(key)}`)
+      const data = await requestWithSessionCancel((controller) => ({
+        method: 'get',
+        url: `/data/${encodeURIComponent(key)}`,
+        ...(controller ? { signal: controller.signal } : {})
+      }))
       const after = syncGuard(token, fid, epoch)
       if (after) return { success: false, reason: after, message: syncGuardMessage(after) }
-      return { success: true, data: data.data }
+      if (data?.version != null) {
+        const nextMeta = storage.readMeta(fid)
+        nextMeta[key] = data.version
+        storage.writeMeta(fid, nextMeta)
+      }
+      return { success: true, data: data.data, version: data?.version ?? null }
     } catch (error) {
       if (error?.code === 'isolation-blocked') {
         return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
+      }
+      if (cancelledBySession(null, error)) {
+        return { success: false, reason: 'session-invalidated', message: syncGuardMessage('session-invalidated') }
       }
       return { success: false, message: errorMessage(error, '下载失败') }
     }
@@ -293,9 +403,34 @@ export const syncAPI = {
         if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
           return { success: false, reason: 'payload-too-large', message: '数据过大：单个数据值序列化后不能超过 2MB' }
         }
-        await request.put(`/data/${encodeURIComponent(key)}`, { value })
+        const meta = storage.readMeta(fid)
+        const baseVersion = meta[key] || null
+        let data
+        try {
+          data = await requestWithSessionCancel((controller) => ({
+            method: 'put',
+            url: `/data/${encodeURIComponent(key)}`,
+            data: { value, baseVersion, expectedFamilyId: fid },
+            ...(controller ? { signal: controller.signal } : {})
+          }))
+        } catch (error) {
+          if (error?.code === 'isolation-blocked') {
+            return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
+          }
+          if (cancelledBySession(null, error)) {
+            return { success: false, reason: 'session-invalidated', message: syncGuardMessage('session-invalidated') }
+          }
+          throw error
+        }
         const afterEach = syncGuard(token, fid, epoch)
         if (afterEach) return { success: false, reason: afterEach, message: syncGuardMessage(afterEach) }
+        if (data?.version != null) {
+          const nextMeta = storage.readMeta(fid)
+          nextMeta[key] = data.version
+          if (!storage.writeMeta(fid, nextMeta)) {
+            return { success: false, reason: 'meta-write-failed', message: '写入同步元数据失败，下次上传需先同步' }
+          }
+        }
       }
       return { success: true, remoteData: localData }
     } catch (error) {

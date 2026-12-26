@@ -155,3 +155,12 @@ form-action 'self'
 | 弱网下旧页面重挂载瞬态 | P3 | 数据层硬门禁已保证不会上传旧数据；页面渲染瞬态持续由 E2E 观测 |
 | Windows 清理时序 EPERM 抖动 | P3 | 既有 staging 测试清理时序，本阶段未改动 |
 | Cookie 迁移 | P3 | 未迁移；Android/iOS 真机验证仍为前置条件 |
+
+## 7. 后续状态（第三十八阶段，2026-12-26）
+
+本文档记录第三十七阶段当时的结论，其中 CSP 部分已进一步收紧，详见 `docs/security/SESSION_ISOLATION_CSP_STAGE38.md`：
+
+- `style-src` 已移除 `'unsafe-inline'`，改为 `'self'` + 家族档案 iframe 静态 `<style>` 精确 SHA-256 hash；Vue/Vant 动态样式改经 CSSOM/CSS 变量实现；
+- `img-src` 地图瓦片域名修正为 `webrd01..04.is.autonavi.com`；
+- 跨标签页会话失效新增 BroadcastChannel 即时通知、恢复可见/bfcache 共享存储比对与服务端复核、旧 Token 服务端撤销兜底，覆盖第三十七阶段未闭环的「阻断标记不可持久化 + Token 清理失败」极端场景。
+

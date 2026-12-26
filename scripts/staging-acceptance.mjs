@@ -228,6 +228,8 @@ async function main() {
       assert.ok(csp.includes("default-src 'self'"), 'CSP 必须包含 default-src self')
       assert.ok(!csp.includes('unsafe-eval'), 'CSP 不得包含 unsafe-eval')
       assert.ok(!/script-src[^;]*unsafe-inline/.test(csp), 'CSP script-src 不得包含 unsafe-inline')
+      assert.ok(!/style-src[^;]*unsafe-inline/.test(csp), 'CSP style-src 不得包含 unsafe-inline')
+      assert.ok(/style-src[^;]*sha256-/.test(csp), 'CSP style-src 必须精确放行档案样式 SHA-256 hash')
       assert.ok(csp.includes("object-src 'none'") && csp.includes("frame-ancestors 'none'"))
       const html = await indexRes.text()
       const inlineMatch = html.match(/<script>([\s\S]*?)<\/script>/)

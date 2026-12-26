@@ -2086,3 +2086,17 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `fc54ac37e2a2ec207a50
 | 报告 | `docs/security/SESSION_ISOLATION_CSP_STAGE37.md`、`docs/ai-collaboration/SECURITY_AUDIT_STAGE37.md`；CI 最终结果以对应 Run 与 PR #2 交付评论为准，不预写 |
 
 残余风险：`style-src 'unsafe-inline'`（P4）；字体/云存储域名变更需同步策略（P3/P4）；Android 8 WebView 兼容由 CI API 26/34/36 验证（P3）；Cookie 迁移需真机验证（P3）；iOS 无独立工程不声称验收。
+
+## 10. 第三十八阶段：前端安全收尾与发布风险审计（2026-12-26）
+
+| 项 | 交付/结果 |
+|---|---|
+| CSP 样式安全收尾 | 11 个 Vue 页面内联样式迁移为全局工具类/CSS 变量（`App.vue`、`MapPage.vue`、`InterviewPage.vue` 等）；`server/src/config/csp.js` 移除 `style-src 'unsafe-inline'`，改为 `'self'` + 档案 iframe 静态 `<style>` 精确 SHA-256 hash（无 hash/源码不一致 fail-closed）；修正 `img-src` 地图瓦片为 `webrd01..04.is.autonavi.com`；`csp-policy-r36` 5 项、`session-csp-r36` 增至 11 项、Staging/Android CSP 断言同步 |
+| 跨标签页极端故障闭环 | 修复归档失败+Token 清理失败+阻断标记不可写时其他标签页继续旧会话的风险：`storage.js` 首次阻断广播、`adoptRemoteIsolationBlock()`、恢复可见/bfcache 比对；`sessionSync.js` BroadcastChannel 即时通知 + 恢复服务端复核（`authAPI.checkAuth`）；`api.js` 旧 Token 显式服务端撤销兜底；新增 `session-isolation-failclosed-r38` 5 项、`e2e/session-isolation-r38` 5 项真实双页面 |
+| Token/认证传输威胁模型 | `TOKEN_STORAGE_THREAT_MODEL.md` 第 10 节：localStorage XSS、HttpOnly/Secure/SameSite 条件、CSRF/Origin、跨域 CORS、登录退出撤销、Android WebView Cookie 持久化、iOS 未来要求、双模 `AUTH_TRANSPORT` 迁移与回滚；本阶段未迁移 Cookie/未改认证架构 |
+| 同步 API 完整性 | 修复 `syncAPI.uploadData`/`syncAllData` 缺失 `expectedFamilyId`/`baseVersion`、未纳入会话取消与元数据更新的问题；保留接口并加调用方扫描测试；`sync-api-integrity-r38` 6 项 + `sync-api-contract-r38` 6 项真实 HTTP |
+| 依赖复核 | 7 项 `plist` High 维持 accepted（实际 plist@3.1.1；上游最新仍声明 plist ^3.x，plist@6.0.2 为 ESM；服务端生产闭包 107 包/0 安装脚本/无 plist）；未改为 fixed、未强制 override；`DEPENDENCY_SECURITY.md` 第 10 节 + dispositions reviewLog 更新 |
+| 本地验证 | 根目录 22/22；服务端 344（342 通过、2 Linux 专属跳过、0 失败）；客户端 77/77；既有浏览器 E2E 13/13；`session-csp-r36` 11/11、`session-isolation-r37` 1/1、`session-isolation-r38` 5/5；构建成功 precache 78、`verify-client-build ok=true`；Staging 11/11；依赖门禁 `ok=true` |
+| CI 与报告 | 新增 CI 步骤 `e2e/session-isolation-r38.test.mjs`；`docs/security/SESSION_ISOLATION_CSP_STAGE38.md`、`docs/ai-collaboration/SECURITY_AUDIT_STAGE38.md`、`RELEASE_OPERATIONS_RUNBOOK.md` 第 30 节；Linux/Windows/Node 24/26、Docker、Android API 26/34/36 结果以提交后 CI Run 与 PR #2 交付评论为准，不预写 |
+
+残余风险：`localStorage` Token 同源 XSS 可读（中，P3 接受，需按威胁模型第 10 节迁移 Cookie）；Build 工具链 7 项 plist High 仅开发/CI 暴露（低）；Android WebView 兼容与 Cookie 持久化待 CI/真机验证；iOS 无工程不声称验收；极端故障在完全离线且所有跨标签页消息丢失时服务端撤销可能延迟（低）。

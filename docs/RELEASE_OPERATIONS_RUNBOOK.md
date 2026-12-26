@@ -1431,3 +1431,19 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 - **上传硬门禁**：`storage.js` 与 `api.js` 的数据层入口（`set`/`remove`/`clear`/`schedule`/`push`/`performPush`/`hydrate`/`flushPending`/`syncAPI.uploadData`/`syncAllData`/`downloadData`）在隔离阻断、`sessionEpoch` 变更、Token 或家庭 ID 不一致时 fail-closed。运维排障不得绕过数据层直接触发同步或注入跳过阻断的脚本；恢复后须经正常登录与 `hydrate()` 流程重新同步。
 - **CSP 来源收紧（第三十七阶段）**：`font-src` 仅保留 `'self' data: https://at.alicdn.com`，构建时由 `client/vite.config.js` 的 `enforceHttpsFontUrls()` 将 Vant 协议相对字体 URL 改写为 HTTPS；`connect-src` 仅保留 `'self' https://familyvault.app.workbuddy.host`（OAuth 中继为整页导航，不需 `connect-src`）。新增外部资源前必须核实真实网络请求并补充对应测试，不得放宽 `unsafe-*` 或 `default-src`。
 - **发布前回归**：除既有 Staging 与 E2E 外，必须执行 `node --test client/tests/session-isolation-failclosed-r37.test.mjs`、`node --test e2e/session-isolation-r37.test.mjs` 与 `node --test server/tests/csp-policy-r36.test.mjs`；确认构建产物 CSS 不含 `url(//at.alicdn.com` 或 `http://at.alicdn.com`。完整说明见 `docs/security/SESSION_ISOLATION_CSP_STAGE37.md`。
+
+## 30. 严格样式 CSP、跨标签页极端故障与同步契约运维约束（第三十八阶段）
+
+- **严格样式 CSP（`style-src` 无 `unsafe-inline`）**：
+  - `server/src/config/csp.js` 的 `style-src` 为 `'self'` + 家族档案 iframe 静态样式精确 SHA-256 hash（`KNOWN_INLINE_STYLE_HASHES`），由 `archiveStyleHashes()` 从 `client/src/utils/archive.js` 的 `<style>` 正文计算并严格比对；修改档案样式必须同步更新该常量，否则服务端 fail-closed 抛错。
+  - Vue/Vant 动态样式必须通过 CSSOM（Vue `:style` 绑定对象）或 CSS 变量设置，禁止 `v-html` 注入 `<style>`、`setAttribute('style', ...)` 字符串或新增内联 `<style>` 标签（会被严格 CSP 拦截）。模板静态样式一律使用 `client/src/App.vue` 的全局工具类或页面语义类。
+  - `img-src` 高德地图瓦片域名必须为两位零填充 `webrd01..04.is.autonavi.com`；更换瓦片/云存储域名时同步更新策略并复跑 CSP 测试，不得放宽 `default-src` 或恢复 `unsafe-*`。
+  - 发布前必须执行 `node --test server/tests/csp-policy-r36.test.mjs` 与 `node --test e2e/session-csp-r36.test.mjs`（11 项，含档案 iframe 零违规、未授权 style 属性/标签被拦截、弹窗/Toast/Picker/地图页零违规）。
+- **跨标签页极端故障兜底**：
+  - 归档失败 + Token 清理失败 + 隔离阻断标记无法落盘时，`storage.js` 保留内存阻断、`markIsolationBlock()` 广播失效、`sessionSync.js` 通过 BroadcastChannel 即时通知其他标签页采纳内存阻断；接收方不得把单次广播当唯一依据。
+  - 标签页恢复可见/bfcache 恢复时，`revalidateSessionState()` 比对共享存储中 Token 与阻断标记，并调用 `authAPI.checkAuth()` 服务端复核；`api.js` 在旧 Token 残留时显式调用 `/api/auth/logout` 由服务端撤销旧会话。运维排障不得禁用这些逻辑或注入绕过脚本；BroadcastChannel 不可用/消息丢失时仍由存储比对、服务端复核与撤销兜底。
+  - 发布前执行 `node --test client/tests/session-isolation-failclosed-r38.test.mjs` 与 `node --test e2e/session-isolation-r38.test.mjs`（5 项真实双页面：三失败、休眠恢复、刷新恢复、恢复期间他页改数据被拒、并发重新登录）。
+- **同步 API 契约（`syncAPI`）**：
+  - `syncAPI.uploadData`/`syncAllData` 必须携带 `expectedFamilyId` 与 `baseVersion`，成功后按响应 `version` 更新作用域元数据；在途请求登记 `StorageManager.activeControllers` 以便会话失效中止；当前 `client/src` 无业务调用方（保留接口，禁止绕过 `StorageManager` 直接调用；测试 `server/tests/sync-api-contract-r38.test.mjs` 会扫描新调用方）。
+  - 故障恢复：若上传返回 409 `family-scope-mismatch`/`missing-base-version`/`version-mismatch`，不得强制覆盖；按现有同步流程先拉取最新值/版本再写入，或走隔离恢复。
+- **发布前全量回归清单（第三十八阶段起）**：根目录 `npm test`；服务端/客户端全量；`npm run build` + `verify-client-build`；`e2e/release-browser-e2e.test.mjs`、`pwa-offline-e2e.test.mjs`、`media-cache-revocation-e2e.test.mjs`、`session-csp-r36.test.mjs`、`session-isolation-r37.test.mjs`、`session-isolation-r38.test.mjs`；`npm run staging:acceptance`；依赖门禁；Android 模拟器 `csp-webview` 项与 Docker 部署验收以 CI 为准。完整报告见 `docs/security/SESSION_ISOLATION_CSP_STAGE38.md`。

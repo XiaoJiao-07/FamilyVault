@@ -38,7 +38,7 @@
           :key="s.id"
           class="story-card"
           @click="openStory(s)"
-        >          <div class="story-avatar" :style="{ background: s.color }">
+        >          <div class="story-avatar" :style="{ '--fv-avatar-bg': s.color }">
             {{ s.initial }}
           </div>
           <div class="story-main">
@@ -70,7 +70,7 @@
     </template>
 
     <!-- 一段记录的完整内容 -->
-    <van-popup v-model:show="showDetail" position="bottom" round :style="{ height: '88%' }">
+    <van-popup v-model:show="showDetail" position="bottom" round class="fv-popup-h88">
       <div v-if="current" class="rec-detail">
         <div class="rec-head">
           <van-icon name="arrow-left" size="18" @click="showDetail = false" />
@@ -373,6 +373,7 @@ const exportStory = () => {
 .story-avatar {
   width: 42px;
   height: 42px;
+  background: var(--fv-avatar-bg, var(--fv-primary));
   border-radius: 13px;
   display: flex;
   align-items: center;

@@ -54,7 +54,7 @@
       v-model:show="showDetailPopup"
       position="bottom"
       round
-      :style="{ height: '75%' }"
+      class="fv-popup-h75"
     >
       <div v-if="selectedItem" class="detail-content">
         <div class="detail-header">
@@ -87,7 +87,7 @@
       v-model:show="showAdd"
       position="bottom"
       round
-      :style="{ height: '65%' }"
+      class="fv-popup-h65"
     >
       <div class="add-form">
         <h3>添加传家宝</h3>
@@ -128,7 +128,7 @@
             />
           </van-cell-group>
 
-          <div style="margin: 16px">
+          <div class="fv-form-actions">
             <van-button round block type="primary" native-type="submit">
               保存
             </van-button>

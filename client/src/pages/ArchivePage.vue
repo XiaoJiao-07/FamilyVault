@@ -68,16 +68,16 @@
         :loading="saving"
         @click="download"
       >
-        <van-icon name="down" size="16" style="margin-right: 6px" />
+        <van-icon name="down" size="16" class="fv-icon-gap" />
         下载档案（HTML）
       </van-button>
       <div class="act-row">
         <van-button class="act-sub" plain round block @click="printArchive">
-          <van-icon name="printer" size="15" style="margin-right: 5px" />
+          <van-icon name="printer" size="15" class="fv-icon-gap-sm" />
           打印 / 存 PDF
         </van-button>
         <van-button class="act-sub" plain round block @click="copyHint">
-          <van-icon name="description" size="15" style="margin-right: 5px" />
+          <van-icon name="description" size="15" class="fv-icon-gap-sm" />
           怎么用
         </van-button>
       </div>

@@ -103,6 +103,43 @@ body {
   padding-bottom: 0;
 }
 
+/* 第三十八阶段：CSP 样式收尾——用预定义类替代模板中的静态内联 style，
+   避免 style-src 去掉 unsafe-inline 后出现布局/图标间距丢失或 CSP 违规。 */
+.fv-icon-gap {
+  margin-right: 6px;
+}
+
+.fv-icon-gap-sm {
+  margin-right: 5px;
+}
+
+.fv-btn-gap-left {
+  margin-left: 8px;
+}
+
+.fv-btn-gap-top {
+  margin-top: 8px;
+}
+
+.fv-form-actions {
+  margin: 16px;
+}
+
+.fv-file-input-hidden {
+  display: none;
+}
+
+.fv-popup-h40 { height: 40%; }
+.fv-popup-h48 { height: 48%; }
+.fv-popup-h62 { height: 62%; }
+.fv-popup-h65 { height: 65%; }
+.fv-popup-h72 { height: 72%; }
+.fv-popup-h75 { height: 75%; }
+.fv-popup-h76 { height: 76%; }
+.fv-popup-h85 { height: 85%; }
+.fv-popup-h88 { height: 88%; }
+.fv-popup-maxh82 { max-height: 82%; }
+
 /* 底部导航：图标放大一点，手机上一眼能认出来。
    Vant 自己的 .van-tabbar-item__icon 会覆盖同名类名，这里用变量 + 更高权重双保险 */
 .van-tabbar {

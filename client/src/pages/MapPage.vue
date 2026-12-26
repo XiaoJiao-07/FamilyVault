@@ -22,7 +22,7 @@
       <div
         class="sheet"
         :class="{ 'is-dragging': dragging }"
-        :style="{ height: sheetHeight + 'px' }"
+        :style="{ '--fv-sheet-height': sheetHeight + 'px' }"
       >
         <div class="sheet-grip" @pointerdown="onDragStart" @click="toggleSheet">
           <span class="sheet-grip__bar"></span>
@@ -89,16 +89,16 @@
         </div>
         <div class="loc-detail__actions">
           <van-button round block @click="flyToSelected">
-            <van-icon name="aim" size="16" style="margin-right: 6px" />在地图上看
+            <van-icon name="aim" size="16" class="fv-icon-gap" />在地图上看
           </van-button>
           <van-button round block type="primary" @click="editSelected">
-            <van-icon name="edit" size="16" style="margin-right: 6px" />改名字或位置
+            <van-icon name="edit" size="16" class="fv-icon-gap" />改名字或位置
           </van-button>
           <van-button round block plain @click="relocateSelected">
-            <van-icon name="aim" size="16" style="margin-right: 6px" />位置不准？按地名重新定位
+            <van-icon name="aim" size="16" class="fv-icon-gap" />位置不准？按地名重新定位
           </van-button>
           <van-button round block plain class="loc-detail__danger" @click="deleteSelected">
-            <van-icon name="delete-o" size="16" style="margin-right: 6px" />删掉这个地点
+            <van-icon name="delete-o" size="16" class="fv-icon-gap" />删掉这个地点
           </van-button>
         </div>
       </div>
@@ -107,11 +107,10 @@
     <!-- 添加地点：不加遮罩，上面露出的地图可以直接点 -->
     <van-popup
       v-model:show="showAddLocation"
-      class="add-popup"
+      class="add-popup fv-popup-h62"
       position="bottom"
       round
       :overlay="false"
-      :style="{ height: '62%' }"
       @opened="onFormOpened"
       @closed="onFormClosed"
     >
@@ -700,7 +699,7 @@ const addMarker = (loc) => {
   const initial = esc((loc.name || '·').charAt(0))
   const icon = L.divIcon({
     className: 'custom-marker',
-    html: `<div style="width:32px;height:32px;background:var(--fv-primary);border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center"><span style="transform:rotate(45deg);color:#fff;font-size:14px;font-weight:600">${initial}</span></div>`,
+    html: `<div class="fv-map-pin"><span class="fv-map-pin__initial">${initial}</span></div>`,
     iconSize: [32, 32],
     iconAnchor: [16, 32],
     popupAnchor: [0, -28]
@@ -709,9 +708,9 @@ const addMarker = (loc) => {
   const marker = L.marker([Number(loc.latitude), Number(loc.longitude)], { icon })
     .addTo(map)
     .bindPopup(
-      `<div style="min-width:140px;padding:4px">
-        <h4 style="margin:0 0 6px;font-size:14px">${esc(loc.name)}</h4>
-        <p style="margin:0;font-size:12px;color:#8e7c69">${loc.year ? esc(loc.year) + '年' : ''}<br>${esc(loc.description || '')}</p>
+      `<div class="fv-map-popup">
+        <h4 class="fv-map-popup__name">${esc(loc.name)}</h4>
+        <p class="fv-map-popup__meta">${loc.year ? esc(loc.year) + '年' : ''}<br>${esc(loc.description || '')}</p>
       </div>`
     )
 
@@ -862,11 +861,11 @@ const deleteSelected = () => {
 const pickedIcon = () =>
   L.divIcon({
     className: 'temp-pin',
-    html: `<div style="width:46px;height:56px;display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 6px rgba(0,0,0,.32))">
-      <div style="width:46px;height:46px;border-radius:50%;background:rgba(180,68,46,.2);display:flex;align-items:center;justify-content:center">
-        <div style="width:24px;height:24px;border-radius:50%;background:#b4442e;border:3px solid #fff;box-sizing:border-box"></div>
+    html: `<div class="fv-map-picked">
+      <div class="fv-map-picked__halo">
+        <div class="fv-map-picked__dot"></div>
       </div>
-      <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:9px solid #b4442e;margin-top:-4px"></div>
+      <div class="fv-map-picked__tip"></div>
     </div>`,
     iconSize: [46, 56],
     iconAnchor: [23, 51]
@@ -1159,6 +1158,7 @@ onUnmounted(() => {
   overflow: hidden;
   will-change: height;
   transition: height 0.28s cubic-bezier(0.22, 0.8, 0.24, 1);
+  height: var(--fv-sheet-height, 64px);
 }
 
 .sheet.is-dragging {
@@ -1537,5 +1537,82 @@ onUnmounted(() => {
   font-size: 11px;
   padding: 3px 8px;
   border-radius: 10px;
+}
+</style>
+
+<style>
+/* 第三十八阶段：Leaflet divIcon/popup 动态注入的 HTML 不携带 scoped 属性，使用全局前缀类替代内联 style，
+   确保 style-src 收紧后标记、弹窗与选点大头针仍正常显示。 */
+.fv-map-pin {
+  width: 32px;
+  height: 32px;
+  background: var(--fv-primary);
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fv-map-pin__initial {
+  transform: rotate(45deg);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fv-map-popup {
+  min-width: 140px;
+  padding: 4px;
+}
+
+.fv-map-popup__name {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.fv-map-popup__meta {
+  margin: 0;
+  font-size: 12px;
+  color: #8e7c69;
+}
+
+.fv-map-picked {
+  width: 46px;
+  height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.32));
+}
+
+.fv-map-picked__halo {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(180, 68, 46, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fv-map-picked__dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #b4442e;
+  border: 3px solid #fff;
+  box-sizing: border-box;
+}
+
+.fv-map-picked__tip {
+  width: 0;
+  height: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 9px solid #b4442e;
+  margin-top: -4px;
 }
 </style>
