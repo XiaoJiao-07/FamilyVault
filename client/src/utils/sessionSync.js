@@ -29,7 +29,8 @@ export function installSessionSync({
   storageImpl = storage,
   windowImpl = typeof window !== 'undefined' ? window : null,
   BroadcastChannelImpl = null,
-  verifySession = null
+  verifySession = null,
+  recoverBlockedSession = null
 } = {}) {
   if (!router || !windowImpl || typeof storageImpl.onSessionInvalidated !== 'function') {
     return () => {}
@@ -218,10 +219,25 @@ export function installSessionSync({
     ? storageImpl.onResume(verifyRemoteSession)
     : () => {}
 
+  // ---- 第三十九阶段：恢复联网时自动撤销阻断态下仍残留的旧 Token ----
+  // 通过 StorageManager 生命周期单例的 online 钩子触发，不再单独注册 window 监听器（避免监听器重复/泄漏）。
+  // 仅在存在持久化/内存阻断且本地仍有残留 Token 时触发；网络仍不可用或撤销失败时保持阻断，
+  // 绝不把网络异常当作撤销成功；若本地清理再次失败则继续保留清晰可恢复的阻断态。
+  const onOnline = () => {
+    if (!isBlocked()) return
+    const tokenNow = readToken()
+    if (!tokenNow || typeof recoverBlockedSession !== 'function') return
+    Promise.resolve().then(() => recoverBlockedSession()).catch(() => {})
+  }
+  const onlineUnsubscribe = typeof storageImpl.onOnline === 'function'
+    ? storageImpl.onOnline(onOnline)
+    : () => {}
+
   return () => {
     unsubscribe()
     broadcastUnsubscribe()
     resumeUnsubscribe()
+    onlineUnsubscribe()
     closeChannel()
   }
 }

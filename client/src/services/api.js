@@ -1,27 +1,9 @@
-import axios from 'axios'
-
-// 创建 axios 实例
-const request = axios.create({
-  baseURL: '/api',
-  timeout: 60000,
-  headers: {
-    'Content-Type': 'application/json'
-  }
-})
-
-// 响应拦截器
-request.interceptors.response.use(
-  response => {
-    return response.data
-  },
-  error => {
-    console.error('API 请求失败:', error)
-    return Promise.reject(error)
-  }
-)
+// 第三十九阶段：历史 API 封装统一复用 utils/api.js 的受保护请求实例（Token 绑定、401 归属校验、隔离阻断门禁），
+// 不再单独创建绕过会话保护的 axios 实例。当前业务页面仅使用公开的 geoApi（/api/geo 无需登录）。
+import { apiRequest as request } from '../utils/api.js'
 
 /**
- * 采访相关 API
+ * 采访相关 API（当前无业务调用方，保留兼容）
  */
 export const interviewApi = {
   // 获取所有采访对象
@@ -56,7 +38,7 @@ export const interviewApi = {
 }
 
 /**
- * 上传相关 API
+ * 上传相关 API（当前无业务调用方，保留兼容）
  */
 export const uploadApi = {
   // 上传音频并转文字
@@ -87,7 +69,7 @@ export const uploadApi = {
 }
 
 /**
- * 地图相关 API
+ * 地图相关 API（服务端公开接口，无需登录；仍经统一请求头与响应处理）
  */
 export const geoApi = {
   // 地名 → 坐标（返回 WGS-84，前端负责转 GCJ-02）

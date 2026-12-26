@@ -1447,3 +1447,11 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
   - `syncAPI.uploadData`/`syncAllData` 必须携带 `expectedFamilyId` 与 `baseVersion`，成功后按响应 `version` 更新作用域元数据；在途请求登记 `StorageManager.activeControllers` 以便会话失效中止；当前 `client/src` 无业务调用方（保留接口，禁止绕过 `StorageManager` 直接调用；测试 `server/tests/sync-api-contract-r38.test.mjs` 会扫描新调用方）。
   - 故障恢复：若上传返回 409 `family-scope-mismatch`/`missing-base-version`/`version-mismatch`，不得强制覆盖；按现有同步流程先拉取最新值/版本再写入，或走隔离恢复。
 - **发布前全量回归清单（第三十八阶段起）**：根目录 `npm test`；服务端/客户端全量；`npm run build` + `verify-client-build`；`e2e/release-browser-e2e.test.mjs`、`pwa-offline-e2e.test.mjs`、`media-cache-revocation-e2e.test.mjs`、`session-csp-r36.test.mjs`、`session-isolation-r37.test.mjs`、`session-isolation-r38.test.mjs`；`npm run staging:acceptance`；依赖门禁；Android 模拟器 `csp-webview` 项与 Docker 部署验收以 CI 为准。完整报告见 `docs/security/SESSION_ISOLATION_CSP_STAGE38.md`。
+
+## 31. 401 认证竞态与全仓库会话身份绑定运维约束（第三十九阶段）
+
+- **401 归属判定**：`client/src/utils/api.js` 为每个请求绑定发起时 Token 与 `storage.sessionEpoch`。只有 `business`/`auth-check` 请求且 Token 与 epoch 仍等于当前活动会话时，401 才会触发 `clearSessionWithGuard`（归档失败仍走隔离阻断）；旧账号/旧代数的 401 必须忽略，不得清除当前新账号 Token/USER/活动家庭。登录/注册/退出/显式旧 Token 撤销的 401 永不触发全局清理；`logout()` 仅在当前 Token 仍等于发起时 Token 时清理本地会话。运维排障不得绕过该拦截器或直接调用 `clearSessionWithGuard` 模拟 401。
+- **迟到成功响应**：`business`/`auth-check` 的成功响应若 Token 或 epoch 已变化，被拒绝为 `session-invalidated`，调用方不得将其写入本地状态/同步元数据。新增页面数据读取必须使用 `utils/api.js` 封装（如 `dataAPI.getAll()`），禁止页面直接 `fetch('/api/data')` 或自建 axios 实例；`client/src/services/api.js` 已统一复用 `apiRequest`，`/api/geo` 为公开接口。
+- **同步 API 元数据失败**：`syncAPI.downloadData()` 与 `uploadData`/`syncAllData` 写入版本元数据失败时必须返回 `meta-write-failed`，不得报告成功；后续上传前需重新拉取版本。
+- **恢复联网自动撤销**：阻断态且本地存在残留旧 Token 时，`StorageManager` 的 `online` 生命周期钩子会触发 `sessionSync` 执行 `authAPI.logout()` 以显式旧 Token 撤销服务端会话；网络异常或清理失败时不得冒充成功，阻断标记与残留 Token 保留待下次联网/手动重试；隔离恢复页的「重试归档并继续」仍为人工兜底入口。
+- **发布前回归**：必须执行 `node --test client/tests/auth-401-session-race-r39.test.mjs`（16 项），并继续运行第三十八阶段全部回归（服务端/客户端全量、浏览器 E2E、CSP、双标签页隔离、Staging、依赖门禁）；Android API 26/34/36、Docker、Windows NTFS、Node 24/26 以 CI 对应 Job 为准。完整说明见 `docs/security/SESSION_AUTH_RACE_STAGE39.md`。

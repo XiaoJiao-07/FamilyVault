@@ -1010,6 +1010,26 @@
       "compatibleUpstreamFixAvailable": false,
       "acceptedCount": 7,
       "fixedCount": 19
+    },
+    {
+      "date": "2026-12-26",
+      "stage": "第三十九阶段",
+      "summary": "持续复核 7 项 plist 工具链 High（GHSA-rwwr-mcmf-whxp）未变化：实际树仍 plist@3.1.1（@capacitor/cli@9.2.0、native-run@2.1.0、xcode@4.0.0 -> simple-plist@1.3.1、@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13）；2026-12-26 registry 核对 @capacitor/cli 最新 9.2.1 仍依赖 plist ^3.1.0，native-run@2.1.0 依赖 ^3.1.0，simple-plist@1.3.1 依赖 ^3.0.5，@trapezedev/project@7.1.13 依赖 ^3.0.4，xcode@4.0.0 依赖 simple-plist ^1.3.1，@capacitor/assets@4.0.0；plist 最新 6.0.2（5.x/6.x 为 ESM 主版本），无上游兼容安全修复。分层：服务端生产依赖闭包 107 包/0 安装脚本/无 plist；客户端运行时与 Android 静态产物不含 plist；仅客户端构建工具链。维持 7 项 accepted（不改为 fixed、不删除记录、不强制 override）；npm audit 全范围 total=0 与门禁 ok=true 不视为已修复。",
+      "auditTotal": 0,
+      "actualTree": {
+        "plist": "3.1.1"
+      },
+      "serverProdClosure": {
+        "packages": 107,
+        "installScripts": 0,
+        "critical": 0,
+        "high": 0
+      },
+      "prodRuntimeIncludes": false,
+      "upstreamLatestStillRequiresPlist3": true,
+      "compatibleUpstreamFixAvailable": false,
+      "acceptedCount": 7,
+      "fixedCount": 19
     }
   ]
 }

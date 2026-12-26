@@ -15,11 +15,67 @@ const request = axios.create({
   headers: { 'Content-Type': 'application/json' }
 })
 
+// 第三十九阶段：导出统一受会话保护的请求实例，供历史 services/api.js 复用（避免绕过 Token 绑定与 401 竞态保护）
+export const apiRequest = request
+
+function readStoredTokenSafely() {
+  try { return localStorage.getItem(TOKEN_KEY) } catch { return null }
+}
+
+function readStoredUserSafely() {
+  try {
+    const raw = localStorage.getItem(USER_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 第三十九阶段：按请求类型区分 401 处理规则，避免旧账号/旧请求的 401 清除新账号会话。
+ * - credentials（登录/注册）：401 表示凭证错误，绝不影响已有会话，也不携带当前 Token；
+ * - logout：由 logout() 自己根据退出前后的 Token 一致性决定是否清理，拦截器不代清；
+ * - explicit-token：显式旧 Token 撤销请求，401 仅说明旧 Token 已失效，绝不清除当前会话；
+ * - auth-check / business：请求发起时绑定 Token 与 sessionEpoch，仅当仍属于当前活动会话时才清理。
+ */
+function classifyAuthRequest(config) {
+  const url = String(config?.url || '')
+  if (url.startsWith('/auth/login') || url.startsWith('/auth/register')) return 'credentials'
+  if (url.startsWith('/auth/logout')) return 'logout'
+  if (config && config.__explicitToken !== undefined) return 'explicit-token'
+  if (url.startsWith('/auth/me')) return 'auth-check'
+  return 'business'
+}
+
+/** 请求是否仍属于当前活动会话：发起时记录的 Token 与 sessionEpoch 都必须与当前一致 */
+function requestSessionMatchesCurrent(config) {
+  if (!config || !config.__authToken) return false
+  const currentToken = readStoredTokenSafely()
+  if (!currentToken || currentToken !== config.__authToken) return false
+  return config.__authEpoch === storage.sessionEpoch
+}
+
+function staleSessionError(config) {
+  const error = new Error('会话已变更，已忽略旧请求响应')
+  error.code = 'session-invalidated'
+  error.isStaleSession = true
+  error.config = config
+  return error
+}
+
+/** 旧请求失败/被丢弃时，以当前共享存储中的真实会话状态回应调用方，绝不回退到旧账号身份 */
+function currentSessionResult() {
+  const token = readStoredTokenSafely()
+  if (!token) return { loggedIn: false }
+  const user = readStoredUserSafely()
+  if (!user) return { loggedIn: false, sessionChanged: true }
+  return { loggedIn: true, user, sessionChanged: true }
+}
+
 request.interceptors.request.use((config) => {
   // 【第三十七阶段】隔离阻断期间禁止通过 axios 发起家庭数据读写；
   // 认证/恢复端点（/auth/*、/family/archives 等）不受影响，保证阻断页可完成恢复。
   const url = String(config.url || '')
-  const method = String(config.method || 'get').toLowerCase()
   if (storage.isIsolationBlocked() && (url.startsWith('/data') || url.startsWith('/upload'))) {
     const error = new Error('隔离阻断期间禁止家庭数据同步')
     error.code = 'isolation-blocked'
@@ -27,8 +83,16 @@ request.interceptors.request.use((config) => {
     return Promise.reject(error)
   }
   // 第三十八阶段：允许调用方显式指定待撤销的旧 Token（无需依赖当前 localStorage 状态）
+  // 第三十九阶段：记录请求发起时的 Token 身份与 sessionEpoch，供 401/迟到响应判定是否仍属当前会话
+  const authKind = classifyAuthRequest(config)
+  config.__authKind = authKind
   const explicitToken = config.__explicitToken
-  const token = explicitToken !== undefined ? explicitToken : localStorage.getItem(TOKEN_KEY)
+  const token = explicitToken !== undefined
+    ? explicitToken
+    : (authKind === 'credentials' ? null : readStoredTokenSafely())
+  config.__authToken = token || null
+  config.__authEpoch = authKind === 'credentials' ? null : storage.sessionEpoch
+  config.__authBound = (authKind === 'business' || authKind === 'auth-check') && Boolean(token)
   if (token) {
     // X-Auth-Token：部分托管网关会改写 Authorization，自定义头可稳定透传
     config.headers['X-Auth-Token'] = token
@@ -46,12 +110,30 @@ function redirectToIsolation(reason = 'session-clear-failed') {
 }
 
 request.interceptors.response.use(
-  (response) => response.data,
+  (response) => {
+    const config = response.config
+    // 第三十九阶段：旧账号/旧会话代数的成功响应不得返回给调用方污染新账号状态
+    if (config?.__authBound && !requestSessionMatchesCurrent(config)) {
+      return Promise.reject(staleSessionError(config))
+    }
+    return response.data
+  },
   (error) => {
     if (error.response?.status === 401) {
-      const cleared = clearSession('unauthorized')
-      error.__sessionCleared = cleared
-      if (!cleared.ok) redirectToIsolation(cleared.reason || 'session-clear-failed')
+      const config = error.config || {}
+      const kind = config.__authKind || 'business'
+      if (kind === 'credentials' || kind === 'logout' || kind === 'explicit-token') {
+        // 登录/注册/退出/显式旧 Token 撤销的 401 不代表当前活动会话失效
+        error.__sessionAuthFlow = true
+      } else if (requestSessionMatchesCurrent(config)) {
+        // 仅当请求使用的 Token + sessionEpoch 仍属于当前活动会话，才执行清理与归档保护
+        const cleared = clearSession('unauthorized')
+        error.__sessionCleared = cleared
+        if (!cleared.ok) redirectToIsolation(cleared.reason || 'session-clear-failed')
+      } else {
+        // 旧账号或旧会话代数的迟到 401：忽略，不得清除当前新账号的 Token/用户/家庭指针
+        error.__sessionStale = true
+      }
     }
     return Promise.reject(error)
   }
@@ -73,10 +155,6 @@ function makeIsolationError(result) {
   error.reason = result?.reason || 'isolation-pending'
   error.detail = result
   return error
-}
-
-function readStoredTokenSafely() {
-  try { return localStorage.getItem(TOKEN_KEY) } catch { return null }
 }
 
 /**
@@ -183,6 +261,16 @@ export const authAPI = {
     } catch {
       // 忽略网络异常；本地会话仍需按归档结果安全清理
     }
+    // 第三十九阶段：退出请求在途期间若已有新账号写入（其他标签页/并发登录），不得清除新账号会话
+    const currentToken = readStoredTokenSafely()
+    if (currentToken !== priorToken) {
+      return {
+        success: true,
+        tokenCleared: false,
+        sessionChanged: true,
+        reason: 'session-changed'
+      }
+    }
     const cleared = clearSession('logout')
     if (!cleared.ok) {
       // 第三十八阶段：本地清理失败且服务端退出未成功时，立即用显式旧 Token 重试撤销
@@ -210,6 +298,10 @@ export const authAPI = {
       const data = await request.get('/auth/me')
       return { loggedIn: true, user: data.user }
     } catch (error) {
+      // 第三十九阶段：请求发出后会话已切换（迟到 401 或旧响应被丢弃），不得清理当前新会话
+      if (error?.code === 'session-invalidated' || error?.__sessionStale) {
+        return currentSessionResult()
+      }
       if (error?.response?.status === 401) {
         // 401 响应拦截器已尝试清理；若清理/归档失败则不得继续进入业务页
         const cleared = error.__sessionCleared || clearSession('unauthorized')
@@ -352,7 +444,7 @@ export const syncAPI = {
       if (error?.code === 'isolation-blocked') {
         return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
       }
-      if (cancelledBySession(null, error)) {
+      if (cancelledBySession(null, error) || error?.code === 'session-invalidated') {
         return { success: false, reason: 'session-invalidated', message: syncGuardMessage('session-invalidated') }
       }
       return { success: false, message: errorMessage(error, '上传失败') }
@@ -376,14 +468,16 @@ export const syncAPI = {
       if (data?.version != null) {
         const nextMeta = storage.readMeta(fid)
         nextMeta[key] = data.version
-        storage.writeMeta(fid, nextMeta)
+        if (!storage.writeMeta(fid, nextMeta)) {
+          return { success: false, reason: 'meta-write-failed', message: '写入同步元数据失败，下次上传需先同步' }
+        }
       }
       return { success: true, data: data.data, version: data?.version ?? null }
     } catch (error) {
       if (error?.code === 'isolation-blocked') {
         return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
       }
-      if (cancelledBySession(null, error)) {
+      if (cancelledBySession(null, error) || error?.code === 'session-invalidated') {
         return { success: false, reason: 'session-invalidated', message: syncGuardMessage('session-invalidated') }
       }
       return { success: false, message: errorMessage(error, '下载失败') }
@@ -417,7 +511,7 @@ export const syncAPI = {
           if (error?.code === 'isolation-blocked') {
             return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
           }
-          if (cancelledBySession(null, error)) {
+          if (cancelledBySession(null, error) || error?.code === 'session-invalidated') {
             return { success: false, reason: 'session-invalidated', message: syncGuardMessage('session-invalidated') }
           }
           throw error
@@ -437,7 +531,35 @@ export const syncAPI = {
       if (error?.code === 'isolation-blocked') {
         return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
       }
+      if (cancelledBySession(null, error) || error?.code === 'session-invalidated') {
+        return { success: false, reason: 'session-invalidated', message: syncGuardMessage('session-invalidated') }
+      }
       return { success: false, message: errorMessage(error, '同步失败') }
+    }
+  }
+}
+
+/**
+ * 第三十九阶段：统一受会话保护的只读数据接口（替代页面直接 fetch('/api/data')）。
+ * 响应绑定发起时的 Token 与 sessionEpoch，旧账号/旧作用域的响应会被拦截器丢弃，
+ * 避免备份导出等场景把旧账号数据混入新账号本地数据。
+ */
+export const dataAPI = {
+  async getAll() {
+    try {
+      const data = await request.get('/data')
+      return { success: true, familyId: data.familyId ?? null, data: data.data || {} }
+    } catch (error) {
+      if (error?.code === 'isolation-blocked') {
+        return { success: false, reason: 'isolation-blocked', message: errorMessage(error, '隔离阻断期间禁止读取备份数据') }
+      }
+      if (error?.code === 'session-invalidated' || error?.__sessionStale) {
+        return { success: false, reason: 'session-invalidated', message: '会话已变更，已停止读取备份数据' }
+      }
+      if (error?.response?.status === 401) {
+        return { success: false, reason: 'unauthorized', message: errorMessage(error, '登录状态已失效') }
+      }
+      return { success: false, message: errorMessage(error, '读取备份数据失败') }
     }
   }
 }

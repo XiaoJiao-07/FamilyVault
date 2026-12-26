@@ -136,6 +136,8 @@ export class StorageManager {
     // - lastObservedSession：记录本标签页上次确认的 Token 与阻断状态，休眠期间漏收 storage 事件时
     //   在恢复可见时比对共享存储，发现 Token 缺失/替换或持久化阻断标记后立即失效旧页面。
     this.resumeHooks = new Set()
+    // 第三十九阶段：恢复联网钩子（sessionSync 注册，在阻断态有残留 Token 时自动撤销旧会话）
+    this.onlineHooks = new Set()
     this.lastObservedSession = null
     this.bindLifecycle()
     this.lastObservedSession = this.captureSessionState()
@@ -243,6 +245,22 @@ export class StorageManager {
         const result = fn(source)
         if (result && typeof result.catch === 'function') result.catch(() => {})
       } catch { /* 忽略复核钩子异常 */ }
+    })
+  }
+
+  /** 注册恢复联网钩子（网络恢复时触发残留旧 Token 撤销；不占用额外 window 监听器） */
+  onOnline(fn) {
+    if (typeof fn !== 'function') return () => {}
+    this.onlineHooks.add(fn)
+    return () => this.onlineHooks.delete(fn)
+  }
+
+  runOnlineHooks() {
+    this.onlineHooks.forEach(fn => {
+      try {
+        const result = fn()
+        if (result && typeof result.catch === 'function') result.catch(() => {})
+      } catch { /* 忽略联网恢复钩子异常 */ }
     })
   }
 
@@ -1391,6 +1409,7 @@ export class StorageManager {
       this.runResumeHooks('visibility')
     }
     const onOnline = () => {
+      this.runOnlineHooks()
       if (this.isIsolationBlocked()) return
       if (this.token()) this.hydrate(true).catch(() => {})
     }

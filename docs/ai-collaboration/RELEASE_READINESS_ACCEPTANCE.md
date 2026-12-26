@@ -2100,3 +2100,17 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `fc54ac37e2a2ec207a50
 | CI 与报告 | 新增 CI 步骤 `e2e/session-isolation-r38.test.mjs`；`docs/security/SESSION_ISOLATION_CSP_STAGE38.md`、`docs/ai-collaboration/SECURITY_AUDIT_STAGE38.md`、`RELEASE_OPERATIONS_RUNBOOK.md` 第 30 节；Linux/Windows/Node 24/26、Docker、Android API 26/34/36 结果以提交后 CI Run 与 PR #2 交付评论为准，不预写 |
 
 残余风险：`localStorage` Token 同源 XSS 可读（中，P3 接受，需按威胁模型第 10 节迁移 Cookie）；Build 工具链 7 项 plist High 仅开发/CI 暴露（低）；Android WebView 兼容与 Cookie 持久化待 CI/真机验证；iOS 无工程不声称验收；极端故障在完全离线且所有跨标签页消息丢失时服务端撤销可能延迟（低）。
+
+## 11. 第三十九阶段：401 认证竞态修复与全仓库安全审计（2026-12-26）
+
+| 项 | 交付/结果 |
+|---|---|
+| 401 认证竞态修复 | `api.js` 请求绑定 Token + `sessionEpoch`，按登录/注册、退出、显式旧 Token 撤销、认证检查、普通业务分别设计 401 规则；仅当前活动会话的 401 执行清理/归档/fail-closed；迟到成功响应拒绝为 `session-invalidated`；`logout()` 当前 Token 变更后跳过清理；`checkAuth` 旧 401/旧 200 返回当前真实会话状态 |
+| API 身份绑定审计 | `dataAPI.getAll()` 替换 `AboutPage.vue` 直接 `fetch('/api/data')`；`services/api.js` 统一复用 `apiRequest`（`/api/geo` 公共、`interviewApi`/`uploadApi` 无调用方保留）；`syncAPI.downloadData()` 元数据写入失败返回 `meta-write-failed`；`syncAPI` 捕获 `session-invalidated` |
+| 跨标签页与旧 Token 撤销 | `storage.js` 新增 `onlineHooks`，`sessionSync.js` + `router` 在恢复联网且阻断态残留 Token 时自动显式撤销；网络异常/清理失败保持清晰可恢复阻断态；r38 休眠/刷新/广播与 r39 网络重试、旧 logout 竞态回归通过 |
+| 新增测试 | `client/tests/auth-401-session-race-r39.test.mjs` 16 项（真实 Axios + 真实 HTTP 可控服务），覆盖任务书 10 类场景 + 6 项附加回归；客户端合计 93 |
+| 依赖与 CSP 持续复核 | 7 项 `plist` High 维持 accepted（实际 `plist@3.1.1`，上游仍要求 ^3.x，无兼容修复）；`DEPENDENCY_SECURITY.md` 第 11 节 + dispositions `reviewLog`；CSP 策略 5/5、严格样式 E2E 11/11；页面仅 9 处合法 CSS 变量 `:style`（8 个 `--fv-avatar-bg` + 1 个 `--fv-sheet-height`），无静态内联 style |
+| 本地验证 | 根目录 22/22；服务端 344（342 通过、2 Linux 专属跳过、0 失败）；客户端 93/93；既有 E2E 13/13；session-csp-r36 11/11、session-isolation-r37 1/1、session-isolation-r38 5/5；构建 precache 78 且 `verify-client-build ok=true`；Staging 11/11；依赖门禁 `ok=true` |
+| 报告 | `docs/security/SESSION_AUTH_RACE_STAGE39.md`、`docs/ai-collaboration/SECURITY_AUDIT_STAGE39.md`、`docs/RELEASE_OPERATIONS_RUNBOOK.md` 第 31 节；CI 最终结果以提交后对应 Run 与 PR #2 交付评论为准，不预写 |
+
+残余风险：localStorage Token XSS 可读（中，接受，待 `AUTH_TRANSPORT=both`）；离线窗口残留旧 Token 撤销延迟（低）；`plist` 构建链 High（低，非运行面）；Android 验收未覆盖 401 竞态/休眠恢复（低）；`services/api.js` 历史接口无调用方（低）；iOS 无工程（中，范围外）。

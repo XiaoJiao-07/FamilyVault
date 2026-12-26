@@ -246,7 +246,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import exportUtils from '@/utils/export'
 import storage from '@/utils/storage'
-import { authAPI, familyAPI } from '@/utils/api'
+import { authAPI, dataAPI, familyAPI } from '@/utils/api'
 import { joinFamilySafely, joinFailureMessage } from '@/utils/familySwitch'
 import { getCloudSession, saveCloudBackup, loadCloudBackup, startWorkBuddyLogin } from '@/services/cloud'
 
@@ -439,19 +439,17 @@ const openGitHub = () => {
 }
 
 // 汇总一份完整备份数据：以云端为准，补上本机独有键
+// 第三十九阶段：改走统一会话保护的 dataAPI，旧账号/旧作用域的迟到响应会被丢弃
 const collectBackupData = async () => {
-  const res = await fetch('/api/data', {
-    headers: {
-      'X-Auth-Token': localStorage.getItem('familyvault_auth_token') || '',
-      Authorization: `Bearer ${localStorage.getItem('familyvault_auth_token') || ''}`
-    }
-  })
+  const result = await dataAPI.getAll()
   let remote = {}
-  if (res.ok) {
-    const payload = await res.json()
-    for (const [key, entry] of Object.entries(payload.data || {})) {
+  if (result.success) {
+    for (const [key, entry] of Object.entries(result.data || {})) {
       remote[key] = entry?.value ?? null
     }
+  } else if (result.reason === 'session-invalidated' || result.reason === 'unauthorized' || result.reason === 'isolation-blocked') {
+    // 会话已切换/失效：不得把本机新账号数据与旧账号/未授权数据混合导出
+    throw new Error(result.message || '会话已变更，已停止导出')
   }
   // 合并本机（云端没有的键，如未上云的本地数据）
   const merged = { ...storage.getAll(), ...remote }

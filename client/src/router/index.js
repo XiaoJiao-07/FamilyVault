@@ -112,7 +112,8 @@ const router = createRouter({
 installSessionSync({
   router,
   storageImpl: storage,
-  verifySession: () => authAPI.checkAuth()
+  verifySession: () => authAPI.checkAuth(),
+  recoverBlockedSession: () => authAPI.logout()
 })
 
 router.beforeEach(async (to, from, next) => {
