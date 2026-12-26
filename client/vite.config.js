@@ -5,6 +5,24 @@ import { VantResolver } from '@vant/auto-import-resolver'
 import { VitePWA } from 'vite-plugin-pwa'
 import { fileURLToPath, URL } from 'node:url'
 
+/**
+ * 第三十七阶段 CSP 来源最小化：Vant 图标字体的 @font-face 回退地址使用协议相对 URL
+ * （url(//at.alicdn.com/...)），在本地 http 源下会解析为明文 http://at.alicdn.com，
+ * 迫使 CSP font-src 放行 HTTP 来源。构建产物阶段统一改写为显式 HTTPS，避免明文回退。
+ */
+function enforceHttpsFontUrls() {
+  return {
+    name: 'fv-enforce-https-font-urls',
+    generateBundle(_options, bundle) {
+      for (const asset of Object.values(bundle)) {
+        if (asset.type !== 'asset' || !asset.fileName.endsWith('.css')) continue
+        if (typeof asset.source !== 'string') continue
+        asset.source = asset.source.replace(/url\(\/\/at\.alicdn\.com\//gi, 'url(https://at.alicdn.com/')
+      }
+    }
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   // 兼容性下限：Android 8.0（API 26）模拟器/设备系统 WebView 为 Chromium 69（Capacitor 9 minSdk 26）。
@@ -14,6 +32,7 @@ export default defineConfig({
     target: ['chrome69']
   },
   plugins: [
+    enforceHttpsFontUrls(),
     vue(),
     Components({
       resolvers: [VantResolver()],

@@ -2072,3 +2072,17 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `fc54ac37e2a2ec207a50
 | 报告 | `docs/ai-collaboration/SECURITY_AUDIT_STAGE36.md`；CI 最终结果以对应 Run 与 PR #2 交付评论为准，不预写 |
 
 残余风险：`style-src 'unsafe-inline'`（P4）；Android 8 WebView CSP 与云存储域名白名单（P3）；iOS 无独立工程不声称验收；Cookie 迁移前置验证与 `plist` 上游适配维持既有等级。
+
+## 9. 第三十七阶段：会话阻断彻底闭环与 CSP 最小权限整改（2026-12-26）
+
+| 项 | 交付/结果 |
+|---|---|
+| 旧 Token 残留修复 | `sessionGuard.js` 新增 `blockedSwitchResult()`；`persistSessionUserSafely()` 在 `onSessionCleared()` 抛异常、归档失败、旧凭证移除失败、新会话写入失败分支均尽力移除旧 `TOKEN_KEY`、保留 `USER_KEY`/活动指针/旧家庭数据、绝不写入新 Token、返回结构化错误；隔离恢复页可达 |
+| 上传硬门禁 | `storage.js` 的 `set`/`remove`/`clear`/`schedule`/`push`/`performPush`/`hydrate`/`flushPending`/`releaseDeferredWrites` 与 `api.js` 请求拦截器、`syncAPI.uploadData`/`syncAllData`/`downloadData` 以 `isolation-blocked`、`sessionEpoch`、Token、家庭 ID 为硬条件 fail-closed；在途请求 `AbortController` 中止；响应前后复核 |
+| CSP 最小权限 | `server/src/config/csp.js`：`font-src 'self' data: https://at.alicdn.com`（移除明文 HTTP 与 `fonts.gstatic.com`），`connect-src 'self' https://familyvault.app.workbuddy.host`（移除无需授权的 `www.workbuddy.cn`）；`client/vite.config.js` 新增 `enforceHttpsFontUrls()` 改写字体 URL 为 HTTPS；`script-src` 无 `unsafe-eval`/脚本 `unsafe-inline`，保留精确内联 hash |
+| 新增测试 | `client/tests/session-isolation-failclosed-r37.test.mjs`（14）、`e2e/session-isolation-r37.test.mjs`（1 双标签页复合场景）；`csp-policy-r36` 增至 5 项、`session-csp-r36` 增至 10 项 |
+| CI 接入 | `build-and-smoke` 新增 `e2e/session-isolation-r37.test.mjs`；Android 模拟器验收 `csp-webview` 继续校验 CSP 头、首屏与 API |
+| 本地验证 | 根目录 22/22；服务端 338（336 通过、2 Linux 专属跳过、0 失败）；客户端 66/66；`session-isolation-r37` 1/1、`session-csp-r36` 10/10；`npm run build` 成功（precache 78）；`verify-client-build` `ok=true`；`staging:acceptance` 11/11 |
+| 报告 | `docs/security/SESSION_ISOLATION_CSP_STAGE37.md`、`docs/ai-collaboration/SECURITY_AUDIT_STAGE37.md`；CI 最终结果以对应 Run 与 PR #2 交付评论为准，不预写 |
+
+残余风险：`style-src 'unsafe-inline'`（P4）；字体/云存储域名变更需同步策略（P3/P4）；Android 8 WebView 兼容由 CI API 26/34/36 验证（P3）；Cookie 迁移需真机验证（P3）；iOS 无独立工程不声称验收。

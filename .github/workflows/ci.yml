@@ -67,6 +67,9 @@ jobs:
       - name: 多标签页会话同步与 CSP 端到端验收（第三十六阶段：真实双页面/策略拦截/兼容）
         run: node --test e2e/session-csp-r36.test.mjs
 
+      - name: 双标签页复合场景端到端验收（第三十七阶段：归档失败/阻断同步/上传硬门禁/恢复）
+        run: node --test e2e/session-isolation-r37.test.mjs
+
       - name: Staging 部署验收（隔离环境）
         run: npm run staging:acceptance
 

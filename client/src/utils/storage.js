@@ -219,12 +219,14 @@ export class StorageManager {
   /* ---------------- 身份 / 家庭作用域 ---------------- */
 
   token() {
-    return this.store.getItem(TOKEN_KEY) || ''
+    try { return this.store.getItem(TOKEN_KEY) || '' } catch { return '' }
   }
 
   getActiveFamilyId() {
-    const raw = this.store.getItem(ACTIVE_FAMILY_KEY)
-    return raw == null || raw === '' ? null : String(raw)
+    try {
+      const raw = this.store.getItem(ACTIVE_FAMILY_KEY)
+      return raw == null || raw === '' ? null : String(raw)
+    } catch { return null }
   }
 
   currentUser() {
@@ -234,6 +236,19 @@ export class StorageManager {
     } catch {
       return null
     }
+  }
+
+  /**
+   * 【第三十七阶段】上传硬门禁（数据层 fail-closed，不依赖页面跳转）。
+   * 阻断态 / 会话代数变化 / Token 或家庭 ID 不一致 / 切换屏障期间一律返回拒绝原因。
+   * options.allowSwitching 仅供切换屏障内部冲刷既有任务使用，不豁免隔离阻断与会话校验。
+   */
+  uploadGuard(fid, token, epoch = this.sessionEpoch, options = {}) {
+    if (this.isIsolationBlocked()) return 'isolation-blocked'
+    if (this.sessionEpoch !== epoch || !token || this.token() !== token) return 'session-invalidated'
+    if (fid == null || this.getActiveFamilyId() !== fid) return 'scope-changed'
+    if (this.switching && options.allowSwitching !== true) return 'switch-in-progress'
+    return null
   }
 
   /** 当前作用域下的数据键；未归属家庭时用未归属命名空间，绝不写入 legacy 全局键 */
@@ -478,6 +493,13 @@ export class StorageManager {
       this.lastSyncedAt = null
     }
 
+    // 账号切换/退出失败引发的阻断：即使旧令牌清除曾失败，恢复后也必须经正常登录与 hydrate，
+    // 不得用旧令牌自动恢复同步。
+    if (block?.source === 'account-switch' || block?.source === 'session-cleared' || block?.reason === 'session-clear-failed') {
+      try { this.store.removeItem(TOKEN_KEY) } catch { /* 已尽力清除 */ }
+      this.emitSessionInvalidation({ source: 'isolation-recovery', reason: 'requires-login' })
+    }
+
     this.clearIsolationBlock()
     if (!this.token()) {
       this.setStatus('idle')
@@ -545,6 +567,11 @@ export class StorageManager {
 
   /** 切换期间被拦截的新编辑：仅在编辑发生时的作用域仍是当前作用域时才重新排队 */
   releaseDeferredWrites() {
+    if (this.isIsolationBlocked()) {
+      // 阻断态解除前不允许后台自动恢复旧任务；恢复后须走正常登录与 hydrate
+      this.deferredWrites.clear()
+      return
+    }
     if (this.deferredWrites.size === 0) return
     const active = this.getActiveFamilyId()
     const keys = []
@@ -563,6 +590,7 @@ export class StorageManager {
    */
   async switchFamily(nextFamilyId, options = {}) {
     if (typeof options === 'string' || options === null) options = { expectedFamilyId: options }
+    if (this.isIsolationBlocked()) return { ok: false, reason: 'isolation-blocked' }
     if (nextFamilyId == null) return { ok: false, reason: 'missing-family-id' }
 
     const ownsBarrier = options.barrierHeld !== true
@@ -728,6 +756,8 @@ export class StorageManager {
   /* ---------------- 本地读写（按当前作用域） ---------------- */
 
   set(key, value) {
+    // 【第三十七阶段】隔离阻断期间拒绝写入本地家庭数据，避免污染待归档的唯一副本
+    if (this.isIsolationBlocked()) return false
     try {
       this.store.setItem(this.dataKey(key), JSON.stringify(value))
     } catch (err) {
@@ -749,6 +779,7 @@ export class StorageManager {
   }
 
   remove(key) {
+    if (this.isIsolationBlocked()) return false
     try {
       this.store.removeItem(this.dataKey(key))
     } catch (err) {
@@ -759,8 +790,9 @@ export class StorageManager {
     return true
   }
 
-  /** 清空当前设备缓存：仅清当前作用域，不动归档与其他家庭 */
+  /** 清空当前设备缓存：仅清当前作用域，不动归档与其他家庭；阻断期间拒绝清理唯一副本 */
   clear() {
+    if (this.isIsolationBlocked()) return false
     const fid = this.getActiveFamilyId()
     const prefix = fid == null ? UNSCOPED_PREFIX : scopeKey(fid, '')
     const keys = []
@@ -794,7 +826,8 @@ export class StorageManager {
   /* ---------------- 云端同步 ---------------- */
 
   schedule(key, value = undefined) {
-    if (!this.token() || LOCAL_ONLY.has(key)) return
+    // 【第三十七阶段】隔离阻断期间禁止创建新的上传定时任务，也不进入 deferredWrites
+    if (this.isIsolationBlocked() || !this.token() || LOCAL_ONLY.has(key)) return
     if (this.switching) {
       // 切换屏障期间不允许启动新的上传定时器：记录归属作用域，切换结束后再决定是否同步
       this.deferredWrites.set(key, this.getActiveFamilyId())
@@ -805,6 +838,8 @@ export class StorageManager {
       key,
       setTimeout(() => {
         this.timers.delete(key)
+        // 定时任务真正执行前再次验证阻断/切换状态
+        if (this.isIsolationBlocked()) return
         if (this.switching) {
           this.deferredWrites.set(key, this.getActiveFamilyId())
           return
@@ -823,6 +858,9 @@ export class StorageManager {
    */
   push(key, value, retried = false, options = {}) {
     const allowSwitching = options.allowSwitching === true
+    // 【第三十七阶段】数据层硬门禁：阻断态下禁止进入上传队列
+    const blocked = this.uploadGuard(this.getActiveFamilyId(), this.token(), this.sessionEpoch, options)
+    if (blocked === 'isolation-blocked') return Promise.resolve(pushResult(false, key, 'isolation-blocked'))
     if (this.switching && !allowSwitching) {
       return Promise.resolve(pushResult(false, key, 'switch-in-progress'))
     }
@@ -841,13 +879,10 @@ export class StorageManager {
     const task = (async () => {
       try {
         await prev.catch(() => {})
-        if (this.switching && !allowSwitching) return pushResult(false, key, 'switch-in-progress')
-        // 会话代数、作用域或账号令牌在排队期间变化：放弃上传，绝不复用旧 Token
-        if (this.sessionEpoch !== epoch) return pushResult(false, key, 'session-invalidated')
-        if (this.getActiveFamilyId() !== fid || this.token() !== token) {
-          return pushResult(false, key, 'scope-changed')
-        }
-        return await this.performPush(key, value, retried, fid, token, epoch)
+        // 已排队任务在真正执行前再次验证阻断、代数、Token、家庭 ID 与切换屏障
+        const guardReason = this.uploadGuard(fid, token, epoch, options)
+        if (guardReason) return pushResult(false, key, guardReason)
+        return await this.performPush(key, value, retried, fid, token, epoch, options)
       } catch (error) {
         this.setStatus('error')
         return pushResult(false, key, 'upload-task-error')
@@ -892,20 +927,23 @@ export class StorageManager {
   }
 
   /** 执行单次上传（含 409 版本冲突合并重试）。本地写入始终绑定发起时的 fid 与会话代数。 */
-  async performPush(key, value, retried, fid, token, epoch = this.sessionEpoch) {
+  async performPush(key, value, retried, fid, token, epoch = this.sessionEpoch, options = {}) {
     // 客户端预检与服务端相同的 2MB 值上限：超限直接失败，不发请求、不改变服务端数据
     if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
       this.setStatus('error')
       return pushResult(false, key, 'payload-too-large', 413)
     }
-    if (this.sessionEpoch !== epoch || this.token() !== token || this.getActiveFamilyId() !== fid) {
-      return pushResult(false, key, 'session-invalidated')
-    }
+    // 请求发出前再次核对阻断状态、sessionEpoch、Token 与家庭 ID
+    const guardReason = this.uploadGuard(fid, token, epoch, options)
+    if (guardReason) return pushResult(false, key, guardReason)
     const meta = this.readMeta(fid)
     this.setStatus('syncing')
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
     if (controller) this.activeControllers.add(controller)
+    // 请求发出后已进入在途阶段：切换屏障开启时允许既有的旧家庭上传完成并由 flushPending 等待，
+    // 但阻断态、会话代数、Token 与家庭 ID 仍严格校验（新任务在入口/请求前已被拒绝）。
+    const inFlightOptions = { ...options, allowSwitching: true }
     let res
     try {
       res = await this.fetchWithTimeout(`/api/data/${encodeURIComponent(key)}`, {
@@ -918,6 +956,7 @@ export class StorageManager {
         body: JSON.stringify({ value, baseVersion: meta[key] || null, expectedFamilyId: fid })
       }, this.uploadTimeoutMs, controller)
     } catch (error) {
+      if (this.isIsolationBlocked()) return pushResult(false, key, 'isolation-blocked')
       if (this.sessionEpoch !== epoch || controller?.signal.aborted) {
         return pushResult(false, key, 'session-invalidated')
       }
@@ -928,9 +967,15 @@ export class StorageManager {
       if (controller) this.activeControllers.delete(controller)
     }
 
-    // 响应返回时会话已失效：丢弃结果，不写元数据、不触发 UI 更新
+    // 响应返回时若已阻断/会话失效：丢弃结果，不写元数据、不触发 UI 更新
+    if (this.isIsolationBlocked()) return pushResult(false, key, 'isolation-blocked')
     if (this.sessionEpoch !== epoch || this.token() !== token) {
       return pushResult(false, key, 'session-invalidated')
+    }
+    const scopeChanged = this.getActiveFamilyId() !== fid
+    if (scopeChanged && res.status !== 409) {
+      this.setStatus('error')
+      return pushResult(false, key, 'scope-changed', res.status)
     }
 
     try {
@@ -948,14 +993,15 @@ export class StorageManager {
           this.setStatus('error')
           return pushResult(false, key, 'family-scope-mismatch', 409)
         }
+        if (scopeChanged) {
+          this.setStatus('error')
+          return pushResult(false, key, 'scope-changed', 409)
+        }
 
         if (!retried) {
+          const conflictGuard = this.uploadGuard(fid, token, epoch, inFlightOptions)
+          if (conflictGuard) return pushResult(false, key, conflictGuard, 409)
           const localValue = this.get(key, null)
-          // 作用域已变化时不写本地缓存/元数据，避免污染新家庭
-          if (this.getActiveFamilyId() !== fid) {
-            this.setStatus('error')
-            return pushResult(false, key, 'scope-changed', 409)
-          }
           // 服务端值作为基准，仅并入本地独有的记录，避免把旧值覆盖回去
           const merged = mergeArrays(payload?.data, localValue) ?? localValue
           try {
@@ -968,7 +1014,7 @@ export class StorageManager {
             return pushResult(false, key, 'conflict-resolve-failed', 409)
           }
           this.emit()
-          return this.performPush(key, merged, true, fid, token, epoch)
+          return this.performPush(key, merged, true, fid, token, epoch, inFlightOptions)
         }
 
         this.setStatus('error')
@@ -981,11 +1027,9 @@ export class StorageManager {
       }
 
       const data = await res.json()
-      // 响应到达时若已切走作用域：不再写入本地元数据，返回失败由调用方处理
-      if (this.getActiveFamilyId() !== fid) {
-        this.setStatus('error')
-        return pushResult(false, key, 'scope-changed', res.status)
-      }
+      // 响应体解析后再次核对阻断/代数/作用域：不再写入本地元数据
+      const finalGuard = this.uploadGuard(fid, token, epoch, inFlightOptions)
+      if (finalGuard) return pushResult(false, key, finalGuard, res.status)
       const nextMeta = this.readMeta(fid)
       nextMeta[key] = data.version
       try {
@@ -1000,6 +1044,7 @@ export class StorageManager {
       this.emit()
       return pushResult(true, key, null, res.status)
     } catch (error) {
+      if (this.isIsolationBlocked()) return pushResult(false, key, 'isolation-blocked')
       this.setStatus('offline')
       const reason = error && error.code === 'UPLOAD_TIMEOUT' ? 'timeout' : 'network-error'
       return pushResult(false, key, reason)
@@ -1018,6 +1063,19 @@ export class StorageManager {
   async flushPending(options = {}) {
     const allowDuringSwitch = options.allowDuringSwitch === true
     const activeFamilyId = this.getActiveFamilyId()
+    // 【第三十七阶段】阻断态下禁止冲刷/补发旧任务
+    if (this.isIsolationBlocked()) {
+      this.cancelAllTimers()
+      return {
+        ok: false,
+        reason: 'isolation-blocked',
+        total: 0,
+        succeeded: 0,
+        activeFamilyId,
+        results: [],
+        failures: [pushResult(false, null, 'isolation-blocked')]
+      }
+    }
     if (this.switching && !allowDuringSwitch) {
       return {
         ok: false,
@@ -1036,6 +1094,19 @@ export class StorageManager {
     let rounds = 0
 
     while (rounds < maxRounds) {
+      // 冲刷过程中出现阻断：立即停止补发并取消剩余定时任务
+      if (this.isIsolationBlocked()) {
+        this.cancelAllTimers()
+        return {
+          ok: false,
+          reason: 'isolation-blocked',
+          total: results.length,
+          succeeded: results.filter(item => item && item.ok).length,
+          activeFamilyId,
+          results,
+          failures: [...results.filter(item => !item || !item.ok), pushResult(false, null, 'isolation-blocked')]
+        }
+      }
       // 等待期间出现的新定时任务（非切换屏障场景）也需要本次冲刷完成
       if (this.timers.size > 0) {
         const keys = [...this.timers.keys()]
@@ -1086,6 +1157,8 @@ export class StorageManager {
   async hydrate(force = false) {
     const token = this.token()
     const epoch = this.sessionEpoch
+    // 【第三十七阶段】隔离阻断期间禁止任何家庭数据同步（含只读 hydrate）
+    if (this.isIsolationBlocked()) return { ok: false, reason: 'isolation-blocked' }
     if (!token || !this.fetchImpl) return { ok: false, reason: 'no-upload-channel' }
     if (this.hydrated && !force) return { ok: true, skipped: true }
 
@@ -1095,6 +1168,7 @@ export class StorageManager {
       const res = await this.fetchImpl('/api/data', {
         headers: { 'X-Auth-Token': token, Authorization: `Bearer ${token}` }
       })
+      if (this.isIsolationBlocked()) return { ok: false, reason: 'isolation-blocked' }
       if (this.sessionEpoch !== epoch || this.token() !== token) {
         return { ok: false, reason: 'session-invalidated' }
       }
@@ -1108,6 +1182,7 @@ export class StorageManager {
       }
 
       const payload = await res.json()
+      if (this.isIsolationBlocked()) return { ok: false, reason: 'isolation-blocked' }
       if (this.sessionEpoch !== epoch || this.token() !== token) {
         return { ok: false, reason: 'session-invalidated' }
       }
@@ -1158,6 +1233,8 @@ export class StorageManager {
       }
 
       const remote = payload.data || {}
+      const beforeWriteGuard = this.uploadGuard(serverFamilyId, token, epoch, { allowSwitching: true })
+      if (beforeWriteGuard) return { ok: false, reason: beforeWriteGuard }
       const meta = this.readMeta(serverFamilyId)
 
       // 服务端有的：覆盖当前作用域的本地缓存，并记录版本。
@@ -1177,12 +1254,15 @@ export class StorageManager {
       // 【原泄漏点已移除】旧实现在此处遍历 localOnly 并逐个 push。
       // 现在：本地独有数据只保留在当前作用域，等待显式编辑/导入时上传。
 
+      const finalGuard = this.uploadGuard(serverFamilyId, token, epoch, { allowSwitching: true })
+      if (finalGuard) return { ok: false, reason: finalGuard }
       this.hydrated = true
       this.lastSyncedAt = new Date()
       this.setStatus('idle')
       this.emit()
       return { ok: true }
     } catch (error) {
+      if (this.isIsolationBlocked()) return { ok: false, reason: 'isolation-blocked' }
       this.setStatus('offline')
       return { ok: false, reason: 'network-error', detail: error }
     }
@@ -1190,6 +1270,7 @@ export class StorageManager {
 
   /** 手动触发全量同步（UI 上的“立即同步”）：只重新拉取，不上传本地历史数据 */
   async syncNow() {
+    if (this.isIsolationBlocked()) return { ok: false, reason: 'isolation-blocked' }
     this.hydrated = false
     return this.hydrate(true)
   }
@@ -1200,6 +1281,10 @@ export class StorageManager {
     if (this.lifecycleBound) return
     this.lifecycleBound = true
     const flush = () => {
+      if (this.isIsolationBlocked()) {
+        this.cancelAllTimers()
+        return
+      }
       this.timers.forEach((timer, key) => {
         clearTimeout(timer)
         this.timers.delete(key)
@@ -1210,6 +1295,7 @@ export class StorageManager {
       if (document.visibilityState === 'hidden') flush()
     }
     const onOnline = () => {
+      if (this.isIsolationBlocked()) return
       if (this.token()) this.hydrate(true).catch(() => {})
     }
     const onStorage = (event) => {

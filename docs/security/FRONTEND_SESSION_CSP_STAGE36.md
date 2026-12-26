@@ -44,8 +44,8 @@ default-src 'self';
 script-src 'self' 'sha256-fOSuFLb68a6HK5yIWMxlGRIQr9XS1YTHWSvN0/uKk2M=';
 style-src 'self' 'unsafe-inline';
 img-src 'self' data: blob: https://webrd1.is.autonavi.com https://webrd2.is.autonavi.com https://webrd3.is.autonavi.com https://webrd4.is.autonavi.com https://familyvault.app.workbuddy.host;
-connect-src 'self' https://familyvault.app.workbuddy.host https://www.workbuddy.cn;
-font-src 'self' data: https://fonts.gstatic.com http://at.alicdn.com https://at.alicdn.com;
+connect-src 'self' https://familyvault.app.workbuddy.host;
+font-src 'self' data: https://at.alicdn.com;
 media-src 'self' blob: data: https://familyvault.app.workbuddy.host;
 worker-src 'self';
 child-src 'self';
@@ -60,7 +60,7 @@ form-action 'self'
 - **约束说明**：
   - `script-src` **不含 `unsafe-eval`，不含 `unsafe-inline`**；仅精确 hash 放行 Android 8 WebView（Chromium 69）的 `globalThis`/`Object.fromEntries` 内联 polyfill；授权 hash 由 `KNOWN_INLINE_SCRIPT_HASHES` 白名单固定，磁盘上存在 `client/index.html` 或 `client/dist/index.html` 时必须与白名单完全一致，独立 Staging release 目录（无 client HTML）按白名单放行，出现未授权内联脚本或空 hash 时 fail-closed 抛错，不回退宽松策略。
   - `style-src` 保留 `'unsafe-inline'`：Vue `:style` 与 Vant Toast/Popup 内联样式属性无法用 hash 放行；脚本侧保持严格，这是有意且最小化的放宽，未放宽任何脚本规则。
-  - 图片来源覆盖同源、`data:` 缩略图、`blob:` 预览、高德地图瓦片（`webrd1..4.is.autonavi.com`）与云存储签名链接；`connect-src` 覆盖同源 API、WorkBuddy 云服务与 OAuth 中继；`font-src` 覆盖 Vant 图标字体（`at.alicdn.com` 协议相对 URL）。
+  - 图片来源覆盖同源、`data:` 缩略图、`blob:` 预览、高德地图瓦片（`webrd1..4.is.autonavi.com`）与云存储签名链接；`connect-src` 覆盖同源 API 与 WorkBuddy 云服务（第三十七阶段已核实 OAuth 中继为整页 `location` 导航，不需要 `connect-src` 授权并已移除）；`font-src` 覆盖 Vant 图标字体（第三十七阶段通过 `client/vite.config.js` 的构建插件将协议相对 URL 改写为显式 `https://at.alicdn.com`，已移除 `http://` 与未使用的 `fonts.gstatic.com`）。
   - 未添加 `upgrade-insecure-requests`，以免破坏 Android 模拟器 `http://localhost:3100` 验收源；生产通过 HTTPS 托管与 `cleartext:false` 保证传输安全。
 - **Staging 先行验证**：`scripts/staging-acceptance.mjs` 第 2 步验证首页 CSP 头、指令、hash 与构建产物内联脚本精确匹配；本地 Staging 验收 `ok=true` 后才纳入正式策略与 CI。
 
@@ -75,7 +75,7 @@ form-action 'self'
 | 项目 | 结果 |
 |---|---|
 | Vue / Vite 构建 | `npm run build` 成功，Vite 8 + PWA 78 条 precache；真实浏览器 E2E 6/6、PWA 1/1、媒体缓存 6/6 通过 |
-| Chromium / 桌面浏览器 | 新增 `e2e/session-csp-r36.test.mjs` 9/9 通过（双标签页退出/账号切换/待上传取消/DOM 失效/CSP 拦截与放行/图片与签名媒体/PWA 离线恢复/首屏性能） |
+| Chromium / 桌面浏览器 | `e2e/session-csp-r36.test.mjs` 第三十六阶段 9/9 通过（双标签页退出/账号切换/待上传取消/DOM 失效/CSP 拦截与放行/图片与签名媒体/PWA 离线恢复/首屏性能）；第三十七阶段追加第 10 项来源最小化回归（现 10/10） |
 | PWA Service Worker | `sw.js` 与 `registerSW.js` 同源加载，CSP 无 `worker-src`/`script-src` 违规，离线重载与联网恢复通过 |
 | Android API 26/34/36 | `scripts/android-emulator-acceptance.mjs` 新增 `csp-webview` 必需验收项，验证 WebView CSP 头、首屏挂载、登录页与 `/api/health`（以 CI 模拟结果为准） |
 | Docker Staging | `npm run staging:acceptance` 11/11 通过，第 2 步验证 CSP hash；Docker 部署验收以 CI 结果为准 |
@@ -95,5 +95,6 @@ form-action 'self'
 | `style-src 'unsafe-inline'` | P4 | Vue/Vant 内联样式属性所需；脚本侧严格，需后续重构内联样式才能移除 |
 | Android 8 WebView 旧内核 CSP 兼容性 | P3 | 依赖精确 hash 与 `worker-src 'self'`；CI API 26/34/36 真实验证后确认 |
 | 第三方云存储签名 URL 域名变化 | P3 | 当前白名单为 `familyvault.app.workbuddy.host`；若云存储改用其他域名需同步更新 CSP `img-src`/`media-src` |
+| CSP 外部字体来源 | P4 | 第三十七阶段已将 `font-src` 收紧为仅 `https://at.alicdn.com`；若 Vant 更换字体 CDN 需同步更新 `client/vite.config.js` 改写规则与 `font-src` |
 | 多标签页已渲染页面在极端弱网下的重挂载时序 | P3 | 主动失效与 epoch 校验已覆盖；复杂页面仍有渲染瞬态，需要持续 E2E 观测 |
 | Windows 既有 staging 清理时序 EPERM 抖动 | P3 | 第三十五阶段已记录，本阶段未改动既有测试/脚本 |

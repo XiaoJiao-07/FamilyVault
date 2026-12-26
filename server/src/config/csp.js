@@ -81,9 +81,10 @@ export function buildContentSecurityPolicy(options = {}) {
     `script-src 'self' ${hashes.join(' ')}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://webrd1.is.autonavi.com https://webrd2.is.autonavi.com https://webrd3.is.autonavi.com https://webrd4.is.autonavi.com https://familyvault.app.workbuddy.host",
-    "connect-src 'self' https://familyvault.app.workbuddy.host https://www.workbuddy.cn",
-    // Vant 图标字体通过协议相对 URL 引用 at.alicdn.com（本地 http 与生产 https 均需放行）
-    "font-src 'self' data: https://fonts.gstatic.com http://at.alicdn.com https://at.alicdn.com",
+    // 第三十七阶段：OAuth 中继仅用于 location.assign 整页导航（非 connect-src），无需放行 www.workbuddy.cn
+    "connect-src 'self' https://familyvault.app.workbuddy.host",
+    // 第三十七阶段：Vant 图标字体回退地址由 Vite 插件统一改写为 HTTPS，移除明文 http 与未使用的 fonts.gstatic.com
+    "font-src 'self' data: https://at.alicdn.com",
     "media-src 'self' blob: data: https://familyvault.app.workbuddy.host",
     "worker-src 'self'",
     "child-src 'self'",

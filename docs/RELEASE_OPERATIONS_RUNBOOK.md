@@ -1424,3 +1424,10 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 - **新增/变更托管域名时**：若更换云存储签名域名、地图瓦片域名或 OAuth 中继域名，必须同步更新 `server/src/config/csp.js` 中 `img-src`/`media-src`/`connect-src` 白名单，并复跑 `node --test server/tests/csp-policy-r36.test.mjs` 与 `node --test e2e/session-csp-r36.test.mjs`，不得通过放宽 `default-src` 或放行 `unsafe-*` 掩盖。
 - **Staging 先行**：`npm run staging:acceptance` 第 2 步已验证 CSP 头与内联脚本 hash 匹配；发布前仍需执行 `npm run build`、`node --test e2e/session-csp-r36.test.mjs`、Android 模拟器 `csp-webview` 项与 Docker 部署验收。
 - **多标签页会话同步**：`storage` 事件单实例注册，退出/账号切换/家庭指针变化会使旧会话上传与已渲染页面立即失效；部署方无需额外配置，但不得关闭浏览器同源存储或注入改写 `localStorage` 的网关脚本。
+
+## 29. 会话阻断闭环与 CSP 最小权限运维约束（第三十七阶段）
+
+- **账号切换归档失败**：`persistSessionUserSafely()` 在归档失败或旧 Token 清理失败时必须清除旧 Token（尽力）、保留旧 `USER_KEY`、活动家庭指针与唯一旧家庭数据副本，并保持隔离阻断；不得删除旧作用域数据来掩盖失败，也不得写入新账号 Token。恢复必须先解除存储故障，在隔离恢复页完成归档后再重新登录。
+- **上传硬门禁**：`storage.js` 与 `api.js` 的数据层入口（`set`/`remove`/`clear`/`schedule`/`push`/`performPush`/`hydrate`/`flushPending`/`syncAPI.uploadData`/`syncAllData`/`downloadData`）在隔离阻断、`sessionEpoch` 变更、Token 或家庭 ID 不一致时 fail-closed。运维排障不得绕过数据层直接触发同步或注入跳过阻断的脚本；恢复后须经正常登录与 `hydrate()` 流程重新同步。
+- **CSP 来源收紧（第三十七阶段）**：`font-src` 仅保留 `'self' data: https://at.alicdn.com`，构建时由 `client/vite.config.js` 的 `enforceHttpsFontUrls()` 将 Vant 协议相对字体 URL 改写为 HTTPS；`connect-src` 仅保留 `'self' https://familyvault.app.workbuddy.host`（OAuth 中继为整页导航，不需 `connect-src`）。新增外部资源前必须核实真实网络请求并补充对应测试，不得放宽 `unsafe-*` 或 `default-src`。
+- **发布前回归**：除既有 Staging 与 E2E 外，必须执行 `node --test client/tests/session-isolation-failclosed-r37.test.mjs`、`node --test e2e/session-isolation-r37.test.mjs` 与 `node --test server/tests/csp-policy-r36.test.mjs`；确认构建产物 CSS 不含 `url(//at.alicdn.com` 或 `http://at.alicdn.com`。完整说明见 `docs/security/SESSION_ISOLATION_CSP_STAGE37.md`。

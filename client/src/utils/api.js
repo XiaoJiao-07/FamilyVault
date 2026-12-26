@@ -1,13 +1,13 @@
 // API 工具 - 认证与数据同步（对接 /api/auth 与 /api/data）
 import axios from 'axios'
-import { getSharecode } from './sharecode'
-import storage, { MAX_FAMILY_VALUE_BYTES, familyValueByteLength } from './storage'
+import { getSharecode } from './sharecode.js'
+import storage, { MAX_FAMILY_VALUE_BYTES, familyValueByteLength } from './storage.js'
 import {
   clearSessionWithGuard,
   persistSessionUserSafely,
   TOKEN_KEY,
   USER_KEY
-} from './sessionGuard'
+} from './sessionGuard.js'
 
 const request = axios.create({
   baseURL: '/api',
@@ -16,6 +16,16 @@ const request = axios.create({
 })
 
 request.interceptors.request.use((config) => {
+  // 【第三十七阶段】隔离阻断期间禁止通过 axios 发起家庭数据读写；
+  // 认证/恢复端点（/auth/*、/family/archives 等）不受影响，保证阻断页可完成恢复。
+  const url = String(config.url || '')
+  const method = String(config.method || 'get').toLowerCase()
+  if (storage.isIsolationBlocked() && (url.startsWith('/data') || url.startsWith('/upload'))) {
+    const error = new Error('隔离阻断期间禁止家庭数据同步')
+    error.code = 'isolation-blocked'
+    error.isolationBlocked = true
+    return Promise.reject(error)
+  }
   const token = localStorage.getItem(TOKEN_KEY)
   if (token) {
     // X-Auth-Token：部分托管网关会改写 Authorization，自定义头可稳定透传
@@ -213,52 +223,85 @@ export const authAPI = {
   }
 }
 
+/** 【第三十七阶段】数据同步硬门禁：阻断状态、会话代数、Token 与家庭 ID 任一不一致即 fail-closed */
+function syncGuard(token, fid, epoch) {
+  if (storage.isIsolationBlocked()) return 'isolation-blocked'
+  if (storage.sessionEpoch !== epoch || !token || localStorage.getItem(TOKEN_KEY) !== token) return 'session-invalidated'
+  if (fid == null || storage.getActiveFamilyId() !== fid) return 'scope-changed'
+  return null
+}
+
+function syncGuardMessage(reason) {
+  if (reason === 'isolation-blocked') return '隔离阻断期间禁止家庭数据同步，请先完成隔离恢复与重新登录'
+  if (reason === 'scope-changed') return '家庭作用域已变化，已停止同步'
+  return '会话已变更，已停止同步'
+}
+
 // 数据同步 API
 export const syncAPI = {
   async uploadData(key, value) {
     const token = localStorage.getItem(TOKEN_KEY)
-    if (!token) return { success: false, reason: 'session-invalidated', message: '会话已退出，已停止上传' }
+    const fid = storage.getActiveFamilyId()
+    const epoch = storage.sessionEpoch
+    const guard = syncGuard(token, fid, epoch)
+    if (guard) return { success: false, reason: guard, message: syncGuardMessage(guard) }
     if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
       return { success: false, reason: 'payload-too-large', message: '数据过大：单个数据值序列化后不能超过 2MB' }
     }
     try {
       await request.put(`/data/${encodeURIComponent(key)}`, { value })
-      if (localStorage.getItem(TOKEN_KEY) !== token) {
-        return { success: false, reason: 'session-invalidated', message: '会话已变更，已放弃本次上传结果' }
-      }
+      const after = syncGuard(token, fid, epoch)
+      if (after) return { success: false, reason: after, message: syncGuardMessage(after) }
       return { success: true }
     } catch (error) {
+      if (error?.code === 'isolation-blocked') {
+        return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
+      }
       return { success: false, message: errorMessage(error, '上传失败') }
     }
   },
 
   async downloadData(key) {
+    const token = localStorage.getItem(TOKEN_KEY)
+    const fid = storage.getActiveFamilyId()
+    const epoch = storage.sessionEpoch
+    const guard = syncGuard(token, fid, epoch)
+    if (guard) return { success: false, reason: guard, message: syncGuardMessage(guard) }
     try {
       const data = await request.get(`/data/${encodeURIComponent(key)}`)
+      const after = syncGuard(token, fid, epoch)
+      if (after) return { success: false, reason: after, message: syncGuardMessage(after) }
       return { success: true, data: data.data }
     } catch (error) {
+      if (error?.code === 'isolation-blocked') {
+        return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
+      }
       return { success: false, message: errorMessage(error, '下载失败') }
     }
   },
 
   async syncAllData(localData) {
     const token = localStorage.getItem(TOKEN_KEY)
-    if (!token) return { success: false, reason: 'session-invalidated', message: '会话已退出，已停止同步' }
+    const fid = storage.getActiveFamilyId()
+    const epoch = storage.sessionEpoch
+    const initial = syncGuard(token, fid, epoch)
+    if (initial) return { success: false, reason: initial, message: syncGuardMessage(initial) }
     try {
       for (const [key, value] of Object.entries(localData)) {
-        if (localStorage.getItem(TOKEN_KEY) !== token) {
-          return { success: false, reason: 'session-invalidated', message: '会话已变更，已停止同步' }
-        }
+        const guard = syncGuard(token, fid, epoch)
+        if (guard) return { success: false, reason: guard, message: syncGuardMessage(guard) }
         if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
           return { success: false, reason: 'payload-too-large', message: '数据过大：单个数据值序列化后不能超过 2MB' }
         }
         await request.put(`/data/${encodeURIComponent(key)}`, { value })
-      }
-      if (localStorage.getItem(TOKEN_KEY) !== token) {
-        return { success: false, reason: 'session-invalidated', message: '会话已变更，已放弃本次同步结果' }
+        const afterEach = syncGuard(token, fid, epoch)
+        if (afterEach) return { success: false, reason: afterEach, message: syncGuardMessage(afterEach) }
       }
       return { success: true, remoteData: localData }
     } catch (error) {
+      if (error?.code === 'isolation-blocked') {
+        return { success: false, reason: 'isolation-blocked', message: syncGuardMessage('isolation-blocked') }
+      }
       return { success: false, message: errorMessage(error, '同步失败') }
     }
   }

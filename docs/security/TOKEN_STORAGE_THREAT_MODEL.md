@@ -131,3 +131,12 @@
 - **R35-T1（CSP 缺失缓解）已处理**：服务端 HTTP 响应头下发严格 CSP（`script-src` 无 `unsafe-eval`/`unsafe-inline`，内联 polyfill 用精确 SHA-256 hash；`style-src` 保留最小 `unsafe-inline`）；同源 XSS 仍需依赖代码审计与框架转义，CSP 降低内联脚本执行面但不消除 localStorage 同源读取能力。
 - **退出异常分支已加固**：`onSessionCleared` 抛异常、配额耗尽、Token/用户清理失败、未完成上传均返回结构化错误并清除旧 Token、保留旧家庭数据与隔离阻断标记。
 - **Cookie 迁移兼容性保留**：CSP 来源白名单与双模 `AUTH_TRANSPORT` 设计兼容；Android WebView/iOS 真机验证仍是方案 B 的迁移前置条件，仓库暂无 `client/ios`。
+
+## 9. 第三十七阶段状态更新（2026-12-26）
+
+本阶段针对第三十六阶段独立复核发现的 P1 缺口完成闭环，仍未迁移 Cookie、未更换认证架构，详见 `docs/security/SESSION_ISOLATION_CSP_STAGE37.md`：
+
+- **账号切换归档失败旧 Token 残留已修复**：`persistSessionUserSafely()` 在 `onSessionCleared()` 抛异常、归档失败、旧凭证移除失败与新会话写入失败分支均尽力移除旧 Token，返回结构化错误，保留旧家庭数据与活动指针，绝不写入新账号 Token；隔离恢复页可达。
+- **数据层上传硬门禁**：隔离阻断或 `sessionEpoch`/Token/家庭 ID 变化时，`storage.js` 与 `api.js` 所有上传、下载、hydrate、flush 入口 fail-closed，在途请求经 `AbortController` 尽力中止，不依赖页面跳转。
+- **CSP 最小权限**：`font-src` 移除明文 `http://at.alicdn.com` 与未使用的 `fonts.gstatic.com`（Vite 构建期改写为 HTTPS），`connect-src` 移除无需授权的 `https://www.workbuddy.cn`；`script-src` 保持无 `unsafe-eval`/脚本 `unsafe-inline` 与精确内联 hash。
+- **残余**：`style-src 'unsafe-inline'`（P4）待重构内联样式后移除；Cookie 迁移（方案 B）仍以 Android/iOS 真机验证为前置条件。

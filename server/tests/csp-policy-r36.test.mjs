@@ -91,12 +91,32 @@ test('CSP 指令覆盖 Vue/Vite/PWA/媒体/地图/云服务所需来源且无任
   assert.ok(d.get('img-src').includes('https://webrd1.is.autonavi.com'))
   assert.ok(d.get('img-src').includes('https://familyvault.app.workbuddy.host'))
   assert.ok(d.get('connect-src').includes('https://familyvault.app.workbuddy.host'))
-  assert.ok(d.get('connect-src').includes('https://www.workbuddy.cn'))
-  assert.ok(d.get('font-src').includes('http://at.alicdn.com'))
+  // 第三十七阶段：来源最小化，移除明文 HTTP 字体与未实际使用的 OAuth/Google Fonts connect-src
+  assert.ok(d.get('font-src').includes('https://at.alicdn.com'))
+  assert.equal(csp.includes('http://at.alicdn.com'), false, 'CSP 不得放行明文 HTTP 字体来源')
+  assert.equal(csp.includes('https://www.workbuddy.cn'), false, 'OAuth 整页导航不需要 connect-src 授权')
+  assert.equal(csp.includes('https://fonts.gstatic.com'), false, '应用未引用 Google Fonts')
 
   const evilHash = `'sha256-${crypto.createHash('sha256').update('window.evil=1', 'utf8').digest('base64')}'`
   assert.equal(csp.includes(evilHash), false, 'CSP 不得包含未授权脚本 hash')
   assert.equal(buildContentSecurityPolicy({ inlineHashes: ["'sha256-test'"] }).includes(evilHash), false)
+})
+
+test('第三十七阶段 CSP 最小权限：构建产物不含协议相对/明文 HTTP 字体 URL，脚本规则不放宽', async () => {
+  const cssDir = path.join(ROOT, 'client/dist/assets')
+  const cssFiles = fs.existsSync(cssDir) ? fs.readdirSync(cssDir).filter(f => f.endsWith('.css')) : []
+  if (cssFiles.length > 0) {
+    for (const file of cssFiles) {
+      const css = fs.readFileSync(path.join(cssDir, file), 'utf8')
+      assert.equal(/url\(\/\/at\.alicdn\.com\//i.test(css), false, `${file} 不得保留协议相对 HTTP 字体回退`)
+      assert.equal(/http:\/\/at\.alicdn\.com/i.test(css), false, `${file} 不得保留明文 HTTP 字体 URL`)
+    }
+  }
+  const res = await fetch(`${srv.base}/api/health`)
+  const csp = res.headers.get('content-security-policy') || ''
+  assert.equal(csp.includes('unsafe-eval'), false)
+  assert.equal(/script-src[^;]*unsafe-inline/.test(csp), false)
+  assert.ok(csp.includes(KNOWN_INLINE_SCRIPT_HASHES[0]), '保留精确 SHA-256 内联脚本授权')
 })
 
 test('CSP 生成失败时 fail-closed：无内联 hash 不得回退到 unsafe-inline', () => {

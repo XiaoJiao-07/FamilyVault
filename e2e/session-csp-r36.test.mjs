@@ -369,5 +369,34 @@ test('9. CSP 首屏加载性能与正常页面零违规', async () => {
   await loginUI(page, userA)
   const violations = await page.evaluate(() => window.__cspViolations)
   assert.deepEqual(violations, [], '正常首屏与登录流程不得产生 CSP 违规')
+  assert.equal(violations.some(v => /font-src/.test(v.violatedDirective)), false)
   assert.deepEqual(pageErrors, [])
+})
+
+test('10. 第三十七阶段 CSP 来源最小化：HTTP 字体与 OAuth 中继域名不再放行，正常页面零违规', async () => {
+  const { page } = await newPage()
+  const externalRequests = []
+  page.on('request', req => {
+    const url = req.url()
+    if (/^http:\/\/at\.alicdn\.com/.test(url) || /^https?:\/\/www\.workbuddy\.cn/.test(url)) externalRequests.push(url)
+  })
+  await page.goto(`${base}/login`)
+  await page.locator('#panel-login').waitFor({ state: 'visible', timeout: 15000 })
+  const csp = await page.evaluate(async () => {
+    const res = await fetch('/api/health')
+    return res.headers.get('content-security-policy') || ''
+  })
+  assert.equal(csp.includes('http://at.alicdn.com'), false)
+  assert.equal(csp.includes('https://www.workbuddy.cn'), false)
+  assert.equal(csp.includes('https://fonts.gstatic.com'), false)
+  assert.equal(csp.includes('unsafe-eval'), false)
+  assert.equal(/script-src[^;]*unsafe-inline/.test(csp), false)
+  assert.ok(csp.includes('sha256-'))
+  const userA = await registerUser('csp_min')
+  await loginUI(page, userA)
+  await page.goto(`${base}/heirloom`)
+  await page.waitForTimeout(400)
+  const violations = await page.evaluate(() => window.__cspViolations)
+  assert.deepEqual(externalRequests, [], '不得产生明文 HTTP 字体或对 OAuth 中继域名的网络请求')
+  assert.deepEqual(violations, [], '最小化 CSP 下正常业务页面零违规')
 })
