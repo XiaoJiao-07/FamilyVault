@@ -48,7 +48,7 @@ export function createDataRouter(deps = {}) {
   const resolveDb = deps.getDatabase || getDatabase
   const persistenceOptions = deps.persistenceOptions || {}
   const router = express.Router()
-  const requireAuth = createAuthGuard(resolveDb)
+  const requireAuth = createAuthGuard(resolveDb, { transport: deps.authTransport })
 
   router.use(requireAuth)
 

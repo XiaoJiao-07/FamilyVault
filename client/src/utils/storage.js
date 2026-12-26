@@ -20,6 +20,8 @@
 //    - 家庭切换屏障期间禁止旧作用域新上传进入，新编辑延后到切换结束后按当前作用域处理；
 //    - 每次 PUT 携带发起时的 expectedFamilyId，服务端据此拒绝跨家庭迟到写入。
 
+import { buildFetchAuthHeaders } from './authTransport.js'
+
 // 第三十五阶段：与服务端 server/src/config/limits.js 保持一致的单个家庭数据值上限（序列化后 UTF-8 字节）
 export const MAX_FAMILY_VALUE_BYTES = 2 * 1024 * 1024
 
@@ -1056,11 +1058,7 @@ export class StorageManager {
     try {
       res = await this.fetchWithTimeout(`/api/data/${encodeURIComponent(key)}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Auth-Token': token,
-          Authorization: `Bearer ${token}`
-        },
+        headers: buildFetchAuthHeaders('PUT', token, this.store, true),
         body: JSON.stringify({ value, baseVersion: meta[key] || null, expectedFamilyId: fid })
       }, this.uploadTimeoutMs, controller)
     } catch (error) {
@@ -1274,7 +1272,7 @@ export class StorageManager {
 
     try {
       const res = await this.fetchImpl('/api/data', {
-        headers: { 'X-Auth-Token': token, Authorization: `Bearer ${token}` }
+        headers: buildFetchAuthHeaders('GET', token, this.store)
       })
       if (this.isIsolationBlocked()) return { ok: false, reason: 'isolation-blocked' }
       if (this.sessionEpoch !== epoch || this.token() !== token) {

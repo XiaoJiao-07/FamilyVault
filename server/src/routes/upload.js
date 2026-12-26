@@ -166,7 +166,7 @@ export function createUploadRouter(deps = {}) {
   const env = deps.env || process.env
   const transcribe = deps.transcribeAudio || transcribeAudio
   // 第二十阶段：认证中间件与上传路由共享同一数据库解析器（会话校验必须查同一库）
-  const requireAuth = createAuthGuard(resolveDb)
+  const requireAuth = createAuthGuard(resolveDb, { transport: deps.authTransport })
 
   const router = express.Router()
 

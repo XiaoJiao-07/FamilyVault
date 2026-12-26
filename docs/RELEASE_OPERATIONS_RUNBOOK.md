@@ -1455,3 +1455,17 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 - **同步 API 元数据失败**：`syncAPI.downloadData()` 与 `uploadData`/`syncAllData` 写入版本元数据失败时必须返回 `meta-write-failed`，不得报告成功；后续上传前需重新拉取版本。
 - **恢复联网自动撤销**：阻断态且本地存在残留旧 Token 时，`StorageManager` 的 `online` 生命周期钩子会触发 `sessionSync` 执行 `authAPI.logout()` 以显式旧 Token 撤销服务端会话；网络异常或清理失败时不得冒充成功，阻断标记与残留 Token 保留待下次联网/手动重试；隔离恢复页的「重试归档并继续」仍为人工兜底入口。
 - **发布前回归**：必须执行 `node --test client/tests/auth-401-session-race-r39.test.mjs`（16 项），并继续运行第三十八阶段全部回归（服务端/客户端全量、浏览器 E2E、CSP、双标签页隔离、Staging、依赖门禁）；Android API 26/34/36、Docker、Windows NTFS、Node 24/26 以 CI 对应 Job 为准。完整说明见 `docs/security/SESSION_AUTH_RACE_STAGE39.md`。
+
+## 32. 认证传输双轨与 Cookie 模式运维约束（第四十阶段）
+
+- **默认保持 Bearer**：`AUTH_TRANSPORT` 未配置或为 `bearer`（别名 `header`）时行为与既往完全一致：不签发 Cookie、不要求 CSRF/Origin、登录/注册响应仍返回 `{ success, token, user, ... }`、CORS 不启用 `credentials` 与新增允许头。运维不得在未经完整验收时设置 `AUTH_TRANSPORT=cookie` 或 `both`。
+- **生产门禁（fail-closed）**：`NODE_ENV=production` 时启用 `cookie`/`both` 必须显式设置 `AUTH_COOKIE_ROLLOUT_ACCEPTED=true`，否则 `assertSecurityConfig()`/`createApp()` 启动抛错拒绝启动；`AUTH_COOKIE_SECURE` 生产禁止设为 `false` 或非法值；`AUTH_TRANSPORT` 非法值同样拒绝启动；运行期配置非法请求返回 503 `auth-config-invalid`。禁止通过跳过校验或降级配置绕过。
+- **Cookie 属性**：会话 `__Host-fv_session`（HttpOnly; Secure; SameSite=Lax; Path=/; 无 Domain; Max-Age=604800，值为 HS256 JWT）；CSRF `__Host-fv_csrf`（非 HttpOnly，双提交）。仅非生产测试允许 `AUTH_COOKIE_SECURE=false`（名称退化为 `fv_session`/`fv_csrf`）。服务端清除使用 `Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`。
+- **CSRF 与 Origin**：Cookie 认证的状态变更（POST/PUT/PATCH/DELETE）必须同时通过 Origin 白名单与 `X-CSRF-Token` 校验（不得仅依赖 SameSite）；`cookie` 模式登录/注册/状态变更缺 Origin 直接 403 `origin-required`；非法来源 403 `origin-not-allowed`。跨域部署必须把前端 origin 显式加入 `CORS_ALLOWED_ORIGINS`（生产不默认放行移动端本地来源），并确认 `credentials: true` 与允许头 `X-CSRF-Token`/`X-Session-Tag`。
+- **凭证冲突规则**：`cookie` 模式出现 `Authorization`/`X-Auth-Token` 直接 401 `auth-transport-mismatch`；`both` 模式同时携带 Bearer 与 Cookie 时必须同一用户同一 `sid`，否则 401 `auth-credential-conflict`；任一凭据无效 401 `auth-credential-invalid`；同名 Cookie 值歧义 401 `auth-cookie-invalid`。禁止修改为静默挑选其中一个凭据；Cookie 认证失败不得降级匿名。
+- **退出与会话撤销**：`POST /api/auth/logout` 按模式选择凭据，Cookie 认证强制 Origin+CSRF，撤销 `sid` 持久化并下发过期 Cookie；携带 `X-Session-Tag` 且与当前 Cookie 会话不一致时返回 `{ success:true, revoked:false, sessionChanged:true }`（不撤销新会话、不清新 Cookie）。运维排障不得绕过该分支强制清理。
+- **回滚操作（先停旧、再启新单实例）**：
+  1. 将 `AUTH_TRANSPORT` 改回 `bearer`（或删除该变量）并重启；登录/响应/旧客户端立即恢复原状，旧 Bearer token 继续有效，不导致已有用户全部登出。
+  2. 需要强制失效已签发 Cookie 时，执行既有全量会话撤销流程（`auth_sessions` 持久化撤销）；否则 `bearer` 模式忽略 Cookie 请求头，残留 Cookie 最迟 7 天自然过期。
+  3. 回滚不得删除家庭数据、本地归档或更改 SQLite/sql.js；若客户端处于隔离阻断态，按隔离恢复页流程归档后重新登录。
+- **跨平台验收状态**：`server/tests/auth-cookie-security-r40.test.mjs`（9 项）与 `client/tests/auth-transport-r40.test.mjs`（7 项）仅覆盖真实 HTTP/Axios 协议层与 Android WebView UA 模拟；**Android API 26/34/36 设备级 WebView Cookie 持久化/退出清除、Android Chrome、macOS 实机与 iOS 均未验证**（iOS 无工程）。第四十一阶段接入 `cookie-session-webview` 必需项并通过前，生产保持 `bearer`。完整评估见 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`。

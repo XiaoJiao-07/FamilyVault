@@ -13,8 +13,21 @@ import {
   createAuthSession,
   getAuthSession,
   revokeAuthSession,
-  isSessionIdFormat
+  isSessionIdFormat,
+  deriveSessionTag
 } from '../services/authSessions.js'
+import {
+  appendAuthCookies,
+  appendClearedAuthCookies,
+  generateCsrfToken
+} from '../config/authTransport.js'
+import {
+  extractBearerToken,
+  readPresentedCredentials,
+  resolveRequestTransportConfig,
+  validateOrigin,
+  enforceCookieCsrf
+} from '../middleware/auth.js'
 
 export const TOKEN_ALGORITHM = 'HS256'
 const TOKEN_TTL = '7d'
@@ -367,47 +380,163 @@ function familyOf(db, userId) {
 
 /** 从请求头提取登录令牌：优先 X-Auth-Token（部分网关会改写 Authorization），其次 Authorization: Bearer */
 export function extractAuthToken(req) {
-  let token = req.headers['x-auth-token'] || ''
-  if (!token) {
-    const header = req.headers.authorization || ''
-    token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-  }
-  return String(token).trim()
+  return extractBearerToken(req)
+}
+
+function authConfigInvalid(res) {
+  return res.status(503).json({
+    success: false,
+    reason: 'auth-config-invalid',
+    message: '认证传输配置无效，服务已拒绝请求'
+  })
 }
 
 /**
- * 认证中间件工厂（第二十/三十三阶段）：
- * 除统一 JWT 验签（固定 HS256 + issuer/audience/exp/iat/sid）外，必须校验 JWT 中 sid 对应的
- * 服务端会话仍存在、未撤销、未过期且属于同一用户。退出登录/会话失效后，旧令牌与旧媒体链接立即失效。
- * 路由工厂可注入自己的 getDatabase（测试/内存库），确保会话校验使用同一数据库句柄。
+ * 登录/注册端点的 Origin 前置校验（Cookie 传输模式）：
+ * - cookie 模式：必须携带合法 Origin（防登录 CSRF；SameSite 之外的第二层）；
+ * - both 模式：携带 Origin 时必须合法，缺失时允许非浏览器旧客户端（仍可用 Bearer，不自动获得 Cookie 之外的匿名访问）；
+ * - bearer 模式：不启用 Cookie，保持现状不校验 Origin。
  */
-export function createAuthGuard(resolveDb = getDatabase) {
+function validateAuthEndpointOrigin(req, res, config) {
+  if (config.mode === 'bearer') return true
+  const required = config.mode === 'cookie'
+  const result = validateOrigin(req, config, { required })
+  if (!result.ok) {
+    res.status(result.status || 403).json({
+      success: false,
+      reason: result.reason,
+      message: result.message
+    })
+    return false
+  }
+  return true
+}
+
+/**
+ * 401 认证中间件（第二十/三十三/四十阶段）：
+ * - 固定 HS256 + issuer/audience/exp/iat/sid 验签，并实时校验服务端 auth_sessions；
+ * - bearer 模式：只接受请求头 Token，忽略 Cookie；
+ * - cookie 模式：只接受 HttpOnly 会话 Cookie，出现 Bearer 头一律拒绝（不静默回退）；
+ * - both 模式：同时出现 Cookie 与 Bearer 时两者都必须有效且属于同一用户与同一 sid，
+ *   任一无效或身份不一致即拒绝，绝不静默挑选不同身份的凭证；
+ * - Cookie 认证的状态变更请求必须同时通过 Origin 白名单与 CSRF 双提交校验；
+ * - Cookie 认证失败一律 401 fail-closed，不降级为匿名访问。
+ */
+export function createAuthGuard(resolveDb = getDatabase, guardOptions = {}) {
   return async function authRequired(req, res, next) {
-    const token = extractAuthToken(req)
-    if (!token) {
-      return res.status(401).json({ success: false, message: '请先登录' })
+    let config
+    try {
+      config = resolveRequestTransportConfig(req, guardOptions.transport)
+    } catch {
+      return authConfigInvalid(res)
     }
-    const verified = verifyAuthToken(token)
-    if (!verified.ok) {
-      const expired = verified.reason === 'expired'
+    const presented = readPresentedCredentials(req, config)
+    if (presented.cookieError) {
       return res.status(401).json({
         success: false,
-        message: expired ? '登录已过期，请重新登录' : '登录已失效，请重新登录'
+        reason: 'auth-cookie-invalid',
+        message: '登录凭据无效，请重新登录'
       })
     }
-    const payload = verified.payload
-    const sid = payload.sid
-    try {
-      const db = await resolveDb()
-      const session = getAuthSession(db, sid, { userId: Number(payload.sub) })
-      if (!session.ok) {
+    const mode = config.mode
+    if (mode === 'bearer') {
+      if (!presented.bearer) return res.status(401).json({ success: false, message: '请先登录' })
+    } else if (mode === 'cookie') {
+      if (presented.bearer) {
         return res.status(401).json({
           success: false,
-          message: session.reason === 'revoked' ? '登录会话已退出，请重新登录' : '登录已失效，请重新登录'
+          reason: 'auth-transport-mismatch',
+          message: '当前认证模式不接受 Bearer 凭证，请重新登录'
         })
       }
-      req.user = payload
-      req.authSessionId = sid
+      if (!presented.cookie) return res.status(401).json({ success: false, message: '请先登录' })
+    } else if (!presented.bearer && !presented.cookie) {
+      return res.status(401).json({ success: false, message: '请先登录' })
+    }
+
+    try {
+      const db = await resolveDb()
+      const authenticate = async (token) => {
+        const verified = verifyAuthToken(token)
+        if (!verified.ok) {
+          return {
+            ok: false,
+            message: verified.reason === 'expired' ? '登录已过期，请重新登录' : '登录已失效，请重新登录'
+          }
+        }
+        const payload = verified.payload
+        const session = getAuthSession(db, payload.sid, { userId: Number(payload.sub) })
+        if (!session.ok) {
+          return {
+            ok: false,
+            message: session.reason === 'revoked' ? '登录会话已退出，请重新登录' : '登录已失效，请重新登录'
+          }
+        }
+        return { ok: true, payload, sid: payload.sid }
+      }
+
+      let chosen = null
+      let via = null
+      if (mode === 'bearer') {
+        const result = await authenticate(presented.bearer)
+        if (!result.ok) return res.status(401).json({ success: false, message: result.message })
+        chosen = result
+        via = 'bearer'
+      } else if (mode === 'cookie') {
+        const result = await authenticate(presented.cookie)
+        if (!result.ok) return res.status(401).json({ success: false, message: result.message })
+        chosen = result
+        via = 'cookie'
+      } else if (presented.bearer && presented.cookie) {
+        const bearerResult = await authenticate(presented.bearer)
+        if (!bearerResult.ok) {
+          return res.status(401).json({ success: false, reason: 'auth-credential-invalid', message: bearerResult.message })
+        }
+        const cookieResult = await authenticate(presented.cookie)
+        if (!cookieResult.ok) {
+          return res.status(401).json({ success: false, reason: 'auth-credential-invalid', message: cookieResult.message })
+        }
+        if (
+          String(bearerResult.payload.sub) !== String(cookieResult.payload.sub) ||
+          bearerResult.payload.sid !== cookieResult.payload.sid
+        ) {
+          return res.status(401).json({
+            success: false,
+            reason: 'auth-credential-conflict',
+            message: 'Cookie 与 Bearer 凭证身份不一致，已拒绝请求'
+          })
+        }
+        chosen = bearerResult
+        via = 'bearer'
+      } else if (presented.bearer) {
+        const result = await authenticate(presented.bearer)
+        if (!result.ok) return res.status(401).json({ success: false, message: result.message })
+        chosen = result
+        via = 'bearer'
+      } else {
+        const result = await authenticate(presented.cookie)
+        if (!result.ok) return res.status(401).json({ success: false, message: result.message })
+        chosen = result
+        via = 'cookie'
+      }
+
+      // 仅当本次请求由 Cookie 认证（未提供有效 Bearer）时才要求 Origin/CSRF：
+      // 旧 Bearer 客户端在 both 模式下继续兼容；Cookie 状态变更不能仅依赖 SameSite。
+      if (via === 'cookie') {
+        const csrfCheck = enforceCookieCsrf(req, config, { csrfCookieValue: presented.csrfCookie })
+        if (!csrfCheck.ok) {
+          return res.status(csrfCheck.status || 403).json({
+            success: false,
+            reason: csrfCheck.reason,
+            message: csrfCheck.message
+          })
+        }
+      }
+
+      req.user = chosen.payload
+      req.authSessionId = chosen.sid
+      req.authVia = via
+      req.authTransportMode = mode
       return next()
     } catch (error) {
       return next(error)
@@ -472,7 +601,45 @@ export function createAuthRouter(deps = {}) {
   const persistenceOptions = deps.persistenceOptions || {}
   const router = express.Router()
   const failures = deps.failureLimiter || new LoginFailureLimiter(deps.limiterOptions)
-  const requireAuth = createAuthGuard(resolveDb)
+  const requireAuth = createAuthGuard(resolveDb, { transport: deps.authTransport })
+
+  function transportConfigFor(req) {
+    return resolveRequestTransportConfig(req, deps.authTransport)
+  }
+
+  /** 构造登录/注册成功响应：默认 bearer 保持原响应；cookie/both 同时或仅通过 Cookie 下发会话 */
+  function sendAuthSuccess(req, res, config, { user, authSession, db, extra = {} }) {
+    const token = signToken(user, authSession.sid)
+    const userPayload = { ...publicUser(user), ...familyOf(db, user.id) }
+    if (config.mode === 'bearer') {
+      // 回滚安全：bearer 模式不签发 Cookie；若客户端仍携带旧认证 Cookie 则顺手过期清理
+      const presented = readPresentedCredentials(req, config)
+      if (presented.cookie || presented.csrfCookie) {
+        appendClearedAuthCookies(res, config)
+      }
+      return res.json({
+        success: true,
+        token,
+        user: userPayload,
+        ...extra
+      })
+    }
+    const csrfToken = generateCsrfToken()
+    appendAuthCookies(res, config, { token, csrfToken })
+    const sessionTag = deriveSessionTag(authSession.sid)
+    res.set('Cache-Control', 'no-store')
+    const body = {
+      success: true,
+      transport: config.mode,
+      csrfToken,
+      csrfCookieName: config.csrfCookieName,
+      sessionTag,
+      user: userPayload,
+      ...extra
+    }
+    if (config.mode === 'both') body.token = token
+    return res.json(body)
+  }
 
   function failKey(req, username) {
     const ip = String(req.ip || req.socket?.remoteAddress || 'unknown')
@@ -495,6 +662,13 @@ export function createAuthRouter(deps = {}) {
   // 注册（需要邀请码）：用户、邀请码消耗、默认家庭在同一个 SQLite 事务内创建，
   // 由 runPersistedMutation 统一落盘；任一步失败（包括写盘失败）回滚内存，不产生半完成状态。
   router.post('/register', async (req, res) => {
+    let config
+    try {
+      config = transportConfigFor(req)
+    } catch {
+      return authConfigInvalid(res)
+    }
+    if (!validateAuthEndpointOrigin(req, res, config)) return
     try {
       const username = String(req.body.username || '').trim()
       const displayName = String(req.body.displayName || '').trim()
@@ -577,12 +751,8 @@ export function createAuthRouter(deps = {}) {
       }
 
       const { user, family, authSession } = result
-      return res.json({
-        success: true,
-        token: signToken(user, authSession.sid),
-        user: { ...publicUser(user), ...familyOf(db, user.id) },
-        family
-      })
+      res.set('Cache-Control', 'no-store')
+      return sendAuthSuccess(req, res, config, { user, authSession, db, extra: { family } })
     } catch (error) {
       console.error('register failed:', error)
       return res.status(500).json({ success: false, message: '注册失败，请稍后重试' })
@@ -591,6 +761,13 @@ export function createAuthRouter(deps = {}) {
 
   // 登录：last_login_at 更新走持久化边界，写盘失败会回滚内存并明确返回 503
   router.post('/login', async (req, res) => {
+    let config
+    try {
+      config = transportConfigFor(req)
+    } catch {
+      return authConfigInvalid(res)
+    }
+    if (!validateAuthEndpointOrigin(req, res, config)) return
     try {
       const username = String(req.body.username || '').trim()
       const password = String(req.body.password || '')
@@ -634,45 +811,156 @@ export function createAuthRouter(deps = {}) {
       }
 
       clearFailures(key)
-      return res.json({
-        success: true,
-        token: signToken(user, saved.authSession.sid),
-        user: { ...publicUser(user), ...familyOf(db, user.id) }
-      })
+      res.set('Cache-Control', 'no-store')
+      return sendAuthSuccess(req, res, config, { user, authSession: saved.authSession, db })
     } catch (error) {
       console.error('login failed:', error)
       return res.status(500).json({ success: false, message: '登录失败，请稍后重试' })
     }
   })
 
-  // 退出登录（第二十阶段）：撤销当前会话并持久化，旧媒体签名链接与旧令牌立即失效。
+  // 退出登录（第二十/四十阶段）：撤销当前会话并持久化，清除 Cookie，旧媒体签名链接与旧令牌立即失效。
   // 幂等：无令牌、令牌无效或会话已撤销时直接返回成功（revoked=false），不泄露任何信息。
+  // Cookie 模式：校验 Origin + CSRF；cookie/both 模式清除会话与 CSRF Cookie；
+  // 若请求携带 X-Session-Tag 且与当前 Cookie 会话不一致（另一标签页已切换账号），不得撤销新会话也不清除 Cookie。
   router.post('/logout', async (req, res) => {
+    let config
     try {
-      const token = extractAuthToken(req)
-      if (!token) return res.json({ success: true, revoked: false })
-      const verified = verifyAuthToken(token)
-      if (!verified.ok) return res.json({ success: true, revoked: false })
-      const payload = verified.payload
-      const sid = payload.sid
-
-      const db = await resolveDb()
-      const result = runPersistedMutation(db, () => {
-        const revoked = revokeAuthSession(db, sid, {
-          userId: Number(payload.sub),
-          reason: 'logout'
+      config = transportConfigFor(req)
+    } catch {
+      return authConfigInvalid(res)
+    }
+    try {
+      const presented = readPresentedCredentials(req, config)
+      if (presented.cookieError) {
+        return res.status(401).json({
+          success: false,
+          reason: 'auth-cookie-invalid',
+          message: '登录凭据无效，请重新登录'
         })
-        return { ok: true, revoked }
-      }, {
-        ...persistenceOptions,
-        shouldPersist: outcome => Boolean(outcome && outcome.ok === true && outcome.revoked === true),
-        failureResult: authPersistenceFailure('退出登录状态未能安全落盘，请稍后重试')
-      })
-      if (!result.ok) {
-        return res.status(result.status || 503).json(
-          result.body || { success: false, message: result.message || '退出登录失败，请稍后重试' }
-        )
       }
+      const bearer = presented.bearer
+      const cookie = presented.cookie
+      const mode = config.mode
+      let chosenToken = ''
+      let via = null
+
+      if (mode === 'bearer') {
+        chosenToken = bearer
+        via = 'bearer'
+      } else if (mode === 'cookie') {
+        if (bearer) {
+          return res.status(401).json({
+            success: false,
+            reason: 'auth-transport-mismatch',
+            message: '当前认证模式不接受 Bearer 凭证'
+          })
+        }
+        chosenToken = cookie
+        via = 'cookie'
+      } else if (bearer && cookie) {
+        const bearerVerified = verifyAuthToken(bearer)
+        const cookieVerified = verifyAuthToken(cookie)
+        if (bearerVerified.ok && cookieVerified.ok) {
+          if (
+            String(bearerVerified.payload.sub) !== String(cookieVerified.payload.sub) ||
+            bearerVerified.payload.sid !== cookieVerified.payload.sid
+          ) {
+            return res.status(401).json({
+              success: false,
+              reason: 'auth-credential-conflict',
+              message: 'Cookie 与 Bearer 凭证身份不一致，已拒绝退出请求'
+            })
+          }
+          chosenToken = bearer
+          via = 'bearer'
+        } else if (bearerVerified.ok) {
+          chosenToken = bearer
+          via = 'bearer'
+        } else if (cookieVerified.ok) {
+          chosenToken = cookie
+          via = 'cookie'
+        } else {
+          chosenToken = ''
+          via = 'cookie'
+        }
+      } else if (bearer) {
+        chosenToken = bearer
+        via = 'bearer'
+      } else if (cookie) {
+        chosenToken = cookie
+        via = 'cookie'
+      } else {
+        via = config.cookieEnabled ? 'cookie' : 'bearer'
+      }
+
+      const verified = chosenToken ? verifyAuthToken(chosenToken) : { ok: false }
+      const payload = verified.ok ? verified.payload : null
+
+      // Cookie 认证的退出必须有合法 Origin + CSRF（防止跨站强制退出/会话撤销）
+      if (via === 'cookie' && config.cookieEnabled) {
+        if (payload) {
+          const csrfCheck = enforceCookieCsrf(req, config, { csrfCookieValue: presented.csrfCookie })
+          if (!csrfCheck.ok) {
+            return res.status(csrfCheck.status || 403).json({
+              success: false,
+              reason: csrfCheck.reason,
+              message: csrfCheck.message
+            })
+          }
+        } else {
+          const originCheck = validateOrigin(req, config, { required: false })
+          if (!originCheck.ok) {
+            return res.status(originCheck.status || 403).json({
+              success: false,
+              reason: originCheck.reason,
+              message: originCheck.message
+            })
+          }
+        }
+      }
+
+      // 退出请求若明确声明了发起时的会话标签，且当前 Cookie 已切换到另一会话：
+      // 只告知客户端会话已变更，不撤销新会话、不清除新 Cookie。
+      if (payload && via === 'cookie') {
+        const tagHeader = req.headers[config.sessionTagHeaderName]
+        if (typeof tagHeader === 'string' && tagHeader.trim()) {
+          let expectedTag = ''
+          try { expectedTag = deriveSessionTag(payload.sid) } catch { expectedTag = '' }
+          if (!expectedTag || tagHeader.trim() !== expectedTag) {
+            res.set('Cache-Control', 'no-store')
+            return res.json({ success: true, revoked: false, sessionChanged: true })
+          }
+        }
+      }
+
+      let result = { ok: true, revoked: false }
+      if (payload) {
+        const sid = payload.sid
+        const db = await resolveDb()
+        result = runPersistedMutation(db, () => {
+          const revoked = revokeAuthSession(db, sid, {
+            userId: Number(payload.sub),
+            reason: 'logout'
+          })
+          return { ok: true, revoked }
+        }, {
+          ...persistenceOptions,
+          shouldPersist: outcome => Boolean(outcome && outcome.ok === true && outcome.revoked === true),
+          failureResult: authPersistenceFailure('退出登录状态未能安全落盘，请稍后重试')
+        })
+        if (!result.ok) {
+          return res.status(result.status || 503).json(
+            result.body || { success: false, message: result.message || '退出登录失败，请稍后重试' }
+          )
+        }
+      }
+
+      // Cookie/双轨模式始终清理 Cookie；bearer 模式仅在客户端确实携带旧认证 Cookie 时清理残留
+      if (config.cookieEnabled || cookie || presented.csrfCookie) {
+        appendClearedAuthCookies(res, config)
+      }
+      res.set('Cache-Control', 'no-store')
       return res.json({ success: true, revoked: result.revoked === true })
     } catch (error) {
       console.error('logout failed:', error)
@@ -688,6 +976,7 @@ export function createAuthRouter(deps = {}) {
       if (!user) {
         return res.status(401).json({ success: false, message: '账号不存在' })
       }
+      res.set('Cache-Control', 'no-store')
       return res.json({ success: true, user: { ...publicUser(user), ...familyOf(db, user.id) } })
     } catch (error) {
       console.error('me failed:', error)

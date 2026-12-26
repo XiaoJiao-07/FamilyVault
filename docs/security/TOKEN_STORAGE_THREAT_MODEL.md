@@ -242,3 +242,14 @@ Cookie 会随同源及部分跨站请求自动携带，必须引入完整 CSRF �
 | Android WebView Cookie 持久化 | 中（待实测） | 远程 HTTPS 同源预期可用，但必须 API 26/34/36 实测；当前仍 Header 模式无此依赖 |
 | iOS 工程缺失 | 中（范围外） | 无 `client/ios`，不声称验收；新增前必须完成 10.7 清单 |
 | 跨标签页极端故障 | 低（已加固） | 第三十八阶段补齐 BroadcastChannel 通知、恢复复核、服务端撤销兜底与真实浏览器回归 |
+
+## 11. 第四十阶段实施状态：双轨认证原型落地（2026-12-26）
+
+> 本阶段落地第 10.8 节阶段 1 的服务端与阶段 2 的客户端双模原型；**生产默认仍为 `bearer`**，未完成跨平台验收前不得启用 `cookie`/`both`。
+
+- **配置与门禁**：`server/src/config/authTransport.js` 支持 `AUTH_TRANSPORT=bearer|cookie|both`（空串与 `header` 归一为 `bearer`，非法值抛错 fail-closed）；`NODE_ENV=production` 时 `cookie`/`both` 必须显式 `AUTH_COOKIE_ROLLOUT_ACCEPTED=true`；`AUTH_COOKIE_SECURE` 生产禁止关闭。`assertSecurityConfig()` 与 `createApp()` 启动即校验。
+- **Cookie 与 CSRF**：会话 Cookie `__Host-fv_session`（HttpOnly; Secure; SameSite=Lax; Path=/; 无 Domain; Max-Age=604800），CSRF Cookie `__Host-fv_csrf`（非 HttpOnly，双提交）；Cookie 值仍为 HS256 JWT（`iss=familyvault`、`aud=familyvault-api`、`sid`）。状态变更由 Origin 白名单 + `X-CSRF-Token` 常量时间校验保护，不仅依赖 SameSite。
+- **凭证冲突**：`both` 模式同时出现 Bearer 与 Cookie 时必须同一用户同一 `sid`，否则 401 `auth-credential-conflict`/`auth-credential-invalid`；`cookie` 模式出现 Bearer 直接 401 `auth-transport-mismatch`；Cookie 失败不降级匿名；`cookie`/`both` 登录响应 `Cache-Control: no-store`，`cookie` 不返回 JWT。
+- **客户端**：`client/src/utils/authTransport.js` + `api.js` + `storage.js`；Cookie 模式 `localStorage` 仅存非凭据标记 `cookie-session:<sessionTag>` 与 CSRF 令牌，不发送 Bearer 头，请求自动带 Cookie；退出带 `X-Session-Tag` 防旧标签页误撤销新会话。
+- **验证状态**：真实 HTTP 测试 `server/tests/auth-cookie-security-r40.test.mjs`（9/9）与 `client/tests/auth-transport-r40.test.mjs`（7/7）通过；协议层模拟 Android WebView UA。**设备级 Android/iOS/macOS/Android Chrome 验收未执行**，第 10.6/10.7 节清单与 `scripts/android-emulator-acceptance.mjs` 的 `cookie-session-webview` 项留待第四十一阶段；10.10 节风险等级维持不变，直至设备级验收通过。
+- 详细对比、设计与回滚见 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`。

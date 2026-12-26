@@ -18,6 +18,7 @@ import dotenv from 'dotenv'
 import crypto from 'crypto'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { resolveAuthTransportConfig } from './authTransport.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -137,12 +138,19 @@ export function assertSecurityConfig() {
   if (production && jwt === media) {
     throw new Error('MEDIA_SECRET 不得与 JWT_SECRET 相同：请为媒体签名配置独立密钥')
   }
+  // 第四十阶段：认证传输配置也必须通过启动门禁（非法模式/生产未验收 Cookie 模式/关闭 Secure 均拒绝启动）
+  const authTransport = resolveAuthTransportConfig(process.env)
   return {
     production,
     jwtSecretConfigured: Boolean(rawSecret('JWT_SECRET')),
     mediaSecretConfigured: Boolean(rawSecret('MEDIA_SECRET')),
     jwtSecretEphemeral: !rawSecret('JWT_SECRET') && !production,
-    mediaSecretDerived: !rawSecret('MEDIA_SECRET') && !production
+    mediaSecretDerived: !rawSecret('MEDIA_SECRET') && !production,
+    authTransport: {
+      mode: authTransport.mode,
+      cookieEnabled: authTransport.cookieEnabled,
+      secure: authTransport.secure
+    }
   }
 }
 

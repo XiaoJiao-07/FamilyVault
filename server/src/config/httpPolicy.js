@@ -137,6 +137,11 @@ export function buildCorsOptions(env = process.env, options = {}) {
   for (const origin of options.extraOrigins || []) {
     if (typeof origin === 'string' && origin) allowed.add(origin)
   }
+  // 第四十阶段：Cookie/双轨模式下跨域请求需要 credentials + CSRF 自定义头；
+  // 默认 bearer 模式保持原样（不启用 credentials，不新增允许头）。
+  const transportRaw = String(env?.AUTH_TRANSPORT || '').trim().toLowerCase()
+  const cookieTransport = transportRaw === 'cookie' || transportRaw === 'both'
+  const baseHeaders = ['Content-Type', 'Authorization', 'X-Auth-Token']
   return {
     origin(origin, callback) {
       if (!origin) return callback(null, false)
@@ -144,10 +149,13 @@ export function buildCorsOptions(env = process.env, options = {}) {
       return callback(null, allowed.has(normalized) ? normalized : false)
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Auth-Token'],
+    allowedHeaders: cookieTransport
+      ? [...baseHeaders, 'X-CSRF-Token', 'X-Session-Tag']
+      : baseHeaders,
     exposedHeaders: ['X-Media-SHA256', 'X-Media-Integrity'],
     maxAge: 600,
-    optionsSuccessStatus: 204
+    optionsSuccessStatus: 204,
+    ...(cookieTransport ? { credentials: true } : {})
   }
 }
 

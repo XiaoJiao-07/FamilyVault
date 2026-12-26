@@ -8,6 +8,14 @@ import {
   TOKEN_KEY,
   USER_KEY
 } from './sessionGuard.js'
+import {
+  getAuthTransportMode,
+  getCsrfHeaders,
+  setCookieTransportMetadata,
+  clearAuthTransportMetadata,
+  makeCookieSessionMarker,
+  parseCookieSessionMarker
+} from './authTransport.js'
 
 const request = axios.create({
   baseURL: '/api',
@@ -84,19 +92,32 @@ request.interceptors.request.use((config) => {
   }
   // 第三十八阶段：允许调用方显式指定待撤销的旧 Token（无需依赖当前 localStorage 状态）
   // 第三十九阶段：记录请求发起时的 Token 身份与 sessionEpoch，供 401/迟到响应判定是否仍属当前会话
+  // 第四十阶段：cookie 模式不发送 Authorization/X-Auth-Token（凭据仅由 HttpOnly Cookie 携带），
+  // 并按需附加 X-CSRF-Token；both 模式仍保留 Bearer 兼容并附带 CSRF 头。
   const authKind = classifyAuthRequest(config)
+  const transportMode = getAuthTransportMode()
+  const cookieOnly = transportMode === 'cookie'
   config.__authKind = authKind
+  config.__authTransport = transportMode
   const explicitToken = config.__explicitToken
-  const token = explicitToken !== undefined
-    ? explicitToken
-    : (authKind === 'credentials' ? null : readStoredTokenSafely())
+  const token = cookieOnly
+    ? (authKind === 'credentials' ? null : readStoredTokenSafely())
+    : (explicitToken !== undefined
+      ? explicitToken
+      : (authKind === 'credentials' ? null : readStoredTokenSafely()))
   config.__authToken = token || null
   config.__authEpoch = authKind === 'credentials' ? null : storage.sessionEpoch
   config.__authBound = (authKind === 'business' || authKind === 'auth-check') && Boolean(token)
-  if (token) {
+  if (token && !cookieOnly) {
     // X-Auth-Token：部分托管网关会改写 Authorization，自定义头可稳定透传
     config.headers['X-Auth-Token'] = token
     config.headers.Authorization = `Bearer ${token}`
+  }
+  if (transportMode === 'cookie' || transportMode === 'both') {
+    config.withCredentials = true
+    if (authKind !== 'credentials') {
+      Object.assign(config.headers, getCsrfHeaders(config.method))
+    }
   }
   return config
 })
@@ -164,8 +185,14 @@ function makeIsolationError(result) {
  */
 async function revokeTokenBestEffort(token) {
   if (!token) return false
+  const mode = getAuthTransportMode()
+  const sessionTag = parseCookieSessionMarker(token)
+  const config = { __explicitToken: token, timeout: 5000 }
+  if (mode === 'cookie' && sessionTag) {
+    config.headers = { 'X-Session-Tag': sessionTag }
+  }
   try {
-    await request.post('/auth/logout', {}, { __explicitToken: token, timeout: 5000 })
+    await request.post('/auth/logout', {}, config)
     return true
   } catch {
     return false
@@ -211,8 +238,22 @@ export const authAPI = {
     const priorToken = readStoredTokenSafely()
     try {
       const data = await request.post('/auth/login', { username, password })
-      await saveSession({ token: data.token, user: data.user, reason: 'login', priorToken })
-      return { success: true, user: data.user }
+      const transport = data?.transport === 'cookie' ? 'cookie' : (data?.transport === 'both' ? 'both' : 'bearer')
+      const sessionToken = transport === 'cookie'
+        ? makeCookieSessionMarker(data?.sessionTag)
+        : data?.token
+      if (!sessionToken) throw new Error('服务端未返回有效会话')
+      await saveSession({ token: sessionToken, user: data.user, reason: 'login', priorToken })
+      if (transport === 'bearer') {
+        clearAuthTransportMetadata()
+      } else {
+        setCookieTransportMetadata({
+          mode: transport,
+          csrfToken: data.csrfToken || '',
+          csrfCookieName: data.csrfCookieName || ''
+        })
+      }
+      return { success: true, user: data.user, transport }
     } catch (error) {
       if (error?.code === 'isolation-blocked') {
         return {
@@ -236,8 +277,22 @@ export const authAPI = {
         password,
         invitationCode
       })
-      await saveSession({ token: data.token, user: data.user, reason: 'register', priorToken })
-      return { success: true, user: data.user }
+      const transport = data?.transport === 'cookie' ? 'cookie' : (data?.transport === 'both' ? 'both' : 'bearer')
+      const sessionToken = transport === 'cookie'
+        ? makeCookieSessionMarker(data?.sessionTag)
+        : data?.token
+      if (!sessionToken) throw new Error('服务端未返回有效会话')
+      await saveSession({ token: sessionToken, user: data.user, reason: 'register', priorToken })
+      if (transport === 'bearer') {
+        clearAuthTransportMetadata()
+      } else {
+        setCookieTransportMetadata({
+          mode: transport,
+          csrfToken: data.csrfToken || '',
+          csrfCookieName: data.csrfCookieName || ''
+        })
+      }
+      return { success: true, user: data.user, transport }
     } catch (error) {
       if (error?.code === 'isolation-blocked') {
         return {
@@ -254,10 +309,25 @@ export const authAPI = {
   // 登出
   async logout() {
     const priorToken = readStoredTokenSafely()
+    const priorMode = getAuthTransportMode()
+    const sessionTag = parseCookieSessionMarker(priorToken)
     let serverRevoked = false
     try {
-      await request.post('/auth/logout', {}, priorToken ? { __explicitToken: priorToken } : {})
+      const config = priorToken ? { __explicitToken: priorToken } : {}
+      if (priorMode === 'cookie' && sessionTag) {
+        config.headers = { 'X-Session-Tag': sessionTag }
+      }
+      const data = await request.post('/auth/logout', {}, config)
       serverRevoked = true
+      // 服务端确认当前 Cookie 已属于其他会话（另一标签页已切换账号）：不得清除新会话
+      if (data?.sessionChanged === true) {
+        return {
+          success: true,
+          tokenCleared: false,
+          sessionChanged: true,
+          reason: 'session-changed'
+        }
+      }
     } catch {
       // 忽略网络异常；本地会话仍需按归档结果安全清理
     }
@@ -273,6 +343,7 @@ export const authAPI = {
     }
     const cleared = clearSession('logout')
     if (!cleared.ok) {
+      if (cleared.tokenCleared === true) clearAuthTransportMetadata()
       // 第三十八阶段：本地清理失败且服务端退出未成功时，立即用显式旧 Token 重试撤销
       if (!serverRevoked && cleared.tokenCleared !== true && priorToken) {
         await revokeTokenBestEffort(priorToken)
@@ -286,6 +357,7 @@ export const authAPI = {
         blockPersisted: cleared.blockPersisted === true
       }
     }
+    clearAuthTransportMetadata()
     return { success: true, tokenCleared: true }
   },
 

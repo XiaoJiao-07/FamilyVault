@@ -20,6 +20,7 @@ import geoRoutes from './routes/geo.js'
 // Import database
 import { initDatabase, getPersistenceState } from './models/database.js'
 import { assertSecurityConfig } from './config/env.js'
+import { resolveAuthTransportConfig } from './config/authTransport.js'
 import { resolveTrustProxy, buildCorsOptions } from './config/httpPolicy.js'
 import { enforceRuntimeDataGate } from './utils/runtimeDataGate.js'
 import { MAX_JSON_BODY_BYTES, MAX_URLENCODED_BODY_BYTES, BODY_LIMIT_MESSAGES } from './config/limits.js'
@@ -31,6 +32,11 @@ const __dirname = path.dirname(__filename)
 export function createApp(options = {}) {
   const app = express()
   const env = options.env || process.env
+  // 第四十阶段：认证传输配置 fail-fast 校验（非法模式/生产未验收 Cookie 模式/生产关闭 Secure 拒绝创建应用）；
+  // 结果挂到 app.locals，路由守卫按请求读取，确保隔离测试可注入独立配置。
+  const authTransportConfig = resolveAuthTransportConfig(env)
+  app.locals.familyvaultAuthEnv = env
+  app.locals.authTransportConfig = authTransportConfig
   const trustProxy = options.trustProxy !== undefined
     ? options.trustProxy
     : resolveTrustProxy(env.TRUST_PROXY)

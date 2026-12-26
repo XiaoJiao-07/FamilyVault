@@ -47,6 +47,21 @@ export function hashSessionId(sid) {
 }
 
 /**
+ * 第四十阶段：会话标签（非凭据）：
+ * - 仅由 sid 做域分离哈希派生，不能反推 sid，也不能单独用于认证；
+ * - 下发给 Cookie 模式客户端用于退出时确认“退出的是发起时的会话”，
+ *   避免同浏览器另一标签页已切换账号后，旧标签页的退出请求误撤销新账号 Cookie 会话。
+ */
+export function deriveSessionTag(sid) {
+  if (!isSessionIdFormat(sid)) throw new Error('invalid session id')
+  return crypto
+    .createHash('sha256')
+    .update(`familyvault:session-tag:v1:${sid}`)
+    .digest('hex')
+    .slice(0, 32)
+}
+
+/**
  * 创建登录会话记录（同步写入，不负责落盘）：
  * 调用方必须在 runPersistedMutation / 事务内调用，使会话记录与登录状态一起持久化/回滚。
  */

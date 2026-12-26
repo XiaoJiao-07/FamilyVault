@@ -2114,3 +2114,19 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `fc54ac37e2a2ec207a50
 | 报告 | `docs/security/SESSION_AUTH_RACE_STAGE39.md`、`docs/ai-collaboration/SECURITY_AUDIT_STAGE39.md`、`docs/RELEASE_OPERATIONS_RUNBOOK.md` 第 31 节；CI 最终结果以提交后对应 Run 与 PR #2 交付评论为准，不预写 |
 
 残余风险：localStorage Token XSS 可读（中，接受，待 `AUTH_TRANSPORT=both`）；离线窗口残留旧 Token 撤销延迟（低）；`plist` 构建链 High（低，非运行面）；Android 验收未覆盖 401 竞态/休眠恢复（低）；`services/api.js` 历史接口无调用方（低）；iOS 无工程（中，范围外）。
+
+## 12. 第四十阶段：认证凭证安全升级、Cookie 双轨方案验证与跨平台安全验收（2026-12-26）
+
+| 项 | 交付/结果 |
+|---|---|
+| 认证架构评估 | 新增 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`：Bearer / HttpOnly Cookie / 双轨三方案 × 8 维对比（XSS、CSRF、撤销、多标签页、桌面、Android WebView、iOS、实施/回滚成本），结论为生产默认保持 Bearer，双轨作为唯一迁移路径，Cookie 仅作为最终态 |
+| Cookie 安全机制 | 新增 `server/src/config/authTransport.js` 与 `server/src/middleware/auth.js`：`__Host-fv_session`（HttpOnly/Secure/SameSite=Lax/Path=/ 无 Domain/Max-Age=604800）+ `__Host-fv_csrf`（非 HttpOnly 双提交）；Origin 白名单 + CSRF 常量时间校验（不依赖 SameSite）；CORS 按模式启用 credentials 与允许头；`cookie`/`both` 生产需 `AUTH_COOKIE_ROLLOUT_ACCEPTED=true`，非法配置 fail-closed |
+| 双轨原型 | `routes/auth.js` 守卫支持 `bearer`/`cookie`/`both`：Cookie 失败 401 不降级、Bearer/Cookie 冲突 401 不静默选择、登录/注册 `no-store`、`cookie` 不返回 JWT、退出强制 Origin+CSRF 并撤销+清 Cookie、`X-Session-Tag` 防旧标签页误撤销；保留 HS256/`iss`/`aud`/`sid` 与 `auth_sessions` 撤销 |
+| 客户端适配 | 新增 `client/src/utils/authTransport.js`；`api.js`/`storage.js` 按模式发送 Bearer 或仅 Cookie+CSRF；Cookie 模式 localStorage 仅存非凭据标记 `cookie-session:<tag>` 与 CSRF 令牌；保留 r39 401 归属与归档阻断逻辑 |
+| 新增测试 | `server/tests/auth-cookie-security-r40.test.mjs` 9 项（真实 Express+sql.js+HTTP+Cookie Jar）、`client/tests/auth-transport-r40.test.mjs` 7 项（真实 Node HTTP+Axios 拦截器）；服务端合计 353（351 通过、2 Linux 专属跳过）、客户端合计 100 |
+| 跨平台状态 | 协议层与 Android WebView UA 模拟通过；真实桌面浏览器 Cookie E2E、Android WebView 设备级、Android Chrome、macOS 实机、iOS 均未验证并如实标记；`scripts/android-emulator-acceptance.mjs` 保持默认 Bearer，`cookie-session-webview` 列入第四十一阶段 |
+| 回滚方案 | `AUTH_TRANSPORT=bearer` 一键恢复旧客户端兼容；残留 Cookie 被忽略或经会话撤销/7 天过期失效；不改表结构不换 SQLite/sql.js；配置错误 fail-closed；不导致已有用户被登出或数据不可访问 |
+| 本地验证 | 根目录 22/22；服务端 353（351 通过/2 跳过/0 失败）；客户端 100/100；浏览器 E2E 6/6+1/1+6/6+11/11+1/1+5/5；构建 precache 78 且 `verify-client-build ok=true`；Staging 11/11；升级 6/6；依赖门禁 `ok=true`（26=19 fixed+7 accepted） |
+| 报告 | `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`、`docs/ai-collaboration/SECURITY_AUDIT_STAGE40.md`、`docs/RELEASE_OPERATIONS_RUNBOOK.md` 第 32 节、`TOKEN_STORAGE_THREAT_MODEL.md` 第 11 节、`server/.env.example`；CI 最终结果以提交后对应 Run 与 PR #2 交付评论为准，不预写 |
+
+残余风险：Cookie 模式设备级（Android WebView 模拟器/真机、Android Chrome、macOS、iOS）未验收（中，生产门禁保护）；`both` 过渡期客户端仍保存 JWT（中，过渡）；Cookie 模式桌面浏览器 E2E 未执行（中）；`mediaAPI` multipart 与 Service Worker 离线恢复下 Cookie 行为未专项覆盖（低）；`plist` 7 项 High 维持 accepted（低，非运行面）。
