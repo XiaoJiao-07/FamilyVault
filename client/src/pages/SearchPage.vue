@@ -74,7 +74,7 @@
             class="result-item"
             @click="goToResult(result)"
           >
-            <div class="result-icon" :style="{ background: result.color }">
+            <div class="result-icon" :style="{ '--fv-avatar-bg': result.color }">
               {{ result.icon }}
             </div>
             <div class="result-content">
@@ -446,6 +446,7 @@ onMounted(() => {
 .result-icon {
   width: 44px;
   height: 44px;
+  background: var(--fv-avatar-bg, var(--fv-primary));
   border-radius: 12px;
   display: flex;
   align-items: center;

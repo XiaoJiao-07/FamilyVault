@@ -100,7 +100,7 @@
       </div>
       <div v-if="recentActivities.length > 0" class="activity-list">
         <div v-for="(activity, index) in recentActivities" :key="index" class="activity-item">
-          <div class="activity-avatar" :style="{ background: activity.color }">
+          <div class="activity-avatar" :style="{ '--fv-avatar-bg': activity.color }">
             <span class="activity-avatar-text">{{ activity.avatar }}</span>
           </div>
           <div class="activity-content">
@@ -139,7 +139,7 @@
     <!-- 快速开始 -->
     <div class="section">
       <van-button class="start-btn" type="primary" block round @click="$router.push('/interview')">
-        <van-icon name="edit" style="margin-right: 6px" />
+        <van-icon name="edit" class="fv-icon-gap" />
         开始第一次采访
       </van-button>
     </div>
@@ -147,7 +147,7 @@
     <!-- 分享按钮 -->
     <div class="section">
       <van-button class="share-btn" plain type="default" block round @click="shareApp">
-        <van-icon name="share-o" style="margin-right: 6px" />
+        <van-icon name="share-o" class="fv-icon-gap" />
         分享 FamilyVault
       </van-button>
     </div>
@@ -165,7 +165,7 @@
             <van-button size="small" plain type="default" @click="showInviteCode = true">
               邀请码
             </van-button>
-            <van-button size="small" plain type="danger" @click="logout" style="margin-left: 8px">
+            <van-button size="small" plain type="danger" @click="logout" class="fv-btn-gap-left">
               退出
             </van-button>
           </template>
@@ -174,7 +174,7 @@
     </div>
 
     <!-- 邀请码弹窗 -->
-    <van-popup v-model:show="showInviteCode" position="bottom" round :style="{ height: '40%' }">
+    <van-popup v-model:show="showInviteCode" position="bottom" round class="fv-popup-h40">
       <div class="invite-code-panel">
         <div class="panel-header">
           <h3>邀请码管理</h3>
@@ -215,7 +215,15 @@ const generating = ref(false)
 const capsuleDueCount = ref(0)
 
 const logout = async () => {
-  await authAPI.logout()
+  const result = await authAPI.logout()
+  if (!result.success) {
+    showToast(result.message || '退出时旧家庭缓存归档失败，已停止进入其他页面')
+    router.replace({
+      path: '/isolation-failure',
+      query: { reason: result.reason || 'logout-archive-failed' }
+    })
+    return
+  }
   showToast('已退出登录')
   router.push('/login')
 }
@@ -566,6 +574,7 @@ const dailyQuote = computed(() => {
 .activity-avatar {
   width: 40px;
   height: 40px;
+  background: var(--fv-avatar-bg, var(--fv-primary));
   border-radius: 12px;
   display: flex;
   align-items: center;

@@ -1,6 +1,9 @@
 {
   "name": "familyvault",
   "version": "1.0.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "description": "FamilyVault · 家史馆 - 开源家庭记忆操作系统",
   "private": true,
   "workspaces": [
@@ -13,7 +16,14 @@
     "dev:server": "npm run dev --workspace=server",
     "build": "npm run build --workspace=client",
     "start": "npm run start --workspace=server",
-    "test": "node --test tests/smoke.test.mjs tests/boundary.test.mjs tests/plan-comparison.test.mjs"
+    "test": "node --test tests/smoke.test.mjs tests/boundary.test.mjs tests/plan-comparison.test.mjs",
+    "staging": "node scripts/staging.mjs",
+    "staging:acceptance": "node scripts/staging-acceptance.mjs",
+    "upgrade:acceptance": "node scripts/upgrade-acceptance.mjs",
+    "docker:acceptance": "node scripts/docker-acceptance.mjs",
+    "security:gate": "node scripts/dependency-security-gate.mjs",
+    "verify:build": "node scripts/verify-client-build.mjs",
+    "android:acceptance": "node scripts/android-build-acceptance.mjs"
   },
   "keywords": [
     "family",
@@ -26,6 +36,18 @@
   "author": "XiaoJiao-07",
   "license": "MIT",
   "devDependencies": {
-    "concurrently": "^8.2.2"
+    "concurrently": "^8.2.2",
+    "playwright": "^1.66.1"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "15.0.8"
+    },
+    "nodemon": {
+      "minimatch": "11.0.18"
+    },
+    "@capacitor/assets": {
+      "node-html-parser": "9.0.22"
+    }
   }
 }

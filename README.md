@@ -168,8 +168,8 @@ AI: 奶奶的红烧肉有什么秘诀吗？您还记得她怎么做的吗？
 
 ### 环境要求
 
-- Node.js >= 18.x
-- npm >= 9.x
+- Node.js >= 24.x（Node.js 24 为 Maintenance LTS，Node.js 26 为当前 Active LTS；Docker 镜像与 CI 主构建仍使用 Node.js 24，CI 运行时兼容矩阵同时验证 Node.js 24/26；Node.js 20 已停止支持）
+- npm >= 10.x
 - Git
 
 ### Docker 一键部署（推荐）
@@ -177,13 +177,28 @@ AI: 奶奶的红烧肉有什么秘诀吗？您还记得她怎么做的吗？
 ```bash
 git clone https://github.com/XiaoJiao-07/FamilyVault.git
 cd FamilyVault
-JWT_SECRET=$(openssl rand -hex 32) docker compose up -d
+export JWT_SECRET=$(openssl rand -hex 32)
+export MEDIA_SECRET=$(openssl rand -hex 32)
+# 首次部署（数据库还没有任何用户）必须显式提供以下两项凭证，缺失/过弱将拒绝启动：
+export ADMIN_PASSWORD='<至少 16 位强密码，建议 openssl rand -base64 24 生成>'
+export INITIAL_INVITATION_CODE='<6-64 位大写字母/数字/下划线/连字符，用于首个注册邀请码>'
+docker compose up -d
 
-# 首次启动会创建管理员并打印账号信息
-docker logs familyvault
+# 首次启动只提示初始化完成，不会把管理员密码或初始邀请码写入日志；
+# 请从密钥管理/受控环境变量中妥善保存上述凭证。
+docker compose logs familyvault
 ```
 
 访问 `http://localhost:3000`（生产模式，单端口同时提供前端与 API）。
+
+> 首次初始化安全说明：数据库为空时必须配置 `ADMIN_PASSWORD`（生产至少 16 位且不得为弱/占位口令）与 `INITIAL_INVITATION_CODE`（6-64 位 `A-Z0-9_-`），服务端拒绝在缺少或弱凭证时启动，也不会把密码/邀请码输出到标准日志或错误日志。已有用户的数据库升级/重启不需要这两个变量。环境变量与首次部署流程见 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 第 1、2 节。
+
+> **单实例部署限制（重要）**：当前数据库采用 `sql.js`（SQLite 整库载入内存 + 单写者原子落盘），**仅支持单实例/单容器运行**，禁止水平扩展：不要使用 `docker compose up --scale familyvault=N`（N>1）、Kubernetes `replicas > 1`、多主机共享数据卷或滚动更新期间新旧进程并发写同一数据目录。服务端不提供可靠的重复写入进程自动检测（启动仅输出单实例提示日志，不宣称检测能力），必须由部署编排保证同一 `database.sqlite` 只有一个写进程。数据库从 `.bak` 自动恢复后，服务端会在监听端口前强制撤销全部历史会话并要求重新登录（撤销落盘失败则拒绝启动）；恢复待撤销标记写入、恢复后撤销落盘及**标记清理（unlink + 父目录 fsync）**都要求**目录 fsync 成功**（POSIX 对目录 `fsync`；Windows 使用可写目录句柄 `fsync`/`FlushFileBuffers`），平台或文件系统不支持/失败时自动恢复 fail-closed 中止或撤销/标记清理失败拒绝启动（未监听端口），不降级为 best-effort；标记清理失败不回滚已落盘撤销，下次启动重新检查并处理残留标记。详见运行手册第 14、15、16 节。
+
+> 正式发布前请按 [docs/RELEASE_OPERATIONS_RUNBOOK.md](docs/RELEASE_OPERATIONS_RUNBOOK.md) 执行环境变量配置、数据库迁移、媒体备份/恢复、密钥轮换、回滚与灾难恢复演练。
+> 可重复的隔离 Staging 部署与验收：`node scripts/staging-acceptance.mjs`（生命周期：`node scripts/staging.mjs init|start|health|stop|status|clean`）。
+> 跨版本 Schema 升级验收（旧版本数据库 fixture → 当前 Schema v3）：`node scripts/upgrade-acceptance.mjs`（或 `npm run upgrade:acceptance`）；Schema 版本与兼容/回滚边界见运行手册第 3 节。
+> Docker 真实部署验收（镜像构建、Compose 配置、缺密钥失败、注册/登录/家庭数据、媒体上传与备份、容器重建后数据/媒体持久化、唯一 project 清理）：`npm run docker:acceptance`（需要 Docker 与 Docker Compose v2，CI 的 `docker-deploy-acceptance` Job 会实际执行）；容器内 `database.sqlite`、`uploads/`、`media-archive/` 统一由命名卷 `familyvault-data` 挂载到 `/app/data`，缺少 `JWT_SECRET`/`MEDIA_SECRET` 时 `docker compose up` 直接失败。
 
 ### 本地开发
 
@@ -200,7 +215,8 @@ npm install
 # 3. 配置环境变量
 cd server
 cp .env.example .env
-# 编辑 .env 文件，填入你的 API Key（可选）
+# 编辑 .env：填入 ADMIN_PASSWORD 与 INITIAL_INVITATION_CODE（首次初始化必填），
+# API Key 可选；详见 docs/QUICKSTART.md 与 docs/RELEASE_OPERATIONS_RUNBOOK.md
 
 # 4. 启动开发环境（前后端同时启动）
 cd ..
@@ -280,7 +296,8 @@ FamilyVault/
 │
 ├── data/                      # 本地数据存储（gitignore）
 │   ├── database.sqlite
-│   └── uploads/
+│   ├── uploads/               # 媒体源文件（上传目录）
+│   └── media-archive/         # 媒体不可变备份（<familyId>/<sha256>/<filename>）
 │
 ├── docs/                      # 项目文档
 │   ├── QUICKSTART.md          # 快速开始指南
@@ -335,9 +352,20 @@ WHISPER_API_URL=http://localhost:8080/inference
 # 数据库
 DATABASE_PATH=../data/database.sqlite
 
-# JWT 密钥
-JWT_SECRET=your_jwt_secret_change_this_in_production
+# JWT 与媒体签名密钥（生产必填强随机值，例如 openssl rand -hex 32；两者不得相同）
+JWT_SECRET=replace_with_openssl_rand_hex_32
+MEDIA_SECRET=replace_with_openssl_rand_hex_32
+
+# 媒体上传与二进制备份目录（可选，默认 data/uploads 与 data/media-archive）
+UPLOAD_DIR=../data/uploads
+MEDIA_BACKUP_DIR=../data/media-archive
+
+# 媒体链接公网基地址与代理 Host 白名单（可选；生产使用外部 ASR 转写时推荐显式配置 PUBLIC_BASE_URL）
+# PUBLIC_BASE_URL=https://vault.example.com
+# ALLOWED_HOSTS=vault.example.com
 ```
+
+> 说明：媒体访问链接与会话绑定（不含 JWT），退出登录、会话过期/撤销或成员被移除后旧链接立即失效；反向代理部署请按 `docs/RELEASE_OPERATIONS_RUNBOOK.md` 第 13 节配置 `PUBLIC_BASE_URL` / `ALLOWED_HOSTS` 与 `TRUST_PROXY`。
 
 ### 如何获取 API Key
 

@@ -1,27 +1,9 @@
-import axios from 'axios'
-
-// 创建 axios 实例
-const request = axios.create({
-  baseURL: '/api',
-  timeout: 60000,
-  headers: {
-    'Content-Type': 'application/json'
-  }
-})
-
-// 响应拦截器
-request.interceptors.response.use(
-  response => {
-    return response.data
-  },
-  error => {
-    console.error('API 请求失败:', error)
-    return Promise.reject(error)
-  }
-)
+// 第三十九阶段：历史 API 封装统一复用 utils/api.js 的受保护请求实例（Token 绑定、401 归属校验、隔离阻断门禁），
+// 不再单独创建绕过会话保护的 axios 实例。当前业务页面仅使用公开的 geoApi（/api/geo 无需登录）。
+import { apiRequest as request } from '../utils/api.js'
 
 /**
- * 采访相关 API
+ * 采访相关 API（当前无业务调用方，保留兼容）
  */
 export const interviewApi = {
   // 获取所有采访对象
@@ -56,7 +38,7 @@ export const interviewApi = {
 }
 
 /**
- * 上传相关 API
+ * 上传相关 API（当前无业务调用方，保留兼容）
  */
 export const uploadApi = {
   // 上传音频并转文字
@@ -87,57 +69,7 @@ export const uploadApi = {
 }
 
 /**
- * 图谱相关 API
- */
-export const graphApi = {
-  // 获取完整图谱数据
-  getFullGraph() {
-    return request.get('/graph/full')
-  },
-
-  // 获取家族成员
-  getMembers() {
-    return request.get('/graph/members')
-  },
-
-  // 获取家族关系
-  getRelationships() {
-    return request.get('/graph/relationships')
-  },
-
-  // 添加家族成员
-  addMember(data) {
-    return request.post('/graph/members', data)
-  },
-
-  // 添加家族关系
-  addRelationship(data) {
-    return request.post('/graph/relationships', data)
-  }
-}
-
-/**
- * 时光胶囊 API
- */
-export const capsuleApi = {
-  // 创建胶囊
-  createCapsule(data) {
-    return request.post('/capsule', data)
-  },
-
-  // 获取所有胶囊
-  getCapsules() {
-    return request.get('/capsule')
-  },
-
-  // 解锁胶囊
-  unlockCapsule(id) {
-    return request.post(`/capsule/${id}/unlock`)
-  }
-}
-
-/**
- * 地图相关 API
+ * 地图相关 API（服务端公开接口，无需登录；仍经统一请求头与响应处理）
  */
 export const geoApi = {
   // 地名 → 坐标（返回 WGS-84，前端负责转 GCJ-02）
@@ -160,7 +92,5 @@ export const geoApi = {
 export default {
   interview: interviewApi,
   upload: uploadApi,
-  graph: graphApi,
-  capsule: capsuleApi,
   geo: geoApi
 }

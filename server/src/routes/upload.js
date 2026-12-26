@@ -3,10 +3,35 @@ import multer from 'multer'
 import path from 'path'
 import fs from 'fs'
 import crypto from 'crypto'
-import { fileURLToPath } from 'url'
-import { getDatabase, autoSave } from '../models/database.js'
-import { authRequired } from './auth.js'
+import { getDatabase } from '../models/database.js'
+import { createAuthGuard } from './auth.js'
 import { transcribeAudio } from '../services/whisperService.js'
+import { getUploadDir, getMediaBackupDir } from '../config/paths.js'
+import { resolveMediaPublicOrigin } from '../config/httpPolicy.js'
+import {
+  sha256File,
+  inspectMediaFile,
+  verifyFamilyMedia,
+  buildFamilyMediaManifest,
+  resolveMediaPath,
+  isSafeMediaFilename,
+  backupFamilyMediaSync,
+  restoreFamilyMediaSync
+} from '../services/mediaIntegrity.js'
+import {
+  signMediaPath,
+  authorizeMediaAccess,
+  DEFAULT_SIGN_TTL
+} from '../services/mediaAccess.js'
+import {
+  registerMediaFilePersisted,
+  deleteMediaFilePersisted,
+  listFamilyMediaRows
+} from '../services/mediaFiles.js'
+import { detectMediaSignatureFromFile } from '../services/mediaSignature.js'
+
+// 兼容原导出：其他模块/测试可从 upload.js 导入签名函数
+export { signMediaPath }
 
 /**
  * 媒体上传与访问
@@ -16,110 +41,622 @@ import { transcribeAudio } from '../services/whisperService.js'
  * 2. 文件名由服务端随机生成，不采用原始文件名 —— 原实现直接拼接 originalname，
  *    存在路径穿越（../../）风险
  * 3. 不再公开静态目录，改为 HMAC 签名的临时链接；<img> 也能用，泄漏窗口可控
+ * 4. 第六轮：上传登记与删除记录接入持久化边界；删除必须先持久化成功再清理物理文件；
+ *    媒体记录保存 SHA-256，读取与完整性接口会校验存在性与哈希
  */
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
+const SIGN_TTL = DEFAULT_SIGN_TTL
 
-const router = express.Router()
-
-const UPLOAD_DIR = path.join(__dirname, '../../../data/uploads')
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true })
-}
-
-const SIGN_TTL = 60 * 60 * 1000 // 链接有效期 1 小时
-const MEDIA_SECRET = process.env.JWT_SECRET || 'familyvault-dev-secret-change-me'
+// 第十九阶段 P1：家庭媒体响应禁止任何浏览器/中间缓存复用。
+// 旧实现允许浏览器新鲜缓存 1 小时，会让签名失效、退出登录、切换账号或切换家庭后的旧图片/音频/视频
+// 直接从缓存渲染，绕过服务端实时 membership 校验；no-store 强制每次重新鉴权。
+const MEDIA_CACHE_CONTROL = 'private, no-store'
 
 // 语音识别单次上限：qwen3-asr-flash 为 5 分钟 / 10MB，超出的整段会失败，
 // 这里留一点余量提前判定，避免白等一次长请求
 const ASR_MAX_SECONDS = 285
 const ASR_MAX_BYTES = 9.5 * 1024 * 1024
 
-const ALLOWED = {
-  jpeg: { ext: '.jpg', mime: 'image/jpeg', kind: 'image' },
-  jpg: { ext: '.jpg', mime: 'image/jpeg', kind: 'image' },
-  png: { ext: '.png', mime: 'image/png', kind: 'image' },
-  gif: { ext: '.gif', mime: 'image/gif', kind: 'image' },
-  webp: { ext: '.webp', mime: 'image/webp', kind: 'image' },
-  mp3: { ext: '.mp3', mime: 'audio/mpeg', kind: 'audio' },
-  wav: { ext: '.wav', mime: 'audio/wav', kind: 'audio' },
-  m4a: { ext: '.m4a', mime: 'audio/mp4', kind: 'audio' },
-  aac: { ext: '.aac', mime: 'audio/aac', kind: 'audio' },
-  amr: { ext: '.amr', mime: 'audio/amr', kind: 'audio' },
-  ogg: { ext: '.ogg', mime: 'audio/ogg', kind: 'audio' },
-  oga: { ext: '.oga', mime: 'audio/ogg', kind: 'audio' },
-  opus: { ext: '.opus', mime: 'audio/ogg', kind: 'audio' },
-  // 浏览器 MediaRecorder 录音通常是 audio/webm：扩展名与视频相同，按 MIME 再判一次
-  webm: { ext: '.webm', mime: 'audio/webm', kind: 'audio' },
-  mp4: { ext: '.mp4', mime: 'video/mp4', kind: 'video' }
+// 上传请求硬性边界（第十五阶段审计补充）：单文件 + 少量文本字段 + 受限字段名/长度 + 有界 parts。
+// 防止恶意 multipart 通过超大字段值、超长/嵌套字段名、超大数组下标或大量分片耗尽内存/磁盘。
+const DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
+const UPLOAD_LIMITS = {
+  files: 1,
+  fields: 20,
+  fieldSize: 64 * 1024,
+  parts: 24,
+  fieldNameSize: 100,
+  fieldNestingDepth: 4,
+  fieldArrayIndexLimit: 256
 }
 
-/** 扩展名 + MIME 联合判定：audio/webm 这类共用扩展名的录音才不会被当成视频 */
+// busboy 解析畸形 multipart 时抛出的固定错误文案（Multer 会原样 next(err)）
+const MALFORMED_MULTIPART_MESSAGES = new Set([
+  'Malformed content type',
+  'Malformed part header',
+  'Multipart: Boundary not found',
+  'Unexpected end of form',
+  'Unexpected end of file'
+])
+
+function isMalformedMultipartError(err) {
+  if (!err || err.name === 'MulterError' || err.status) return false
+  const message = String(err.message || '')
+  return MALFORMED_MULTIPART_MESSAGES.has(message) ||
+    message.startsWith('Malformed ') ||
+    message.startsWith('Multipart:')
+}
+
+function isAbortedUploadError(err) {
+  const message = String(err?.message || '')
+  return message === 'Request aborted' || message === 'Request closed' || err?.code === 'ECONNRESET'
+}
+
+// 扩展名 -> 允许的 MIME/存储类型/真实文件魔数签名。
+// 第七轮：扩展名、MIME、实际文件内容三者必须同时匹配，任一伪造都会被拒绝。
+const TYPE_DEFS = {
+  jpeg: [{ ext: '.jpg', mime: 'image/jpeg', kind: 'image', signature: 'jpeg' }],
+  jpg: [{ ext: '.jpg', mime: 'image/jpeg', kind: 'image', signature: 'jpeg' }],
+  png: [{ ext: '.png', mime: 'image/png', kind: 'image', signature: 'png' }],
+  gif: [{ ext: '.gif', mime: 'image/gif', kind: 'image', signature: 'gif' }],
+  webp: [{ ext: '.webp', mime: 'image/webp', kind: 'image', signature: 'webp' }],
+  mp3: [{ ext: '.mp3', mime: 'audio/mpeg', kind: 'audio', signature: 'mp3' }],
+  wav: [{ ext: '.wav', mime: 'audio/wav', kind: 'audio', signature: 'wav' }],
+  m4a: [{ ext: '.m4a', mime: 'audio/mp4', kind: 'audio', signature: 'isobmff' }],
+  aac: [{ ext: '.aac', mime: 'audio/aac', kind: 'audio', signature: 'aac' }],
+  amr: [{ ext: '.amr', mime: 'audio/amr', kind: 'audio', signature: 'amr' }],
+  ogg: [{ ext: '.ogg', mime: 'audio/ogg', kind: 'audio', signature: 'ogg' }],
+  oga: [{ ext: '.oga', mime: 'audio/ogg', kind: 'audio', signature: 'ogg' }],
+  opus: [
+    { ext: '.opus', mime: 'audio/ogg', kind: 'audio', signature: 'ogg' },
+    { ext: '.opus', mime: 'audio/opus', kind: 'audio', signature: 'ogg' }
+  ],
+  // 浏览器 MediaRecorder 录音通常是 audio/webm，视频是 video/webm，按 MIME 区分
+  webm: [
+    { ext: '.webm', mime: 'audio/webm', kind: 'audio', signature: 'webm' },
+    { ext: '.webm', mime: 'video/webm', kind: 'video', signature: 'webm' }
+  ],
+  mp4: [
+    { ext: '.mp4', mime: 'video/mp4', kind: 'video', signature: 'isobmff' },
+    { ext: '.mp4', mime: 'audio/mp4', kind: 'audio', signature: 'isobmff' }
+  ]
+}
+
+function normalizeMime(mime) {
+  return String(mime || '').split(';')[0].trim().toLowerCase()
+}
+
+/** 扩展名 + MIME 联合判定；不匹配或不受支持返回 null（随后再由魔数校验内容） */
 function resolveType(file) {
-  const mime = String(file?.mimetype || '')
-  if (mime.startsWith('audio/')) {
-    const byExt = pickType(file.originalname)
-    const ext = byExt?.ext || (mime.includes('mp4') ? '.m4a' : '.webm')
-    return { ext, mime, kind: 'audio' }
+  const extKey = path.extname(String(file?.originalname || '')).toLowerCase().replace(/^\./, '')
+  const candidates = TYPE_DEFS[extKey]
+  if (!candidates) return null
+  const mime = normalizeMime(file?.mimetype)
+  const def = candidates.find(item => item.mime === mime)
+  if (!def) return null
+  return { ...def, extKey }
+}
+
+function unsupportedMediaTypeError() {
+  const error = new Error('文件扩展名与 MIME 类型不匹配或不受支持')
+  error.status = 415
+  error.code = 'UNSUPPORTED_MEDIA_TYPE'
+  return error
+}
+
+function queryOne(db, sql, params = []) {
+  const stmt = db.prepare(sql)
+  try {
+    stmt.bind(params)
+    if (stmt.step()) return stmt.getAsObject()
+    return null
+  } finally {
+    stmt.free()
   }
-  return pickType(file?.originalname)
 }
 
-function pickType(originalName) {
-  const ext = path.extname(String(originalName || '')).toLowerCase().replace('.', '')
-  return ALLOWED[ext] || null
-}
+/**
+ * 创建上传路由。默认使用生产 getDatabase / getUploadDir / 持久化驱动；
+ * 测试可注入内存数据库、临时上传目录与持久化 save（用于故障注入）。
+ */
+export function createUploadRouter(deps = {}) {
+  const resolveDb = deps.getDatabase || getDatabase
+  const resolveUploadDir = deps.getUploadDir || getUploadDir
+  const resolveBackupDir = deps.getBackupDir || getMediaBackupDir
+  const persistenceOptions = deps.persistenceOptions || {}
+  const env = deps.env || process.env
+  const transcribe = deps.transcribeAudio || transcribeAudio
+  // 第二十阶段：认证中间件与上传路由共享同一数据库解析器（会话校验必须查同一库）
+  const requireAuth = createAuthGuard(resolveDb, { transport: deps.authTransport })
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, UPLOAD_DIR),
-  filename: (req, file, cb) => {
+  const router = express.Router()
+
+  const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+      try {
+        const dir = resolveUploadDir()
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+        cb(null, dir)
+      } catch (error) {
+        cb(error)
+      }
+    },
+    filename: (req, file, cb) => {
+      const type = resolveType(file)
+      // 服务端随机命名，不使用用户提供的文件名
+      cb(null, `${Date.now()}-${crypto.randomUUID()}${type ? type.ext : ''}`)
+    }
+  })
+
+  const maxFileSize = parseInt(process.env.MAX_FILE_SIZE, 10) || DEFAULT_MAX_FILE_SIZE
+  const upload = multer({
+    storage,
+    limits: { ...UPLOAD_LIMITS, fileSize: maxFileSize },
+    fileFilter: (req, file, cb) => {
+      if (resolveType(file)) return cb(null, true)
+      cb(unsupportedMediaTypeError())
+    }
+  })
+
+  /** 中间件：当前用户的家庭 */
+  async function withFamily(req, res, next) {
+    try {
+      const db = await resolveDb()
+      const membership = queryOne(db, 'SELECT * FROM family_memberships WHERE user_id = ?', [
+        Number(req.user.sub)
+      ])
+      if (!membership) {
+        return res.status(409).json({ success: false, message: '账号还没有归属家庭' })
+      }
+      req.db = db
+      req.familyId = Number(membership.family_id)
+      next()
+    } catch (error) {
+      next(error)
+    }
+  }
+
+  /** 只清理本次刚上传失败的新文件；绝不触碰其他已有媒体文件 */
+  function cleanupFailedUpload(file) {
+    if (!file?.path || !file?.filename) return
+    try {
+      const base = path.resolve(resolveUploadDir())
+      const target = path.resolve(String(file.path))
+      if (!target.startsWith(base + path.sep)) return
+      if (path.basename(target) !== file.filename) return
+      if (fs.existsSync(target)) fs.unlinkSync(target)
+    } catch (error) {
+      console.error('cleanup failed upload error:', error?.message || error)
+    }
+  }
+
+  function signedUrlFor(req, filename) {
+    return signMediaPath(filename, {
+      familyId: req.familyId,
+      userId: Number(req.user.sub),
+      // 第二十阶段：媒体链接绑定会话 sid（不是 JWT 本身），退出登录后随会话撤销
+      sessionId: req.user.sid,
+      ttl: SIGN_TTL
+    })
+  }
+
+  /**
+   * 上传文件落盘并登记媒体记录：
+   * 1) 校验类型/文件存在并计算 SHA-256；
+   * 2) 持久化 INSERT（含 sha256）；失败返回 503，调用方清理本次新文件；
+   * 3) 成功返回绑定家庭+用户的签名链接。
+   */
+  async function persistUploadedMedia(req, file, expectedKind, urlForClient = true) {
     const type = resolveType(file)
-    // 服务端随机命名，不使用用户提供的文件名
-    cb(null, `${Date.now()}-${crypto.randomUUID()}${type ? type.ext : ''}`)
-  }
-})
+    if (!type || type.kind !== expectedKind) {
+      return {
+        ok: false,
+        status: 400,
+        body: { success: false, message: expectedKind === 'image' ? '只支持图片' : '只支持音频' }
+      }
+    }
+    const dir = resolveUploadDir()
+    const filePath = resolveMediaPath(dir, file.filename)
+    if (!filePath || !fs.existsSync(filePath)) {
+      return { ok: false, status: 500, body: { success: false, message: '上传文件写入失败' } }
+    }
 
-const upload = multer({
-  storage,
-  limits: { fileSize: parseInt(process.env.MAX_FILE_SIZE, 10) || 100 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    if (resolveType(file)) return cb(null, true)
-    cb(new Error('不支持的文件类型'))
-  }
-})
+    // P1-2：扩展名 + MIME 已通过后，再按真实文件字节校验魔数，三者必须一致
+    const detectedSignature = detectMediaSignatureFromFile(filePath)
+    if (detectedSignature !== type.signature) {
+      return {
+        ok: false,
+        status: 415,
+        body: {
+          success: false,
+          reason: 'media-type-mismatch',
+          message: '上传文件内容与扩展名/MIME 类型不一致',
+          expected: type.signature,
+          detected: detectedSignature
+        }
+      }
+    }
 
-/** 生成带过期时间的签名路径 */
-export function signMediaPath(filename, ttl = SIGN_TTL) {
-  const expires = Date.now() + ttl
-  const sig = crypto
-    .createHmac('sha256', MEDIA_SECRET)
-    .update(`${filename}:${expires}`)
-    .digest('base64url')
-  return `/api/upload/${encodeURIComponent(filename)}?e=${expires}&s=${sig}`
+    let sha256
+    try {
+      sha256 = await sha256File(filePath)
+    } catch (error) {
+      console.error('hash uploaded media failed:', error?.message || error)
+      return { ok: false, status: 500, body: { success: false, message: '读取上传文件失败' } }
+    }
+
+    const registered = registerMediaFilePersisted(req.db, {
+      filename: file.filename,
+      originalName: file.originalname,
+      mimeType: type.mime,
+      size: file.size,
+      kind: type.kind,
+      familyId: req.familyId,
+      userId: Number(req.user.sub),
+      sha256
+    }, persistenceOptions)
+
+    if (!registered.ok) {
+      return {
+        ok: false,
+        status: registered.status || 503,
+        body: registered.body || { success: false, message: '上传失败' }
+      }
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        ...registered.data,
+        url: urlForClient ? signedUrlFor(req, file.filename) : null,
+        sha256,
+        kind: type.kind,
+        size: file.size,
+        expiresIn: SIGN_TTL / 1000
+      }
+    }
+  }
+
+  /** 上传图片 */
+  router.post('/image', requireAuth, withFamily, upload.single('image'), async (req, res) => {
+    let persisted = false
+    try {
+      if (!req.file) return res.status(400).json({ success: false, message: '请上传图片' })
+      const result = await persistUploadedMedia(req, req.file, 'image')
+      if (!result.ok) {
+        cleanupFailedUpload(req.file)
+        return res.status(result.status).json(result.body)
+      }
+      persisted = true
+      return res.json({ success: true, data: result.data })
+    } catch (error) {
+      if (!persisted) cleanupFailedUpload(req.file)
+      console.error('upload image failed:', error)
+      return res.status(500).json({ success: false, message: '上传失败' })
+    }
+  })
+
+  /** 上传音频并转文字 */
+  router.post('/audio', requireAuth, withFamily, upload.single('audio'), async (req, res) => {
+    let persisted = false
+    try {
+      if (!req.file) return res.status(400).json({ success: false, message: '请上传音频' })
+      const result = await persistUploadedMedia(req, req.file, 'audio')
+      if (!result.ok) {
+        cleanupFailedUpload(req.file)
+        return res.status(result.status).json(result.body)
+      }
+      persisted = true
+
+      const media = result.data
+      const duration = Number(req.body.duration) || 0
+      let transcription = ''
+      let demo = false
+      let asr = null
+      let skipped = null
+
+      // 太短的录音（<0.8s）多半是误触；过长（>5min / >10MB）超出识别上限，都跳过
+      const tooShort = duration > 0 && duration < 0.8
+      const tooLong = duration > ASR_MAX_SECONDS || req.file.size > ASR_MAX_BYTES
+      const publicUrl = tooShort || tooLong ? null : publicMediaUrl(req, media.url, env)
+
+      if (tooLong) skipped = 'too_long'
+
+      if (publicUrl) {
+        try {
+          const transcribeResult = await transcribe({ audioPath: req.file.path, publicUrl })
+          transcription = transcribeResult.text || ''
+          demo = Boolean(transcribeResult.demo)
+          asr = transcribeResult.provider || null
+          if (transcribeResult.unavailable) {
+            asr = null
+            skipped = 'unavailable'
+          }
+        } catch (err) {
+          console.error('transcribe failed:', err.message)
+          skipped = 'failed'
+        }
+      }
+
+      return res.json({
+        success: true,
+        data: { ...media, transcription, demo, asr, skipped, duration }
+      })
+    } catch (error) {
+      if (!persisted) cleanupFailedUpload(req.file)
+      console.error('upload audio failed:', error)
+      return res.status(500).json({ success: false, message: '上传失败' })
+    }
+  })
+
+  /** 媒体完整性检查（存在性 + SHA-256 校验；只读，不修改文件） */
+  router.get('/integrity', requireAuth, withFamily, async (req, res) => {
+    try {
+      const report = await verifyFamilyMedia(req.db, req.familyId, {
+        uploadDir: resolveUploadDir()
+      })
+      return res.json({ success: true, data: report })
+    } catch (error) {
+      console.error('media integrity check failed:', error)
+      return res.status(500).json({ success: false, message: '完整性检查失败' })
+    }
+  })
+
+  /** 媒体备份/归档清单（只读设计输出，不复制/移动/删除文件） */
+  router.get('/manifest', requireAuth, withFamily, async (req, res) => {
+    try {
+      const manifest = await buildFamilyMediaManifest(req.db, req.familyId, {
+        uploadDir: resolveUploadDir()
+      })
+      return res.json({ success: true, data: manifest })
+    } catch (error) {
+      console.error('media manifest failed:', error)
+      return res.status(500).json({ success: false, message: '生成媒体清单失败' })
+    }
+  })
+
+  /**
+   * 真实媒体二进制备份：只读取上传目录，按 <familyId>/<sha256>/<filename> 写入不可变备份目录。
+   * 备份前校验源文件 SHA-256，失败明确返回失败；已有备份绝不覆盖；不移动/删除源文件。
+   */
+  router.post('/backup', requireAuth, withFamily, async (req, res) => {
+    try {
+      const result = backupFamilyMediaSync(req.db, req.familyId, {
+        uploadDir: resolveUploadDir(),
+        backupDir: resolveBackupDir(),
+        mediaRows: listFamilyMediaRows(req.db, req.familyId)
+      })
+      if (!result.ok) {
+        return res.status(result.status || 409).json({
+          success: false,
+          reason: 'media-backup-failed',
+          message: result.message || '媒体备份失败',
+          data: { summary: result.summary, items: result.items }
+        })
+      }
+      return res.json({ success: true, data: result })
+    } catch (error) {
+      console.error('media backup failed:', error)
+      return res.status(503).json({ success: false, reason: 'media-backup-failed', message: '媒体备份失败' })
+    }
+  })
+
+  /**
+   * 从备份恢复缺失媒体：先校验备份 SHA-256，再临时文件+校验+不覆盖落位。
+   * 仅恢复当前登录家庭自己的媒体，已有不同内容的文件绝不覆盖。
+   */
+  router.post('/restore', requireAuth, withFamily, async (req, res) => {
+    try {
+      const result = restoreFamilyMediaSync(req.db, req.familyId, {
+        uploadDir: resolveUploadDir(),
+        backupDir: resolveBackupDir(),
+        mediaRows: listFamilyMediaRows(req.db, req.familyId)
+      })
+      if (!result.ok) {
+        return res.status(result.status || 409).json({
+          success: false,
+          reason: 'media-restore-failed',
+          message: result.message || '媒体恢复失败',
+          data: { summary: result.summary, items: result.items }
+        })
+      }
+      return res.json({ success: true, data: result })
+    } catch (error) {
+      console.error('media restore failed:', error)
+      return res.status(503).json({ success: false, reason: 'media-restore-failed', message: '媒体恢复失败' })
+    }
+  })
+
+  /** 为已存在的文件批量换取新的签名链接（链接过期后用） */
+  router.get('/sign', requireAuth, withFamily, async (req, res) => {
+    try {
+      const names = String(req.query.names || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .slice(0, 50)
+
+      const urls = {}
+      for (const name of names) {
+        if (!isSafeMediaFilename(name)) continue
+        const row = queryOne(
+          req.db,
+          'SELECT filename FROM media_files WHERE filename = ? AND family_id = ?',
+          [name, req.familyId]
+        )
+        if (row) urls[name] = signedUrlFor(req, row.filename)
+      }
+      return res.json({ success: true, urls, expiresIn: SIGN_TTL / 1000 })
+    } catch (error) {
+      console.error('sign media failed:', error)
+      return res.status(500).json({ success: false, message: '签名失败' })
+    }
+  })
+
+  /** 读取文件：签名有效 + 当前家庭归属匹配 + 文件存在且哈希完整才返回 */
+  router.get('/:filename', async (req, res) => {
+    // 所有媒体响应（含失败响应）均不缓存，确保撤销/过期/切换账号后必须回到服务端重新授权
+    res.setHeader('Cache-Control', MEDIA_CACHE_CONTROL)
+    res.setHeader('Pragma', 'no-cache')
+    try {
+      const filename = String(req.params.filename || '')
+      if (!isSafeMediaFilename(filename)) {
+        return res.status(400).end()
+      }
+
+      const db = await resolveDb()
+      const auth = authorizeMediaAccess(db, {
+        filename,
+        familyId: req.query.f,
+        userId: req.query.u,
+        sessionId: req.query.sid,
+        expires: req.query.e,
+        signature: req.query.s
+      })
+      if (!auth.ok) {
+        return res.status(auth.status).json({
+          success: false,
+          reason: auth.reason,
+          message: auth.message
+        })
+      }
+
+      const filePath = resolveMediaPath(resolveUploadDir(), filename)
+      if (!filePath) return res.status(400).end()
+
+      const integrity = await inspectMediaFile(filePath, auth.row)
+      if (!integrity.exists) return res.status(404).end()
+      const failed = integrity.status === 'hash-mismatch' ||
+        integrity.status === 'size-mismatch' ||
+        integrity.status === 'unreadable'
+      if (failed) {
+        console.error('media integrity failed:', filename, integrity.status)
+        return res.status(409).json({
+          success: false,
+          reason: 'media-integrity-failed',
+          status: integrity.status
+        })
+      }
+
+      res.setHeader('Content-Type', auth.row.mime_type || 'application/octet-stream')
+      res.setHeader('Cache-Control', MEDIA_CACHE_CONTROL)
+      res.setHeader('Pragma', 'no-cache')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader('X-Media-SHA256', integrity.actualSha256 || '')
+      res.setHeader('X-Media-Integrity', integrity.status === 'ok' ? 'verified' : 'unverified')
+      return res.sendFile(filePath)
+    } catch (error) {
+      console.error('serve media failed:', error)
+      return res.status(500).end()
+    }
+  })
+
+  /** 删除自己家庭的媒体：先持久化删除记录，成功后才清理物理文件 */
+  router.delete('/:filename', requireAuth, withFamily, async (req, res) => {
+    try {
+      const filename = String(req.params.filename || '')
+      if (!isSafeMediaFilename(filename)) {
+        return res.status(400).json({ success: false, message: '媒体文件名无效' })
+      }
+
+      const deleted = deleteMediaFilePersisted(
+        req.db,
+        { filename, familyId: req.familyId },
+        persistenceOptions
+      )
+      if (!deleted.ok) {
+        return res.status(deleted.status || 500).json(
+          deleted.body || { success: false, message: '删除失败' }
+        )
+      }
+
+      // 记录删除已持久化成功，才允许清理物理文件；清理失败仅留下可重试的孤儿文件，不丢数据
+      const filePath = resolveMediaPath(resolveUploadDir(), filename)
+      let fileRemoved = false
+      let cleanupPending = false
+      if (filePath && fs.existsSync(filePath)) {
+        try {
+          fs.unlinkSync(filePath)
+          fileRemoved = true
+        } catch (error) {
+          cleanupPending = true
+          console.error('physical media cleanup failed after persisted delete:', error?.message || error)
+        }
+      }
+      return res.json({
+        success: true,
+        data: { filename, fileRemoved, cleanupPending }
+      })
+    } catch (error) {
+      console.error('delete media failed:', error)
+      return res.status(500).json({ success: false, message: '删除失败' })
+    }
+  })
+
+  // multer 类型/大小/协议错误：返回明确 4xx，而不是落入通用 500
+  router.use((err, req, res, next) => {
+    if (err?.code === 'UNSUPPORTED_MEDIA_TYPE') {
+      return res.status(415).json({
+        success: false,
+        reason: 'unsupported-media-type',
+        message: '文件扩展名与 MIME 类型不匹配或不受支持'
+      })
+    }
+    if (err?.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
+        success: false,
+        reason: 'file-too-large',
+        message: '上传文件超过大小限制'
+      })
+    }
+    if (err?.name === 'MulterError') {
+      return res.status(400).json({
+        success: false,
+        reason: 'upload-error',
+        message: err.message || '上传请求无效'
+      })
+    }
+    if (isMalformedMultipartError(err)) {
+      return res.status(400).json({
+        success: false,
+        reason: 'malformed-multipart',
+        message: '上传请求格式无效'
+      })
+    }
+    if (isAbortedUploadError(err)) {
+      if (!res.headersSent && !res.destroyed && !req.destroyed) {
+        return res.status(400).json({
+          success: false,
+          reason: 'upload-aborted',
+          message: '上传已中断'
+        })
+      }
+      return res.destroy()
+    }
+    return next(err)
+  })
+
+  return router
 }
 
 /**
  * 拼出媒体文件的公网绝对地址（供第三方语音识别服务下载）
  * 托管网关对 /api 有 sharecode 保护，链接上必须带上它才能被外部拉取。
+ *
+ * 第二十阶段 P2：来源必须通过 httpPolicy.resolveMediaPublicOrigin 严格解析：
+ * - 优先使用校验通过的 PUBLIC_BASE_URL；
+ * - 动态来源受 Express trust proxy 控制、Host 严格校验并受 ALLOWED_HOSTS 白名单约束；
+ * - 解析失败返回 null（跳过外部 ASR 拉取），绝不回退到客户端可伪造的 X-Forwarded-Host/Proto。
  */
-function publicMediaUrl(req, signedPath) {
-  const base = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '') || origin(req)
-  if (!base) return null
+function publicMediaUrl(req, signedPath, env = process.env) {
+  if (!signedPath) return null
+  const origin = resolveMediaPublicOrigin(req, env)
+  if (!origin.ok) return null
+  const base = origin.base
 
   const sharecode = resolveSharecode(req)
   const tail = sharecode ? `&sharecode=${encodeURIComponent(sharecode)}` : ''
   return `${base}${signedPath}${tail}`
-}
-
-function origin(req) {
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
-    .split(',')[0]
-    .trim()
-  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '')
-    .split(',')[0]
-    .trim()
-  if (!host) return null
-  return `${proto}://${host}`
 }
 
 function resolveSharecode(req) {
@@ -141,212 +678,7 @@ function parseSharecode(referer) {
   }
 }
 
-function verifySignature(filename, expires, sig) {
-  const exp = Number(expires)
-  if (!exp || !sig) return false
-  if (Date.now() > exp) return false
-  const expected = crypto
-    .createHmac('sha256', MEDIA_SECRET)
-    .update(`${filename}:${exp}`)
-    .digest('base64url')
-  const a = Buffer.from(String(sig))
-  const b = Buffer.from(expected)
-  return a.length === b.length && crypto.timingSafeEqual(a, b)
-}
+// 默认生产路由：坚持在请求时读取 getDatabase/getUploadDir，便于测试替换 exports.createUploadRouter
+const defaultRouter = createUploadRouter()
 
-function queryOne(db, sql, params = []) {
-  const stmt = db.prepare(sql)
-  try {
-    stmt.bind(params)
-    if (stmt.step()) return stmt.getAsObject()
-    return null
-  } finally {
-    stmt.free()
-  }
-}
-
-/** 中间件：当前用户的家庭 */
-async function withFamily(req, res, next) {
-  try {
-    const db = await getDatabase()
-    const membership = queryOne(db, 'SELECT * FROM family_memberships WHERE user_id = ?', [
-      Number(req.user.sub)
-    ])
-    if (!membership) {
-      return res.status(409).json({ success: false, message: '账号还没有归属家庭' })
-    }
-    req.db = db
-    req.familyId = Number(membership.family_id)
-    next()
-  } catch (error) {
-    next(error)
-  }
-}
-
-function saveMedia(req, file) {
-  const type = resolveType(file)
-  req.db.run(
-    `INSERT INTO media_files (filename, original_name, mime_type, size, kind, family_id, uploaded_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [
-      file.filename,
-      String(file.originalname || '').slice(0, 200),
-      type.mime,
-      file.size,
-      type.kind,
-      req.familyId,
-      Number(req.user.sub)
-    ]
-  )
-  autoSave()
-  return {
-    filename: file.filename,
-    url: signMediaPath(file.filename),
-    kind: type.kind,
-    size: file.size,
-    expiresIn: SIGN_TTL / 1000
-  }
-}
-
-/** 上传图片 */
-router.post('/image', authRequired, withFamily, upload.single('image'), (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ success: false, message: '请上传图片' })
-    if (resolveType(req.file)?.kind !== 'image') {
-      fs.unlinkSync(req.file.path)
-      return res.status(400).json({ success: false, message: '只支持图片' })
-    }
-    return res.json({ success: true, data: saveMedia(req, req.file) })
-  } catch (error) {
-    console.error('upload image failed:', error)
-    return res.status(500).json({ success: false, message: '上传失败' })
-  }
-})
-
-/** 上传音频并转文字 */
-router.post('/audio', authRequired, withFamily, upload.single('audio'), async (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ success: false, message: '请上传音频' })
-    if (resolveType(req.file)?.kind !== 'audio') {
-      fs.unlinkSync(req.file.path)
-      return res.status(400).json({ success: false, message: '只支持音频' })
-    }
-
-    const media = saveMedia(req, req.file)
-    const duration = Number(req.body.duration) || 0
-    let transcription = ''
-    let demo = false
-    let asr = null
-    let skipped = null
-
-    // 太短的录音（<0.8s）多半是误触；过长（>5min / >10MB）超出识别上限，都跳过
-    const tooShort = duration > 0 && duration < 0.8
-    const tooLong = duration > ASR_MAX_SECONDS || req.file.size > ASR_MAX_BYTES
-    const publicUrl = tooShort || tooLong ? null : publicMediaUrl(req, media.url)
-
-    if (tooLong) skipped = 'too_long'
-
-    if (publicUrl) {
-      try {
-        const result = await transcribeAudio({ audioPath: req.file.path, publicUrl })
-        transcription = result.text || ''
-        demo = Boolean(result.demo)
-        asr = result.provider || null
-        if (result.unavailable) {
-          asr = null
-          skipped = 'unavailable'
-        }
-      } catch (err) {
-        console.error('transcribe failed:', err.message)
-        skipped = 'failed'
-      }
-    }
-
-    return res.json({
-      success: true,
-      data: { ...media, transcription, demo, asr, skipped, duration }
-    })
-  } catch (error) {
-    console.error('upload audio failed:', error)
-    return res.status(500).json({ success: false, message: '上传失败' })
-  }
-})
-
-/** 为已存在的文件批量换取新的签名链接（链接过期后用） */
-router.get('/sign', authRequired, withFamily, async (req, res) => {
-  try {
-    const names = String(req.query.names || '')
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean)
-      .slice(0, 50)
-
-    const urls = {}
-    for (const name of names) {
-      const row = queryOne(
-        req.db,
-        'SELECT filename FROM media_files WHERE filename = ? AND family_id = ?',
-        [name, req.familyId]
-      )
-      if (row) urls[name] = signMediaPath(row.filename)
-    }
-    return res.json({ success: true, urls, expiresIn: SIGN_TTL / 1000 })
-  } catch (error) {
-    console.error('sign media failed:', error)
-    return res.status(500).json({ success: false, message: '签名失败' })
-  }
-})
-
-/** 读取文件：签名校验通过才返回，且必须是本家庭的文件 */
-router.get('/:filename', async (req, res) => {
-  try {
-    const filename = String(req.params.filename || '')
-    if (filename.includes('/') || filename.includes('\\') || filename.includes('..')) {
-      return res.status(400).end()
-    }
-    if (!verifySignature(filename, req.query.e, req.query.s)) {
-      return res.status(403).json({ success: false, message: '链接无效或已过期' })
-    }
-
-    const db = await getDatabase()
-    const row = queryOne(db, 'SELECT * FROM media_files WHERE filename = ?', [filename])
-    if (!row) return res.status(404).end()
-
-    const filePath = path.join(UPLOAD_DIR, filename)
-    if (!filePath.startsWith(UPLOAD_DIR) || !fs.existsSync(filePath)) {
-      return res.status(404).end()
-    }
-
-    res.setHeader('Content-Type', row.mime_type || 'application/octet-stream')
-    res.setHeader('Cache-Control', 'private, max-age=3600')
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    return res.sendFile(filePath)
-  } catch (error) {
-    console.error('serve media failed:', error)
-    return res.status(500).end()
-  }
-})
-
-/** 删除自己家庭的媒体 */
-router.delete('/:filename', authRequired, withFamily, async (req, res) => {
-  try {
-    const filename = String(req.params.filename || '')
-    const row = queryOne(
-      req.db,
-      'SELECT * FROM media_files WHERE filename = ? AND family_id = ?',
-      [filename, req.familyId]
-    )
-    if (!row) return res.status(404).json({ success: false, message: '文件不存在' })
-
-    const filePath = path.join(UPLOAD_DIR, filename)
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
-    req.db.run('DELETE FROM media_files WHERE id = ?', [row.id])
-    autoSave()
-    return res.json({ success: true })
-  } catch (error) {
-    console.error('delete media failed:', error)
-    return res.status(500).json({ success: false, message: '删除失败' })
-  }
-})
-
-export default router
+export default defaultRouter

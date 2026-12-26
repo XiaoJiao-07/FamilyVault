@@ -1,0 +1,1035 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-26",
+  "baseline": {
+    "stage": "第十六阶段基线（head 84d07b79a76fe76642155d80d185c3717eb6daa8 的 npm audit --json）",
+    "auditCounts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 16,
+      "high": 1,
+      "critical": 2,
+      "total": 19
+    },
+    "resolvedCounts": {
+      "critical": 0,
+      "high": 0,
+      "moderate": 0,
+      "low": 0,
+      "info": 0,
+      "total": 0
+    },
+    "resolutionSummary": "全部 19 项（critical 2 / high 1 / moderate 16）已通过定向升级与精确 overrides 清除；npm audit / npm audit --omit=dev / --omit=dev --workspace=server 均为 0。"
+  },
+  "records": [
+    {
+      "package": "cross-spawn",
+      "range": "7.0.0 - 7.1.0",
+      "severity": "critical",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@8.6.0 -> @ionic/utils-subprocess@3.0.1 -> cross-spawn@7.0.6",
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/assets@4.0.0 -> @trapezedev/project@7.1.11 -> cross-spawn@7.0.6 / @ionic/utils-subprocess@2.1.14 -> cross-spawn@7.0.6"
+      ],
+      "advisoryIds": [
+        "GHSA-ghv9-86vm-4v8m",
+        "GHSA-m6qr-m48x-3xhh",
+        "GHSA-w3gc-668g-rf8f"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-ghv9-86vm-4v8m",
+          "title": "cross-spawn: Command injection on Windows when spawning batch files",
+          "severity": "critical",
+          "range": ">=7.0.0 <7.1.0",
+          "url": "https://github.com/advisories/GHSA-ghv9-86vm-4v8m"
+        },
+        {
+          "id": "GHSA-m6qr-m48x-3xhh",
+          "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+          "severity": "high",
+          "range": ">=7.0.4 <7.1.0",
+          "url": "https://github.com/advisories/GHSA-m6qr-m48x-3xhh"
+        },
+        {
+          "id": "GHSA-w3gc-668g-rf8f",
+          "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+          "severity": "high",
+          "range": ">=7.0.0 <7.1.1",
+          "url": "https://github.com/advisories/GHSA-w3gc-668g-rf8f"
+        }
+      ],
+      "fixVersion": "cross-spawn >= 7.1.1（实际解析 7.1.2；同时 @capacitor/cli 升级至 9.2.0）",
+      "resolution": "将 Capacitor 三件套升级至 9.2.0 并执行 npm update cross-spawn，父子依赖的 ^7.0.3 范围统一解析到已修复的 cross-spawn@7.1.2；不进入服务端运行镜像，也不打包到 Android APK 运行时代码。",
+      "verification": "npm ls 确认所有路径均为 cross-spawn@7.1.2；Android 构建链路（cap sync + gradlew assembleDebug）在 CI 验证。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；Windows 构建/CLI 工具链风险由版本升级消除。"
+    },
+    {
+      "package": "vite",
+      "range": "<=6.4.5",
+      "severity": "critical",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "vite@5.4.21",
+        "esbuild@0.21.5 / launch-editor server.fs.*"
+      ],
+      "advisoryIds": [
+        "GHSA-4w7w-66w2-5vf9",
+        "GHSA-v6wh-96g9-6wx3",
+        "GHSA-698v-4r3x-3vcv",
+        "GHSA-r825-w8mm-5pxw",
+        "GHSA-587h-7wmj-h5pm",
+        "GHSA-9jrq-w75r-8gcw",
+        "GHSA-rq7h-c2jc-7f22",
+        "GHSA-fx2h-pf6j-xcff",
+        "GHSA-p4f5-76q4-ffq7"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-4w7w-66w2-5vf9",
+          "title": "Vite Vulnerable to Path Traversal in Optimized Deps `.map` Handling",
+          "severity": "moderate",
+          "range": "<=6.4.1",
+          "url": "https://github.com/advisories/GHSA-4w7w-66w2-5vf9"
+        },
+        {
+          "id": "GHSA-v6wh-96g9-6wx3",
+          "title": "launch-editor: NTLMv2 hash disclosure via UNC path handling on Windows",
+          "severity": "moderate",
+          "range": "<=6.4.2",
+          "url": "https://github.com/advisories/GHSA-v6wh-96g9-6wx3"
+        },
+        {
+          "id": "GHSA-698v-4r3x-3vcv",
+          "title": "launch-editor: escapeCmdArgs() omits % escaping on Windows",
+          "severity": "moderate",
+          "range": "<=6.4.3",
+          "url": "https://github.com/advisories/GHSA-698v-4r3x-3vcv"
+        },
+        {
+          "id": "GHSA-r825-w8mm-5pxw",
+          "title": "launch-editor: Editor CLI flag misinterpretation causing arbitrary command execution for some editors",
+          "severity": "moderate",
+          "range": "<=6.4.3",
+          "url": "https://github.com/advisories/GHSA-r825-w8mm-5pxw"
+        },
+        {
+          "id": "GHSA-587h-7wmj-h5pm",
+          "title": "launch-editor: `fs.existsSync()` existence check can be bypassed on Windows",
+          "severity": "high",
+          "range": "<=6.4.3",
+          "url": "https://github.com/advisories/GHSA-587h-7wmj-h5pm"
+        },
+        {
+          "id": "GHSA-9jrq-w75r-8gcw",
+          "title": "Vite: Cross origin script execution through Vite custom middleware",
+          "severity": "low",
+          "range": "<=6.4.3",
+          "url": "https://github.com/advisories/GHSA-9jrq-w75r-8gcw"
+        },
+        {
+          "id": "GHSA-rq7h-c2jc-7f22",
+          "title": "Vite: Files outside `server.fs.allow` could be served when project paths match system paths on non-Windows machine",
+          "severity": "moderate",
+          "range": "<=6.4.3",
+          "url": "https://github.com/advisories/GHSA-rq7h-c2jc-7f22"
+        },
+        {
+          "id": "GHSA-fx2h-pf6j-xcff",
+          "title": "vite: `server.fs.deny` bypass on Windows alternate paths",
+          "severity": "moderate",
+          "range": "<=6.4.2",
+          "url": "https://github.com/advisories/GHSA-fx2h-pf6j-xcff"
+        },
+        {
+          "id": "GHSA-p4f5-76q4-ffq7",
+          "title": "Vite: Network-exposed development server permits remote code execution",
+          "severity": "critical",
+          "range": ">=4.0.0 <6.4.6",
+          "url": "https://github.com/advisories/GHSA-p4f5-76q4-ffq7"
+        }
+      ],
+      "fixVersion": "vite >= 8.4.4（实际 8.4.4）",
+      "resolution": "将 vite 从 5.1.4/5.4.21 主版本升级至 8.4.4，配套 @vitejs/plugin-vue 5.2.4 -> 6.1.2、unplugin-vue-components 0.26.0 -> 32.1.0；vite-plugin-pwa 保持 2.0.0（peer 支持 Vite 8）；清除旧 vite@5.4.21 与 esbuild@0.21.5 残留。",
+      "verification": "npm run build 成功（Vite 8.4.4/rolldown，591ms，PWA 78 条 precache）；client 测试、浏览器 E2E、Staging acceptance 与 Docker 首页/静态资源托管全部通过。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；Vite 8 仅在构建/开发期使用，不进入服务端镜像，生产环境由服务端托管 client/dist 静态产物。"
+    },
+    {
+      "package": "tar",
+      "range": "<=8.0.1",
+      "severity": "high",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0",
+        "@capacitor/cli@8.6.0",
+        "tar@7.5.22"
+      ],
+      "advisoryIds": [
+        "GHSA-25mm-r35j-6hgm",
+        "GHSA-mhqm-9wj8-w7r4",
+        "GHSA-jmj2-9c5q-vw73",
+        "GHSA-hqgx-p3r3-2cfg",
+        "GHSA-gvrf-jx37-rjv5",
+        "GHSA-6wwr-g865-f46r",
+        "GHSA-4pf9-5fpx-xmr6",
+        "GHSA-3wwj-8j6r-q339",
+        "GHSA-98v3-7xjr-fg83",
+        "GHSA-wpwg-r92p-fjjh",
+        "GHSA-rgjp-p5j7-w36x",
+        "GHSA-qv2w-fc3h-pm27",
+        "GHSA-p96f-8xj2-g85p",
+        "GHSA-mpg7-vg3p-wc3m",
+        "GHSA-ffhw-4r4q-5cwv",
+        "GHSA-7c32-79xj-j3jp",
+        "GHSA-72fp-85cc-g945",
+        "GHSA-ph3c-p786-j4rp",
+        "GHSA-xm6h-2993-3ch9",
+        "GHSA-9hmx-4f52-v64x",
+        "GHSA-9239-v992-p74f",
+        "GHSA-5qxq-cgm8-6j7r",
+        "GHSA-343g-5v7x-x325"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-25mm-r35j-6hgm",
+          "title": "node-tar UnpackSync never completes sync-stream extraction after any failing entry (PEND/UNPEND imbalance)",
+          "severity": "high",
+          "range": ">=7.5.22 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-25mm-r35j-6hgm"
+        },
+        {
+          "id": "GHSA-mhqm-9wj8-w7r4",
+          "title": "node-tar: Symlink containment bypass via nested symlink + '..' (lexical linkpath check)",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-mhqm-9wj8-w7r4"
+        },
+        {
+          "id": "GHSA-jmj2-9c5q-vw73",
+          "title": "node-tar: Symlink linkpath containment bypass via entry paths ending in '/.'",
+          "severity": "high",
+          "range": ">=7.5.5 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-jmj2-9c5q-vw73"
+        },
+        {
+          "id": "GHSA-hqgx-p3r3-2cfg",
+          "title": "node-tar: SymbolicLink extraction escapes the extraction directory on non-Windows hosts via a backslash separator differential",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-hqgx-p3r3-2cfg"
+        },
+        {
+          "id": "GHSA-gvrf-jx37-rjv5",
+          "title": "node-tar: Symlink linkpath escape check is lexical: '..' after an in-archive symlink creates symlinks outside the extraction directory",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-gvrf-jx37-rjv5"
+        },
+        {
+          "id": "GHSA-6wwr-g865-f46r",
+          "title": "node-tar: Nested symlink target can escape node-tar extraction root",
+          "severity": "high",
+          "range": ">=7.5.22 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-6wwr-g865-f46r"
+        },
+        {
+          "id": "GHSA-4pf9-5fpx-xmr6",
+          "title": "node-tar: Symlink target escapes the extraction directory through an in-archive symlink chain",
+          "severity": "high",
+          "range": ">=7.5.5 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-4pf9-5fpx-xmr6"
+        },
+        {
+          "id": "GHSA-3wwj-8j6r-q339",
+          "title": "node-tar: Symlink containment bypass via chained symlinks lets tar.x() create links that resolve outside the extraction directory (regression since 7.5.5)",
+          "severity": "high",
+          "range": ">=7.5.5 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-3wwj-8j6r-q339"
+        },
+        {
+          "id": "GHSA-98v3-7xjr-fg83",
+          "title": "node-tar async extraction deadlocks permanently when an entry's linkpath is a hierarchical relative of its own path",
+          "severity": "high",
+          "range": ">=7.5.22 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-98v3-7xjr-fg83"
+        },
+        {
+          "id": "GHSA-wpwg-r92p-fjjh",
+          "title": "node-tar: Incomplete NUL-byte truncation in ustar, GNU, and PAX names causes name differentials and async crashes",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-wpwg-r92p-fjjh"
+        },
+        {
+          "id": "GHSA-rgjp-p5j7-w36x",
+          "title": "node-tar parses PAX extended headers by newline-splitting instead of length-delimiting, causing record dropping and forged-field injection",
+          "severity": "high",
+          "range": ">=7.5.0 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-rgjp-p5j7-w36x"
+        },
+        {
+          "id": "GHSA-qv2w-fc3h-pm27",
+          "title": "node-tar: Archive framing differential from PAX size still being applied to GNU/PAX meta entries via ReadEntry and related size/precedence inconsistencies",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-qv2w-fc3h-pm27"
+        },
+        {
+          "id": "GHSA-p96f-8xj2-g85p",
+          "title": "node-tar: ReadEntry pending PAX size reapplication permits metadata-body file smuggling ",
+          "severity": "moderate",
+          "range": ">=7.0.0 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-p96f-8xj2-g85p"
+        },
+        {
+          "id": "GHSA-mpg7-vg3p-wc3m",
+          "title": "node-tar: Newline injection in PAX extended-header records enables entry-attribute forgery (path overwrite → npm postinstall RCE on Windows)",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-mpg7-vg3p-wc3m"
+        },
+        {
+          "id": "GHSA-ffhw-4r4q-5cwv",
+          "title": "node-tar: Global PAX extended header injects attacker-controlled linkpath into tar.Parser entries, bypassing strict-mode validation",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-ffhw-4r4q-5cwv"
+        },
+        {
+          "id": "GHSA-7c32-79xj-j3jp",
+          "title": "node-tar: A small archive exhausts memory or CPU through path-reservation bookkeeping",
+          "severity": "high",
+          "range": "<8.0.2",
+          "url": "https://github.com/advisories/GHSA-7c32-79xj-j3jp"
+        },
+        {
+          "id": "GHSA-72fp-85cc-g945",
+          "title": "node-tar crashes the process with an uncaught exception on a 4-byte zstd magic header when the Node runtime lacks native zstd",
+          "severity": "high",
+          "range": ">=7.5.22 <8.0.0",
+          "url": "https://github.com/advisories/GHSA-72fp-85cc-g945"
+        },
+        {
+          "id": "GHSA-ph3c-p786-j4rp",
+          "title": "node-tar: Non-finite PAX size (Infinity) bypasses validation, causing extraction entry loss and an uncaught exception when re-packing",
+          "severity": "high",
+          "range": ">=7.0.0 <7.5.24",
+          "url": "https://github.com/advisories/GHSA-ph3c-p786-j4rp"
+        },
+        {
+          "id": "GHSA-xm6h-2993-3ch9",
+          "title": "node-tar PathReservations.getDirs() quadratic memory amplification via unbounded symlink linkpath depth — uncatchable OOM process kill",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-xm6h-2993-3ch9"
+        },
+        {
+          "id": "GHSA-9hmx-4f52-v64x",
+          "title": "node-tar: Decompression within the ratio limit is buffered in memory without backpressure, and zero-size entries queue without bound",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-9hmx-4f52-v64x"
+        },
+        {
+          "id": "GHSA-9239-v992-p74f",
+          "title": "node-tar: Denial of service via unbounded memory allocation bypassing maxDecompressionRatio",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-9239-v992-p74f"
+        },
+        {
+          "id": "GHSA-5qxq-cgm8-6j7r",
+          "title": "node-tar async extract: deep symlink linkpath reaches quadratic getDirs, causing uncatchable heap-exhaustion DoS",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-5qxq-cgm8-6j7r"
+        },
+        {
+          "id": "GHSA-343g-5v7x-x325",
+          "title": "node-tar: Uncapped linkpath drives quadratic getDirs in async path reservation causing uncatchable OOM DoS",
+          "severity": "high",
+          "range": "<8.0.0",
+          "url": "https://github.com/advisories/GHSA-343g-5v7x-x325"
+        }
+      ],
+      "fixVersion": "tar >= 8.0.2（实际解析 8.1.9）",
+      "resolution": "将 @capacitor/cli 从 8.6.0 升级至 9.2.0，其依赖声明由 tar ^7.5.3 变为 tar ^8.0.2，package-lock 实际锁定 tar@8.1.9（修复全部 23 项 High 公告）；同时 @capacitor/core 与 @capacitor/android 同步升级至 9.2.0 保持版本一致。",
+      "verification": "CI 执行 npx cap sync android 与 ./gradlew assembleDebug 并校验 APK 内容；tar 仅用于 Capacitor CLI 的模板/依赖解包（构建期），不进入服务端镜像与 APK。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；Capacitor 9 要求 Node >= 24，项目 engines 已为 >=24.0.0。"
+    },
+    {
+      "package": "@capacitor/assets",
+      "range": "*",
+      "severity": "moderate",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "@capacitor/assets@4.0.0",
+        "node-html-parser@5.4.2",
+        "css-select@4.3.0",
+        "css-what@6.2.2"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "node-html-parser >= 9.0.20（@capacitor/assets 4.0.0 为最新版，通过 overrides 将 node-html-parser 从 5.4.2 提升至 9.0.22）",
+      "resolution": "在根 package.json overrides 中限定 @capacitor/assets > node-html-parser = 9.0.22，锁文件实际解析 node-html-parser@9.0.22 -> css-select@7.0.0 -> css-what@8.1.0；仅本地图标/PWA 资源生成 CLI 使用，不进入服务端镜像与 APK 运行时代码。",
+      "verification": "已验证 @capacitor/assets 模块加载、PwaAssetGenerator 导出，以及 node-html-parser 9.0.22 的 default(html)/querySelector/querySelectorAll/innerText 与 @capacitor/assets 实际调用一致。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；overrides 为针对开发工具的精确版本覆盖，已通过模块加载与选择器 API 验证。"
+    },
+    {
+      "package": "@trapezedev/project",
+      "range": "<=7.1.11",
+      "severity": "moderate",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "@capacitor/assets@4.0.0",
+        "@trapezedev/project@7.1.11",
+        "xcode@3.0.1",
+        "uuid@7.0.3"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "@trapezedev/project >= 7.1.12（实际升级至 7.1.13）",
+      "resolution": "定向 npm update @trapezedev/project：7.1.11 -> 7.1.13，其依赖 xcode@^4.0.0 解析为 xcode@4.0.0（不再依赖 uuid）；@capacitor/assets 仍为最新版 4.0.0。",
+      "verification": "锁文件与 npm ls 确认 xcode@4.0.0 且 uuid@7.0.3 已移除。",
+      "status": "fixed",
+      "remainingRisk": "无；仅本地 @capacitor/assets 图标生成使用。"
+    },
+    {
+      "package": "css-select",
+      "range": "2.1.0 - 6.0.0",
+      "severity": "moderate",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "@capacitor/assets@4.0.0",
+        "node-html-parser@5.4.2",
+        "css-select@4.3.0",
+        "css-what@6.2.2"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "css-select >= 7.0.0（随 node-html-parser 9.0.22 解析为 css-select@7.0.0）",
+      "resolution": "通过 @capacitor/assets > node-html-parser = 9.0.22 的精确 override 消除旧 css-select@4.3.0 链路。",
+      "verification": "node-html-parser@9.0.22 模块加载与选择器 API 冒烟通过；npm audit 已无该条目。",
+      "status": "fixed",
+      "remainingRisk": "无；仅本地图标生成工具使用。"
+    },
+    {
+      "package": "css-what",
+      "range": "2.0.0 - 8.0.0",
+      "severity": "moderate",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "@capacitor/assets@4.0.0",
+        "node-html-parser@5.4.2",
+        "css-select@4.3.0",
+        "css-what@6.2.2"
+      ],
+      "advisoryIds": [
+        "GHSA-4x64-245j-54h4",
+        "GHSA-2xp8-p559-r942",
+        "GHSA-9j36-46c5-8qff"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-4x64-245j-54h4",
+          "title": "css-what accepts and re-emits raw CSS structural delimiters in selectors (scope-escape / CSS injection in consumers)",
+          "severity": "moderate",
+          "range": ">=3.0.0 <8.1.0",
+          "url": "https://github.com/advisories/GHSA-4x64-245j-54h4"
+        },
+        {
+          "id": "GHSA-2xp8-p559-r942",
+          "title": "css-what: Deeply nested selectors overflow the parser call stack",
+          "severity": "moderate",
+          "range": ">=2.0.0 <8.1.0",
+          "url": "https://github.com/advisories/GHSA-2xp8-p559-r942"
+        },
+        {
+          "id": "GHSA-9j36-46c5-8qff",
+          "title": "css-what: Serializing deeply nested selector ASTs exhausts the call stack",
+          "severity": "moderate",
+          "range": ">=3.0.0 <8.1.0",
+          "url": "https://github.com/advisories/GHSA-9j36-46c5-8qff"
+        }
+      ],
+      "fixVersion": "css-what >= 8.1.0（随 node-html-parser 9.0.22 -> css-select 7.0.0 解析为 css-what@8.1.0）",
+      "resolution": "通过 @capacitor/assets > node-html-parser = 9.0.22 的精确 override 升级整条解析链至 css-select@7.0.0 + css-what@8.1.0。",
+      "verification": "npm ls 确认 css-what@8.1.0；node-html-parser 选择器 API 冒烟通过。",
+      "status": "fixed",
+      "remainingRisk": "无；仅本地图标生成工具使用。"
+    },
+    {
+      "package": "esbuild",
+      "range": "<=0.24.2",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "vite@5.4.21",
+        "esbuild@0.21.5"
+      ],
+      "advisoryIds": [
+        "GHSA-67mh-4wv8-2f99"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-67mh-4wv8-2f99",
+          "title": "esbuild enables any website to send any requests to the development server and read the response",
+          "severity": "moderate",
+          "range": "<=0.24.2",
+          "url": "https://github.com/advisories/GHSA-67mh-4wv8-2f99"
+        }
+      ],
+      "fixVersion": "vite >= 8.4.4（Vite 8 使用 rolldown 替代 esbuild，锁定后不再安装 esbuild）",
+      "resolution": "将 vite 从 5.4.21 升级到 8.4.4（同时 @vitejs/plugin-vue 升级至 6.1.2、unplugin-vue-components 升级至 32.1.0），并通过 npm dedupe 清除旧 vite@5.4.21 / esbuild@0.21.5 残留。",
+      "verification": "npm ls 确认无 esbuild 安装；npm run build（Vite 8.4.4 + rolldown）成功并生成 PWA 产物。",
+      "status": "fixed",
+      "remainingRisk": "无；esbuild 仅作为 Vite 5 开发服务器依赖存在，已随主版本升级移除。"
+    },
+    {
+      "package": "glob",
+      "range": "<=14.0.5",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency) -> vite-plugin-pwa@2.0.0 -> workbox-build@7.4.1 -> glob@11.1.0",
+        "familyvault-client@1.0.0 -> @capacitor/cli@8.6.0 -> rimraf@6.1.3 -> glob@13.0.6"
+      ],
+      "advisoryIds": [
+        "GHSA-3g3m-2fjr-6pw4",
+        "GHSA-qxr8-q827-836c",
+        "GHSA-c6wh-w8c3-cv3g"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-3g3m-2fjr-6pw4",
+          "title": "Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal",
+          "severity": "moderate",
+          "range": ">=9.0.0 <13.0.7",
+          "url": "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4"
+        },
+        {
+          "id": "GHSA-qxr8-q827-836c",
+          "title": "Glob : `ignore` patterns lack the braceExpandMax limit applied to `pattern`",
+          "severity": "moderate",
+          "range": ">=13.0.5 <=14.0.5",
+          "url": "https://github.com/advisories/GHSA-qxr8-q827-836c"
+        },
+        {
+          "id": "GHSA-c6wh-w8c3-cv3g",
+          "title": "Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces",
+          "severity": "moderate",
+          "range": "<=14.0.5",
+          "url": "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g"
+        }
+      ],
+      "fixVersion": "glob >= 14.0.6（实际解析 15.0.8）",
+      "resolution": "两条路径定向处理：(1) 根 package.json overrides 限定 workbox-build > glob = 15.0.8；(2) npm update rimraf 使 @capacitor/cli@9.2.0 的 rimraf 6.1.3 -> 6.1.5（依赖 glob ^15.0.3）。未做全量依赖树升级。",
+      "verification": "npm run build 成功，PWA 生成 78 条 precache 清单与 dist/sw.js；workbox-build 仅使用 globSync API，在 glob 15.0.8 下构建产物正常；npm audit 清零。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；overrides 仅作用于构建期 workbox-build，已通过真实构建与 PWA 产物校验。"
+    },
+    {
+      "package": "minimatch",
+      "range": "7.0.0 - 11.0.7",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency) -> unplugin-vue-components@0.26.0 -> minimatch@9.0.9",
+        "familyvault-server@1.0.0 (devDependency) -> nodemon@3.1.14 -> minimatch@10.2.6",
+        "familyvault-client@1.0.0 (devDependency) -> vite-plugin-pwa@2.0.0 -> workbox-build@7.4.1 -> glob@11.1.0 -> minimatch@10.2.6"
+      ],
+      "advisoryIds": [
+        "GHSA-g3hv-75wg-m249",
+        "GHSA-c859-jr93-m5j4"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-g3hv-75wg-m249",
+          "title": "minimatch has potential denial of service via globparts amplification",
+          "severity": "moderate",
+          "range": ">=7.0.0 <11.0.1",
+          "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249"
+        },
+        {
+          "id": "GHSA-c859-jr93-m5j4",
+          "title": "minimatch: minimatch.escape() output matches more or less than the literal input",
+          "severity": "moderate",
+          "range": ">=7.4.0 <=11.0.7",
+          "url": "https://github.com/advisories/GHSA-c859-jr93-m5j4"
+        }
+      ],
+      "fixVersion": "minimatch >= 11.0.8（实际解析 11.0.18）",
+      "resolution": "(1) unplugin-vue-components 从 0.26.0 升级至 32.1.0（改用 picomatch/tinyglobby，不再依赖 minimatch）；(2) 根 package.json overrides 限定 nodemon > minimatch = 11.0.18；(3) glob 升级至 15.0.8 后其依赖 minimatch ^11.0.16 自然解析到 11.0.18。仅 Nodemon 开发工具使用，不在运行镜像。",
+      "verification": "npm ls 确认无 minimatch 9/10 实例（filelist 下的 minimatch@5.1.9 不在受影响范围）；nodemon 的 require(\"minimatch\") 匹配 API 与 start 行为冒烟通过。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；nodemon override 已通过匹配行为验证，且 Nodemon 仅为开发期热重载工具。"
+    },
+    {
+      "package": "node-cron",
+      "range": "3.0.2 - 3.0.3",
+      "severity": "moderate",
+      "scope": "server-runtime",
+      "dependencyPath": [
+        "familyvault-server@1.0.0 -> node-cron@3.0.3",
+        "node-cron@3.0.3 -> uuid@8.3.2"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "node-cron >= 4.6.0（官方 4.x 稳定版；4.6.0 为零依赖实现）",
+      "resolution": "server/package.json 将 node-cron 从 ^3.0.3 升级到 ^4.6.0，package-lock.json 实际锁定 4.6.0，uuid@8.3.2 随旧依赖链彻底移除。经核查 server/src 生产代码当前未导入/注册任何 node-cron 定时任务，运行时不受调度语义变化影响；新增专项测试覆盖 v4 的 schedule/createTask 起始语义、stop/start/destroy 取消、IANA 时区 getNextRun、noOverlap 防重入与异常事件隔离。",
+      "verification": "server/tests/node-cron-upgrade.test.mjs 全部通过；server 全量测试通过；server-only 安装与 Docker 验收确认容器内 node-cron@4.6.0 且无 uuid。",
+      "status": "fixed",
+      "remainingRisk": "无已知漏洞；若未来在 server 代码中启用定时任务，应遵循 node-cron 4.x 文档使用 schedule/createTask、显式 timezone 与 noOverlap，并补充业务级验收。"
+    },
+    {
+      "package": "node-html-parser",
+      "range": "3.0.0 - 9.0.19",
+      "severity": "moderate",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "@capacitor/assets@4.0.0",
+        "node-html-parser@5.4.2",
+        "css-select@4.3.0",
+        "css-what@6.2.2"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "node-html-parser >= 9.0.20（实际解析 9.0.22）",
+      "resolution": "根 package.json overrides 限定 @capacitor/assets > node-html-parser = 9.0.22；@capacitor/assets@4.0.0 为当前最新版且精确锁定 5.4.2，因此采用精确 override + 兼容性验证，仅影响本地资源生成 CLI。",
+      "verification": "验证 node-html-parser 9.0.22 的 default(html)/querySelector/querySelectorAll/innerText 与 @capacitor/assets PWA 生成器调用方式一致，且 @capacitor/assets 模块正常加载。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；若未来 @capacitor/assets 发布原生支持新解析器的版本，应移除 override 并恢复原生版本范围。"
+    },
+    {
+      "package": "nodemon",
+      "range": ">=3.1.12",
+      "severity": "moderate",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-server@1.0.0 (devDependency)",
+        "nodemon@3.1.14",
+        "minimatch@10.2.6"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "nodemon 所依赖的 minimatch 修复版本 >= 11.0.8",
+      "resolution": "nodemon 3.1.14 已是当前最新版，其声明 minimatch ^10.2.1 无法自然跨主版本；通过根 package.json overrides 限定 nodemon > minimatch = 11.0.18，并验证 nodemon/lib/monitor/match.js 使用的 minimatch(path, pattern, opts) API 行为一致（含 ignore 规则）。",
+      "verification": "nodemon 匹配模块冒烟与 node --check / CLI 启动验证通过；npm audit 已无该条目。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；仅在 npm run dev 使用，不进入生产运行镜像。"
+    },
+    {
+      "package": "terser",
+      "range": "5.0.0 - 5.51.2",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "vite-plugin-pwa@2.0.0",
+        "workbox-build@7.4.1",
+        "@rollup/plugin-terser@1.0.2",
+        "terser@5.51.2"
+      ],
+      "advisoryIds": [
+        "GHSA-6jpm-p5cq-9q44"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-6jpm-p5cq-9q44",
+          "title": "Terser: Input sourcemap sourcesContent leaks, revealing input source code",
+          "severity": "moderate",
+          "range": ">=5.0.0 <5.51.3",
+          "url": "https://github.com/advisories/GHSA-6jpm-p5cq-9q44"
+        }
+      ],
+      "fixVersion": "terser >= 5.51.3（实际解析 5.51.4）",
+      "resolution": "定向 npm update terser 在兼容范围内将 5.51.2 升级到 5.51.4（同时满足 Vite 的 terser peer 范围）。",
+      "verification": "npm run build 成功，PWA workbox 构建使用 terser 5.51.4 正常压缩产物。",
+      "status": "fixed",
+      "remainingRisk": "无。"
+    },
+    {
+      "package": "unplugin-vue-components",
+      "range": "0.24.1 - 28.0.0",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "unplugin-vue-components@0.26.0",
+        "minimatch@9.0.9"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "unplugin-vue-components >= 28.1.0（实际升级至 32.1.0）",
+      "resolution": "将 unplugin-vue-components 从 0.26.0 升级至 32.1.0（最新稳定版，支持 Vite 8，不再依赖 minimatch）；VantResolver 用法保持兼容。",
+      "verification": "Vite 8 构建成功、自动组件解析（client/components.d.ts 与 dist 产物）正常；页面/E2E 回归通过。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；插件主版本跨度较大，已通过构建与浏览器 E2E 验证运行与产物。"
+    },
+    {
+      "package": "uuid",
+      "range": "<11.1.1",
+      "severity": "moderate",
+      "scope": "server-runtime",
+      "dependencyPath": [
+        "familyvault-server@1.0.0 -> node-cron@3.0.3 -> uuid@8.3.2",
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/assets@4.0.0 -> @trapezedev/project@7.1.11 -> xcode@3.0.1 -> uuid@7.0.3"
+      ],
+      "advisoryIds": [
+        "GHSA-w5hq-g745-h8pq"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-w5hq-g745-h8pq",
+          "title": "uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided",
+          "severity": "moderate",
+          "range": "<11.1.1",
+          "url": "https://github.com/advisories/GHSA-w5hq-g745-h8pq"
+        }
+      ],
+      "fixVersion": "uuid >= 11.1.1（通过移除受影响旧链路，生产闭包不再包含 uuid）",
+      "resolution": "不直接 override uuid：node-cron 升级至 4.6.0（零依赖）移除 uuid@8.3.2；@trapezedev/project 升级至 7.1.13 -> xcode@4.0.0（不再依赖 uuid）移除 uuid@7.0.3。npm audit 对 server 生产闭包、--omit=dev 与全量依赖均为 0 条。",
+      "verification": "server-only 安装与 Docker 验收确认 /app/node_modules 无 uuid；npm audit 全量 0。",
+      "status": "fixed",
+      "remainingRisk": "无；两条受影响链路均已通过主版本/定向升级消除，uuid 仅作为语义化版本被 jsonwebtoken 的 semver 依赖间接使用（无 uuid 包）。"
+    },
+    {
+      "package": "vite-plugin-pwa",
+      "range": ">=1.2.0",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "vite-plugin-pwa@2.0.0",
+        "workbox-build@7.4.1",
+        "glob@11.1.0 / minimatch@10.2.6"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "通过 workbox-build > glob overrides 修复传递依赖（vite-plugin-pwa 2.0.0 为最新版，支持 Vite 8）",
+      "resolution": "保留 vite-plugin-pwa@2.0.0（不降级到不支持 Vite 8 的 1.1.0），通过 workbox-build > glob = 15.0.8 修复其传递链中的 glob/minimatch 告警。",
+      "verification": "Vite 8 构建成功并生成 dist/sw.js、dist/workbox-*.js 与 78 条 precache 清单；PWA 产物校验通过。",
+      "status": "fixed",
+      "remainingRisk": "无；插件本身未被替代，传递依赖 override 已通过真实构建验证。"
+    },
+    {
+      "package": "workbox-build",
+      "range": ">=7.4.0",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "vite-plugin-pwa@2.0.0",
+        "workbox-build@7.4.1",
+        "glob@11.1.0",
+        "minimatch@10.2.6"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "workbox-build 7.4.1 为最新版；通过 workbox-build > glob = 15.0.8 修复传递依赖",
+      "resolution": "workbox-build 7.4.1 声明 glob ^11.0.1，上游暂无修复版本；根 package.json overrides 限定 workbox-build > glob = 15.0.8（其依赖 minimatch ^11.0.16 -> 11.0.18），并验证 workbox-build 仅调用 globSync API，兼容 glob 15。",
+      "verification": "npm run build 实际执行 workbox generateSW 成功，产出 78 条 precache 与 sw.js；npm audit 清零。",
+      "status": "fixed",
+      "remainingRisk": "无已知残余漏洞；override 作用于构建期，已通过真实 PWA 构建验证。"
+    },
+    {
+      "package": "xcode",
+      "range": "0.9.2 - 3.0.2-nightly.20251125002453809.sha.e6b981ec",
+      "severity": "moderate",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency)",
+        "@capacitor/assets@4.0.0",
+        "@trapezedev/project@7.1.11",
+        "xcode@3.0.1",
+        "uuid@7.0.3"
+      ],
+      "advisoryIds": [],
+      "advisories": [],
+      "fixVersion": "xcode >= 4.0.0（随 @trapezedev/project 7.1.13 解析为 4.0.0）",
+      "resolution": "定向 npm update @trapezedev/project 至 7.1.13，其依赖 xcode ^4.0.0 解析为 xcode@4.0.0（不再依赖 uuid）；@capacitor/cli 9.2.0 同样使用 xcode@4.0.0。",
+      "verification": "npm ls 确认仅存在 xcode@4.0.0，旧嵌套 uuid@7.0.3 已移除。",
+      "status": "fixed",
+      "remainingRisk": "无；仅为 Capacitor 相关本地工具链的传递依赖。"
+    },
+    {
+      "package": "plist",
+      "range": "<5.0.1",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> plist@3.1.1",
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> native-run@2.1.0 -> plist@3.1.1",
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1",
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "simple-plist",
+      "range": "*",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> xcode@4.0.0 -> simple-plist@1.3.1 -> plist@3.1.1",
+        "familyvault-client@1.0.0 -> @capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> xcode@4.0.0 -> simple-plist@1.3.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "xcode",
+      "range": ">=0.8.3",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0 -> xcode@4.0.0",
+        "familyvault-client@1.0.0 -> @capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> xcode@4.0.0"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "native-run",
+      "range": ">=1.1.0",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 -> @capacitor/cli@9.2.0",
+        "@capacitor/cli@9.2.0 -> native-run@2.1.0 -> plist@3.1.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "@capacitor/cli",
+      "range": ">=1.0.0-alpha.0",
+      "severity": "high",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (dependencies 中的构建 CLI 工具，非 Web 运行代码) -> @capacitor/cli@9.2.0",
+        "@capacitor/cli@9.2.0 -> plist@3.1.1 / native-run@2.1.0 / xcode@4.0.0 -> simple-plist@1.3.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：仅存在于客户端构建/开发工具链（Capacitor CLI/资源生成，不进入 server 生产镜像、不随客户端静态产物或 Android 应用发布）；最新 @capacitor/cli@9.2.1 仍声明 plist ^3.1.0，无兼容修复版本；不强制 override 到 ESM/主版本 plist 5.x/6.x，等待上游升级后移除。逐项评估见 docs/security/PLIST_DEPENDENCY_ASSESSMENT_STAGE35.md。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "@capacitor/assets",
+      "range": ">=1.0.1",
+      "severity": "high",
+      "scope": "client-build",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/assets@4.0.0",
+        "@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1 / xcode@4.0.0 -> simple-plist@1.3.1"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：仅存在于客户端构建/开发工具链（资源生成 devDependency，不进入 server 生产镜像、不随客户端静态产物或 Android 应用发布）；最新 @capacitor/assets@4.0.0 仍经 @trapezedev/project 使用 plist ^3.x，无兼容修复版本；不强制 override，等待上游升级后移除。逐项评估见 docs/security/PLIST_DEPENDENCY_ASSESSMENT_STAGE35.md。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "@trapezedev/project",
+      "range": "*",
+      "severity": "high",
+      "scope": "dev-tool",
+      "dependencyPath": [
+        "familyvault-client@1.0.0 (devDependency) -> @capacitor/assets@4.0.0",
+        "@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13 -> plist@3.1.1 / xcode@4.0.0"
+      ],
+      "advisoryIds": [
+        "GHSA-rwwr-mcmf-whxp"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-rwwr-mcmf-whxp",
+          "title": "plist has uncontrolled recursion in its binary property-list parser",
+          "severity": "high",
+          "range": "<5.0.1",
+          "url": "https://github.com/advisories/GHSA-rwwr-mcmf-whxp"
+        }
+      ],
+      "fixVersion": "无上游兼容修复版本（修复版 plist >=5.0.1 为 ESM/主版本变更；上游（2026-12-25 复核最新）@capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x）",
+      "resolution": "accepted：该链路仅存在于客户端构建/开发工具（Capacitor CLI/资源生成，不进入 server 生产闭包、不随客户端静态产物发布）；不强制 override 到 ESM/主版本 plist 5.x 以免破坏 CommonJS 工具链；等待上游升级后移除。",
+      "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
+      "status": "accepted",
+      "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    }
+  ],
+  "reviewLog": [
+    {
+      "date": "2026-12-24",
+      "stage": "第三十三阶段",
+      "summary": "axios 由 1.21.0 升级至 1.23.0 并固定为 fixed；7 项 plist 工具链 High 因上游最新版本仍声明 plist ^3.x、修复版为 ESM 主版本而维持 accepted。",
+      "auditTotal": 0,
+      "acceptedCount": 7,
+      "fixedCount": 19
+    },
+    {
+      "date": "2026-12-25",
+      "stage": "第三十四阶段",
+      "summary": "复核依赖树与上游声明未变化：npm audit 全部范围 total=0，依赖门禁 ok=true/errors=0/warnings=0；仍实际安装 plist@3.1.1，7 项 plist 工具链记录保持 accepted（不改为 fixed、不删除、不伪造修复）；若审计再次报告，门禁继续要求这 7 条记录存在；待上游适配 plist 5.x 后实际升级并移除。",
+      "auditTotal": 0,
+      "serverProdClosure": {
+        "packages": 107,
+        "installScripts": 0,
+        "critical": 0,
+        "high": 0
+      },
+      "acceptedCount": 7,
+      "fixedCount": 19
+    },
+    {
+      "date": "2026-12-25",
+      "stage": "第三十五阶段",
+      "summary": "逐项复核 plist 工具链 7 项 accepted High（GHSA-rwwr-mcmf-whxp）：实际树仍 plist@3.1.1；2026-12-25 registry 核对最新 @capacitor/cli@9.2.1、@capacitor/assets@4.0.0、@trapezedev/project@7.1.13、native-run@2.1.0、simple-plist@1.3.1、xcode@4.0.0 均仍声明 plist ^3.x；修复版 plist@5.0.1/6.0.2 为 ESM 主版本且不兼容现有 CJS 工具链，无安全升级路径（强制 override 禁止）；确认服务端生产镜像（仅 server workspace 生产依赖）、Web 静态产物与 Android 应用均不含 plist，暴露面仅开发/CI 构建机解析不受信 plist 时的 DoS。7 项维持 accepted 并更正 @capacitor/cli 分类标注为“构建 CLI 工具（client dependencies）”；不改为 fixed、不删除记录。npm audit 全范围 total=0（不据此宣称已修复）；详见 docs/security/PLIST_DEPENDENCY_ASSESSMENT_STAGE35.md。",
+      "auditTotal": 0,
+      "actualTree": {
+        "plist": "3.1.1"
+      },
+      "prodRuntimeIncludes": false,
+      "upstreamLatestStillRequiresPlist3": true,
+      "acceptedCount": 7,
+      "fixedCount": 19
+    },
+    {
+      "date": "2026-12-26",
+      "stage": "第三十八阶段",
+      "summary": "复核 7 项 plist 工具链 High（GHSA-rwwr-mcmf-whxp）未变化：实际安装仍为 plist@3.1.1（@capacitor/cli@9.2.0、native-run@2.1.0、xcode@4.0.0 -> simple-plist@1.3.1、@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13）；2026-12-26 registry 核对 @capacitor/cli 最新 9.2.1 仍声明 plist ^3.1.0，native-run@2.1.0 声明 plist ^3.1.0，simple-plist@1.3.1 声明 plist ^3.0.5，@trapezedev/project@7.1.13 声明 plist ^3.0.4，@capacitor/assets 最新 4.0.0；plist 最新 6.0.2（5.0.1+ 为 ESM 主版本）不兼容 CommonJS 工具链，无上游兼容安全修复版本。分层确认：服务端生产依赖闭包 107 包/0 安装脚本/无 plist；客户端运行时与 Android 静态产物不含 plist；仅客户端构建工具链（@capacitor/cli 为 client dependencies 构建 CLI，@capacitor/assets 为 devDependencies 资源生成）包含。维持 7 项 accepted（不改为 fixed、不删除记录、不强制 override）；npm audit 全范围 total=0 与门禁 ok=true 均不视为已修复。",
+      "auditTotal": 0,
+      "actualTree": {
+        "plist": "3.1.1"
+      },
+      "serverProdClosure": {
+        "packages": 107,
+        "installScripts": 0,
+        "critical": 0,
+        "high": 0
+      },
+      "prodRuntimeIncludes": false,
+      "upstreamLatestStillRequiresPlist3": true,
+      "compatibleUpstreamFixAvailable": false,
+      "acceptedCount": 7,
+      "fixedCount": 19
+    },
+    {
+      "date": "2026-12-26",
+      "stage": "第三十九阶段",
+      "summary": "持续复核 7 项 plist 工具链 High（GHSA-rwwr-mcmf-whxp）未变化：实际树仍 plist@3.1.1（@capacitor/cli@9.2.0、native-run@2.1.0、xcode@4.0.0 -> simple-plist@1.3.1、@capacitor/assets@4.0.0 -> @trapezedev/project@7.1.13）；2026-12-26 registry 核对 @capacitor/cli 最新 9.2.1 仍依赖 plist ^3.1.0，native-run@2.1.0 依赖 ^3.1.0，simple-plist@1.3.1 依赖 ^3.0.5，@trapezedev/project@7.1.13 依赖 ^3.0.4，xcode@4.0.0 依赖 simple-plist ^1.3.1，@capacitor/assets@4.0.0；plist 最新 6.0.2（5.x/6.x 为 ESM 主版本），无上游兼容安全修复。分层：服务端生产依赖闭包 107 包/0 安装脚本/无 plist；客户端运行时与 Android 静态产物不含 plist；仅客户端构建工具链。维持 7 项 accepted（不改为 fixed、不删除记录、不强制 override）；npm audit 全范围 total=0 与门禁 ok=true 不视为已修复。",
+      "auditTotal": 0,
+      "actualTree": {
+        "plist": "3.1.1"
+      },
+      "serverProdClosure": {
+        "packages": 107,
+        "installScripts": 0,
+        "critical": 0,
+        "high": 0
+      },
+      "prodRuntimeIncludes": false,
+      "upstreamLatestStillRequiresPlist3": true,
+      "compatibleUpstreamFixAvailable": false,
+      "acceptedCount": 7,
+      "fixedCount": 19
+    }
+  ]
+}
