@@ -1416,3 +1416,11 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 - `server/tests/deployment-single-instance-r35.test.mjs`：compose/Dockerfile 单实例与单卷配置、健康检查接线、运行手册约束。
 - `client/tests/token-storage-r35.test.mjs`：退出清理、旧标签页失效、超限预检不发起请求（Token 威胁模型与 Cookie 迁移设计见 `docs/security/TOKEN_STORAGE_THREAT_MODEL.md`）。
 - `server/tests/persistence-assessment.test.mjs`：由源码字符串断言迁移为真实文件系统/真实 SQLite/真实 HTTP 落盘读回。
+
+## 28. 前端会话同步与 CSP 运维约束（第三十六阶段）
+
+- **CSP 下发位置**：`server/src/config/csp.js` 生成策略，`server/src/app.js` 在所有 HTTP 响应通过 `Content-Security-Policy` 响应头统一下发；不得改回 `<meta>` 标签或添加 `unsafe-eval` / 脚本 `unsafe-inline`。完整策略与来源白名单见 `docs/security/FRONTEND_SESSION_CSP_STAGE36.md`。
+- **内联脚本 hash 维护**：`client/index.html` 的 Android 8 polyfill 内联脚本由 SHA-256 hash 精确放行；若修改该脚本，必须同步重新执行 `npm run build` 并提交更新后的 `client/dist/index.html`，否则服务端计算出的 hash 与浏览器加载的 HTML 不一致会导致首屏脚本被拦截。服务端在缺少内联脚本时 fail-closed 拒绝启动同源 CSP 构造。
+- **新增/变更托管域名时**：若更换云存储签名域名、地图瓦片域名或 OAuth 中继域名，必须同步更新 `server/src/config/csp.js` 中 `img-src`/`media-src`/`connect-src` 白名单，并复跑 `node --test server/tests/csp-policy-r36.test.mjs` 与 `node --test e2e/session-csp-r36.test.mjs`，不得通过放宽 `default-src` 或放行 `unsafe-*` 掩盖。
+- **Staging 先行**：`npm run staging:acceptance` 第 2 步已验证 CSP 头与内联脚本 hash 匹配；发布前仍需执行 `npm run build`、`node --test e2e/session-csp-r36.test.mjs`、Android 模拟器 `csp-webview` 项与 Docker 部署验收。
+- **多标签页会话同步**：`storage` 事件单实例注册，退出/账号切换/家庭指针变化会使旧会话上传与已渲染页面立即失效；部署方无需额外配置，但不得关闭浏览器同源存储或注入改写 `localStorage` 的网关脚本。

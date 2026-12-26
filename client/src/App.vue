@@ -6,7 +6,8 @@
          会在新账号界面短暂或持续显示旧家庭内容；改为每次路由进入都重新挂载，
          以 localStorage 当前作用域重新读取，彻底避免跨账号/跨家庭缓存泄漏。 -->
     <router-view v-slot="{ Component, route }">
-      <component :is="Component" :key="route.fullPath" />
+      <!-- 会话失效代数变化时强制重挂载：立即清除已渲染的旧家庭页面 DOM 与内存状态 -->
+      <component :is="Component" :key="`${route.fullPath}::${sessionEpoch}`" />
     </router-view>
 
     <!-- 底部导航栏：登录/欢迎等独立页面不显示 -->
@@ -24,8 +25,10 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import storage from '@/utils/storage'
+import { clearMediaCache } from '@/utils/media'
 
 const tabs = [
   { path: '/', icon: 'home-o', label: '首页' },
@@ -37,6 +40,23 @@ const tabs = [
 
 const route = useRoute()
 const router = useRouter()
+// 会话代数：退出/账号切换/跨标签页会话变化时递增，用于强制重挂载旧家庭页面
+const sessionEpoch = ref(storage.sessionEpoch)
+let unsubscribeSession = null
+
+onMounted(() => {
+  unsubscribeSession = storage.onSessionInvalidated((event) => {
+    sessionEpoch.value = event.epoch
+    // 清理旧页面可访问的敏感内存态与媒体签名链接缓存
+    clearMediaCache()
+    try { sessionStorage.removeItem('fv_cloud_connected') } catch { /* ignore */ }
+  })
+})
+
+onUnmounted(() => {
+  if (unsubscribeSession) unsubscribeSession()
+  unsubscribeSession = null
+})
 
 const activeTab = computed(() => {
   // 故事记录、记忆地点、家族档案这些不在底部导航里：

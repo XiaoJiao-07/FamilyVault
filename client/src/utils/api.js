@@ -136,10 +136,12 @@ export const authAPI = {
         success: false,
         isolationBlocked: true,
         reason: cleared.reason,
-        message: cleared.message
+        message: cleared.message,
+        tokenCleared: cleared.tokenCleared === true,
+        blockPersisted: cleared.blockPersisted === true
       }
     }
-    return { success: true }
+    return { success: true, tokenCleared: true }
   },
 
   // 检查登录状态（不在这里覆盖本地用户；由路由守卫完成账号切换归档后再保存）
@@ -214,11 +216,16 @@ export const authAPI = {
 // 数据同步 API
 export const syncAPI = {
   async uploadData(key, value) {
+    const token = localStorage.getItem(TOKEN_KEY)
+    if (!token) return { success: false, reason: 'session-invalidated', message: '会话已退出，已停止上传' }
     if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
       return { success: false, reason: 'payload-too-large', message: '数据过大：单个数据值序列化后不能超过 2MB' }
     }
     try {
       await request.put(`/data/${encodeURIComponent(key)}`, { value })
+      if (localStorage.getItem(TOKEN_KEY) !== token) {
+        return { success: false, reason: 'session-invalidated', message: '会话已变更，已放弃本次上传结果' }
+      }
       return { success: true }
     } catch (error) {
       return { success: false, message: errorMessage(error, '上传失败') }
@@ -235,12 +242,20 @@ export const syncAPI = {
   },
 
   async syncAllData(localData) {
+    const token = localStorage.getItem(TOKEN_KEY)
+    if (!token) return { success: false, reason: 'session-invalidated', message: '会话已退出，已停止同步' }
     try {
       for (const [key, value] of Object.entries(localData)) {
+        if (localStorage.getItem(TOKEN_KEY) !== token) {
+          return { success: false, reason: 'session-invalidated', message: '会话已变更，已停止同步' }
+        }
         if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
           return { success: false, reason: 'payload-too-large', message: '数据过大：单个数据值序列化后不能超过 2MB' }
         }
         await request.put(`/data/${encodeURIComponent(key)}`, { value })
+      }
+      if (localStorage.getItem(TOKEN_KEY) !== token) {
+        return { success: false, reason: 'session-invalidated', message: '会话已变更，已放弃本次同步结果' }
       }
       return { success: true, remoteData: localData }
     } catch (error) {

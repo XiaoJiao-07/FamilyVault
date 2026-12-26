@@ -64,6 +64,9 @@ jobs:
       - name: 媒体缓存撤销端到端验收（第十九阶段：跨账号/家庭切换/退出/签名过期）
         run: node --test e2e/media-cache-revocation-e2e.test.mjs
 
+      - name: 多标签页会话同步与 CSP 端到端验收（第三十六阶段：真实双页面/策略拦截/兼容）
+        run: node --test e2e/session-csp-r36.test.mjs
+
       - name: Staging 部署验收（隔离环境）
         run: npm run staging:acceptance
 

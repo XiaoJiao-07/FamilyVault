@@ -42,10 +42,37 @@ function isolationRedirect(reason, extra = {}) {
   }
 }
 
+function removeStoredKey(storageImpl, key) {
+  if (!storageImpl) return { ok: false, error: new Error('storage unavailable') }
+  try {
+    storageImpl.removeItem(key)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error }
+  }
+}
+
+function notifyTokenCleared(storage, reason) {
+  if (storage && typeof storage.emitSessionInvalidation === 'function') {
+    storage.emitSessionInvalidation({ source: 'session-cleared', reason })
+  }
+}
+
+function markBlockSafely(storage, detail) {
+  if (!storage || typeof storage.markIsolationBlock !== 'function') return { persisted: false }
+  try {
+    return storage.markIsolationBlock(detail)
+  } catch (error) {
+    return { persisted: false, error }
+  }
+}
+
 /**
  * 安全清理本地会话（退出 / 401 / 认证检查失败）。
  * 成功：旧作用域已归档、活动指针与 token/user 已清除。
- * 失败：保留旧作用域与活动指针（不删唯一副本），仅移除认证 token，返回 ok=false 供调用方阻断。
+ * 失败：保留旧作用域与活动指针（不删唯一副本）与隔离阻断标记；始终尽最大努力移除认证 token，
+ *       并返回结构化错误（ok=false、isolationBlocked=true、reason、tokenCleared、blockPersisted）。
+ * 任何失败路径都不得清除隔离阻断标记来伪装退出成功。
  */
 export function clearSessionWithGuard({
   storage,
@@ -53,28 +80,43 @@ export function clearSessionWithGuard({
   reason = 'logout',
   userId = null
 } = {}) {
+  const activeFamilyId = typeof storage?.getActiveFamilyId === 'function' ? storage.getActiveFamilyId() : null
+
   if (!storage || typeof storage.onSessionCleared !== 'function') {
-    return { ok: false, isolationBlocked: true, reason: 'storage-unavailable', message: '存储层不可用，无法安全清理会话' }
+    const tokenRemoval = removeStoredKey(storageImpl, TOKEN_KEY)
+    return {
+      ok: false,
+      isolationBlocked: true,
+      reason: 'storage-unavailable',
+      familyId: activeFamilyId,
+      tokenCleared: tokenRemoval.ok,
+      message: '存储层不可用，无法安全清理会话',
+      detail: tokenRemoval.error || null
+    }
   }
 
   let cleared
   try {
     cleared = storage.onSessionCleared({ reason, userId })
   } catch (error) {
-    const marked = storage.markIsolationBlock
-      ? storage.markIsolationBlock({
-          reason: 'archive-failed',
-          source: reason,
-          familyId: typeof storage.getActiveFamilyId === 'function' ? storage.getActiveFamilyId() : null,
-          userId,
-          detail: { message: error?.message || String(error) }
-        })
-      : { persisted: false }
+    // 【第三十六阶段修复】onSessionCleared 抛异常时也必须清除 Token，
+    // 但绝不删除旧家庭数据或活动作用域指针，也不得清除隔离阻断标记。
+    const tokenRemoval = removeStoredKey(storageImpl, TOKEN_KEY)
+    if (tokenRemoval.ok) notifyTokenCleared(storage, 'token-removed')
+    const marked = markBlockSafely(storage, {
+      reason: 'archive-failed',
+      source: reason,
+      familyId: activeFamilyId,
+      userId,
+      detail: { message: error?.message || String(error), tokenCleared: tokenRemoval.ok }
+    })
     return {
       ok: false,
       isolationBlocked: true,
       reason: 'archive-failed',
-      message: '退出时旧家庭数据归档失败，已保留本地数据并阻断进入页面。',
+      familyId: activeFamilyId,
+      tokenCleared: tokenRemoval.ok,
+      message: '退出时旧家庭数据归档异常，已保留本地数据并阻断进入页面。',
       blockPersisted: marked?.persisted === true,
       detail: error
     }
@@ -82,43 +124,63 @@ export function clearSessionWithGuard({
 
   if (!cleared || cleared.ok !== true) {
     // 只移除认证 token，便于停止当前会话；USER_KEY / 活动指针 / 旧作用域数据全部保留用于恢复。
-    try { if (storageImpl) storageImpl.removeItem(TOKEN_KEY) } catch { /* 保留阻断态即可 */ }
-    return {
-      ok: false,
-      isolationBlocked: true,
-      reason: cleared?.reason || 'archive-failed',
-      familyId: cleared?.familyId ?? (typeof storage.getActiveFamilyId === 'function' ? storage.getActiveFamilyId() : null),
-      message: '退出时旧家庭数据归档失败，已停止进入业务页面；请先释放存储空间并重试归档。',
-      blockPersisted: cleared?.blockPersisted,
-      detail: cleared?.detail
-    }
-  }
-
-  try {
-    if (storageImpl) {
-      storageImpl.removeItem(TOKEN_KEY)
-      storageImpl.removeItem(USER_KEY)
-    }
-  } catch (error) {
-    if (storage.markIsolationBlock) {
-      storage.markIsolationBlock({
+    const tokenRemoval = removeStoredKey(storageImpl, TOKEN_KEY)
+    if (tokenRemoval.ok) notifyTokenCleared(storage, 'token-removed')
+    const blockReason = tokenRemoval.ok ? (cleared?.reason || 'archive-failed') : 'session-clear-failed'
+    let marked
+    if (!tokenRemoval.ok) {
+      marked = markBlockSafely(storage, {
         reason: 'session-clear-failed',
         source: reason,
-        familyId: null,
+        familyId: cleared?.familyId ?? activeFamilyId,
         userId,
-        detail: { message: error?.message || String(error) }
+        detail: { message: tokenRemoval.error?.message || String(tokenRemoval.error) }
       })
     }
     return {
       ok: false,
       isolationBlocked: true,
-      reason: 'session-clear-failed',
-      message: '本地登录状态清除失败，请释放浏览器存储空间后重试。',
-      detail: error
+      reason: blockReason,
+      familyId: cleared?.familyId ?? activeFamilyId,
+      tokenCleared: tokenRemoval.ok,
+      userCleared: false,
+      message: tokenRemoval.ok
+        ? '退出时旧家庭数据归档失败，已停止进入业务页面；请先释放存储空间并重试归档。'
+        : '退出时无法清除本地登录令牌，请释放浏览器存储空间后重试；已阻断进入业务页面。',
+      blockPersisted: tokenRemoval.ok ? cleared?.blockPersisted : marked?.persisted === true,
+      detail: tokenRemoval.ok ? cleared?.detail : tokenRemoval.error
     }
   }
 
-  return { ok: true }
+  const tokenRemoval = removeStoredKey(storageImpl, TOKEN_KEY)
+  const userRemoval = removeStoredKey(storageImpl, USER_KEY)
+  if (!tokenRemoval.ok || !userRemoval.ok) {
+    const marked = markBlockSafely(storage, {
+      reason: 'session-clear-failed',
+      source: reason,
+      familyId: null,
+      userId,
+      detail: {
+        tokenCleared: tokenRemoval.ok,
+        userCleared: userRemoval.ok,
+        message: (tokenRemoval.error || userRemoval.error)?.message || 'clearItem failed'
+      }
+    })
+    return {
+      ok: false,
+      isolationBlocked: true,
+      reason: 'session-clear-failed',
+      familyId: null,
+      tokenCleared: tokenRemoval.ok,
+      userCleared: userRemoval.ok,
+      blockPersisted: marked?.persisted === true,
+      message: '本地登录状态清除失败，请释放浏览器存储空间后重试；已阻断进入业务页面。',
+      detail: tokenRemoval.error || userRemoval.error
+    }
+  }
+
+  notifyTokenCleared(storage, 'token-removed')
+  return { ok: true, tokenCleared: true, userCleared: true }
 }
 
 /**
@@ -154,6 +216,14 @@ export function persistSessionUserSafely({
   const existingId = userIdOf(existingUser)
   const incomingId = userIdOf(user)
   const nextToken = token !== undefined ? token : (storageImpl.getItem(TOKEN_KEY) || null)
+  if (!nextToken) {
+    return {
+      ok: false,
+      isolationBlocked: true,
+      reason: 'missing-token',
+      message: '缺少认证令牌，无法保存登录状态'
+    }
+  }
 
   const needsIsolation = activeFamilyId != null && (
     existingId == null ||
@@ -211,6 +281,8 @@ export function persistSessionUserSafely({
     }
   }
 
+  const previousToken = storageImpl.getItem(TOKEN_KEY)
+  const previousUser = storageImpl.getItem(USER_KEY)
   try {
     if (nextToken) storageImpl.setItem(TOKEN_KEY, nextToken)
     if (user) storageImpl.setItem(USER_KEY, JSON.stringify(user))
@@ -233,6 +305,13 @@ export function persistSessionUserSafely({
       blockPersisted: marked?.persisted === true,
       detail: error
     }
+  }
+
+  // 当前标签页自身的 Token/用户信息发生变化时，storage 事件不会在本标签页触发；
+  // 主动使旧会话上传与已渲染旧页面失效，避免继续使用旧账号缓存。
+  const identityChanged = nextToken !== previousToken || (user ? JSON.stringify(user) !== previousUser : false)
+  if (identityChanged && typeof storage.emitSessionInvalidation === 'function') {
+    storage.emitSessionInvalidation({ source: 'session-replaced', reason: 'identity-changed' })
   }
 
   return { ok: true, isolatedOldScope: needsIsolation }

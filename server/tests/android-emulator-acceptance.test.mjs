@@ -66,7 +66,7 @@ test('模拟器验收脚本配置：仅通过 adb reverse 映射 localhost 安�
 test('覆盖矩阵声明包含第十七阶段要求的全部验收项，且区分 pass/fail/not-covered', () => {
   const ids = CHECKS.map(c => c[0])
   for (const required of [
-    'install', 'launch', 'register', 'login',
+    'install', 'launch', 'csp-webview', 'register', 'login',
     'family-switch', 'data-write', 'data-read',
     'media-upload-image', 'media-download-image', 'media-upload-invalid',
     'record-permission-request', 'record-upload',

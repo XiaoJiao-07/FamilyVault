@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { authAPI } from '@/utils/api'
 import storage from '@/utils/storage'
 import { evaluateRouteAccess } from '@/utils/sessionGuard'
+import { installSessionSync } from '@/utils/sessionSync'
 
 const routes = [
   {
@@ -105,6 +106,9 @@ const router = createRouter({
   history: createWebHistory(),
   routes
 })
+
+// 第三十六阶段：跨标签页会话同步（storage 事件由 storage 单例注册，本模块仅订阅失效广播）
+installSessionSync({ router, storageImpl: storage })
 
 router.beforeEach(async (to, from, next) => {
   document.title = `${to.meta.title || 'FamilyVault'} · 家史馆`

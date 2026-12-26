@@ -23,6 +23,7 @@ import { assertSecurityConfig } from './config/env.js'
 import { resolveTrustProxy, buildCorsOptions } from './config/httpPolicy.js'
 import { enforceRuntimeDataGate } from './utils/runtimeDataGate.js'
 import { MAX_JSON_BODY_BYTES, MAX_URLENCODED_BODY_BYTES, BODY_LIMIT_MESSAGES } from './config/limits.js'
+import { buildContentSecurityPolicy, CSP_HEADER } from './config/csp.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -37,6 +38,13 @@ export function createApp(options = {}) {
   // 第十九阶段 P1/P2：只信任显式配置的反向代理；CORS 改为明确来源白名单（不使用默认通配）
   app.set('trust proxy', trustProxy)
   app.use(cors(options.corsOptions || buildCorsOptions(env, options.corsExtraOrigins ? { extraOrigins: options.corsExtraOrigins } : {})))
+  // 第三十六阶段：服务端 HTTP 响应头统一 CSP（优先于 meta 标签，不受 HTML 缓存影响）。
+  // 内联 polyfill 脚本使用精确 SHA-256 hash 放行，不放行 unsafe-eval，脚本不使用 unsafe-inline。
+  const cspPolicy = options.cspPolicy || buildContentSecurityPolicy()
+  app.use((req, res, next) => {
+    res.setHeader(CSP_HEADER, cspPolicy)
+    next()
+  })
   // 第三十五阶段：统一且有明确上限的请求体契约（见 config/limits.js 与 docs/API_DATA_LIMITS.md）
   // - JSON 4MiB 外层上限：单个家庭数据值业务上限 2MiB（为 JSON 字符串最坏 2 倍转义膨胀预留）；
   // - 压缩请求（gzip/deflate）由解析器解压后按解压字节数受同一上限约束，不能靠压缩绕过；未知编码 415；

@@ -80,6 +80,7 @@ export const CHOOSER_REMOTE_PATH = `/sdcard/Download/${CHOOSER_FIXTURE_NAME}`
 export const CHECKS = [
   ['install', 'APK 真实安装（adb install）'],
   ['launch', '应用启动与 WebView 页面加载'],
+  ['csp-webview', 'CSP 响应头与 WebView 首屏/API 兼容性（无白屏）'],
   ['register', 'UI 注册新账号（含邀请码）'],
   ['data-write', 'UI 写入家庭数据（新增传家宝）'],
   ['data-read', '数据读取（重载后从服务端读回）'],
@@ -1474,6 +1475,33 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 20000, label: '欢迎页进入登录页' })
     }
     return `origin=${info.origin} ua=${String(info.ua).slice(0, 90)} capacitor=${info.capacitor}`
+  })
+
+  // 2b. 第三十六阶段：真实 WebView 中验证服务端 CSP 响应头、首屏挂载与 API 请求均不被阻断
+  await step(checks, 'csp-webview', async () => {
+    const raw = await pageEval(page, `
+      const indexRes = await fetch('/', { cache: 'no-store' });
+      const csp = indexRes.headers.get('content-security-policy') || '';
+      const healthRes = await fetch('/api/health');
+      const app = document.querySelector('#app');
+      return JSON.stringify({
+        csp,
+        indexOk: indexRes.ok,
+        healthOk: healthRes.ok,
+        mounted: Boolean(app && app.children.length > 0),
+        hasLogin: Boolean(document.querySelector('#panel-login'))
+      });
+    `)
+    const cspInfo = JSON.parse(raw)
+    assert.equal(cspInfo.indexOk, true)
+    assert.equal(cspInfo.healthOk, true)
+    assert.equal(cspInfo.mounted, true, 'CSP 下 WebView 首屏必须挂载，不得白屏')
+    assert.equal(cspInfo.hasLogin, true, 'CSP 下登录页脚本必须正常执行')
+    assert.ok(cspInfo.csp.includes("default-src 'self'"), 'WebView 响应必须携带 CSP 头')
+    assert.ok(cspInfo.csp.includes('sha256-'), 'CSP 必须包含内联 polyfill 的 hash')
+    assert.ok(!cspInfo.csp.includes('unsafe-eval'), 'CSP 不得包含 unsafe-eval')
+    assert.ok(!/script-src[^;]*unsafe-inline/.test(cspInfo.csp), 'CSP script-src 不得包含 unsafe-inline')
+    return `CSP hash 放行、无 unsafe-eval/脚本 unsafe-inline，首屏挂载=${cspInfo.mounted} API=${cspInfo.healthOk}`
   })
 
   let familyAId = null

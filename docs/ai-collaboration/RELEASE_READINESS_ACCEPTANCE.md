@@ -2058,3 +2058,17 @@ PR #2，分支 `fix/family-switch-data-leak`；基线 HEAD `fc54ac37e2a2ec207a50
 | 报告 | `docs/ai-collaboration/SECURITY_AUDIT_STAGE35.md`；CI 最终结果以对应 Run 与 PR #2 交付评论为准，不预写 |
 
 剩余风险：剩余配置/契约类静态断言（P4）；多标签页已渲染 DOM 残余与 CSP 缺失（P3 理论）；Cookie 迁移需真机验证（迁移前置）；`plist` 上游未适配（P2，accepted）；单实例/共享卷约束依赖运维执行（P2）。
+
+## 8. 第三十六阶段：前端会话隔离、CSP 与多标签页安全加固（2026-12-26）
+
+| 项 | 交付/结果 |
+|---|---|
+| 退出异常分支 | `sessionGuard.js` 修复 `onSessionCleared` 抛异常时 Token 未清、归档失败保留旧数据与阻断态、结构化错误、隔离页可达；`storage.js` 会话代数 + AbortController 中止在途上传 |
+| 多标签页同步 | `storage.js` 单例 storage 监听与卸载清理，`sessionSync.js` + `router/index.js` 协调跳转去重，`App.vue` 按 epoch 强制重挂载旧页面并清媒体缓存；普通数据键不打断编辑 |
+| CSP | `server/src/config/csp.js` + `app.js` 统一响应头；`script-src` 无 `unsafe-eval`/脚本 `unsafe-inline`，内联 polyfill 精确 SHA-256 hash；Staging 先行验证；`docs/RELEASE_OPERATIONS_RUNBOOK.md` 第 28 节与 `docs/security/FRONTEND_SESSION_CSP_STAGE36.md` 给出完整策略与维护要求 |
+| 新增测试 | `client/tests/logout-failure-r36.test.mjs`（7）、`session-sync-r36.test.mjs`（5）、`server/tests/csp-policy-r36.test.mjs`（3）、`e2e/session-csp-r36.test.mjs`（9）；客户端合计 52 |
+| CI 接入 | `build-and-smoke` 新增双页面/CSP E2E；Android 模拟器验收新增 `csp-webview` 必需项（API 26/34/36） |
+| 本地验证 | 根目录 `npm test`、服务端全量、客户端 52/52、既有 E2E 6/6+1/1+6/6、新 E2E 9/9、`npm run build`、`npm run staging:acceptance` 11/11 通过 |
+| 报告 | `docs/ai-collaboration/SECURITY_AUDIT_STAGE36.md`；CI 最终结果以对应 Run 与 PR #2 交付评论为准，不预写 |
+
+残余风险：`style-src 'unsafe-inline'`（P4）；Android 8 WebView CSP 与云存储域名白名单（P3）；iOS 无独立工程不声称验收；Cookie 迁移前置验证与 `plist` 上游适配维持既有等级。

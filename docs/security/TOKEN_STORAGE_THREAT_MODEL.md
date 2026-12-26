@@ -122,3 +122,12 @@
 3. **R35-T3**：无刷新令牌/短期访问令牌；7 天固定有效期在设备遗失场景风险中低。可作为方案 C 的一部分评估，不在本阶段实施。
 4. **R35-T4**：本地归档明文与共用设备风险属既有设计/宿主层；如需设备级加密需单独设计（WebCrypto + 用户口令派生），不属于本阶段。
 5. **R35-T5**：Cookie 迁移（方案 B）需按第 5.2 节阶段 0–4 推进；在 CSP、CSRF、Android/iOS 验证完成前不切换。
+
+## 8. 第三十六阶段状态更新（2026-12-26）
+
+本阶段**未替换认证架构**，Token 仍存 `localStorage`；但第三十五阶段的 R35-T1/T2/T4 中部分缓解措施已落地，详见 `docs/security/FRONTEND_SESSION_CSP_STAGE36.md`：
+
+- **R35-T2（多标签页同步）已处理**：`storage` 事件单实例监听 + `sessionEpoch` 上传中止 + `App.vue` 强制重挂载旧页面；真实浏览器双页面 E2E 验证退出与账号切换同步。T6（已渲染 DOM 残余）由强制重挂载与 `clearMediaCache()` 缓解。
+- **R35-T1（CSP 缺失缓解）已处理**：服务端 HTTP 响应头下发严格 CSP（`script-src` 无 `unsafe-eval`/`unsafe-inline`，内联 polyfill 用精确 SHA-256 hash；`style-src` 保留最小 `unsafe-inline`）；同源 XSS 仍需依赖代码审计与框架转义，CSP 降低内联脚本执行面但不消除 localStorage 同源读取能力。
+- **退出异常分支已加固**：`onSessionCleared` 抛异常、配额耗尽、Token/用户清理失败、未完成上传均返回结构化错误并清除旧 Token、保留旧家庭数据与隔离阻断标记。
+- **Cookie 迁移兼容性保留**：CSP 来源白名单与双模 `AUTH_TRANSPORT` 设计兼容；Android WebView/iOS 真机验证仍是方案 B 的迁移前置条件，仓库暂无 `client/ios`。

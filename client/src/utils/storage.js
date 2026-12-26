@@ -122,6 +122,15 @@ export class StorageManager {
     // 单次上传超时（毫秒），避免挂起的请求让 flushPending 永远不返回
     this.uploadTimeoutMs = Number.isFinite(deps.uploadTimeoutMs) ? deps.uploadTimeoutMs : 15000
     this.listeners = new Set()
+    // 【第三十六阶段】会话代数与跨标签页/退出失效：
+    // - 每次退出、账号切换、跨标签页会话变更都递增 sessionEpoch；
+    // - 已发起的上传在排队前后、响应到达后都核对代数，代数变化立即中止，不再复用旧 Token；
+    // - activeControllers 保存上传 AbortController，失效时主动 abort 挂起请求。
+    this.sessionEpoch = 0
+    this.sessionListeners = new Set()
+    this.activeControllers = new Set()
+    this.lifecycleBound = false
+    this.lifecycleDisposer = null
     this.bindLifecycle()
   }
 
@@ -143,6 +152,68 @@ export class StorageManager {
     if (this.status === status) return
     this.status = status
     this.emit()
+  }
+
+  /** 订阅会话失效事件（用于 App.vue 强制重挂载旧家庭页面与清理敏感内存态） */
+  onSessionInvalidated(fn) {
+    this.sessionListeners.add(fn)
+    return () => this.sessionListeners.delete(fn)
+  }
+
+  /** 中止所有尚未完成的上传请求（退出/账号切换/跨标签页同步时调用） */
+  cancelInFlightUploads() {
+    for (const controller of [...this.activeControllers]) {
+      try { controller.abort() } catch { /* 已结束 */ }
+    }
+    this.activeControllers.clear()
+  }
+
+  /** 会话失效核心：取消定时上传、待推送写入与在途请求，递增代数并通知页面 */
+  emitSessionInvalidation(detail = {}) {
+    this.sessionEpoch += 1
+    this.cancelAllTimers()
+    this.deferredWrites.clear()
+    this.cancelInFlightUploads()
+    this.hydrated = false
+    this.lastSyncedAt = null
+    this.setStatus('idle')
+    const event = { epoch: this.sessionEpoch, ...detail }
+    this.sessionListeners.forEach(fn => {
+      try { fn(event) } catch { /* 忽略监听器异常 */ }
+    })
+    return event
+  }
+
+  /**
+   * 处理浏览器 storage 事件（仅在其他标签页修改时触发）。
+   * 只处理会话/作用域类键；普通家庭数据键变化不触发会话失效，避免中断正常编辑。
+   */
+  handleExternalStorageChange(event) {
+    const key = event?.key
+    if (key == null) {
+      // localStorage.clear() 或跨标签页全量清空：视为会话已删除
+      this.emitSessionInvalidation({ source: 'storage-event', key: null, reason: 'token-deleted' })
+      return { handled: true, reason: 'token-deleted' }
+    }
+    if (key === TOKEN_KEY) {
+      const reason = event.newValue ? 'token-replaced' : 'token-deleted'
+      this.emitSessionInvalidation({ source: 'storage-event', key, reason })
+      return { handled: true, reason }
+    }
+    if (key === USER_KEY) {
+      const reason = event.newValue ? 'user-replaced' : 'user-deleted'
+      this.emitSessionInvalidation({ source: 'storage-event', key, reason })
+      return { handled: true, reason }
+    }
+    if (key === ACTIVE_FAMILY_KEY) {
+      this.emitSessionInvalidation({ source: 'storage-event', key, reason: 'active-family-changed' })
+      return { handled: true, reason: 'active-family-changed' }
+    }
+    if (key === ISOLATION_BLOCK_KEY && event.newValue) {
+      this.emitSessionInvalidation({ source: 'storage-event', key, reason: 'isolation-blocked' })
+      return { handled: true, reason: 'isolation-blocked' }
+    }
+    return { handled: false }
   }
 
   /* ---------------- 身份 / 家庭作用域 ---------------- */
@@ -577,8 +648,8 @@ export class StorageManager {
    * - 调用方（clearSession / 路由守卫）不得忽略返回值继续进入业务页面。
    */
   onSessionCleared(options = {}) {
-    this.cancelAllTimers()
-    this.deferredWrites.clear()
+    // 第一步即停止旧会话的一切上传任务并递增代数；即使后续归档/清除抛异常，旧 Token 也不会再被使用
+    this.emitSessionInvalidation({ source: 'session-cleared', reason: options.reason || 'logout' })
     const active = this.getActiveFamilyId()
     const user = this.currentUser()
     const block = this.getIsolationBlock()
@@ -760,6 +831,7 @@ export class StorageManager {
       return Promise.resolve(pushResult(false, key, 'no-upload-channel'))
     }
     const fid = this.getActiveFamilyId()
+    const epoch = this.sessionEpoch
     // 未归属家庭时绝不上传：避免把未归属数据写到任意家庭
     if (fid == null) {
       return Promise.resolve(pushResult(false, key, 'no-active-family'))
@@ -770,11 +842,12 @@ export class StorageManager {
       try {
         await prev.catch(() => {})
         if (this.switching && !allowSwitching) return pushResult(false, key, 'switch-in-progress')
-        // 作用域或账号令牌在排队期间变化：放弃上传，绝不写入其他作用域
+        // 会话代数、作用域或账号令牌在排队期间变化：放弃上传，绝不复用旧 Token
+        if (this.sessionEpoch !== epoch) return pushResult(false, key, 'session-invalidated')
         if (this.getActiveFamilyId() !== fid || this.token() !== token) {
           return pushResult(false, key, 'scope-changed')
         }
-        return await this.performPush(key, value, retried, fid, token)
+        return await this.performPush(key, value, retried, fid, token, epoch)
       } catch (error) {
         this.setStatus('error')
         return pushResult(false, key, 'upload-task-error')
@@ -791,9 +864,13 @@ export class StorageManager {
     return task
   }
 
-  /** 带超时的 fetch：挂起请求不能让家庭切换无限等待 */
-  async fetchWithTimeout(url, options, timeoutMs) {
+  /** 带超时的 fetch：挂起请求不能让家庭切换无限等待；支持外部 AbortController 取消 */
+  async fetchWithTimeout(url, options, timeoutMs, externalController = null) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    if (controller && externalController) {
+      if (externalController.signal.aborted) controller.abort()
+      else externalController.signal.addEventListener('abort', () => controller.abort(), { once: true })
+    }
     const requestOptions = controller ? { ...options, signal: controller.signal } : options
     let timer = null
     const timeoutPromise = new Promise((_, reject) => {
@@ -814,18 +891,24 @@ export class StorageManager {
     }
   }
 
-  /** 执行单次上传（含 409 版本冲突合并重试）。本地写入始终绑定发起时的 fid。 */
-  async performPush(key, value, retried, fid, token) {
+  /** 执行单次上传（含 409 版本冲突合并重试）。本地写入始终绑定发起时的 fid 与会话代数。 */
+  async performPush(key, value, retried, fid, token, epoch = this.sessionEpoch) {
     // 客户端预检与服务端相同的 2MB 值上限：超限直接失败，不发请求、不改变服务端数据
     if (familyValueByteLength(value) > MAX_FAMILY_VALUE_BYTES) {
       this.setStatus('error')
       return pushResult(false, key, 'payload-too-large', 413)
     }
+    if (this.sessionEpoch !== epoch || this.token() !== token || this.getActiveFamilyId() !== fid) {
+      return pushResult(false, key, 'session-invalidated')
+    }
     const meta = this.readMeta(fid)
     this.setStatus('syncing')
 
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    if (controller) this.activeControllers.add(controller)
+    let res
     try {
-      const res = await this.fetchWithTimeout(`/api/data/${encodeURIComponent(key)}`, {
+      res = await this.fetchWithTimeout(`/api/data/${encodeURIComponent(key)}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -833,8 +916,24 @@ export class StorageManager {
           Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({ value, baseVersion: meta[key] || null, expectedFamilyId: fid })
-      }, this.uploadTimeoutMs)
+      }, this.uploadTimeoutMs, controller)
+    } catch (error) {
+      if (this.sessionEpoch !== epoch || controller?.signal.aborted) {
+        return pushResult(false, key, 'session-invalidated')
+      }
+      this.setStatus('offline')
+      const reason = error && error.code === 'UPLOAD_TIMEOUT' ? 'timeout' : 'network-error'
+      return pushResult(false, key, reason)
+    } finally {
+      if (controller) this.activeControllers.delete(controller)
+    }
 
+    // 响应返回时会话已失效：丢弃结果，不写元数据、不触发 UI 更新
+    if (this.sessionEpoch !== epoch || this.token() !== token) {
+      return pushResult(false, key, 'session-invalidated')
+    }
+
+    try {
       if (res.status === 401) {
         this.setStatus('offline')
         return pushResult(false, key, 'unauthorized', 401)
@@ -869,7 +968,7 @@ export class StorageManager {
             return pushResult(false, key, 'conflict-resolve-failed', 409)
           }
           this.emit()
-          return this.performPush(key, merged, true, fid, token)
+          return this.performPush(key, merged, true, fid, token, epoch)
         }
 
         this.setStatus('error')
@@ -985,15 +1084,20 @@ export class StorageManager {
    * 安全修复：仅拉取，不再执行 localOnly 自动上传。
    */
   async hydrate(force = false) {
-    if (!this.token() || !this.fetchImpl) return { ok: false, reason: 'no-upload-channel' }
+    const token = this.token()
+    const epoch = this.sessionEpoch
+    if (!token || !this.fetchImpl) return { ok: false, reason: 'no-upload-channel' }
     if (this.hydrated && !force) return { ok: true, skipped: true }
 
     this.setStatus('syncing')
 
     try {
       const res = await this.fetchImpl('/api/data', {
-        headers: { 'X-Auth-Token': this.token(), Authorization: `Bearer ${this.token()}` }
+        headers: { 'X-Auth-Token': token, Authorization: `Bearer ${token}` }
       })
+      if (this.sessionEpoch !== epoch || this.token() !== token) {
+        return { ok: false, reason: 'session-invalidated' }
+      }
       if (res.status === 401) {
         this.setStatus('offline')
         return { ok: false, reason: 'unauthorized' }
@@ -1004,6 +1108,9 @@ export class StorageManager {
       }
 
       const payload = await res.json()
+      if (this.sessionEpoch !== epoch || this.token() !== token) {
+        return { ok: false, reason: 'session-invalidated' }
+      }
       const serverFamilyId = payload.familyId == null ? null : String(payload.familyId)
       if (serverFamilyId == null) {
         // 服务端未返回家庭归属：宁可不同步，也不猜测作用域
@@ -1087,8 +1194,11 @@ export class StorageManager {
     return this.hydrate(true)
   }
 
+  /** 生命周期与跨标签页 storage 监听：只注册一次，页面卸载（非 bfcache）时完整移除 */
   bindLifecycle() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
+    if (this.lifecycleBound) return
+    this.lifecycleBound = true
     const flush = () => {
       this.timers.forEach((timer, key) => {
         clearTimeout(timer)
@@ -1096,13 +1206,43 @@ export class StorageManager {
         this.push(key, this.get(key))
       })
     }
-    window.addEventListener('pagehide', flush)
-    document.addEventListener('visibilitychange', () => {
+    const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush()
-    })
-    window.addEventListener('online', () => {
-      if (this.token()) this.hydrate(true)
-    })
+    }
+    const onOnline = () => {
+      if (this.token()) this.hydrate(true).catch(() => {})
+    }
+    const onStorage = (event) => {
+      this.handleExternalStorageChange(event)
+    }
+    const onPageHide = (event) => {
+      flush()
+      // bfcache 恢复（pageshow.persisted）时需要监听；真正卸载时移除全部监听避免重复注册
+      if (!event.persisted) this.unbindLifecycle()
+    }
+    const onPageShow = (event) => {
+      if (event.persisted) this.bindLifecycle()
+    }
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('storage', onStorage)
+    document.addEventListener('visibilitychange', onVisibility)
+    this.lifecycleDisposer = () => {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('storage', onStorage)
+      document.removeEventListener('visibilitychange', onVisibility)
+      this.lifecycleBound = false
+      this.lifecycleDisposer = null
+    }
+  }
+
+  unbindLifecycle() {
+    if (this.lifecycleDisposer) this.lifecycleDisposer()
+    this.cancelAllTimers()
+    this.cancelInFlightUploads()
   }
 }
 

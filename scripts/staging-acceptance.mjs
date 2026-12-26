@@ -221,12 +221,25 @@ async function main() {
       assert.ok(fs.statSync(state.paths.database).size > 0)
       const log = fs.readFileSync(state.logFile, 'utf8')
       assert.ok(log.includes('首次部署已完成'), '首次启动日志应包含初始化完成标记')
+      // 第三十六阶段：Staging 先行验证 CSP 响应头与内联脚本 hash 契约
+      const indexRes = await fetch(`${base}/`)
+      const csp = indexRes.headers.get('content-security-policy') || ''
+      assert.equal(indexRes.status, 200)
+      assert.ok(csp.includes("default-src 'self'"), 'CSP 必须包含 default-src self')
+      assert.ok(!csp.includes('unsafe-eval'), 'CSP 不得包含 unsafe-eval')
+      assert.ok(!/script-src[^;]*unsafe-inline/.test(csp), 'CSP script-src 不得包含 unsafe-inline')
+      assert.ok(csp.includes("object-src 'none'") && csp.includes("frame-ancestors 'none'"))
+      const html = await indexRes.text()
+      const inlineMatch = html.match(/<script>([\s\S]*?)<\/script>/)
+      assert.ok(inlineMatch, '构建产物应包含 Android 8 polyfill 内联脚本')
+      const expectedHash = `'sha256-${crypto.createHash('sha256').update(inlineMatch[1], 'utf8').digest('base64')}'`
+      assert.ok(csp.includes(expectedHash), 'CSP script-src 必须精确包含内联 polyfill 的 SHA-256 hash')
       const login = await loginUser(base, state.admin.username, state.admin.password)
       assert.ok(login.token)
       const family = await request(base, 'GET', '/api/family', { token: login.token })
       assert.equal(family.status, 200)
       assert.ok(family.body?.data?.inviteCode)
-      return `url=${base} pid=${info.pid} dbSize=${fs.statSync(state.paths.database).size} 管理员/邀请码初始化完成`
+      return `url=${base} pid=${info.pid} dbSize=${fs.statSync(state.paths.database).size} CSP=ok(hash匹配) 管理员/邀请码初始化完成`
     })
 
     await step('3. 注册与登录', async () => {
