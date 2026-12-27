@@ -41,6 +41,7 @@ import {
   parseCurrentFocus,
   isAppInForeground,
   wakeDeviceForInteraction,
+  restoreSystemUiAfterPermissionStep,
   isTransientAdbFailure,
   NATIVE_COOKIE_BRIDGE,
   NATIVE_BRIDGE_MARKERS,
@@ -156,6 +157,7 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /isAppInForeground/, '前台判定必须基于系统窗口焦点（mCurrentFocus），不得凭应用内状态或仅 ResumedActivity 推断')
   assert.match(src, /dismissSystemCrashDialogs/, '交互前必须关闭可能抢占焦点的系统崩溃弹窗')
   assert.match(src, /wakeDeviceForInteraction\(device\)/, '交互前必须先唤醒可能休眠的设备（KEYCODE_WAKEUP），避免恢复后立即被暂停')
+  assert.match(src, /restoreSystemUiAfterPermissionStep\(device\)/, 'API 26 权限弹窗验证后必须恢复 SystemUI，避免权限弹窗在 SystemUI 停用/被杀状态关闭后陷入恢复即暂停的失焦态')
   assert.match(src, /mWakefulness=/, '前台准备失败诊断必须包含电源/唤醒状态，便于区分休眠与窗口失焦')
   assert.match(src, /AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true'/, 'Cookie 验收服务端必须显式设置隔离验收开关')
   assert.match(src, /cleartextTrafficPermitted="false"/, 'Cookie 验收 APK 不得开启明文流量')
@@ -331,6 +333,29 @@ test('交互前唤醒设备（API 26 休眠/无焦点恢复）：仅发送幂等
   // 命令失败不得抛出，交由后续焦点校验判定（失败即失败，不放宽）
   const failing = { keyevent: () => { throw new Error('boom') }, shell: () => { throw new Error('boom') } }
   assert.doesNotThrow(() => wakeDeviceForInteraction(failing))
+})
+
+test('权限弹窗验证后恢复 SystemUI（API 26 失焦态修复）：先 pm enable，再等待进程拉起，失败交由 finally 复核', async () => {
+  const calls = []
+  let pidChecks = 0
+  const dev = {
+    shell: cmd => {
+      calls.push(cmd)
+      if (cmd === 'pidof com.android.systemui') {
+        pidChecks += 1
+        return { status: 0, stdout: pidChecks >= 2 ? '1234\n' : '', stderr: '' }
+      }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+  }
+  const ok = await restoreSystemUiAfterPermissionStep(dev, { maxWaitMs: 1000, intervalMs: 5, settleMs: 1 })
+  assert.equal(ok, true)
+  assert.equal(calls[0], 'pm enable com.android.systemui', '必须先恢复 SystemUI 启用状态')
+  assert.ok(calls.filter(c => c === 'pidof com.android.systemui').length >= 2, '须等待 SystemUI 进程重新拉起')
+  // 超时未拉起：如实返回 false，交由 finally 的恢复校验判定，不静默视为成功
+  const noPid = { shell: () => ({ status: 0, stdout: '', stderr: '' }) }
+  const ok2 = await restoreSystemUiAfterPermissionStep(noPid, { maxWaitMs: 20, intervalMs: 5, settleMs: 1 })
+  assert.equal(ok2, false)
 })
 
 test('adb 瞬时传输错误识别（设备设置恢复重试）：仅对传输层瞬时错误重试，命令失败不重试', () => {

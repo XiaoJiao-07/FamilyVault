@@ -1450,6 +1450,26 @@ export function wakeDeviceForInteraction(device) {
   try { device.shell('wm dismiss-keyguard') } catch { /* 锁屏已关闭或命令不可用时忽略 */ }
 }
 
+// 权限弹窗验证结束后恢复 SystemUI（API 26 上本脚本曾临时停用并强制停止 SystemUI）：
+// 若 SystemUI 在权限弹窗关闭时仍处于停用/被杀状态，系统会进入“应用恢复后立即再次暂停”的窗口失焦态
+// （mCurrentFocus=null、App resumed → App paused → App stopped、截图全黑），此时仅反复 am start 无法恢复；
+// 先恢复 SystemUI 并等待其进程重新拉起，再由 prepareAppInteraction 唤醒并带回前台。
+// 该恢复是幂等的：finally 中的 guard.restoreAll() 仍会再次执行 pm enable 并回读校验，恢复失败依然判失败。
+export async function restoreSystemUiAfterPermissionStep(device, { maxWaitMs = 12000, intervalMs = 500, settleMs = 1200 } = {}) {
+  try { device.shell('pm enable com.android.systemui') } catch { /* 仍由 finally 的 guard.restoreAll() 兜底并校验 */ }
+  const deadline = Date.now() + maxWaitMs
+  let running = false
+  for (;;) {
+    try {
+      if (String(device.shell('pidof com.android.systemui').stdout || '').trim()) { running = true; break }
+    } catch { /* 单次查询失败继续等待 */ }
+    if (Date.now() >= deadline) break
+    await sleep(intervalMs)
+  }
+  if (running) await sleep(settleMs)
+  return running
+}
+
 // 需要真实用户交互（如授权后点击录音）前，把应用稳定带到可交互前台：
 // 唤醒屏幕/收起锁屏 → 关闭系统崩溃弹窗 → 若本脚本停用了 SystemUI，强制停止其被 AMS 重新拉起的实例
 // （避免刚重启的 SystemUI 再次因 keyguard occlusion NPE 崩溃抢占前台）→ am start 把既有任务带回前台
@@ -2597,8 +2617,15 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     `)
     if (!after.alive) throw new Error('拒绝录音权限后页面崩溃')
     if (!after.recordBtnVisible) throw new Error('拒绝录音权限后录音按钮未恢复（可能卡在录音态）')
-    if (systemUiDisabled) await sleep(800) // SystemUI 恢复统一在 finally 的 guard.restoreAll() 中执行
-    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮）→ 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃（SystemUI 原始状态由 finally 恢复）`
+    let systemUiNote = 'SystemUI 原始状态由 finally 恢复'
+    if (systemUiDisabled) {
+      const restored = await restoreSystemUiAfterPermissionStep(device)
+      recordStepSystemUiDisabled = !restored
+      systemUiNote = restored
+        ? 'SystemUI 已在权限弹窗验证后重新启用并由 finally 再次校验恢复'
+        : 'SystemUI 重新启用后未在超时内发现进程，交由 finally 复核'
+    }
+    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮）→ 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃（${systemUiNote}）`
   }, { retryOnSystemKill: true, device })
 
   // 17. 授权后录音 → 上传 → 音频下载与完整性
