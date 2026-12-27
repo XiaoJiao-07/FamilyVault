@@ -2720,6 +2720,9 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       const launched = await launchFresh(device, localPort, 60000)
       page = launched.page
       await enableNetworkCapture(page)
+      // waitAppMounted 只保证 #app 已渲染；路由守卫重定向（/ → /welcome）与异步页面组件加载存在竞态，
+      // 必须先等待首屏路由稳定，再进行后续 origin/欢迎页/登录页判断
+      await waitPage(page, `return location.pathname === '/welcome' || location.pathname === '/login' || Boolean(document.querySelector('.welcome-page')) || Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 20000, label: 'Cookie 验收首屏路由就绪' })
       const env = JSON.parse(await pageEval(page, `
         return JSON.stringify({
           origin: location.origin,
@@ -2736,12 +2739,19 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       // 欢迎页 → 登录/注册页
       if (env.path === '/welcome' || await pageEval(page, `return Boolean(document.querySelector('.welcome-page'));`)) {
         await waitPage(page, `return Boolean(document.querySelector('.welcome-page button'));`, { timeoutMs: 15000, label: '欢迎页开始按钮' })
-        await pageEval(page, `
+        const welcomeClick = await pageEval(page, `
           const btn = __all('.welcome-page button').find(b => /开始使用/.test(b.innerText || b.textContent || ''));
-          if (btn) btn.click(); else __click('.skip-btn');
-          return true;
+          if (btn) { btn.click(); return 'start-button'; }
+          __click('.skip-btn');
+          return 'skip';
         `)
-        await waitPage(page, `return location.pathname === '/login';`, { timeoutMs: 20000, label: '登录页' })
+        try {
+          await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 12000, label: '欢迎页进入登录页' })
+        } catch (e) {
+          console.log(`[android-cookie] 欢迎页按钮(${welcomeClick})未进入登录页，回退点击跳过：${e.message.slice(0, 140)}`)
+          await pageEval(page, `__click('.skip-btn'); return true;`)
+          await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 12000, label: '跳过欢迎页进入登录页' })
+        }
       }
       await waitPage(page, `return Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 15000, label: '登录面板' })
       await pageEval(page, `
