@@ -821,7 +821,9 @@ export async function cleanStaging(root) {
   const reloaded = loadStagingState(canon)
   if (reloaded.marker.token !== marker.token) throw new Error('拒绝清理：目录标记在停止后发生变化')
   if (reloaded.state.pid) throw new Error('拒绝清理：停止后仍残留 PID 记录')
-  fs.rmSync(canon, { recursive: true, force: true })
+  // Windows 上刚被终止的子进程释放文件句柄存在短暂延迟，递归删除可能瞬时 EPERM/EBUSY；
+  // 仅对可重试错误做有限次重试（重试耗尽仍抛错），随后仍强制校验目录必须不存在。
+  fs.rmSync(canon, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 })
   if (fs.existsSync(canon)) throw new Error(`清理后目录仍存在: ${canon}`)
   return { root: canon, cleaned: true }
 }

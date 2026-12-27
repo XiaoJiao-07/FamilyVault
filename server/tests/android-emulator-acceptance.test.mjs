@@ -86,6 +86,11 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /resolveCookieCertDir/, '构建与运行阶段必须共享同一测试证书目录，保证信任锚与服务端证书一致')
   assert.match(src, /r41_test_ca\.pem.*rmSync|rmSync\(cookieCaRawPath/, '构建结束后必须清理测试 CA 原始资源，不得残留仓库')
   assert.equal(fs.existsSync(path.join(ROOT, 'client/android/app/src/main/res/raw/r41_test_ca.pem')), false, '仓库内不得残留测试 CA 资源文件')
+  // 验收结果写入后必须保证进程退出：结果/证据已同步落盘，残留句柄（WebView keep-alive TLS、CDP WebSocket 等）
+  // 不得让 CI 步骤在验收已通过后继续挂起到超时
+  assert.match(src, /getActiveResourcesInfo/, '验收结束后必须处理残留句柄并强制退出，避免验收已通过但进程不退出导致 CI 步骤挂起')
+  assert.match(src, /process\.exitCode = exitCode/, '入口必须以退出码反映验收结论，失败时不得误报成功')
+  assert.doesNotMatch(src, /if \(!result\.ok\) process\.exit\(1\)/, '结果写入后不得在 main 内部提前 process.exit（交由入口统一处理）')
 })
 
 test('覆盖矩阵声明包含第十七阶段要求的全部验收项，且区分 pass/fail/not-covered', () => {

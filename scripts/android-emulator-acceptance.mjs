@@ -3166,11 +3166,26 @@ async function main() {
   console.log('DEVICE_SETTINGS_RESTORE_RESULT=' + JSON.stringify({ ok: restoreOk, snapshot: guardSnapshot, restored: restoreReport.restored, errors: restoreReport.errors }))
   console.log('ACCEPTANCE_GATE_RESULT=' + JSON.stringify(gate))
   console.log('EMULATOR_ACCEPTANCE_RESULT=' + JSON.stringify({ ok: result.ok, apiLevel: result.apiLevel, device: deviceInfo, summary, gate: gate.ok, restoreOk }))
-  if (!result.ok) process.exit(1)
+  // 不在此处 process.exit：结果文件与证据已同步写入磁盘，交由入口统一决定退出码并处理残留句柄
+  return result.ok ? 0 : 1
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
-  main().catch(err => {
+  main().then(code => {
+    const exitCode = typeof code === 'number' ? code : 0
+    process.exitCode = exitCode
+    // 验收结果已同步落盘。给事件循环一个短暂窗口自然退出；若仍有残留句柄
+    // （WebView keep-alive TLS 连接 / CDP WebSocket / 子进程句柄等），打印活动句柄后强制退出，
+    // 避免“验收已全部通过但进程不退出”导致 CI 步骤挂起到超时。
+    // unref 的定时器不会阻止自然退出，仅在仍有其他句柄存活时触发。
+    const guard = setTimeout(() => {
+      let active = []
+      try { active = process.getActiveResourcesInfo ? process.getActiveResourcesInfo() : [] } catch { /* ignore */ }
+      console.error(`[android-emulator] 验收流程已结束但仍有残留句柄，强制退出（exitCode=${exitCode}）：${JSON.stringify(active)}`)
+      process.exit(exitCode)
+    }, 3000)
+    guard.unref()
+  }, err => {
     console.error(`[android-emulator] 执行失败：${err && err.stack ? err.stack : err}`)
     process.exit(1)
   })
