@@ -36,7 +36,8 @@ import {
   parseContentQueryRows,
   evaluateMediaIndexRows,
   isChooserEmptyState,
-  mediaQueryProjectionForApi
+  mediaQueryProjectionForApi,
+  isAppInForeground
 } from '../../scripts/android-emulator-acceptance.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -75,6 +76,8 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /am force-stop com\.android\.systemui/, 'API 26 停用 SystemUI 后必须强制停止已运行进程，避免崩溃弹窗循环遮挡权限弹窗')
   assert.match(src, /waitCookieStoreDurable/, '强杀重启前必须等待 WebView 持久化 Cookie 批量提交落盘，验证的是已持久化的原生 Cookie 存储')
   assert.match(src, /__fvRecProbe/, '录音上传前必须通过测试探针确认 MediaRecorder 已启动并产生首个非空分片，避免未就绪即停止')
+  assert.match(src, /await ensureAppForeground\(device\)/, '录音上传前必须确认应用处于前台，避免后台 Activity 下 WebView 权限结果被延迟导致 getUserMedia 挂起')
+  assert.match(src, /isAppInForeground/, '前台判定必须基于系统 ResumedActivity/当前焦点，不得凭应用内状态推断')
   assert.match(src, /AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true'/, 'Cookie 验收服务端必须显式设置隔离验收开关')
   assert.match(src, /cleartextTrafficPermitted="false"/, 'Cookie 验收 APK 不得开启明文流量')
   assert.match(src, /assert\.equal\(env\.secure, true/, 'WebView 必须满足 Secure Cookie 的安全上下文条件')
@@ -91,6 +94,20 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /getActiveResourcesInfo/, '验收结束后必须处理残留句柄并强制退出，避免验收已通过但进程不退出导致 CI 步骤挂起')
   assert.match(src, /process\.exitCode = exitCode/, '入口必须以退出码反映验收结论，失败时不得误报成功')
   assert.doesNotMatch(src, /if \(!result\.ok\) process\.exit\(1\)/, '结果写入后不得在 main 内部提前 process.exit（交由入口统一处理）')
+})
+
+test('应用前台判定（第四十一阶段修复）：按系统 ResumedActivity/当前焦点判断，后台不得误判为前台', () => {
+  const dev = focusInfo => ({ device: 1, focusInfo: () => focusInfo })
+  // 前台：mResumedActivity 指向本应用 MainActivity（dumpsys 输出含换行与制表符）
+  assert.equal(isAppInForeground(dev('  mCurrentFocus=Window{1af9f1d u0 com.familyvault.app/com.familyvault.app.MainActivity}\n  mResumedActivity: ActivityRecord{9576db7 u0 com.familyvault.app/.MainActivity t6}')), true)
+  // 前台：Android 10+ 字段名无 m 前缀
+  assert.equal(isAppInForeground(dev('ResumedActivity: ActivityRecord{abc u0 com.familyvault.app/.MainActivity t6}')), true)
+  // 后台：权限弹窗/系统崩溃弹窗在前台，应用仅 mFocusedApp，不属于前台
+  assert.equal(isAppInForeground(dev('mCurrentFocus=Window{5f7 u0 com.android.systemui/com.android.systemui.SystemUIErrorDialog} mFocusedApp=AppWindowToken{5f113c9 token=Token{4e0ae1e ActivityRecord{9fe259 u0 com.familyvault.app/.MainActivity t6}}}')), false)
+  // 后台：桌面在前台（logcat 中 API 26 权限拒绝后应用被 onStop 的实际状态）
+  assert.equal(isAppInForeground(dev('mCurrentFocus=Window{8fc2f6f u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity} mFocusedApp=AppWindowToken{3b2 token=Token{5f1 ActivityRecord{6a1 u0 com.familyvault.app/.MainActivity t6}}}')), false)
+  // 后台：应用已不可见且无焦点信息
+  assert.equal(isAppInForeground(dev('')), false)
 })
 
 test('覆盖矩阵声明包含第十七阶段要求的全部验收项，且区分 pass/fail/not-covered', () => {

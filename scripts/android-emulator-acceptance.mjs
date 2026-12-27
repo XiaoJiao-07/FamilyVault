@@ -1148,6 +1148,31 @@ async function step(checks, id, fn, opts = {}) {
   }
 }
 
+// 应用是否处于前台（mResumedActivity/ResumedActivity 指向本应用 MainActivity，或当前焦点窗口即本应用）。
+// 系统弹窗 / SystemUI 崩溃恢复可能把应用留在后台（logcat: Capacitor "App stopped"）：
+// 此时 WebView 内页面脚本仍可执行，但 Capacitor 的 WebView 权限结果回调依赖 Activity 生命周期
+// （STOPPED 时 ActivityResultRegistry 会延迟派发），getUserMedia 会一直挂起而不是报错。
+export function isAppInForeground(device) {
+  const raw = device.focusInfo()
+  const resumed = raw.split(/\r?\n/).some(l => /(mResumedActivity|ResumedActivity)\b/.test(l) && /com\.familyvault\.app\/\.MainActivity/.test(l))
+  if (resumed) return true
+  return /mCurrentFocus=Window\{[^}]*com\.familyvault\.app\/com\.familyvault\.app\.MainActivity/.test(raw.replace(/\s+/g, ' '))
+}
+
+// 需要真实用户交互的步骤开始前确认应用在前台；若在后台，仅通过系统 am start 把既有任务带回前台
+// （相当于用户切回应用，不重启进程、不重建页面、不改变应用行为）。
+async function ensureAppForeground(device, label = '应用前台') {
+  if (isAppInForeground(device)) return { brought: false }
+  const before = device.focusInfo().replace(/\s+/g, ' ').slice(0, 180)
+  device.startApp()
+  const deadline = Date.now() + 12000
+  while (Date.now() < deadline) {
+    await sleep(400)
+    if (isAppInForeground(device)) return { brought: true, before }
+  }
+  throw new Error(`应用不在前台且 am start 后仍未恢复（${label}）：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 220)}`)
+}
+
 async function launchFresh(device, localPort, mountTimeout = 30000) {
   device.forceStop()
   await sleep(900)
@@ -2263,6 +2288,12 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
 
   // 17. 授权后录音 → 上传 → 音频下载与完整性
   await step(checks, 'record-upload', async () => {
+    // 上一步的权限拒绝与系统弹窗（API 26 上 SystemUI 崩溃/恢复）可能把应用留在后台：
+    // 先把应用切回前台并确认页面可见，再授予权限、点击录音，避免 getUserMedia 因 Activity 非前台而挂起
+    const fg = await ensureAppForeground(device)
+    if (fg.brought) {
+      await waitPage(page, `return document.visibilityState === 'visible' && Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null;`, { timeoutMs: 12000, label: '应用回到前台且录音按钮可见' })
+    }
     device.shell(`pm grant ${PKG} android.permission.RECORD_AUDIO`)
     await sleep(400)
     // isRecording 在 getUserMedia/MediaRecorder 就绪前即置为 true；通过仅在测试页面注入的探针
