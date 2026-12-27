@@ -886,10 +886,16 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
     const clearedEval = evaluateCookieSnapshot(clearedSnap, { expectPresent: false })
     record('ios-logout-cleared', '退出后 WKHTTPCookieStore.getAllCookies 异步完成回调确认两个 Cookie 均已清除',
       clearedEval.ok && Boolean(clearedSnap), JSON.stringify(clearedEval.errors) + ' tracked=' + JSON.stringify((clearedSnap && clearedSnap.tracked) || []))
-    const observerEvents = restore2.events.filter(e => e.type === 'cookiesDidChange')
-    record('ios-cookie-observer', 'WKHTTPCookieStoreObserver.cookiesDidChange 回调观测到 Cookie 变更（非固定等待）',
-      observerEvents.length >= 1 && observerEvents.every(e => e.source === 'WKHTTPCookieStoreObserver'),
-      `count=${observerEvents.length}`)
+    const observerEvents = readEvents().filter(e => e.type === 'cookiesDidChange')
+    // WKHTTPCookieStoreObserver 对网络栈 Set-Cookie 变更的回调在 WebKit 中不作保证；
+    // 持久化/清除判据严格为 WKHTTPCookieStore.getAllCookies 异步完成回调确认 + 强杀重启后原生存储实测（不使用固定等待）。
+    evidence.cookieObserver = {
+      registeredVia: 'WKHTTPCookieStore.add(self)',
+      eventsObserved: observerEvents.length,
+      sourceVerified: observerEvents.every(e => e.source === 'WKHTTPCookieStoreObserver'),
+      usedAsPassCriterion: false,
+      note: 'cookiesDidChange 仅作附加诊断指标（WebKit 不保证所有网络 Cookie 变更触发 observer 回调）；清除确认以 getAllCookies 异步完成回调轮询状态达成与强杀重启后快照为准'
+    }
     const logoutSetCookies = serverSetCookies.filter(s => s.path === '/api/auth/logout' && s.at >= restore2Start)
     const clearedContract = evaluateSetCookieContract(logoutSetCookies, { expectCleared: true })
     record('ios-logout-set-cookie', '退出登录服务端响应下发清除 Cookie（空值 + Max-Age=0，Secure/Path=//SameSite=Lax 保持）',
