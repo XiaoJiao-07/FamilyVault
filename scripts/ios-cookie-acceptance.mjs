@@ -8,8 +8,10 @@
  *  1. 构建验收 App（`--build-only` / 随 `--run` 自动执行）：
  *     - `npm run build` + `CAPACITOR_SERVER_URL=https://localhost:3101 cap sync ios`（仅生成物，
  *       不改变默认生产配置；构建后自动还原生产配置并校验）；
- *     - 通过 xcodebuild 命令行 `SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG FV_ACCEPTANCE_COOKIE_BRIDGE"`
- *       构建验收专用 App（工程文件不包含该条件）；同时构建不带条件的普通 Debug 与 Release App，
+ *     - 通过 xcodebuild 命令行 `SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG SWIFT_PACKAGE FV_ACCEPTANCE_COOKIE_BRIDGE"`
+ *       构建验收专用 App（工程文件不包含该条件）；命令行覆盖会替换 SwiftPM 依赖目标的默认条件，
+ *       因此显式保留 `SWIFT_PACKAGE`（Capacitor 依赖该条件 `@_exported import CapacitorObjC` 导出 ObjC/UIKit 符号）。
+ *       同时构建不带条件的普通 Debug 与 Release App，
  *       对三者 `.app` 包内全部文件（含 Mach-O 二进制）做桥标记扫描：
  *         · 验收构建必须包含桥标记；
  *         · 普通 Debug / Release 必须完全不包含任何桥标记（证明验收桥不进入正式构建/Release）。
@@ -355,16 +357,18 @@ export async function buildIosApps(args) {
   const xcodeVersionText = `${xcodeVersion.stdout || ''}${xcodeVersion.stderr || ''}`.trim()
   const builds = {}
   const variants = [
-    ['acceptance', 'Debug', `DEBUG ${IOS_BRIDGE_CONDITION}`],
+    // xcodebuild 命令行 SWIFT_ACTIVE_COMPILATION_CONDITIONS 会整体替换所有目标（含 SwiftPM 依赖 Capacitor）
+    // 的编译条件；Capacitor 的 CapacitorObjCExports.swift 依赖 `#if SWIFT_PACKAGE` 导出 CapacitorObjC
+    // （ObjC/UIKit 符号），缺少 SWIFT_PACKAGE 会导致 Capacitor 模块整体无法编译，因此必须显式保留。
+    ['acceptance', 'Debug', `DEBUG SWIFT_PACKAGE ${IOS_BRIDGE_CONDITION}`],
     ['controlDebug', 'Debug', ''],
     ['controlRelease', 'Release', '']
   ]
   for (const [name, configuration, conditions] of variants) {
     const derived = path.join(args.workDir, `derived-${name}`)
     fs.rmSync(derived, { recursive: true, force: true })
-    // Xcode 26 的 iOS Simulator SDK 已不再提供 x86_64 模拟器切片；generic 目的地在 Apple Silicon 上
-    // 仍会尝试同时编译 arm64 + x86_64 导致 Capacitor 模块在 x86_64 下找不到 UIKit/Foundation。
-    // 这里显式只编译 runner 本机架构（Apple Silicon 为 arm64），模拟器也运行同一架构。
+    // 只编译 runner 本机架构（Apple Silicon 为 arm64），避免 generic 目的地在模拟器上同时编译
+    // 非本机切片（x86_64）增加无用构建时间与跨架构差异。
     const targetArch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
     const xbArgs = [
       '-project', 'ios/App/App.xcodeproj',

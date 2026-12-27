@@ -369,6 +369,7 @@ test('验收脚本本身：Cookie 安全约束与验收配置（不关闭 Secure
   assert.match(script, /PUBLIC_BASE_URL:\s*IOS_ACCEPTANCE_BASE_URL/, 'PUBLIC_BASE_URL 仅指向隔离 localhost:3101 测试来源')
   assert.match(script, /simctl.*add-root-cert|'keychain'[\s\S]*'add-root-cert'/, '测试 CA 仅安装进模拟器信任库')
   assert.match(script, /SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$\{conditions\}/, '验收桥条件仅通过 xcodebuild 命令行注入')
+  assert.match(script, /`DEBUG SWIFT_PACKAGE \$\{IOS_BRIDGE_CONDITION\}`/, '命令行覆盖编译条件时必须保留 SWIFT_PACKAGE（Capacitor 依赖它导出 CapacitorObjC/UIKit 符号）')
   assert.match(script, /ARCHS=\$\{targetArch\}/, '必须只编译 runner 本机架构（Xcode 26 模拟器 SDK 不再提供 x86_64 切片）')
   assert.match(script, /ONLY_ACTIVE_ARCH=YES/, '仅编译本机架构，避免 generic 目的地同时编译不支持的架构')
   assert.match(script, /scanBundleForMarkers\(builds\.controlRelease\.appPath\)/, '必须扫描 Release 构建不含验收桥标记')
