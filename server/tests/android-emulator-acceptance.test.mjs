@@ -249,6 +249,37 @@ test('第四十一阶段补修：Cookie 证据脱敏（SHA-256 摘要）与敏�
   assert.deepEqual([...ALLOWED_NATIVE_BRIDGE_METHODS], ['fvInspectCookies', 'fvFlushCookies'])
 })
 
+test('第四十一阶段补修：WebView < 74 getCookie 平台缺陷（SameSite 被默认 CookieOptions 排除）的显式降级验证', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+  // 平台缺陷边界：Chromium M74 起 CookieManager.getCookie 才显式设置 SAME_SITE_STRICT 上下文
+  assert.match(src, /WEBVIEW_GETCOOKIE_SAMESITE_FIX_MAJOR = 74/, '必须明确 WebView getCookie 返回 SameSite Cookie 的修复版本为 74')
+  assert.match(src, /getCookieIncludesSameSiteCookies/, '必须依据 WebView 版本判定 getCookie 是否可用于 SameSite Cookie')
+  assert.match(src, /code: 'webview-getcookie-excludes-samesite'/, '必须在证据中显式记录 getCookie 平台缺陷，不得静默跳过')
+  assert.match(src, /getCookieStillInvokedAndRecorded: true/, '降级路径仍必须调用并记录 getCookie 结果')
+  assert.match(src, /dumpsys webviewupdate/, '必须通过 dumpsys webviewupdate 探测 WebView 提供方版本')
+  // 降级验证链：document.cookie（CSRF）+ CDP 原生存储 + flush 后 SQLite 落盘扫描，且不得保存原始值
+  assert.match(src, /const assertLegacyCookiePresence = /, '必须提供降级路径的存在性断言（document.cookie 摘要对照 CDP 原生存储）')
+  assert.match(src, /document\.cookie/, '降级路径必须读取 document.cookie 验证非 HttpOnly 的 CSRF Cookie')
+  assert.match(src, /valueSha256: value \? sha256Hex\(value\) : ''/, 'document.cookie 观测只允许保存 SHA-256 摘要，不得保存原始值')
+  assert.match(src, /rawValueStored: false/, 'document.cookie 观测证据必须声明不保存原始值')
+  assert.match(src, /const readWebViewCookieStore = /, '必须提供 WebView 原生 Cookie SQLite 存储只读扫描（证明 flush 落盘）')
+  assert.match(src, /run-as \$\{PKG\} sh -c 'find app_webview -type f/, '必须以 run-as 只读扫描应用私有目录中的 WebView Cookie 存储文件')
+  assert.match(src, /sessionNamePersisted: text\.includes\('__Host-fv_session'\)/, '必须扫描 __Host-fv_session 名称标记')
+  assert.match(src, /csrfNamePersisted: text\.includes\('__Host-fv_csrf'\)/, '必须扫描 __Host-fv_csrf 名称标记')
+  assert.match(src, /encoding: 'latin1'/, '读取 SQLite 字节必须使用 latin1 保留字节映射，避免 UTF-8 解码破坏二进制')
+  assert.match(src, /注册后 flush 后 WebView 原生 Cookie 存储未落盘 __Host-fv_session/, '降级路径必须在 flush 后断言会话 Cookie 已落盘')
+  // 降级路径仍需 flush 成功且复核后才能强杀；WebView >= 74 仍使用严格 getCookie 链
+  assert.match(src, /if \(!legacyGetCookie\) \{\s*nativeBeforeFlush = await waitNativeCookieState\(\{ present: true, label: '注册后原生 getCookie' \}\)/, 'WebView >= 74 必须保持 getCookie 严格断言')
+  assert.match(src, /verificationSource: legacyGetCookie \? 'document\.cookie\+cdp\+webview-cookie-sqlite' : 'CookieManager\.getCookie'/, '证据必须区分严格 getCookie 与平台缺陷降级验证来源')
+  assert.match(src, /assert\.equal\(doc\.session\.present, false, `\$\{stage\}：HttpOnly 会话 Cookie 不得出现在 document\.cookie`\)/, '必须断言 HttpOnly 会话 Cookie 不出现在 document.cookie')
+  assert.match(src, /退出后 document\.cookie 不得再包含|assertLegacyCookiePresence\(docLogoutBefore, \[\], false, '退出后'\)/, '降级路径退出后必须复核 document.cookie 已清除')
+  assert.match(src, /assertLegacyCookiePresence\(docAfterLogoutRestart, \[\], false, '退出重启后'\)/, '降级路径退出重启后必须复核 Cookie 不复活')
+  // 不得通过修改 Cookie 属性（去掉 SameSite/Secure/HttpOnly）绕过平台缺陷
+  assert.match(src, /assert\.match\(line, \/SameSite=Lax\/\)/, '不得移除 SameSite=Lax 来绕过 getCookie 平台缺陷')
+  assert.doesNotMatch(src, /SameSite=None/, '不得把 Cookie 改为 SameSite=None 绕过缺陷')
+  assert.doesNotMatch(src, /setCookie\s*\(/, '验收脚本不得直接写入/篡改 Cookie（setCookie 仅存在于原生桥禁止列表）')
+})
+
 test('应用可交互前台判定（第四十一阶段修复）：必须由系统窗口焦点指向本应用证明，ResumedActivity/页面内状态不足以证明', () => {
   const dev = focusInfo => ({ device: 1, focusInfo: () => focusInfo })
   // 可交互前台：mCurrentFocus 窗口即本应用 MainActivity

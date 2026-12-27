@@ -3174,6 +3174,102 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     return result
   }
 
+  // ---- WebView getCookie 能力探测与平台缺陷降级（第四十一阶段补修） ----
+  // Android WebView < 74（Chromium M74 之前）的 CookieManager.getCookie() 走默认 net::CookieOptions：
+  // M69 的 android_webview/browser/cookie_manager.cc 仅执行 options.set_include_httponly() 后调用
+  // GetCookieListWithOptionsAsync，而 CookieOptions 默认 SameSiteCookieMode 为"排除 SameSite Cookie"；
+  // M74 起显式 options.set_same_site_cookie_context(SAME_SITE_STRICT) 后才会返回 SameSite=Lax Cookie。
+  // 因此 WebView 69（API 26 模拟器镜像自带）上 getCookie 对带 SameSite=Lax 的
+  // __Host-fv_session / __Host-fv_csrf 恒返回空，属平台读取 API 缺陷而非 Cookie 未写入/未持久化。
+  // 该场景下仍调用并记录 getCookie，但存在性断言改用：document.cookie（非 HttpOnly CSRF）+ CDP 原生
+  // Cookie 存储（会话+CSRF）+ flush 后 run-as 只读扫描 WebView 原生 Cookie SQLite 存储名称标记。
+  const WEBVIEW_GETCOOKIE_SAMESITE_FIX_MAJOR = 74
+  const detectWebView = async () => {
+    let ua = ''
+    try { ua = String(await pageEval(page, `return navigator.userAgent || '';`) || '') } catch { /* ignore */ }
+    const uaMatch = ua.match(/Chrome\/(\d+)\.([0-9.]+)/)
+    let dumpsys = ''
+    try { dumpsys = device.shell('dumpsys webviewupdate').stdout || '' } catch { /* ignore */ }
+    const pkgMatch = dumpsys.match(/Current WebView package[^:]*:\s*\(([^,)]+),\s*([^)]+)\)/)
+    const pkgVersion = pkgMatch ? String(pkgMatch[2]).trim() : null
+    const pkgMajor = pkgVersion ? (Number(pkgVersion.split('.')[0]) || 0) : 0
+    const uaMajor = uaMatch ? (Number(uaMatch[1]) || 0) : 0
+    const major = pkgMajor || uaMajor
+    const providerVersion = pkgVersion || (uaMatch ? `${uaMatch[1]}.${uaMatch[2]}` : null)
+    return {
+      providerPackage: pkgMatch ? String(pkgMatch[1]).trim() : null,
+      providerVersion,
+      major,
+      userAgentChromeMajor: uaMatch ? Number(uaMatch[1]) : null,
+      // 探测失败（major=0）时按严格模式处理（不使用降级），避免未知版本被静默降级
+      getCookieIncludesSameSiteCookies: major === 0 ? true : major >= WEBVIEW_GETCOOKIE_SAMESITE_FIX_MAJOR,
+      fixMajor: WEBVIEW_GETCOOKIE_SAMESITE_FIX_MAJOR,
+      detectionSources: ['dumpsys webviewupdate', 'navigator.userAgent']
+    }
+  }
+  const readDocumentCookies = async () => {
+    const raw = String(await pageEval(page, `return (typeof document !== 'undefined' && document.cookie) || '';`) || '')
+    const entries = {}
+    for (const part of raw.split(';')) {
+      const item = part.trim()
+      if (!item) continue
+      const eq = item.indexOf('=')
+      if (eq <= 0) continue
+      const name = item.slice(0, eq).trim()
+      const value = item.slice(eq + 1).trim()
+      entries[name] = { present: value.length > 0, valueLength: value.length, valueSha256: value ? sha256Hex(value) : '' }
+    }
+    const pick = name => entries[name] || { present: false, valueLength: 0, valueSha256: '' }
+    return {
+      source: 'document.cookie（WebView 渲染进程可见的非 HttpOnly Cookie，仅记录名称/长度/SHA-256）',
+      rawValueStored: false,
+      session: pick('__Host-fv_session'),
+      csrf: pick('__Host-fv_csrf'),
+      otherCookieNames: Object.keys(entries).filter(n => n !== '__Host-fv_session' && n !== '__Host-fv_csrf')
+    }
+  }
+  const COOKIE_STORE_BASENAME_RE = /^Cookies(-wal|-journal|-shm)?$/
+  const readWebViewCookieStore = (secrets = []) => {
+    // 仅用于 WebView < 74 的降级验证：debug 验收构建可用 run-as 读取应用私有目录，
+    // 只把 Cookie 名称标记与"是否出现原始值"的布尔结果写入证据，不保存数据库字节。
+    const findCmd = `run-as ${PKG} sh -c 'find app_webview -type f 2>/dev/null'`
+    let paths = String(device.shell(findCmd).stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    if (!paths.length) {
+      const absCmd = `run-as ${PKG} sh -c 'find /data/data/${PKG}/app_webview -type f 2>/dev/null'`
+      paths = String(device.shell(absCmd).stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    }
+    let cookiePaths = paths.filter(p => COOKIE_STORE_BASENAME_RE.test(p.split('/').pop() || ''))
+    if (!cookiePaths.length) {
+      const ls = String(device.shell(`run-as ${PKG} sh -c 'ls -R app_webview 2>/dev/null'`).stdout || '')
+      cookiePaths = ls.split(/\r?\n/).map(s => s.trim()).filter(p => COOKIE_STORE_BASENAME_RE.test(p.split('/').pop() || '') && /app_webview/.test(p))
+    }
+    const blobs = []
+    for (const p of cookiePaths) {
+      const res = device.adb(['exec-out', `run-as ${PKG} cat ${p}`], { timeout: 30000, encoding: 'latin1' })
+      if (res.status === 0 && res.stdout) blobs.push({ path: p, bytes: res.stdout.length, text: res.stdout })
+    }
+    const text = blobs.map(b => b.text).join('\n')
+    return {
+      source: 'WebView 原生 Cookie SQLite 存储（run-as 只读扫描名称标记，不写入证据）',
+      files: blobs.map(b => ({ path: b.path, bytes: b.bytes })),
+      sessionNamePersisted: text.includes('__Host-fv_session'),
+      csrfNamePersisted: text.includes('__Host-fv_csrf'),
+      rawValuesInStore: Boolean(secrets.filter(Boolean).length && secrets.filter(Boolean).some(v => text.includes(v)))
+    }
+  }
+  const assertLegacyCookiePresence = (doc, cdpCookies, expectedPresent, stage) => {
+    assert.ok(doc && doc.csrf && doc.session, `${stage}：缺少 document.cookie 观测结果`)
+    assert.equal(doc.csrf.present, expectedPresent, `${stage}：document.cookie 中 __Host-fv_csrf 存在状态应为 ${expectedPresent}`)
+    if (expectedPresent) {
+      const csrfCdp = (cdpCookies || []).find(c => c.name === '__Host-fv_csrf')
+      assert.ok(csrfCdp, `${stage}：CDP 原生 Cookie 存储缺少 __Host-fv_csrf`)
+      assert.equal(doc.csrf.valueSha256, sha256Hex(csrfCdp.value), `${stage}：document.cookie 中 __Host-fv_csrf 摘要与 WebView 原生存储不一致`)
+    } else {
+      assert.equal(doc.csrf.valueSha256, '', `${stage}：__Host-fv_csrf 已清除时摘要必须为空`)
+    }
+    assert.equal(doc.session.present, false, `${stage}：HttpOnly 会话 Cookie 不得出现在 document.cookie`)
+  }
+
   await step(checks, 'install', async () => {
     device.shell(`pm clear ${PKG}`)
     const apkPath = path.join(DEFAULT_ROOT, APK_REL)
@@ -3207,6 +3303,32 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       cookieEvidence.isSecureContext = env.secure
       assert.equal(env.origin, COOKIE_TEST_SERVER_URL, `WebView location.origin 必须为 ${COOKIE_TEST_SERVER_URL}`)
       assert.equal(env.secure, true, 'WebView 必须处于 HTTPS 安全上下文（Secure Cookie 前提）')
+
+      // WebView 版本探测：决定 CookieManager.getCookie 是否受平台 SameSite 过滤缺陷影响
+      const webView = await detectWebView()
+      cookieEvidence.webView = webView
+      const legacyGetCookie = !webView.getCookieIncludesSameSiteCookies
+      const platformLimitation = legacyGetCookie ? {
+        code: 'webview-getcookie-excludes-samesite',
+        webViewProvider: webView.providerPackage,
+        webViewVersion: webView.providerVersion,
+        webViewMajor: webView.major,
+        fixedInWebViewMajor: WEBVIEW_GETCOOKIE_SAMESITE_FIX_MAJOR,
+        description: 'Android WebView < 74 的 CookieManager.getCookie() 使用默认 net::CookieOptions（默认排除 SameSite Cookie）：M69 的 android_webview/browser/cookie_manager.cc 仅调用 options.set_include_httponly()；M74 起显式 options.set_same_site_cookie_context(SAME_SITE_STRICT) 才返回 SameSite=Lax Cookie。本设备 getCookie 对 __Host-fv_session/__Host-fv_csrf 恒为空，属平台读取 API 缺陷，不代表 Cookie 未写入或未落盘。',
+        getCookieStillInvokedAndRecorded: true,
+        substituteVerification: [
+          'document.cookie：非 HttpOnly 的 __Host-fv_csrf 存在性与 SHA-256 摘要（对照 CDP 原生存储）',
+          'CDP Network.getAllCookies：WebView 原生 Cookie 存储全量视图（含 HttpOnly 会话 Cookie）及摘要比对',
+          'flush 后 run-as 只读扫描 WebView 原生 Cookie SQLite 存储名称标记（证明已落盘，不读取/不保存原始值）',
+          '强杀重启后应用由原生 Cookie 存储自动恢复会话并通过 /api/auth/me（200）与数据页面'
+        ]
+      } : null
+      if (platformLimitation) {
+        cookieEvidence.platformLimitation = platformLimitation
+        console.log(`[android-cookie] WebView < ${WEBVIEW_GETCOOKIE_SAMESITE_FIX_MAJOR} 平台缺陷降级：${JSON.stringify(webView)}`)
+      } else {
+        console.log(`[android-cookie] WebView 探测：${JSON.stringify(webView)}`)
+      }
 
       // 欢迎页 → 登录/注册页
       if (env.path === '/welcome' || await pageEval(page, `return Boolean(document.querySelector('.welcome-page'));`)) {
@@ -3291,18 +3413,53 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       // 第四十一阶段补修：登录成功后先用原生 CookieManager.getCookie 确认会话与 CSRF Cookie 存在，
       // 再在专用后台线程调用原生 CookieManager.flush() 同步落盘，flush 成功且复核 Cookie 摘要未变化后
       // 才允许 force-stop。不再以固定批量提交等待时间作为持久化判据。
-      const nativeBeforeFlush = await waitNativeCookieState({ present: true, label: '注册后原生 getCookie' })
-      assertNativeMatchesCdp(nativeBeforeFlush, afterRegister, '注册后')
+      // WebView < 74 平台缺陷（getCookie 不返回 SameSite Cookie）时走 cookieEvidence.platformLimitation 记录的降级验证链。
+      let nativeBeforeFlush = null
+      let registerBeforeState = null
+      if (!legacyGetCookie) {
+        nativeBeforeFlush = await waitNativeCookieState({ present: true, label: '注册后原生 getCookie' })
+        assertNativeMatchesCdp(nativeBeforeFlush, afterRegister, '注册后')
+        registerBeforeState = summarizeNativeInspect(nativeBeforeFlush)
+      } else {
+        const nativeBefore = await nativeInspect('注册后原生 getCookie')
+        const docBefore = await readDocumentCookies()
+        assertLegacyCookiePresence(docBefore, afterRegister, true, '注册后')
+        registerBeforeState = {
+          verificationSource: 'document.cookie+cdp（WebView < 74 getCookie 平台缺陷降级）',
+          nativeGetCookie: summarizeNativeInspect(nativeBefore),
+          documentCookie: docBefore
+        }
+      }
       const registerFlush = await nativeFlush('注册后')
-      const nativeAfterFlush = await waitNativeCookieState({ present: true, label: '注册后 flush 后原生 getCookie' })
-      assertNativeMatchesCdp(nativeAfterFlush, afterRegister, '注册后 flush 复核')
-      assertNativeState(nativeBeforeFlush, nativeAfterFlush, true, '注册后')
+      let registerAfterState = null
+      if (!legacyGetCookie) {
+        const nativeAfterFlush = await waitNativeCookieState({ present: true, label: '注册后 flush 后原生 getCookie' })
+        assertNativeMatchesCdp(nativeAfterFlush, afterRegister, '注册后 flush 复核')
+        assertNativeState(nativeBeforeFlush, nativeAfterFlush, true, '注册后')
+        registerAfterState = summarizeNativeInspect(nativeAfterFlush)
+      } else {
+        const nativeAfter = await nativeInspect('注册后 flush 后原生 getCookie')
+        const docAfter = await readDocumentCookies()
+        assertLegacyCookiePresence(docAfter, afterRegister, true, '注册后 flush 复核')
+        assert.deepEqual(docAfter.csrf, registerBeforeState.documentCookie.csrf, '注册后 flush 前后 document.cookie 中 __Host-fv_csrf 摘要不一致（Cookie 被意外修改）')
+        const diskStore = readWebViewCookieStore([session.value, csrf.value])
+        assert.ok(diskStore.files.length > 0, '注册后 flush 后未找到 WebView 原生 Cookie SQLite 存储文件（run-as 扫描为空）')
+        assert.ok(diskStore.sessionNamePersisted, '注册后 flush 后 WebView 原生 Cookie 存储未落盘 __Host-fv_session')
+        assert.ok(diskStore.csrfNamePersisted, '注册后 flush 后 WebView 原生 Cookie 存储未落盘 __Host-fv_csrf')
+        registerAfterState = {
+          verificationSource: 'document.cookie+cdp+webview-cookie-sqlite（WebView < 74 getCookie 平台缺陷降级）',
+          nativeGetCookie: summarizeNativeInspect(nativeAfter),
+          documentCookie: docAfter,
+          diskStore
+        }
+      }
       cookieEvidence.nativeFlush.push({
         stage: 'afterRegister',
         trigger: 'register',
         flush: registerFlush,
-        before: summarizeNativeInspect(nativeBeforeFlush),
-        after: summarizeNativeInspect(nativeAfterFlush),
+        before: registerBeforeState,
+        after: registerAfterState,
+        verificationSource: legacyGetCookie ? 'document.cookie+cdp+webview-cookie-sqlite' : 'CookieManager.getCookie',
         hashesUnchanged: true,
         forceStopAfterFlush: true
       })
@@ -3358,11 +3515,21 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         const pair = assertNativeCookieContract(cookiesAfterRestart, `第 ${cycle} 次强杀重启后`)
         const restartedSha = sha256Hex(pair.session.value)
         assert.equal(restartedSha, oldSessionSha256, `第 ${cycle} 次重启后原生 WebView 会话 Cookie 摘要未保持（未手动复制 Cookie，必须由原生持久化存储恢复）`)
-        const nativeRestart = await waitNativeCookieState({ present: true, label: `第 ${cycle} 次强杀重启后原生 getCookie` })
-        assertNativeMatchesCdp(nativeRestart, cookiesAfterRestart, `第 ${cycle} 次强杀重启后`)
+        let restartCheckExtra
+        if (!legacyGetCookie) {
+          const nativeRestart = await waitNativeCookieState({ present: true, label: `第 ${cycle} 次强杀重启后原生 getCookie` })
+          assertNativeMatchesCdp(nativeRestart, cookiesAfterRestart, `第 ${cycle} 次强杀重启后`)
+          restartCheckExtra = { nativeGetCookie: summarizeNativeInspect(nativeRestart) }
+        } else {
+          const nativeRestart = await nativeInspect(`第 ${cycle} 次强杀重启后原生 getCookie`)
+          const docRestart = await readDocumentCookies()
+          assertLegacyCookiePresence(docRestart, cookiesAfterRestart, true, `第 ${cycle} 次强杀重启后`)
+          restartCheckExtra = { nativeGetCookie: summarizeNativeInspect(nativeRestart), documentCookie: docRestart }
+        }
         cookieEvidence.nativeRestartChecks.push({
           cycle,
-          nativeGetCookie: summarizeNativeInspect(nativeRestart),
+          ...restartCheckExtra,
+          verificationSource: legacyGetCookie ? 'document.cookie+cdp+webview-restored-store' : 'CookieManager.getCookie',
           sessionSha256Preserved: restartedSha === oldSessionSha256,
           cookieCount: cookiesAfterRestart.length
         })
@@ -3406,16 +3573,42 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       cookieEvidence.nativeCookies.afterLogout = redactCookies(afterLogout)
       assert.ok(!afterLogout.some(c => c.name === '__Host-fv_session' && c.value), '退出后原生 WebView 会话 Cookie 必须清除')
       assert.ok(!afterLogout.some(c => c.name === '__Host-fv_csrf' && c.value), '退出后原生 WebView CSRF Cookie 必须清除')
-      const logoutNativeBefore = await waitNativeCookieState({ present: false, label: '退出后原生 getCookie' })
-      const logoutFlush = await nativeFlush('退出后')
-      const logoutNativeAfter = await waitNativeCookieState({ present: false, label: '退出后 flush 后原生 getCookie' })
-      assertNativeState(logoutNativeBefore, logoutNativeAfter, false, '退出后')
+      let logoutBeforeState
+      let logoutAfterState
+      let logoutFlush
+      if (!legacyGetCookie) {
+        const logoutNativeBefore = await waitNativeCookieState({ present: false, label: '退出后原生 getCookie' })
+        logoutFlush = await nativeFlush('退出后')
+        const logoutNativeAfter = await waitNativeCookieState({ present: false, label: '退出后 flush 后原生 getCookie' })
+        assertNativeState(logoutNativeBefore, logoutNativeAfter, false, '退出后')
+        logoutBeforeState = summarizeNativeInspect(logoutNativeBefore)
+        logoutAfterState = summarizeNativeInspect(logoutNativeAfter)
+      } else {
+        const logoutNativeBefore = await nativeInspect('退出后原生 getCookie')
+        const docLogoutBefore = await readDocumentCookies()
+        assertLegacyCookiePresence(docLogoutBefore, [], false, '退出后')
+        logoutFlush = await nativeFlush('退出后')
+        const docLogoutAfter = await readDocumentCookies()
+        assertLegacyCookiePresence(docLogoutAfter, [], false, '退出后 flush 复核')
+        const logoutNativeAfter = await nativeInspect('退出后 flush 后原生 getCookie')
+        logoutBeforeState = {
+          verificationSource: 'document.cookie+cdp（WebView < 74 getCookie 平台缺陷降级）',
+          nativeGetCookie: summarizeNativeInspect(logoutNativeBefore),
+          documentCookie: docLogoutBefore
+        }
+        logoutAfterState = {
+          verificationSource: 'document.cookie+cdp（WebView < 74 getCookie 平台缺陷降级）',
+          nativeGetCookie: summarizeNativeInspect(logoutNativeAfter),
+          documentCookie: docLogoutAfter
+        }
+      }
       cookieEvidence.nativeFlush.push({
         stage: 'afterLogout',
         trigger: 'logout',
         flush: logoutFlush,
-        before: summarizeNativeInspect(logoutNativeBefore),
-        after: summarizeNativeInspect(logoutNativeAfter),
+        before: logoutBeforeState,
+        after: logoutAfterState,
+        verificationSource: legacyGetCookie ? 'document.cookie+cdp' : 'CookieManager.getCookie',
         clearedConfirmed: true,
         forceStopAfterFlush: true
       })
@@ -3439,10 +3632,20 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       cookieEvidence.nativeCookies.afterLogoutRestart = redactCookies(cookiesAfterLogoutRestart)
       assert.ok(!cookiesAfterLogoutRestart.some(c => c.name === '__Host-fv_session' && c.value), '退出重启后旧 Cookie 不得复活')
       assert.ok(!cookiesAfterLogoutRestart.some(c => c.name === '__Host-fv_csrf' && c.value), '退出重启后 CSRF Cookie 不得复活')
-      const nativeAfterLogoutRestart = await waitNativeCookieState({ present: false, label: '退出重启后原生 getCookie' })
+      let logoutRestartExtra
+      if (!legacyGetCookie) {
+        const nativeAfterLogoutRestart = await waitNativeCookieState({ present: false, label: '退出重启后原生 getCookie' })
+        logoutRestartExtra = { nativeGetCookie: summarizeNativeInspect(nativeAfterLogoutRestart) }
+      } else {
+        const nativeAfterLogoutRestart = await nativeInspect('退出重启后原生 getCookie')
+        const docAfterLogoutRestart = await readDocumentCookies()
+        assertLegacyCookiePresence(docAfterLogoutRestart, [], false, '退出重启后')
+        logoutRestartExtra = { nativeGetCookie: summarizeNativeInspect(nativeAfterLogoutRestart), documentCookie: docAfterLogoutRestart }
+      }
       cookieEvidence.nativeRestartChecks.push({
         cycle: 'afterLogout',
-        nativeGetCookie: summarizeNativeInspect(nativeAfterLogoutRestart),
+        ...logoutRestartExtra,
+        verificationSource: legacyGetCookie ? 'document.cookie+cdp' : 'CookieManager.getCookie',
         oldCookieRevived: false,
         cookieCount: cookiesAfterLogoutRestart.length
       })
@@ -3451,7 +3654,9 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         cdpCsrfAbsent: true,
         nativeSessionPresent: false,
         nativeCsrfPresent: false,
-        nativeGetCookie: summarizeNativeInspect(nativeAfterLogoutRestart),
+        nativeGetCookie: logoutRestartExtra.nativeGetCookie,
+        ...(logoutRestartExtra.documentCookie ? { documentCookie: logoutRestartExtra.documentCookie } : {}),
+        verificationSource: legacyGetCookie ? 'document.cookie+cdp' : 'CookieManager.getCookie',
         cookieCopiedByTest: false
       }
       await waitPage(page, `return location.pathname === '/login' || location.pathname === '/welcome';`, { timeoutMs: 25000, label: '退出重启后未自动登录' })

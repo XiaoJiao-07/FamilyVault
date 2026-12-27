@@ -152,7 +152,7 @@
 |---|---|---|
 | Windows 桌面浏览器 | 部分验证 | 本机（Windows）通过全部既有 Playwright 浏览器 E2E（release-browser 6/6、pwa-offline 1/1、media-cache 6/6、session-csp 11/11、session-isolation 1/1+5/5）与真实 HTTP/Axios Cookie Jar 回归（r40 服务端 9 项 + 客户端 7 项）；`__Host-` 在 `https`/`localhost` 安全上下文下由浏览器强制 Secure+Path=/+无 Domain。**未在真实桌面浏览器窗口内执行 Cookie 模式端到端登录/退出 E2E**（既有浏览器 E2E 均为默认 bearer 模式），标记该部分未验证，列入第四十一阶段 |
 | macOS 桌面浏览器 | 未验证 | 本地与 CI Linux/Windows 环境均未运行 macOS 实机浏览器；与 Windows 使用同一标准 Cookie 语义（HTTP/Axios Cookie Jar 已覆盖属性与生命周期）。**macOS 实机 Safari/Chrome 验收未执行**，发布前补验 |
-| Android WebView（协议层 + 设备级） | 已通过设备级验收（第四十一阶段，含补修） | r40 协议层模拟见上文；第四十一阶段已在 API 26/34/36 模拟器完成真实 WebView Cookie 生命周期验收（`--cookie-acceptance` 入口，`cookie-session-webview` 必需项）。第四十一阶段补修新增仅验收构建包含的原生桥 `__fvNativeCookieBridge`，在真实登录/退出后调用 Android 原生 `CookieManager.getCookie(url)` 与后台线程 `CookieManager.flush()` 同步落盘（不以固定等待为判据），并复核 flush 前后 Cookie 摘要；证据全部脱敏为 SHA-256 摘要。**未在实体 Android 真机执行**（仅 CI 模拟器） |
+| Android WebView（协议层 + 设备级） | 已通过设备级验收（第四十一阶段，含补修） | r40 协议层模拟见上文；第四十一阶段已在 API 26/34/36 模拟器完成真实 WebView Cookie 生命周期验收（`--cookie-acceptance` 入口，`cookie-session-webview` 必需项）。第四十一阶段补修新增仅验收构建包含的原生桥 `__fvNativeCookieBridge`，在真实登录/退出后调用 Android 原生 `CookieManager.getCookie(url)` 与后台线程 `CookieManager.flush()` 同步落盘（不以固定等待为判据），并复核 flush 前后 Cookie 摘要；证据全部脱敏为 SHA-256 摘要。API 26 镜像自带 WebView 69 的 `getCookie` 存在 Chromium M74 之前的 SameSite 过滤缺陷，该 API 以 `document.cookie` + CDP 原生存储 + `flush` 后 SQLite 落盘扫描 + 重启功能恢复验证（见 12.1.1），API 34/36 严格使用 `getCookie` 链路。**未在实体 Android 真机执行**（仅 CI 模拟器） |
 | Android Chrome | 未验证 | 与桌面 Chromium 同源 Cookie 语义；由标准 HTTP/Cookie Jar 测试与既有 Linux 浏览器 E2E 覆盖基础行为。**设备级 Android Chrome 未执行**，标记未验证 |
 | iOS | 未验证（无 `client/ios` 工程与测试环境） | 仓库无 iOS 工程，本阶段不声称 iOS 验收。兼容设计：WKWebView 使用 `WKWebsiteDataStore` 持久化 Cookie；远程 HTTPS 同源下 `HttpOnly`/`Secure`/`SameSite=Lax` 为标准行为；若未来采用 `capacitor://localhost` 自定义 scheme，需评估代理/域名映射以避免 `Secure`/`__Host-` 失效，并在服务端 Origin 白名单显式配置；后续验收计划：新增 iOS 工程后按 `TOKEN_STORAGE_THREAT_MODEL.md` 10.7 验证登录态重启保持、退出清除、ITP 限制、媒体签名 URL 与深链回调，全部通过前 iOS 保持 Bearer |
 
@@ -260,10 +260,21 @@
 | `client/android/app/src/acceptanceBridge/java/com/familyvault/app/MainActivity.java` | 验收构建版 MainActivity，在 WebView 初始化后立即 `AcceptanceCookieBridge.install(webView)`。 |
 | `client/android/app/src/standardBridge/java/com/familyvault/app/MainActivity.java` | 正式 Debug/Release 构建版 MainActivity（原逻辑），不含任何测试桥接引用。 |
 | `client/android/app/build.gradle` | `fvAcceptanceCookieBridge` 属性（Gradle `-P` 或环境变量，默认 false）切换 `main` 源集目录；默认只编译 `src/standardBridge`，源码中不存在验收桥类与 JS 接口。 |
-| `scripts/android-emulator-acceptance.mjs` | Cookie 验收构建传入 `-PfvAcceptanceCookieBridge=true`，构建后扫描验收 APK dex 确认桥接标记存在并写出 `cookie-bridge-build-evidence.json`；运行阶段在注册/登录成功后执行 `getCookie` 确认 → `flush()` → 再次 `getCookie` 确认摘要不变，退出登录后 `getCookie` 确认清除 → `flush()` → 再次确认清除，随后立即 force-stop（已移除 38000ms 固定等待）。 |
+| `scripts/android-emulator-acceptance.mjs` | Cookie 验收构建传入 `-PfvAcceptanceCookieBridge=true`，构建后扫描验收 APK dex 确认桥接标记存在并写出 `cookie-bridge-build-evidence.json`；运行阶段在注册/登录成功后执行 `getCookie` 确认 → `flush()` → 再次 `getCookie` 确认摘要不变，退出登录后 `getCookie` 确认清除 → `flush()` → 再次确认清除，随后立即 force-stop（已移除 38000ms 固定等待）。WebView < 74 的 `getCookie` 平台缺陷（见 12.1.1）下仍调用并记录 `getCookie`，存在性改用 `document.cookie`（非 HttpOnly CSRF）+ CDP 原生存储 + `flush` 后 SQLite 落盘扫描验证，并在证据中写入 `platformLimitation`。 |
 | `scripts/android-build-acceptance.mjs` | 对正式 Debug/Release APK 与 AAB 的 dex 扫描 `__fvNativeCookieBridge`/`fvInspectCookies`/`fvFlushCookies` 标记，任一命中即失败；并拒绝 `FV_ACCEPTANCE_COOKIE_BRIDGE` 环境变量。 |
 
 **验收顺序（API 26/34/36 分别执行）**：清理应用数据并安装验收 APK → UI 注册/登录 → 校验 `Secure`/`HttpOnly`/`SameSite=Lax`/`Path=/`/无 `Domain` → 原生 `getCookie` 确认会话与 CSRF 存在且摘要与 WebView 存储一致 → 后台线程 `flush()` → 复核摘要不变 → 强杀重启（两轮，不复制 Cookie、不重新登录）→ 原生 Cookie 存储自动恢复并访问 `/api/auth/me` → UI 退出（服务端 `Max-Age=0` 删除 Cookie）→ 原生 `getCookie` 确认清除 → `flush()` → 复核清除 → 强杀重启确认不复活 → 旧 Cookie 重放 401 且 `auth_sessions` 已撤销 → logcat 无应用崩溃。
+
+#### 12.1.1 WebView < 74 的 `getCookie()` 平台缺陷与 API 26 降级验证
+
+- **事实**：Android WebView 69（API 26 `google_apis` 模拟器镜像自带，`69.0.3497.100`）的 `CookieManager.getCookie(url)` 在 Chromium 侧调用 `GetCookieListWithOptionsAsync(host, options, ...)`，其中 `options` 仅执行 `set_include_httponly()`；`net::CookieOptions` 默认 `SameSiteCookieMode` 为排除 SameSite Cookie，因此对带 `SameSite=Lax` 的 `__Host-fv_session` / `__Host-fv_csrf` 恒返回空串（实测：CDP `Network.getAllCookies` 与真实 HTTP 请求均确认 Cookie 已写入并随请求发送，`getCookie` 仍为空）。Chromium M74 起 `android_webview/browser/cookie_manager.cc` 显式 `options.set_same_site_cookie_context(SAME_SITE_STRICT)` 后才返回 SameSite Cookie；M69 为早于修复的版本，应用侧无任何可配置开关可绕过。
+- **处理**：验收脚本先经 `dumpsys webviewupdate` / `navigator.userAgent` 探测 WebView 版本（探测失败按严格模式处理，不降级）。WebView ≥ 74（API 34/36）严格保持 `getCookie` 前后校验链路；WebView < 74（API 26）**仍调用并记录 `getCookie` 返回**，但在证据中写入 `platformLimitation: { code: 'webview-getcookie-excludes-samesite', webViewVersion, fixedInWebViewMajor: 74, getCookieStillInvokedAndRecorded: true }`，存在性改由以下证据链确认：
+  1. `document.cookie`：非 HttpOnly 的 `__Host-fv_csrf` 存在性与 SHA-256 摘要（只保存摘要，不保存原始值），并断言 HttpOnly 会话 Cookie 不出现在 `document.cookie`；
+  2. CDP `Network.getAllCookies`：WebView 原生 Cookie 存储全量视图（含 HttpOnly 会话 Cookie），摘要与 Set-Cookie 下发值一致；
+  3. `flush()` 成功后以 `run-as` 只读扫描 `app_webview` 下 WebView 原生 Cookie SQLite 存储（`Cookies`/`Cookies-wal`）中的 Cookie 名称标记，证明 Cookie 已落盘（不读取、不写入数据库字节到证据）；
+  4. 强杀重启后由原生 Cookie 存储自动恢复会话，直接访问 `/api/auth/me` 返回 200；
+  5. 退出登录后 `document.cookie` 与 CDP 存储均确认清除，重启不复活，旧 Cookie 重放 401，`auth_sessions` 已撤销。
+- **未放宽任何安全属性**：不修改 `SameSite=Lax`/`Secure`/`HttpOnly`/`__Host-` 前缀，不提供 Cookie 写入接口，不引入固定等待。
 
 ### 12.2 证据脱敏
 
@@ -276,3 +287,4 @@
 ### 12.3 未验证项
 
 - 实体 Android 真机（仅 CI 模拟器 API 26/34/36）；Android Chrome 设备级；原生 Safari 真机；iOS（无工程）仍为未验证。Playwright WebKit 不等同原生 Safari。生产默认保持 `bearer`，`AUTH_COOKIE_ROLLOUT_ACCEPTED` 门禁不关闭。
+- API 26 的 CI 模拟器镜像自带 WebView 69，`CookieManager.getCookie()` 受 Chromium M74 之前的 SameSite 过滤缺陷影响（12.1.1），该 API 的 `getCookie` 存在性确认由 `document.cookie` + CDP 原生存储 + `flush` 后 SQLite 落盘扫描 + 重启功能恢复替代；**在 WebView ≥ 74 的设备上 `getCookie` 链路已由 API 34/36 严格验证**。若需在 API 26 上直接获得 `getCookie` 阳性结果，需将模拟器 WebView 升级至 ≥ 74（当前镜像无 Play 商店且无官方离线 WebView APK 渠道，未采用非官方来源）。
