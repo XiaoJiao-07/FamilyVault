@@ -48,6 +48,7 @@
     },
     "@capacitor/assets": {
       "node-html-parser": "9.0.22"
-    }
+    },
+    "@capacitor/core": "9.2.0"
   }
 }

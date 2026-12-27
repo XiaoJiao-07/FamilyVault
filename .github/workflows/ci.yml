@@ -695,3 +695,37 @@ jobs:
           path: ${{ runner.temp }}/android-cookie-api${{ matrix.api-level }}
           if-no-files-found: ignore
           retention-days: 14
+
+  ios-cookie-webview-acceptance:
+    name: ios-cookie-webview-acceptance (iOS Simulator / WKWebView)
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 确认 macOS / Xcode / iOS Simulator 环境
+        run: |
+          sw_vers || true
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available | head -40
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: iOS WKWebView Cookie 生命周期真实验收（验收构建 + 普通 Debug/Release 桥隔离扫描 + 模拟器真实 UI 登录/强杀重启/退出/旧 Cookie 401）
+        run: node scripts/ios-cookie-acceptance.mjs --run --out-dir "${{ runner.temp }}/ios-cookie-acceptance" --tls-cert-dir "${{ runner.temp }}/r42-tls-cert"
+
+      - name: 上传 iOS WKWebView Cookie 验收证据（构建边界 / 阶段结果 / 原生 Cookie 快照摘要 / 服务端请求记录 / 日志）
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-cookie-webview-evidence
+          path: ${{ runner.temp }}/ios-cookie-acceptance
+          if-no-files-found: ignore
+          retention-days: 14

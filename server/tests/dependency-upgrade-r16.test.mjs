@@ -248,11 +248,14 @@ test('客户端与构建工具链依赖升级：版本声明/锁文件/实际安
   assert.equal(viteKeys[0][1].version, '8.4.4')
   assert.equal(Object.keys(pkgs).some(k => k === 'node_modules/uuid' || k.endsWith('/node_modules/uuid')), false, '不应残留 uuid')
 
-  // overrides 精确项（仅三处，均针对已核实兼容性的构建/开发工具传递依赖）
+  // overrides 精确项（四处：前三处针对已核实兼容性的构建/开发工具传递依赖；
+  // 第四处为第四十二阶段新增——引入 @capacitor/ios@9.2.0 后 npm 将 @capacitor/core 提升到根 node_modules，
+  // 固定 9.2.0 与 @capacitor/{android,cli,ios} 9.2.0 完全对齐，避免 9.2.0/9.2.1 混装）
   assert.deepEqual(rootPkg.overrides, {
     'workbox-build': { glob: '15.0.8' },
     nodemon: { minimatch: '11.0.18' },
-    '@capacitor/assets': { 'node-html-parser': '9.0.22' }
+    '@capacitor/assets': { 'node-html-parser': '9.0.22' },
+    '@capacitor/core': '9.2.0'
   })
 
   // 实际安装与锁文件版本一致（Capacitor 包可能被 hoist 到根 node_modules 或保留在 client/node_modules）
