@@ -1,6 +1,7 @@
 package com.familyvault.app;
 
 import android.os.Build;
+import android.os.Handler;
 import android.os.Looper;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -43,8 +44,10 @@ public final class AcceptanceCookieBridge {
         return thread;
     });
 
-    // 在 UI 线程（install）捕获 CookieManager 单例，避免后台线程首次触发 WebView 初始化
+    // 在 UI 线程（install）捕获 CookieManager 单例与主线程 Handler，避免后台线程首次触发 WebView 初始化；
+    // API 26（WebView 69）的 getCookie 在非主线程调用会返回 null，因此读取固定派发到主线程执行。
     private static volatile CookieManager cookieManager;
+    private static volatile Handler mainHandler;
 
     private AcceptanceCookieBridge() {
     }
@@ -54,13 +57,15 @@ public final class AcceptanceCookieBridge {
         if (webView == null) return;
         if (!INSTALLED.compareAndSet(false, true)) return;
         cookieManager = CookieManager.getInstance();
+        mainHandler = new Handler(Looper.getMainLooper());
         webView.addJavascriptInterface(new AcceptanceCookieBridge(), JS_INTERFACE_NAME);
     }
 
     /** 读取 CookieManager.getCookie(url) 中跟踪的 Cookie 名称、存在状态与 SHA-256 摘要（绝不返回原始值）。 */
     @JavascriptInterface
     public String fvInspectCookies(String url) {
-        return runOnIo(() -> inspectJson(url));
+        // getCookie 只做内存读取，派发到主线程以兼容 API 26 WebView 的线程亲和性（flush 仍在后台线程）
+        return runOnMain(() -> inspectJson(url));
     }
 
     /** 在专用后台线程执行 CookieManager.flush()，阻塞直到落盘完成或失败后返回结果。 */
@@ -103,6 +108,45 @@ public final class AcceptanceCookieBridge {
         String run() throws Exception;
     }
 
+    private static String errorJson(Throwable t) {
+        try {
+            return new JSONObject().put("ok", false).put("error", t.getClass().getSimpleName()).toString();
+        } catch (Exception ignored) {
+            return "{\"ok\":false,\"error\":\"bridge\"}";
+        }
+    }
+
+    // 读取类调用（getCookie）派发到主线程执行并等待结果；只做内存读取，不执行磁盘 I/O
+    private static String runOnMain(IoTask task) {
+        final String[] result = new String[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        Runnable runnable = () -> {
+            try {
+                result[0] = task.run();
+            } catch (Throwable t) {
+                result[0] = errorJson(t);
+            } finally {
+                latch.countDown();
+            }
+        };
+        Handler handler = mainHandler;
+        if (handler == null) return "{\"ok\":false,\"error\":\"no_main_handler\"}";
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runnable.run();
+        } else if (!handler.post(runnable)) {
+            return "{\"ok\":false,\"error\":\"post_failed\"}";
+        }
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                return "{\"ok\":false,\"error\":\"timeout\"}";
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "{\"ok\":false,\"error\":\"interrupted\"}";
+        }
+        return result[0];
+    }
+
     private static String runOnIo(IoTask task) {
         final String[] result = new String[1];
         final CountDownLatch latch = new CountDownLatch(1);
@@ -111,14 +155,7 @@ public final class AcceptanceCookieBridge {
                 try {
                     result[0] = task.run();
                 } catch (Throwable t) {
-                    try {
-                        result[0] = new JSONObject()
-                            .put("ok", false)
-                            .put("error", t.getClass().getSimpleName())
-                            .toString();
-                    } catch (Exception ignored) {
-                        result[0] = "{\"ok\":false,\"error\":\"bridge\"}";
-                    }
+                    result[0] = errorJson(t);
                 } finally {
                     latch.countDown();
                 }

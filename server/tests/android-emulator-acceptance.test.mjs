@@ -114,6 +114,8 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(bridgeJava, /fvInspectCookies/, '原生桥必须暴露 inspect 方法')
   assert.match(bridgeJava, /Looper\.getMainLooper\(\)\.getThread\(\)/, '原生桥必须记录并校验 flush 不在主线程执行')
   assert.match(bridgeJava, /"fv-cookie-io"/, '原生桥必须在专用后台线程执行 flush')
+  assert.match(bridgeJava, /runOnMain\(\(\) -> inspectJson\(url\)\)/, 'getCookie 读取必须派发到主线程执行（API 26 WebView 69 非主线程调用返回 null），flush 仍在后台线程')
+  assert.match(bridgeJava, /Looper\.myLooper\(\) == Looper\.getMainLooper\(\)/, '主线程派发需兼容已在主线程的调用')
   assert.doesNotMatch(bridgeJava, /setCookie\s*\(|removeAllCookies|removeSessionCookies/, '原生桥不得提供任意 Cookie 写入/删除接口')
   assert.doesNotMatch(bridgeJava, /["']value["']\s*,/, '原生桥不得返回 Cookie 原始值字段')
   assert.match(bridgeJava, /sha256Hex/, '原生桥只能返回 Cookie 值的 SHA-256 摘要')
