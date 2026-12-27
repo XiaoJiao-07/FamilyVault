@@ -1469,3 +1469,26 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
   2. 需要强制失效已签发 Cookie 时，执行既有全量会话撤销流程（`auth_sessions` 持久化撤销）；否则 `bearer` 模式忽略 Cookie 请求头，残留 Cookie 最迟 7 天自然过期。
   3. 回滚不得删除家庭数据、本地归档或更改 SQLite/sql.js；若客户端处于隔离阻断态，按隔离恢复页流程归档后重新登录。
 - **跨平台验收状态**：`server/tests/auth-cookie-security-r40.test.mjs`（9 项）与 `client/tests/auth-transport-r40.test.mjs`（7 项）仅覆盖真实 HTTP/Axios 协议层与 Android WebView UA 模拟；**Android API 26/34/36 设备级 WebView Cookie 持久化/退出清除、Android Chrome、macOS 实机与 iOS 均未验证**（iOS 无工程）。第四十一阶段接入 `cookie-session-webview` 必需项并通过前，生产保持 `bearer`。完整评估见 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`。
+
+---
+
+## 33. 第四十一阶段：`both → cookie` 迁移窗口、回滚演练与跨平台验收运维约束
+
+> 本节为隔离环境演练与运维方案，**禁止据此修改生产认证模式、禁止真实生产灰度、禁止撤销真实用户会话**。完整评估见 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md` 第 11 节。
+
+- **当前状态**：生产默认 `bearer`；`AUTH_COOKIE_ROLLOUT_ACCEPTED` 门禁保持开启。第四十一阶段新增的验收脚本与测试仅在隔离环境运行（`NODE_ENV=production`、`AUTH_TRANSPORT=cookie`、`AUTH_COOKIE_ROLLOUT_ACCEPTED=true` 仅用于隔离验收环境）。
+- **迁移顺序**：`bearer → both → cookie`，逐级灰度（隔离 Staging → 1% → 10% → 50% → 全量），每级需满足进入/退出条件与监控阈值（登录失败率、Cookie 缺失率、CSRF 拒绝率、401 异常比例、Origin 拒绝率、会话撤销状态、旧客户端兼容性、跨家庭数据隔离）。`both` 仅为迁移窗口，不作长期生产态。
+- **监控与中止**：任一指标超阈值、白名单来源被误拒、出现正常路径的凭据冲突 401、或任何跨账号/跨家庭串传事件，立即冻结放量并按回滚流程回退；不得通过关闭 CSRF/Origin 门禁、放宽 Secure/SameSite 或扩大 Origin 白名单来"降噪"。
+- **回滚步骤（先停旧、再启新单实例）**：① 冻结灰度并记录配置；② `cookie → both` 重启，验证既有 Cookie 可用与 Bearer 恢复；③ `both → bearer` 重启，验证旧 Cookie 401、Bearer 登录/读/写/退出恢复、家庭数据仍可读、模式切换不撤销已有会话；④ 检查家庭数据/归档/SQLite 未变更；⑤ 归档监控快照与复盘记录。
+- **会话全量撤销**：仅在疑似会话凭据大规模泄露、需强制全端重登时使用；会造成全设备登出与登录峰值，禁止作为常规回滚默认步骤。常规回滚依靠 `bearer` 忽略 Cookie 与 7 天自然过期。
+- **隔离演练入口**：`node scripts/migration-rollback-drill-r41.mjs`，输出 `MIGRATION_ROLLBACK_DRILL_RESULT` 与临时目录证据 `migration-rollback-drill.json`（`isolated=true`、`productionModified=false`、`realUserSessionsRevoked=false`）。演练覆盖三阶段切换、`toBoth`/`toBearer` 回滚、旧 Cookie 重放 401、Bearer 恢复与全量撤销风险场景；不接触真实用户数据或备份。
+- **跨平台验收入口**（真实浏览器，需已构建 `client/dist`）：
+  - `node --test e2e/cookie-transport-r41.test.mjs`（both/cookie 16 项，含独立构造的 Cookie-only 流程）；
+  - `node --test e2e/media-multipart-cookie-r41.test.mjs`（图片/音频 multipart、CSRF、boundary、401/403、跨家庭、SHA256）；
+  - `node --test e2e/pwa-offline-cookie-r41.test.mjs`（SW 离线恢复、不缓存 HttpOnly Cookie/敏感响应、退出后队列不上传、多标签页不串传）；
+  - `node --test e2e/csrf-rotation-multitab-r41.test.mjs`（CSRF 轮换契约、多标签页并发、旧响应不覆盖新会话）；
+  - `node --test e2e/browser-cross-platform-r41.test.mjs`（Chromium/WebKit 真实浏览器 Cookie 生命周期；`FV_R41_PLATFORM=windows|macos` 标记运行平台，WebKit 不等同原生 Safari）。
+  - 辅助基建：`e2e/tls-test-server.mjs`（隔离 HTTPS 服务端与本地 CA/证书，供 Secure Cookie 与 WebView 验收）、`e2e/auth-transport-helper.mjs`（真实浏览器上下文、请求/响应凭据采集、UI 流程）。
+- **Android 设备级验收**：`scripts/android-emulator-acceptance.mjs` 新增必需项 `cookie-session-webview`（`--cookie-webview` 入口），测试服务端显式注入 `NODE_ENV=production`、`AUTH_TRANSPORT=cookie`、`AUTH_COOKIE_ROLLOUT_ACCEPTED=true`，通过原生 WebView 实际 Cookie 存储完成 UI 登录 → 强杀进程重启恢复（两轮）→ 数据读写 → UI 退出 → 重启不复活 → 旧 Cookie 401 → logcat 无崩溃，并记录 WebView `location.origin`、API URL、请求 Origin 与 Cookie 收发证据到 `cookie-webview-evidence.json`。API 26/34/36 分别执行；**若测试环境无法满足 Secure Cookie 条件，必须报告并修复环境，禁止关闭 Secure 或放宽生产白名单**。
+- **CSRF 轮换契约**：`POST /api/auth/csrf/rotate` 在 `cookie`/`both` 且 Cookie 认证下签发新 CSRF 令牌（与会话 Cookie 分离、非 HttpOnly），旧令牌立即失效；轮换失败不得撤销或清除有效会话；客户端通过 `refreshCsrfToken()` 刷新。多标签页以服务端会话状态为唯一事实源，旧响应不得覆盖新会话的 CSRF 状态。
+- **未验证项如实标注**：原生 Safari 真机、Android Chrome 设备级、iOS WKWebView 真机（无 `client/ios` 工程）仍为未验证；Playwright WebKit 不得标记为 Safari 真机验收。

@@ -55,6 +55,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
+import { generateLocalhostCert } from '../e2e/tls-test-server.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -65,6 +66,11 @@ export const TEST_SERVER_PORT = 3100
 // 设备侧通过 adb reverse tcp:3100 tcp:3100 访问宿主机隔离测试服务端；
 // localhost 为安全上下文（isSecureContext=true），WebView 才开放 getUserMedia（录音）与 Service Worker（PWA 离线）
 export const TEST_SERVER_URL = `http://localhost:${TEST_SERVER_PORT}`
+// 第四十一阶段：Cookie 模式专用隔离验收服务端（HTTPS + localhost 自签名 CA 安装到模拟器系统信任库），
+// 生产 Cookie 强制 Secure + __Host-，不得关闭 Secure 或放宽生产白名单。
+export const COOKIE_TEST_SERVER_PORT = 3101
+export const COOKIE_TEST_SERVER_URL = `https://localhost:${COOKIE_TEST_SERVER_PORT}`
+export const COOKIE_ACCEPTANCE = process.argv.includes('--cookie-acceptance')
 export const APK_REL = 'client/android/app/build/outputs/apk/debug/app-debug.apk'
 export const INVITE_CODE = 'EMUINV01'
 
@@ -78,7 +84,12 @@ export const CHOOSER_FIXTURE_NAME = 'fv-chooser-e2e.png'
 export const CHOOSER_REMOTE_PATH = `/sdcard/Download/${CHOOSER_FIXTURE_NAME}`
 
 // 覆盖矩阵（声明顺序即报告顺序）；pending 的项在流程异常中断时统一记为 fail（前置步骤失败，未执行）
-export const CHECKS = [
+export const CHECKS = COOKIE_ACCEPTANCE ? [
+  ['install', 'APK 真实安装（adb install）'],
+  ['cookie-session-webview', 'Android WebView Cookie 真实生命周期（API 26/34/36，HTTPS Secure + 进程强杀重启 + 退出清除不复活 + 旧 Cookie 401）'],
+  ['no-app-crash', '全程 logcat 无应用崩溃（FATAL EXCEPTION）'],
+  ['device-settings-restored', '设备原始设置在 finally 中完整恢复（恢复失败即失败）']
+] : [
   ['install', 'APK 真实安装（adb install）'],
   ['launch', '应用启动与 WebView 页面加载'],
   ['csp-webview', 'CSP 响应头与 WebView 首屏/API 兼容性（无白屏）'],
@@ -342,13 +353,24 @@ function gradleRun(androidDir, tasks) {
   }
 }
 
-export function buildAcceptanceApk(root = DEFAULT_ROOT) {
+export function resolveCookieCertDir(explicit) {
+  if (explicit) return path.resolve(explicit)
+  if (process.env.FV_R41_TLS_CERT_DIR) return path.resolve(process.env.FV_R41_TLS_CERT_DIR)
+  // 构建与运行阶段需共享同一张测试证书：优先使用 CI 的 RUNNER_TEMP（同一 Job 各 step 恒定）
+  return path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'fv-r41-android-tls')
+}
+
+export function buildAcceptanceApk(root = DEFAULT_ROOT, { cookieMode = false, certDir = null } = {}) {
   const clientDir = path.join(root, 'client')
   const androidDir = path.join(clientDir, 'android')
   const manifestPath = path.join(androidDir, 'app/src/main/AndroidManifest.xml')
   const resXmlDir = path.join(androidDir, 'app/src/main/res/xml')
+  const rawDir = path.join(androidDir, 'app/src/main/res/raw')
+  const cookieCaRawPath = path.join(rawDir, 'r41_test_ca.pem')
   const manifestBefore = fs.readFileSync(manifestPath)
   const resBefore = fs.existsSync(resXmlDir) ? fs.readdirSync(resXmlDir).sort() : []
+  const rawBefore = fs.existsSync(rawDir) ? fs.readdirSync(rawDir).sort() : []
+  const serverUrl = cookieMode ? COOKIE_TEST_SERVER_URL : TEST_SERVER_URL
   if (!fs.existsSync(path.join(root, 'client/dist/index.html'))) {
     console.log('[android-emulator] 1/4 构建 Web 产物（npm run build）')
     runInherit(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], { cwd: root })
@@ -358,22 +380,59 @@ export function buildAcceptanceApk(root = DEFAULT_ROOT) {
 
   let ok = false
   try {
-    console.log(`[android-emulator] 2/4 cap sync android（CAPACITOR_SERVER_URL=${TEST_SERVER_URL}，仅验收构建覆盖）`)
+    console.log(`[android-emulator] 2/4 cap sync android（CAPACITOR_SERVER_URL=${serverUrl}，仅验收构建覆盖）`)
     const capBin = resolveCapacitorBin(root)
     runInheritLogged(process.execPath, [capBin, 'sync', 'android'], {
       cwd: clientDir,
-      env: { CAPACITOR_SERVER_URL: TEST_SERVER_URL },
+      env: { CAPACITOR_SERVER_URL: serverUrl },
       label: 'cap sync android'
     })
     const cfgPath = path.join(androidDir, 'app/src/main/assets/capacitor.config.json')
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
-    if (cfg.server?.url !== TEST_SERVER_URL || cfg.server?.cleartext !== true) {
+    if (cookieMode) {
+      if (cfg.server?.url !== COOKIE_TEST_SERVER_URL || cfg.server?.cleartext === true) {
+        throw new Error(`Cookie 验收构建必须使用 HTTPS 且不得开启 cleartext：${JSON.stringify(cfg.server)}`)
+      }
+      // 仅验收 APK（隔离测试构建，构建后立即还原）：把运行时生成的 localhost 测试 CA 作为
+      // network_security_config 的额外信任锚，使 WebView 能在 API 26/34/36 上访问自签名 HTTPS
+      // 测试服务端；仍强制明文禁用、仅限 localhost、保留系统信任锚；生产构建绝不包含该文件。
+      const resolvedCertDir = resolveCookieCertDir(certDir)
+      const certs = generateLocalhostCert(resolvedCertDir)
+      fs.mkdirSync(rawDir, { recursive: true })
+      fs.copyFileSync(certs.certPath, cookieCaRawPath)
+      fs.mkdirSync(resXmlDir, { recursive: true })
+      const nscPath = path.join(resXmlDir, 'network_security_config.xml')
+      fs.writeFileSync(nscPath, [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<network-security-config>',
+        '  <domain-config cleartextTrafficPermitted="false">',
+        '    <domain includeSubdomains="false">localhost</domain>',
+        '    <trust-anchors>',
+        '      <certificates src="@raw/r41_test_ca" />',
+        '      <certificates src="system" />',
+        '    </trust-anchors>',
+        '  </domain-config>',
+        '</network-security-config>'
+      ].join('\n'))
+      let manifestAfterSync = fs.readFileSync(manifestPath, 'utf8')
+      if (!manifestAfterSync.includes('android:networkSecurityConfig')) {
+        manifestAfterSync = manifestAfterSync.replace(
+          '<application ',
+          '<application android:networkSecurityConfig="@xml/network_security_config" '
+        )
+        fs.writeFileSync(manifestPath, manifestAfterSync)
+      }
+      if (!manifestAfterSync.includes('networkSecurityConfig')) {
+        throw new Error('Cookie 验收构建未成功注入 HTTPS-only network_security_config')
+      }
+      console.log(`[android-cookie] 验收 APK 已注入隔离测试 CA（仅验收构建，构建后清理）：${certs.androidCaName} @ ${resolvedCertDir}`)
+    } else if (cfg.server?.url !== TEST_SERVER_URL || cfg.server?.cleartext !== true) {
       throw new Error(`验收构建未按预期覆盖测试服务器配置：${JSON.stringify(cfg.server)}`)
     }
     const manifestAfterSync = fs.readFileSync(manifestPath, 'utf8')
     const nscPath = path.join(resXmlDir, 'network_security_config.xml')
     if (manifestAfterSync === manifestBefore.toString('utf8') || !manifestAfterSync.includes('networkSecurityConfig') || !fs.existsSync(nscPath)) {
-      throw new Error('CAPACITOR_SERVER_URL 为 http 时未生成 network_security_config.xml / manifest 明文流量配置')
+      throw new Error(`${cookieMode ? 'HTTPS' : 'HTTP'} 验收构建未生成 network_security_config.xml / manifest 配置`)
     }
     console.log('[android-emulator] 3/4 Gradle assembleDebug')
     gradleRun(androidDir, ['assembleDebug'])
@@ -393,11 +452,19 @@ export function buildAcceptanceApk(root = DEFAULT_ROOT) {
         fs.rmSync(nscPath, { force: true })
         restored = true
       }
+      if (!rawBefore.includes('r41_test_ca.pem') && fs.existsSync(cookieCaRawPath)) {
+        fs.rmSync(cookieCaRawPath, { force: true })
+        // 若 res/raw 目录是本次验收构建新建且已为空，一并清理，避免仓库残留测试目录
+        try {
+          if (rawBefore.length === 0 && fs.existsSync(rawDir) && fs.readdirSync(rawDir).length === 0) fs.rmdirSync(rawDir)
+        } catch { /* ignore */ }
+        restored = true
+      }
     } catch (e) {
       console.error(`[android-emulator] 恢复测试覆盖文件失败：${e.message}`)
       ok = false
     }
-    if (restored) console.log('[android-emulator] 已恢复 AndroidManifest.xml 并删除临时 network_security_config.xml（验收覆盖不外泄）')
+    if (restored) console.log('[android-emulator] 已恢复 AndroidManifest.xml 并删除临时 network_security_config.xml / 测试 CA 资源（验收覆盖不外泄）')
   }
   if (!ok) throw new Error('验收 APK 构建失败')
   return path.join(root, APK_REL)
@@ -2386,10 +2453,392 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   return { deviceInfo }
 }
 
+// ---------------- 第四十一阶段：Android WebView Cookie 真实生命周期验收 ----------------
+
+function pickHeader(headers, name) {
+  if (!headers || typeof headers !== 'object') return ''
+  const lower = String(name).toLowerCase()
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return Array.isArray(v) ? v.join('; ') : String(v || '')
+  }
+  return ''
+}
+
+async function startCookieTestServer(root, certDir) {
+  const tls = await import(pathToFileURL(path.join(root, 'e2e/tls-test-server.mjs')).href)
+  const started = await tls.startHttpsTestServer({
+    root,
+    mode: 'cookie',
+    port: COOKIE_TEST_SERVER_PORT,
+    certDir,
+    env: {
+      // 显式隔离验收配置；仅用于临时测试进程，不修改生产配置
+      NODE_ENV: 'production',
+      AUTH_TRANSPORT: 'cookie',
+      AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true',
+      PUBLIC_BASE_URL: COOKIE_TEST_SERVER_URL
+    }
+  })
+  return started
+}
+
+function verifyCookieAcceptanceCert(dir) {
+  // 验收 APK 构建阶段已在 network_security_config 中注入该证书作为 localhost 信任锚；
+  // 运行阶段必须复用同一张证书启动 HTTPS 服务端（不得临时重签，否则信任锚不匹配）。
+  const keyPath = path.join(dir, 'localhost-key.pem')
+  const certPath = path.join(dir, 'localhost-cert.pem')
+  if (!fs.existsSync(keyPath) || !fs.existsSync(certPath)) {
+    throw new Error(`未找到 Cookie 验收测试证书（${certPath}）：请先执行 --cookie-acceptance --build-only 生成验收 APK（构建与运行共享 FV_R41_TLS_CERT_DIR/RUNNER_TEMP）`)
+  }
+  return { keyPath, certPath }
+}
+
+async function readNativeCookies(page) {
+  const res = await cdpSend(page, 'Network.getAllCookies', {}, 15000)
+  return (res.cookies || []).map(c => ({
+    name: c.name,
+    value: c.value,
+    domain: c.domain,
+    path: c.path,
+    httpOnly: Boolean(c.httpOnly),
+    secure: Boolean(c.secure),
+    sameSite: c.sameSite || '',
+    expires: c.expires
+  }))
+}
+
+function assertNativeCookieContract(cookies, stage) {
+  const session = cookies.find(c => c.name === '__Host-fv_session')
+  const csrf = cookies.find(c => c.name === '__Host-fv_csrf')
+  assert.ok(session, `${stage}：原生 WebView Cookie 存储缺少 __Host-fv_session`)
+  assert.ok(csrf, `${stage}：原生 WebView Cookie 存储缺少 __Host-fv_csrf`)
+  for (const [label, cookie, httpOnly] of [['会话', session, true], ['CSRF', csrf, false]]) {
+    assert.equal(cookie.httpOnly, httpOnly, `${stage}：${label} Cookie HttpOnly 属性错误`)
+    assert.equal(cookie.secure, true, `${stage}：${label} Cookie 必须 Secure`)
+    assert.equal(cookie.sameSite, 'Lax', `${stage}：${label} Cookie 必须 SameSite=Lax`)
+    assert.equal(cookie.path, '/', `${stage}：${label} Cookie 必须 Path=/`)
+    assert.equal(cookie.domain, 'localhost', `${stage}：${label} Cookie 不得设置 Domain`)
+    assert.ok(cookie.expires > Date.now() / 1000, `${stage}：${label} Cookie 未过期`)
+  }
+  return { session, csrf }
+}
+
+async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, server, guard, evidence, certDir: certDirOpt }) {
+  const localPort = 9300 + (Number(apiLevel) || 0)
+  const certDir = resolveCookieCertDir(certDirOpt)
+  const cookieEvidence = {
+    apiLevel: String(apiLevel),
+    locationOrigin: null,
+    isSecureContext: null,
+    apiUrl: COOKIE_TEST_SERVER_URL,
+    tls: { certDir, trustAnchor: 'isolated acceptance APK network_security_config (@raw/r41_test_ca) only', cert: null },
+    requestOrigins: [],
+    setCookies: [],
+    cookieSent: [],
+    unauthorizedBearerHeaders: [],
+    nativeCookies: {},
+    localStorage: {},
+    restartProfiles: [],
+    logoutCleared: false,
+    oldCookieReplayStatus: null,
+    dbSessionRevoked: null,
+    logcatFatalCount: 0
+  }
+  evidence.cookieWebview = cookieEvidence
+  let page = null
+  const closePage = () => {
+    try {
+      if (page?.cdp) cdpSend(page, 'Network.disable', {}, 5000).catch(() => {})
+      page?.close()
+    } catch { /* ignore */ }
+    page = null
+  }
+  const shot = name => {
+    const file = path.join(outDir, `${name}.png`)
+    if (device.screenshot(file)) shots.push(path.basename(file))
+  }
+  const waitBoot = async () => {
+    const deadline = Date.now() + 120000
+    while (Date.now() < deadline) {
+      if ((device.shell('getprop sys.boot_completed').stdout || '').trim() === '1') return
+      await sleep(1500)
+    }
+    throw new Error('设备未在 120s 内完成启动')
+  }
+  const enableNetworkCapture = async (p) => {
+    await cdpSend(p, 'Network.enable', {}, 15000)
+    p.cdp.onEvent(msg => {
+      if (msg.method === 'Network.requestWillBeSent') {
+        const req = msg.params?.request || {}
+        const url = String(req.url || '')
+        if (!url.startsWith(COOKIE_TEST_SERVER_URL + '/api/')) return
+        const headers = req.headers || {}
+        const origin = pickHeader(headers, 'Origin')
+        const cookie = pickHeader(headers, 'Cookie')
+        const authorization = pickHeader(headers, 'Authorization')
+        const xAuthToken = pickHeader(headers, 'X-Auth-Token')
+        const csrf = pickHeader(headers, 'X-CSRF-Token')
+        const entry = {
+          url, method: req.method, origin,
+          cookieReceived: Boolean(cookie),
+          cookieNames: cookie.split(';').map(s => s.split('=')[0].trim()).filter(Boolean),
+          csrfHeader: Boolean(csrf),
+          authorization: Boolean(authorization || xAuthToken)
+        }
+        cookieEvidence.requestOrigins.push(entry)
+        if (cookie) cookieEvidence.cookieSent.push({ url, method: req.method, cookieNames: entry.cookieNames })
+        if (authorization || xAuthToken) cookieEvidence.unauthorizedBearerHeaders.push({ url, method: req.method })
+      } else if (msg.method === 'Network.responseReceived') {
+        const res = msg.params?.response || {}
+        const url = String(res.url || '')
+        if (!url.startsWith(COOKIE_TEST_SERVER_URL + '/api/')) return
+        const setCookie = pickHeader(res.headers, 'Set-Cookie')
+        if (setCookie) {
+          cookieEvidence.setCookies.push({ url, status: res.status, setCookie })
+        }
+      }
+    })
+  }
+
+  // 1. 复用验收 APK 构建期注入的同一张测试证书启动 HTTPS 测试服务端
+  //    （证书由 --cookie-acceptance --build-only 生成到共享目录并打包进验收 APK，不修改系统信任库）
+  const certCheck = verifyCookieAcceptanceCert(certDir)
+  cookieEvidence.tls.cert = path.basename(certCheck.certPath)
+  const started = await startCookieTestServer(DEFAULT_ROOT, certDir)
+  const certs = started.certs
+  let cookieServer = started.server
+  cookieEvidence.tls.androidCaName = certs.androidCaName
+  const rev = device.adb(['reverse', `tcp:${COOKIE_TEST_SERVER_PORT}`, `tcp:${COOKIE_TEST_SERVER_PORT}`])
+  if (rev.status !== 0) throw new Error(`adb reverse tcp:${COOKIE_TEST_SERVER_PORT} 失败：${(rev.stderr || rev.stdout || '').slice(0, 300)}`)
+  console.log(`[android-cookie] HTTPS 隔离测试服务端已启动：${started.base}（NODE_ENV=production AUTH_TRANSPORT=cookie AUTH_COOKIE_ROLLOUT_ACCEPTED=true，测试证书=${certCheck.certPath}）`)
+
+  await step(checks, 'install', async () => {
+    device.shell(`pm clear ${PKG}`)
+    const apkPath = path.join(DEFAULT_ROOT, APK_REL)
+    const out = device.install(apkPath)
+    const list = device.shell(`pm list packages ${PKG}`).stdout || ''
+    if (!list.includes(`package:${PKG}`)) throw new Error('安装后 pm list packages 未找到应用')
+    return out.replace(/\s+/g, ' ').slice(0, 200)
+  })
+
+  let oldSessionValue = ''
+  let capturedToken = ''
+
+  try {
+    await step(checks, 'cookie-session-webview', async () => {
+      device.adb(['logcat', '-c'])
+      const launched = await launchFresh(device, localPort, 60000)
+      page = launched.page
+      await enableNetworkCapture(page)
+      const env = JSON.parse(await pageEval(page, `
+        return JSON.stringify({
+          origin: location.origin,
+          path: location.pathname,
+          secure: window.isSecureContext,
+          href: location.href
+        });
+      `))
+      cookieEvidence.locationOrigin = env.origin
+      cookieEvidence.isSecureContext = env.secure
+      assert.equal(env.origin, COOKIE_TEST_SERVER_URL, `WebView location.origin 必须为 ${COOKIE_TEST_SERVER_URL}`)
+      assert.equal(env.secure, true, 'WebView 必须处于 HTTPS 安全上下文（Secure Cookie 前提）')
+
+      // 欢迎页 → 登录/注册页
+      if (env.path === '/welcome' || await pageEval(page, `return Boolean(document.querySelector('.welcome-page'));`)) {
+        await waitPage(page, `return Boolean(document.querySelector('.welcome-page button'));`, { timeoutMs: 15000, label: '欢迎页开始按钮' })
+        await pageEval(page, `
+          const btn = __all('.welcome-page button').find(b => /开始使用/.test(b.innerText || b.textContent || ''));
+          if (btn) btn.click(); else __click('.skip-btn');
+          return true;
+        `)
+        await waitPage(page, `return location.pathname === '/login';`, { timeoutMs: 20000, label: '登录页' })
+      }
+      await waitPage(page, `return Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 15000, label: '登录面板' })
+      await pageEval(page, `
+        const p = document.querySelector('#panel-register');
+        if (!p || p.offsetParent === null) {
+          const tab = __all('[role="tab"], .van-tab').find(t => /注册/.test(t.innerText || t.textContent || ''));
+          if (tab) tab.click();
+        }
+        return true;
+      `)
+      await waitPage(page, `return Boolean(document.querySelector('#panel-register')) && document.querySelector('#panel-register').offsetParent !== null;`, { timeoutMs: 10000, label: '注册面板' })
+      await pageEval(page, `
+        __set(__q('#panel-register input[name="username"]'), ${js(TEST_USER.username)});
+        __set(__q('#panel-register input[name="displayName"]'), ${js(TEST_USER.displayName)});
+        __set(__q('#panel-register input[name="password"]'), ${js(TEST_USER.password)});
+        __set(__q('#panel-register input[name="confirmPassword"]'), ${js(TEST_USER.password)});
+        __set(__q('#panel-register input[name="invitationCode"]'), ${js(INVITE_CODE)});
+        __click('#panel-register button[type="submit"]');
+        return true;
+      `)
+      await waitHomeUser(page, TEST_USER.displayName, 30000)
+      shot('cookie-01-register')
+
+      // 原生 WebView Cookie 存储校验 + Set-Cookie 属性校验
+      const afterRegister = await readNativeCookies(page)
+      cookieEvidence.nativeCookies.afterRegister = afterRegister
+      const { session, csrf } = assertNativeCookieContract(afterRegister, '注册后')
+      oldSessionValue = session.value
+      cookieEvidence.localStorage.afterRegister = JSON.parse(await pageEval(page, `
+        const out = {};
+        for (let i = 0; i < localStorage.length; i += 1) out[localStorage.key(i)] = localStorage.getItem(localStorage.key(i));
+        return JSON.stringify(out);
+      `))
+      const jwtRe = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+      for (const [k, v] of Object.entries(cookieEvidence.localStorage.afterRegister)) {
+        assert.equal(jwtRe.test(String(v || '')), false, `客户端不得保存 JWT：${k}`)
+      }
+      assert.ok(String(cookieEvidence.localStorage.afterRegister['familyvault_auth_token'] || '').startsWith('cookie-session:'), 'Cookie 模式本地仅保存非凭据会话标记')
+      const sessionSetCookie = cookieEvidence.setCookies.find(e => e.setCookie.startsWith('__Host-fv_session='))
+      const csrfSetCookie = cookieEvidence.setCookies.find(e => e.setCookie.startsWith('__Host-fv_csrf='))
+      assert.ok(sessionSetCookie && csrfSetCookie, '必须通过真实 HTTP 响应下发会话与 CSRF Cookie')
+      for (const line of [sessionSetCookie.setCookie, csrfSetCookie.setCookie]) {
+        assert.match(line, /Path=\//)
+        assert.match(line, /SameSite=Lax/)
+        assert.match(line, /Secure/)
+        assert.doesNotMatch(line, /Domain=/i)
+      }
+      assert.match(sessionSetCookie.setCookie, /HttpOnly/)
+      assert.doesNotMatch(csrfSetCookie.setCookie, /HttpOnly/)
+
+      // /api/auth/me 由 Cookie 完成，无 Authorization
+      const me = JSON.parse(await pageEval(page, `
+        const res = await fetch('/api/auth/me', { credentials: 'include' });
+        return JSON.stringify({ status: res.status, user: await res.json() });
+      `))
+      assert.equal(me.status, 200, 'Cookie 必须能完成 /api/auth/me')
+      const meReq = cookieEvidence.requestOrigins.filter(e => e.url.endsWith('/api/auth/me')).pop()
+      assert.ok(meReq && meReq.cookieReceived && !meReq.authorization, '/api/auth/me 必须发送 Cookie 且不发送 Bearer')
+
+      // 家庭数据读取与写入（UI 真实操作）
+      await navigate(page, `${COOKIE_TEST_SERVER_URL}/heirloom`)
+      await waitPage(page, `return Boolean(document.querySelector('.heirloom-page'));`, { timeoutMs: 25000, label: '传家宝页面' })
+      await sleep(400)
+      await pageEval(page, `__click('.heirloom-page .fab'); return true;`)
+      await waitPage(page, `return Boolean(document.querySelector('.add-form')) && document.querySelector('.add-form').offsetParent !== null;`, { timeoutMs: 10000, label: '新增表单' })
+      await pageEval(page, `
+        const form = document.querySelector('.add-form');
+        __set(form.querySelector('input[name="title"]'), ${js('EmuCookieHeirloom')});
+        __set(form.querySelector('textarea[name="content"]'), 'Android WebView Cookie 真实写入');
+        form.querySelector('input[name="category"]').click();
+        return true;
+      `)
+      await pageEval(page, `const b = __all('.van-picker__confirm')[0]; if (b) b.click(); return true;`)
+      await sleep(200)
+      await pageEval(page, `__click('.add-form button[type="submit"]'); return true;`)
+      await waitPage(page, `return __hasText(${js('EmuCookieHeirloom')});`, { timeoutMs: 15000, label: '传家宝写入成功' })
+      await sleep(900)
+      const writeReq = cookieEvidence.requestOrigins.filter(e => e.url.includes('/api/data/heirlooms') && e.method === 'PUT').pop()
+      assert.ok(writeReq && writeReq.cookieReceived && writeReq.csrfHeader && !writeReq.authorization, 'Cookie 模式数据写入必须携带会话 Cookie + CSRF 且无 Bearer')
+      assert.ok(cookieEvidence.unauthorizedBearerHeaders.length === 0, 'Cookie 模式不得出现 Bearer 请求头')
+      await navigate(page, `${COOKIE_TEST_SERVER_URL}/heirloom`)
+      await waitPage(page, `return __hasText(${js('EmuCookieHeirloom')});`, { timeoutMs: 20000, label: '重载读回传家宝' })
+      shot('cookie-02-data-readwrite')
+
+      // 强制停止并重启两次：通过 Android 原生 WebView Cookie 存储恢复，绝不手动复制 Cookie
+      for (let cycle = 1; cycle <= 2; cycle += 1) {
+        device.forceStop()
+        await sleep(1000)
+        closePage()
+        const restarted = await launchFresh(device, localPort, 60000)
+        page = restarted.page
+        await enableNetworkCapture(page)
+        await waitHomeUser(page, TEST_USER.displayName, 30000)
+        const cookiesAfterRestart = await readNativeCookies(page)
+        cookieEvidence.nativeCookies[`afterForceStopRestart${cycle}`] = cookiesAfterRestart
+        const pair = assertNativeCookieContract(cookiesAfterRestart, `第 ${cycle} 次强杀重启后`)
+        assert.equal(pair.session.value, oldSessionValue, `第 ${cycle} 次重启后原生 WebView Cookie 值未保持`)
+        cookieEvidence.restartProfiles.push({
+          cycle,
+          restoredHomeUser: TEST_USER.displayName,
+          sessionCookiePreserved: pair.session.value === oldSessionValue,
+          nativeCookieCount: cookiesAfterRestart.length
+        })
+        shot(`cookie-0${cycle + 2}-restart${cycle}`)
+      }
+
+      // UI 退出登录 → 检查原生 Cookie 真正清除
+      await navigate(page, COOKIE_TEST_SERVER_URL)
+      await waitPage(page, `return location.pathname === '/';`, { timeoutMs: 15000, label: '返回首页' })
+      await pageEval(page, `
+        const btn = __all('button').find(b => (b.innerText || b.textContent || '').trim() === '退出');
+        if (!btn) throw new Error('首页未找到退出按钮');
+        btn.click();
+        return true;
+      `)
+      await waitPage(page, `return location.pathname === '/login';`, { timeoutMs: 20000, label: '退出后登录页' })
+      const afterLogout = await readNativeCookies(page)
+      cookieEvidence.nativeCookies.afterLogout = afterLogout
+      assert.ok(!afterLogout.some(c => c.name === '__Host-fv_session' && c.value), '退出后原生 WebView 会话 Cookie 必须清除')
+      assert.ok(!afterLogout.some(c => c.name === '__Host-fv_csrf' && c.value), '退出后原生 WebView CSRF Cookie 必须清除')
+      cookieEvidence.logoutCleared = true
+      cookieEvidence.localStorage.afterLogout = JSON.parse(await pageEval(page, `
+        const out = {};
+        for (let i = 0; i < localStorage.length; i += 1) out[localStorage.key(i)] = localStorage.getItem(localStorage.key(i));
+        return JSON.stringify(out);
+      `))
+      assert.equal(cookieEvidence.localStorage.afterLogout['familyvault_auth_token'], undefined)
+
+      // 再次强制停止重启 → 旧 Cookie 不复活、不自动登录
+      device.forceStop()
+      await sleep(1000)
+      closePage()
+      const finalLaunch = await launchFresh(device, localPort, 60000)
+      page = finalLaunch.page
+      await enableNetworkCapture(page)
+      await waitPage(page, `return location.pathname === '/login' || location.pathname === '/welcome';`, { timeoutMs: 25000, label: '退出重启后未自动登录' })
+      const cookiesAfterLogoutRestart = await readNativeCookies(page)
+      cookieEvidence.nativeCookies.afterLogoutRestart = cookiesAfterLogoutRestart
+      assert.ok(!cookiesAfterLogoutRestart.some(c => c.name === '__Host-fv_session' && c.value), '退出重启后旧 Cookie 不得复活')
+      shot('cookie-05-after-logout-restart')
+
+      // 旧 Cookie 直接请求服务端必须 401，并检查 auth_sessions 撤销状态
+      const replay = await fetch(`${COOKIE_TEST_SERVER_URL}/api/auth/me`, {
+        headers: { Cookie: `__Host-fv_session=${encodeURIComponent(oldSessionValue)}` }
+      })
+      cookieEvidence.oldCookieReplayStatus = replay.status
+      assert.equal(replay.status, 401, '退出后旧 Cookie 直接请求服务端必须 401')
+      const { hashSessionId } = await import(pathToFileURL(path.join(DEFAULT_ROOT, 'server/src/services/authSessions.js')).href)
+      const payload = JSON.parse(Buffer.from(oldSessionValue.split('.')[1], 'base64url').toString('utf8'))
+      const { getDatabase } = await import(pathToFileURL(path.join(DEFAULT_ROOT, 'server/src/models/database.js')).href)
+      const db = await getDatabase()
+      const stmt = db.prepare('SELECT revoked_at, revoke_reason FROM auth_sessions WHERE id = ?')
+      stmt.bind([hashSessionId(payload.sid)])
+      const row = stmt.step() ? stmt.getAsObject() : null
+      stmt.free()
+      cookieEvidence.dbSessionRevoked = row
+      assert.ok(row && row.revoked_at, '数据库 auth_sessions 必须记录会话撤销')
+
+      const logcat = device.logcat()
+      cookieEvidence.logcatFatalCount = (logcat.match(/FATAL EXCEPTION[\s\S]{0,600}Process: com\.familyvault\.app/g) || []).length
+      fs.writeFileSync(path.join(outDir, 'cookie-webview-evidence.json'), JSON.stringify(cookieEvidence, null, 2))
+      fs.writeFileSync(path.join(outDir, 'cookie-webview-logcat.txt'), logcat)
+
+      return `origin=${env.origin} secure=${env.secure} restarts=2+1 logoutCleared=true replay=${replay.status} ca=${certs.androidCaName} setCookies=${cookieEvidence.setCookies.length} sent=${cookieEvidence.cookieSent.length}`
+    })
+
+    await step(checks, 'no-app-crash', async () => {
+      const logcat = device.logcat()
+      const fatal = (logcat.match(/FATAL EXCEPTION[\s\S]{0,600}Process: com\.familyvault\.app/g) || []).length
+      cookieEvidence.logcatFatalCount = fatal
+      assert.equal(fatal, 0, 'logcat 中出现应用自身 FATAL EXCEPTION')
+      return 'FATAL EXCEPTION=0'
+    })
+  } finally {
+    closePage()
+    try { await closeServer(cookieServer) } catch { /* ignore */ }
+    try { device.adb(['reverse', '--remove', `tcp:${COOKIE_TEST_SERVER_PORT}`]) } catch { /* ignore */ }
+    try { fs.rmSync(started.tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
+    fs.writeFileSync(path.join(outDir, 'cookie-webview-evidence.json'), JSON.stringify(cookieEvidence, null, 2))
+  }
+  return { deviceInfo: {} }
+}
+
 // ---------------- 入口 ----------------
 
 function parseArgs(argv) {
-  const out = { root: DEFAULT_ROOT, buildOnly: false, run: false, apiLevel: '0', outDir: '' }
+  const out = { root: DEFAULT_ROOT, buildOnly: false, run: false, apiLevel: '0', outDir: '', cookieAcceptance: COOKIE_ACCEPTANCE, tlsCertDir: null }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
     if (a === '--root') out.root = path.resolve(argv[++i])
@@ -2397,6 +2846,8 @@ function parseArgs(argv) {
     else if (a === '--run') out.run = true
     else if (a === '--api-level') out.apiLevel = argv[++i]
     else if (a === '--out-dir') out.outDir = path.resolve(argv[++i])
+    else if (a === '--cookie-acceptance') out.cookieAcceptance = true
+    else if (a === '--tls-cert-dir') out.tlsCertDir = path.resolve(argv[++i])
   }
   return out
 }
@@ -2413,12 +2864,18 @@ function printMatrix(checks, summary) {
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.buildOnly) {
-    buildAcceptanceApk(args.root)
-    console.log('EMULATOR_BUILD_RESULT=' + JSON.stringify({ ok: true, apk: APK_REL, serverUrl: TEST_SERVER_URL }))
+    buildAcceptanceApk(args.root, { cookieMode: args.cookieAcceptance, certDir: args.tlsCertDir })
+    console.log('EMULATOR_BUILD_RESULT=' + JSON.stringify({
+      ok: true,
+      apk: APK_REL,
+      serverUrl: args.cookieAcceptance ? COOKIE_TEST_SERVER_URL : TEST_SERVER_URL,
+      cookieAcceptance: args.cookieAcceptance,
+      ...(args.cookieAcceptance ? { tlsCertDir: resolveCookieCertDir(args.tlsCertDir) } : {})
+    }))
     return
   }
   if (!args.run) {
-    console.error('用法：node scripts/android-emulator-acceptance.mjs --build-only | --run --api-level <N> --out-dir <dir>')
+    console.error('用法：node scripts/android-emulator-acceptance.mjs [--cookie-acceptance] --build-only | --run --api-level <N> --out-dir <dir>')
     process.exit(2)
   }
   if (!args.outDir) args.outDir = path.join(process.env.RUNNER_TEMP || os.tmpdir(), `android-emulator-api${args.apiLevel}`)
@@ -2463,26 +2920,31 @@ async function main() {
     guard.disableLock()
     device.shell('wm dismiss-keyguard')
 
-    // 将设备 localhost:3100 反向映射到宿主机 3100：localhost 为安全上下文，WebView 才开放
-    // getUserMedia（录音权限/录音）与 Service Worker（PWA 离线缓存）
-    const rev = device.adb(['reverse', `tcp:${TEST_SERVER_PORT}`, `tcp:${TEST_SERVER_PORT}`])
-    if (rev.status !== 0) {
-      throw new Error(`adb reverse tcp:${TEST_SERVER_PORT} 失败：${`${rev.stdout || ''}\n${rev.stderr || ''}`.trim().slice(0, 300)}`)
-    }
-    const revList = device.adb(['reverse', '--list'])
-    if (!new RegExp(`tcp:${TEST_SERVER_PORT}\\s+tcp:${TEST_SERVER_PORT}`).test(revList.stdout || '')) {
-      throw new Error(`adb reverse 端口映射未生效：${(revList.stdout || '').replace(/\s+/g, ' ').slice(0, 300)}`)
-    }
-    console.log(`[android-emulator] adb reverse 已建立：device tcp:${TEST_SERVER_PORT} -> host tcp:${TEST_SERVER_PORT}`)
+    if (args.cookieAcceptance) {
+      const res = await runCookieAcceptance({ device, apiLevel: args.apiLevel, outDir: args.outDir, checks, shots, server, guard, evidence, certDir: args.tlsCertDir })
+      deviceInfo = res.deviceInfo
+    } else {
+      // 将设备 localhost:3100 反向映射到宿主机 3100：localhost 为安全上下文，WebView 才开放
+      // getUserMedia（录音权限/录音）与 Service Worker（PWA 离线缓存）
+      const rev = device.adb(['reverse', `tcp:${TEST_SERVER_PORT}`, `tcp:${TEST_SERVER_PORT}`])
+      if (rev.status !== 0) {
+        throw new Error(`adb reverse tcp:${TEST_SERVER_PORT} 失败：${`${rev.stdout || ''}\n${rev.stderr || ''}`.trim().slice(0, 300)}`)
+      }
+      const revList = device.adb(['reverse', '--list'])
+      if (!new RegExp(`tcp:${TEST_SERVER_PORT}\\s+tcp:${TEST_SERVER_PORT}`).test(revList.stdout || '')) {
+        throw new Error(`adb reverse 端口映射未生效：${(revList.stdout || '').replace(/\s+/g, ' ').slice(0, 300)}`)
+      }
+      console.log(`[android-emulator] adb reverse 已建立：device tcp:${TEST_SERVER_PORT} -> host tcp:${TEST_SERVER_PORT}`)
 
-    const started = await startTestServer(args.root)
-    server = started.server
-    serverTmp = started.tmp
-    const base = `http://127.0.0.1:${TEST_SERVER_PORT}`
-    console.log(`[android-emulator] 隔离测试服务端已启动：host=${base} device=${TEST_SERVER_URL} tmp=${serverTmp}`)
+      const started = await startTestServer(args.root)
+      server = started.server
+      serverTmp = started.tmp
+      const base = `http://127.0.0.1:${TEST_SERVER_PORT}`
+      console.log(`[android-emulator] 隔离测试服务端已启动：host=${base} device=${TEST_SERVER_URL} tmp=${serverTmp}`)
 
-    const res = await runDeviceChecks({ device, apiLevel: args.apiLevel, outDir: args.outDir, base, checks, shots, server, guard, evidence })
-    deviceInfo = res.deviceInfo
+      const res = await runDeviceChecks({ device, apiLevel: args.apiLevel, outDir: args.outDir, base, checks, shots, server, guard, evidence })
+      deviceInfo = res.deviceInfo
+    }
   } catch (e) {
     // 失败时保留现场证据（logcat/截图/焦点窗口），随 artifact 一同上传，避免只有覆盖矩阵无法定位环境问题
     if (device) {
@@ -2509,7 +2971,7 @@ async function main() {
       console.error(`[android-emulator] 流程中断：${e.message}`)
     } else {
       console.error(`[android-emulator] 执行异常：${e && e.stack ? e.stack : e}`)
-      record(checks, 'launch', 'fail', `验收框架异常：${e && e.message ? e.message : e}`)
+      record(checks, args.cookieAcceptance ? 'cookie-session-webview' : 'launch', 'fail', `验收框架异常：${e && e.message ? e.message : e}`)
     }
   } finally {
     // 无论成功、失败、超时还是异常，都必须尝试恢复验收前保存的设备原始设置
@@ -2519,7 +2981,9 @@ async function main() {
       }
     }
     try { await closeServer(server) } catch { /* ignore */ }
-    try { if (device) device.adb(['reverse', '--remove', `tcp:${TEST_SERVER_PORT}`]) } catch { /* ignore */ }
+    if (!args.cookieAcceptance) {
+      try { if (device) device.adb(['reverse', '--remove', `tcp:${TEST_SERVER_PORT}`]) } catch { /* ignore */ }
+    }
     try { if (serverTmp) fs.rmSync(serverTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
   }
 

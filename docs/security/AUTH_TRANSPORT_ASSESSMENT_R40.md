@@ -198,3 +198,50 @@
 3. 为 `both` → `cookie` 生产迁移制定发布窗口与回滚演练脚本（含会话全量撤销、旧 Cookie 重放 401、旧客户端 Bearer 兼容），并评审是否把 `AUTH_COOKIE_ROLLOUT_ACCEPTED` 升级为更细粒度的发布清单门禁。
 4. 评估 Cookie 模式下 `mediaAPI` multipart 上传、Service Worker 离线恢复与媒体签名 URL 的专项回归；补充客户端 CSRF 令牌轮换与多标签页并发写入测试。
 5. 若引入 `client/ios`，按 10.7 清单完成 WKWebView Cookie 持久化/清除与自定义 scheme 兼容验收后再在 iOS 启用 Cookie 模式。
+
+---
+
+## 11. 第四十一阶段：`bearer → both → cookie` 迁移窗口与回滚演练（隔离环境）
+
+本节为**技术方案与隔离环境演练记录**，不构成生产灰度授权。生产默认仍为 `bearer`；`AUTH_COOKIE_ROLLOUT_ACCEPTED` 门禁、HTTPS/Secure/`__Host-`/SameSite/Origin 白名单/CSRF 双提交要求均不降低。演练脚本：`scripts/migration-rollback-drill-r41.mjs`（仅在临时目录内启动隔离服务端与内存/临时数据库，不接触真实用户数据、真实备份或生产配置）。
+
+### 11.1 三阶段迁移计划与进入/退出条件
+
+| 阶段 | 灰度范围 | 进入条件 | 退出条件（进入下一阶段） | 中止/回退触发 |
+|---|---|---|---|---|
+| P0 `bearer`（当前生产默认） | 全量 | 现状 | 完成第四十一阶段全部设备级/浏览器级验收并经独立复核 | — |
+| P1 `both` | 先内部账号/隔离 Staging，再按 1% → 10% → 50% 客户端分批；Android/桌面新客户端优先 | ① Cookie 模式设备级（API 26/34/36 WebView）与 Windows/macOS 浏览器 E2E 全通过；② multipart、SW 离线恢复、CSRF 轮换、多标签页并发验收通过；③ 监控看板与回滚脚本就绪；④ 显式 `AUTH_COOKIE_ROLLOUT_ACCEPTED=true` 且 HTTPS 部署 | 连续观察窗口内登录失败率、Cookie 缺失率、CSRF 拒绝率、401 比例均在阈值内（见 11.2），且无跨账号/跨家庭数据串传事件；旧客户端 Bearer 路径零回归 | 任一指标超阈值、出现凭据冲突导致的合法用户被登出、Origin/CSRF 误拒绝、或会话撤销异常 → 立即回 P0 |
+| P2 `cookie` | 同上分批，保留 `both` 回滚窗口至少一个完整观察周期 | ① P1 全量灰度稳定；② 客户端不再保存 JWT 的比例达到发布目标且旧客户端已升级完成；③ 回滚演练（11.3）通过 | 稳定观察期结束后关闭 `both` 兼容分支前，须再次复核媒体签名 URL、SW 离线恢复与多标签页行为 | 出现旧客户端无法登录（无 Bearer 回退）、CSRF 轮换误清会话或 Cookie 持久化设备级缺陷 → 回 P1，必要时回 P0 |
+
+`both` 仅作为**迁移窗口**，不作为长期生产态：该模式客户端仍保存 Bearer JWT，长期保留会抵消 HttpOnly Cookie 的 XSS 收益。
+
+### 11.2 监控指标与阈值建议
+
+| 指标 | 定义/采集点 | 建议阈值（观察窗口内） |
+|---|---|---|
+| 登录失败率 | `/api/auth/login` 非 2xx / 总尝试，按 transport 与客户端版本分组 | 相对 `bearer` 基线增幅 < 0.5pp，且无集中设备/版本聚集 |
+| Cookie 缺失率 | Cookie 模式下 `/api/auth/me` 与状态变更请求中 `401 auth-cookie-*` / 无 `__Host-fv_session` 比例 | < 0.2%；Android WebView 重启场景单独统计，> 0 即视为设备级缺陷 |
+| CSRF 拒绝率 | `403 csrf-*` / 状态变更请求总数 | < 0.1%；出现同源正常流程被拒立即中止 |
+| 401 异常比例 | 全部 401 按 `reason` 分组（`auth-credential-conflict`、`auth-credential-invalid`、`auth-cookie-invalid`、`auth-transport-mismatch`） | 冲突类 401 仅在真实双凭据异常时允许；正常用户路径出现即中止 |
+| Origin 拒绝率 | `403 origin-*` 按 Origin 分组 | 已知白名单来源被拒 = 0；未知来源拒绝属预期，需单独看趋势 |
+| 会话撤销状态 | `auth_sessions` 中 `revoked_at` 写入速率、撤销原因分布 | 无非预期批量撤销；撤销失败率 0（持久化门禁） |
+| 旧客户端兼容性 | 按客户端版本统计的登录/写入成功率与响应结构 | 旧版本 Bearer 路径成功率不低于基线 |
+| 数据隔离 | 跨家庭/跨账号 403/409 与业务数据校验 | 串传事件 = 0（硬性中止条件） |
+
+### 11.3 回滚操作步骤（先停旧、再启新单实例）
+
+1. **判定与冻结**：确认触发条件，冻结灰度开关，记录当前 `AUTH_TRANSPORT`、门禁开关与灰度批次；停止向新批次放量。
+2. **P2 → P1**：将服务端 `AUTH_TRANSPORT` 由 `cookie` 改为 `both` 并重启（保留 `AUTH_COOKIE_ROLLOUT_ACCEPTED=true`），客户端按登录响应 `transport` 自动适配；已签发 Cookie 会话在 `both` 下仍可用（演练证据 `rollback.toBoth.existingCookieStatus=200`），Bearer 凭据恢复（`bearerRestoredStatus=200`）。
+3. **P1 → P0**：将 `AUTH_TRANSPORT` 改为 `bearer`（或删除变量）并重启。此时服务端忽略 Cookie 请求头，旧 Cookie 直接 401（演练证据 `rollback.toBearer.oldCookieStatus=401`），Bearer 登录恢复（`bearerLoginRestored=true`），家庭数据仍可读（`dataStillReadable=200`），且**模式切换本身不撤销任何已有会话**（`sessionNotRevokedByModeSwitch=true`）。
+4. **旧 Cookie 失效验证**：用回滚前保存的 `__Host-fv_session` 重放 `/api/auth/me` 必须为 401；同时验证媒体签名 URL 因 `sid` 语义与会话状态一致而失效。
+5. **Bearer 恢复验证**：旧客户端（仅 Authorization 头）登录、读取、写入、退出全链路通过；`/api/auth/login` 响应结构回到 `{ success, token, user, ... }`，不签发 Cookie。
+6. **数据与归档检查**：确认家庭数据表、本地归档、SQLite/sql.js 文件未被修改或删除；检查无残留隔离阻断态需要人工按恢复页流程处理。
+7. **记录与复盘**：归档监控快照、回滚时间线与触发原因，更新本评估与运行手册后再评估重新放量。
+
+**会话全量撤销的风险与适用条件**：仅当疑似服务端会话凭据大规模泄露、需立即强制全端重登时执行；会导致所有设备立即退出并产生集中登录峰值，且撤销需持久化到 `auth_sessions`。演练证据 `fullRevocationRiskDrill`（隔离环境撤销 5 个会话，旧 Cookie 重放 401）验证了机制可用，但**禁止在生产常规回滚中作为默认步骤**；常规回滚依靠 `bearer` 模式忽略 Cookie 与 7 天自然过期即可。
+
+### 11.4 隔离环境演练结果（`MIGRATION_ROLLBACK_DRILL_RESULT`）
+
+`ok=true`，`isolated=true`，`productionModified=false`，`realUserSessionsRevoked=false`；阶段 `bearer`/`both`/`cookie` 全通过（含 `both` 的 Bearer-only/Cookie-only/同用户同 sid 双凭据与跨会话冲突 401、`cookie` 的响应体无 JWT 与 Bearer 被拒 401），回滚 `toBoth`/`toBearer` 全通过，全量撤销风险演练通过。证据文件由脚本写入临时目录 `migration-rollback-drill.json`，不包含任何真实用户数据或凭据。
+
+**结论**：迁移与回滚方案在隔离环境具备可执行性；是否进入 Cookie 灰度验收阶段，仍取决于第四十一阶段设备级（Android API 26/34/36 WebView）与跨平台浏览器验收的独立复核结论，本演练不替代该结论。

@@ -70,15 +70,15 @@ function splitJobs(ci) {
 test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 + 固定版本 Android 模拟器 Action）', () => {
   const ci = read('.github/workflows/ci.yml')
   const jobs = splitJobs(ci)
-  const expectedJobs = ['build-and-smoke', 'windows-ntfs-recovery', 'node-runtime-compat', 'android-build-acceptance', 'android-api24-feasibility', 'android-api24-emulator', 'android-emulator-acceptance', 'docker-deploy-acceptance']
-  assert.deepEqual(Object.keys(jobs).sort(), expectedJobs.sort(), 'CI Job 集合应符合第十八/二十四阶段结构（含 API 24 独立可行性验证与 Windows NTFS 持久化验证）')
+  const expectedJobs = ['build-and-smoke', 'windows-ntfs-recovery', 'node-runtime-compat', 'android-build-acceptance', 'android-api24-feasibility', 'android-api24-emulator', 'android-emulator-acceptance', 'docker-deploy-acceptance', 'cookie-e2e-and-migration', 'browser-cookie-cross-platform', 'android-cookie-webview-acceptance']
+  assert.deepEqual(Object.keys(jobs).sort(), expectedJobs.sort(), 'CI Job 集合应符合第十八/二十四阶段结构，并包含第四十一阶段 Cookie E2E / 跨平台浏览器 / Android Cookie WebView 验收')
 
   const checkouts = [...ci.matchAll(/uses:\s*actions\/checkout@(\S+)/g)].map(m => m[1])
   const setupNodes = [...ci.matchAll(/uses:\s*actions\/setup-node@(\S+)/g)].map(m => m[1])
   const setupJavas = [...ci.matchAll(/uses:\s*actions\/setup-java@(\S+)/g)].map(m => m[1])
-  assert.equal(checkouts.length, 8, '八个 Job 都应使用 actions/checkout')
-  assert.equal(setupNodes.length, 8, '八个 Job 都应使用 actions/setup-node')
-  assert.deepEqual(setupJavas, ['v6', 'v6', 'v6', 'v6'], 'Android 构建/API 24 可行性/API 24 模拟器/模拟器验收应使用 actions/setup-java@v6')
+  assert.equal(checkouts.length, 11, '全部 11 个 Job 都应使用 actions/checkout')
+  assert.equal(setupNodes.length, 11, '全部 11 个 Job 都应使用 actions/setup-node')
+  assert.deepEqual(setupJavas, ['v6', 'v6', 'v6', 'v6', 'v6'], 'Android 构建/API 24 可行性/API 24 模拟器/模拟器验收/Cookie WebView 验收应使用 actions/setup-java@v6')
   for (const ref of checkouts) {
     assert.equal(ref, 'v6', `actions/checkout 必须使用支持 Node 24 运行时的 v6，实际 ${ref}`)
   }
@@ -91,7 +91,7 @@ test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 
     assert.match(line.trim(), allowedUse, `引入了未经审查或未固定版本的 Action：${line.trim()}`)
   }
   assert.match(ci, /distribution:\s*temurin/, 'Android 构建与模拟器验收必须使用 Temurin JDK')
-  assert.equal((ci.match(/java-version:\s*['"]?21['"]?/g) || []).length, 4, 'Capacitor 9 要求 Java 21 编译（cap sync 生成 JavaVersion.VERSION_21）')
+  assert.equal((ci.match(/java-version:\s*['"]?21['"]?/g) || []).length, 5, 'Capacitor 9 要求 Java 21 编译（cap sync 生成 JavaVersion.VERSION_21），含 Cookie WebView 验收 Job')
 
   // 模拟器 Action 必须固定精确版本且运行于 Node 24 运行时（v2.38.0 的 action.yml 声明 using: node24）
   assert.match(jobs['android-emulator-acceptance'], /uses:\s*reactivecircus\/android-emulator-runner@v2\.38\.0/, '模拟器验收必须固定 android-emulator-runner@v2.38.0')
@@ -110,7 +110,7 @@ test('CI 工作流全部 Action 为已审查版本（Node 24 运行时主版本 
   assert.match(jobs['node-runtime-compat'], /node-version:\s*\[24,\s*26\]/, '兼容矩阵必须覆盖 Node 24 与 Node 26')
 
   const cacheCount = (ci.match(/cache:\s*npm/g) || []).length
-  assert.equal(cacheCount, 7, 'build-and-smoke / Windows NTFS 恢复验证 / node-runtime-compat / Android 构建 / API 24 可行性 / API 24 模拟器 / 模拟器验收应配置 npm 缓存')
+  assert.equal(cacheCount, 10, '既有七个 Job 与 Cookie E2E / 跨平台浏览器 / Cookie WebView 验收均应配置 npm 缓存')
   assert.doesNotMatch(jobs['docker-deploy-acceptance'], /cache:\s*npm/, 'docker Job 原缓存行为保持不变（未配置 cache）')
   assert.doesNotMatch(jobs['android-build-acceptance'], /docker/, 'Android 构建 Job 不应依赖 Docker')
 

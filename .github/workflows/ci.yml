@@ -533,3 +533,156 @@ jobs:
         env:
           DOCKER_ACCEPTANCE_STATE_FILE: ${{ runner.temp }}/familyvault-docker-state.json
         run: node scripts/docker-acceptance.mjs --cleanup-state "$DOCKER_ACCEPTANCE_STATE_FILE"
+
+  cookie-e2e-and-migration:
+    name: cookie-e2e-and-migration (both/cookie E2E + multipart + SW + CSRF + 迁移回滚演练)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建前端并校验 PWA 构建产物
+        run: |
+          npm run build
+          node scripts/verify-client-build.mjs
+
+      - name: 安装浏览器 E2E 依赖（Playwright Chromium）
+        run: npx playwright install --with-deps chromium
+
+      - name: both/cookie 真实浏览器 E2E（16 项：Cookie-only 独立流程/双凭据/多标签页/迟到 401）
+        run: node --test e2e/cookie-transport-r41.test.mjs
+
+      - name: Cookie 模式 mediaAPI multipart 专项（图片/音频/CSRF/boundary/跨家庭/SHA256）
+        run: node --test e2e/media-multipart-cookie-r41.test.mjs
+
+      - name: Cookie 模式 Service Worker 离线恢复（不缓存 HttpOnly Cookie/离线不伪造登录/退出队列不上传）
+        run: node --test e2e/pwa-offline-cookie-r41.test.mjs
+
+      - name: CSRF 轮换与多标签页并发（旧令牌失效/并发写不串家庭/迟到响应不覆盖新会话）
+        run: node --test e2e/csrf-rotation-multitab-r41.test.mjs
+
+      - name: both → cookie 迁移与回滚隔离演练（不修改生产配置、不撤销真实会话）
+        run: node scripts/migration-rollback-drill-r41.mjs
+
+  browser-cookie-cross-platform:
+    name: browser-cookie-cross-platform (${{ matrix.os }} / ${{ matrix.engine }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            engine: chromium
+          - os: macos-latest
+            engine: chromium
+          - os: macos-latest
+            engine: webkit
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建前端
+        run: npm run build
+
+      - name: 安装 Playwright 浏览器（${{ matrix.engine }}）
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            npx playwright install --with-deps ${{ matrix.engine }}
+          else
+            npx playwright install ${{ matrix.engine }}
+          fi
+
+      - name: 真实浏览器 Cookie 生命周期/多标签页/CSRF（${{ matrix.os }} / ${{ matrix.engine }}；WebKit 不等同原生 Safari）
+        env:
+          E2E_ENGINE: ${{ matrix.engine }}
+          FV_R41_PLATFORM: ${{ matrix.os }}
+        run: node --test e2e/browser-cross-platform-r41.test.mjs
+
+  android-cookie-webview-acceptance:
+    name: android-cookie-webview-acceptance (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [26, 34, 36]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: 验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then SDK=/usr/local/lib/android/sdk; fi
+          echo "SDK=$SDK"
+          ls -d "$SDK"/platforms/android-37* || true
+          ls -d "$SDK"/build-tools/37.* || true
+          if ! ls -d "$SDK"/platforms/android-37* >/dev/null 2>&1; then
+            echo "缺少 Android Platform 37.x（Capacitor 9 要求 compileSdk 37）"
+            exit 1
+          fi
+          if ! ls -d "$SDK"/build-tools/37.* >/dev/null 2>&1; then
+            echo "缺少 Android Build-Tools 37.x"
+            exit 1
+          fi
+
+      - name: 启用 KVM 硬件加速（Android 模拟器）
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建 Cookie 模式专用验收 APK（隔离 HTTPS localhost:3101 + 测试 CA 仅注入验收构建，构建后还原）
+        run: node scripts/android-emulator-acceptance.mjs --cookie-acceptance --build-only --tls-cert-dir "${{ runner.temp }}/r41-tls-cert"
+
+      - name: Android WebView Cookie 真实生命周期验收（API ${{ matrix.api-level }}：Secure Cookie/强杀重启/退出不复活/旧 Cookie 401）
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 600
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -no-metrics
+          script: node scripts/android-emulator-acceptance.mjs --cookie-acceptance --run --api-level ${{ matrix.api-level }} --out-dir "${{ runner.temp }}/android-cookie-api${{ matrix.api-level }}" --tls-cert-dir "${{ runner.temp }}/r41-tls-cert"
+
+      - name: 上传 Cookie WebView 验收证据（覆盖矩阵 / 截图 / logcat / Cookie 收发记录）
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-cookie-webview-api${{ matrix.api-level }}
+          path: ${{ runner.temp }}/android-cookie-api${{ matrix.api-level }}
+          if-no-files-found: ignore
+          retention-days: 14

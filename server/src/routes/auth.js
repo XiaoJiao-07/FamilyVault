@@ -19,6 +19,7 @@ import {
 import {
   appendAuthCookies,
   appendClearedAuthCookies,
+  buildCsrfCookie,
   generateCsrfToken
 } from '../config/authTransport.js'
 import {
@@ -998,6 +999,44 @@ export function createAuthRouter(deps = {}) {
       console.error('me failed:', error)
       return res.status(500).json({ success: false, message: '获取用户信息失败' })
     }
+  })
+
+  // 第四十一阶段：显式 CSRF 令牌轮换（最小必要扩展，不改变认证架构）。
+  // 契约：仅 cookie/both 模式且请求实际由 Cookie 认证时可用；requireAuth 已强制
+  // 校验合法 Origin + 旧 CSRF 双提交令牌（both 双凭据同时要求同用户同 sid）。
+  // 轮换只重签 __Host-fv_csrf Cookie，绝不触碰会话 Cookie 或 auth_sessions，
+  // 因此轮换失败/令牌错误不会清除有效会话；多标签页通过共享 CSRF Cookie 自动保持一致。
+  router.post('/csrf/rotate', requireAuth, async (req, res) => {
+    let config
+    try {
+      config = transportConfigFor(req)
+    } catch {
+      return authConfigInvalid(res)
+    }
+    if (!config.cookieEnabled) {
+      return res.status(404).json({
+        success: false,
+        reason: 'csrf-rotation-unavailable',
+        message: '当前认证模式不提供 CSRF 轮换'
+      })
+    }
+    if (req.authVia !== 'cookie') {
+      return res.status(409).json({
+        success: false,
+        reason: 'csrf-rotation-requires-cookie',
+        message: '仅 Cookie 认证请求可轮换 CSRF 令牌'
+      })
+    }
+    const csrfToken = generateCsrfToken()
+    res.append('Set-Cookie', buildCsrfCookie(config, csrfToken))
+    res.set('Cache-Control', 'no-store')
+    return res.json({
+      success: true,
+      rotated: true,
+      csrfToken,
+      csrfCookieName: config.csrfCookieName,
+      sessionTag: deriveSessionTag(req.authSessionId)
+    })
   })
 
   // 生成邀请码（已登录用户可用）：同样经持久化边界，失败回滚不留下未落盘邀请码

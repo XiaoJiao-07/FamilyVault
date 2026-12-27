@@ -412,6 +412,24 @@ export const authAPI = {
     }
   },
 
+  // 第四十一阶段：CSRF 令牌轮换（仅 Cookie 认证可用；多标签页通过共享 CSRF Cookie 自动同步）
+  async rotateCsrfToken() {
+    try {
+      const data = await request.post('/auth/csrf/rotate', {})
+      if (data?.csrfToken) {
+        setCookieTransportMetadata({
+          mode: getAuthTransportMode(),
+          csrfToken: data.csrfToken,
+          csrfCookieName: data.csrfCookieName || ''
+        })
+      }
+      return { success: true, csrfToken: data?.csrfToken, sessionTag: data?.sessionTag }
+    } catch (error) {
+      // 轮换失败绝不清除有效会话：仅返回错误，交由调用方决定是否重试
+      return { success: false, status: error?.response?.status || 0, reason: error?.response?.data?.reason || 'csrf-rotation-failed' }
+    }
+  },
+
   // 生成邀请码
   async generateInvitationCode(maxUses = 1, expiresDays = 7) {
     try {
@@ -749,10 +767,9 @@ export const mediaAPI = {
     try {
       const form = new FormData()
       form.append('image', file)
-      // 显式声明 multipart，避免实例默认的 application/json 破坏文件解析
-      const data = await request.post('/upload/image', form, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      })
+      // 第四十一阶段：不可手动设置 Content-Type: multipart/form-data——浏览器/XHR 需要自动生成带 boundary 的
+      // Content-Type；实例默认 application/json 会在 FormData 场景由 axios 自动移除，不可覆写。
+      const data = await request.post('/upload/image', form, {})
       return { success: true, data: data.data }
     } catch (error) {
       return { success: false, message: errorMessage(error, '上传失败') }
@@ -767,7 +784,6 @@ export const mediaAPI = {
       // 服务端要用分享码拼出外部可访问的音频链接，交给语音识别
       form.append('sharecode', getSharecode())
       const data = await request.post('/upload/audio', form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 60000
       })
       return { success: true, data: data.data }

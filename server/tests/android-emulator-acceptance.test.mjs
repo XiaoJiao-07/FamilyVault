@@ -11,6 +11,8 @@ import {
   CHECKS,
   TEST_SERVER_URL,
   TEST_SERVER_PORT,
+  COOKIE_TEST_SERVER_URL,
+  COOKIE_TEST_SERVER_PORT,
   PNG_BYTES,
   parseUiNodes,
   findDialogAction,
@@ -48,7 +50,8 @@ test('模拟器验收脚本配置：仅通过 adb reverse 映射 localhost 安�
   assert.doesNotMatch(src, /10\.0\.2\.2/, '设备侧必须经 adb reverse 使用 localhost 安全上下文（getUserMedia/Service Worker 需要），不得回退为非安全 http 源')
   assert.match(src, /\.adb\(\['reverse',\s*`tcp:\$\{TEST_SERVER_PORT\}`/, '必须在运行验收前建立 adb reverse 端口映射')
   assert.match(src, /reverse', '--remove'/, '验收结束必须清理 adb reverse 映射')
-  assert.match(src, /CAPACITOR_SERVER_URL: TEST_SERVER_URL/, '构建验收 APK 必须通过 CAPACITOR_SERVER_URL 覆盖测试服务地址')
+  assert.match(src, /CAPACITOR_SERVER_URL: serverUrl/, '构建验收 APK 必须通过 CAPACITOR_SERVER_URL 覆盖测试服务地址')
+  assert.match(src, /const serverUrl = cookieMode \? COOKIE_TEST_SERVER_URL : TEST_SERVER_URL/, 'Bearer/Cookie 两种验收构建必须分别使用严格隔离的 localhost 测试源')
   assert.doesNotMatch(src, /familyvault\.app\.workbuddy\.host/, '模拟器验收脚本不得指向生产域名')
   assert.match(src, /mkdtempSync\(path\.join\(os\.tmpdir\(\), 'fv-emu-server-'\)\)/, '验收服务端必须使用临时目录（临时数据库/上传目录）')
   assert.match(src, /restore|恢复 AndroidManifest/, '构建后必须恢复被测试覆盖修改的 AndroidManifest.xml')
@@ -61,6 +64,23 @@ test('模拟器验收脚本配置：仅通过 adb reverse 映射 localhost 安�
   assert.match(src, /async function cdpSend\(/, '页面求值与导航必须经统一的 CDP 重连重试封装')
   // 真实 PNG 测试夹具必须是合法 PNG 魔数
   assert.equal(PNG_BYTES.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+})
+
+test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原生 Cookie 存储证据与必需项', () => {
+  assert.equal(COOKIE_TEST_SERVER_PORT, 3101)
+  assert.equal(COOKIE_TEST_SERVER_URL, 'https://localhost:3101')
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+  assert.match(src, /Network\.getAllCookies/, '必须通过 CDP 读取 Android 原生 WebView Cookie 存储')
+  assert.match(src, /AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true'/, 'Cookie 验收服务端必须显式设置隔离验收开关')
+  assert.match(src, /cleartextTrafficPermitted="false"/, 'Cookie 验收 APK 不得开启明文流量')
+  assert.match(src, /assert\.equal\(env\.secure, true/, 'WebView 必须满足 Secure Cookie 的安全上下文条件')
+  assert.match(src, /device\.forceStop\(\)/, '必须通过原生进程强杀重启验证 Cookie 持久化')
+  assert.match(src, /oldCookieReplayStatus/, '必须验证退出后旧 Cookie 直接请求服务端返回 401')
+  assert.doesNotMatch(src, /AUTH_COOKIE_SECURE.*'false'/, '不得为通过验收关闭 Secure')
+  assert.match(src, /@raw\/r41_test_ca/, '隔离验收 APK 必须通过 network_security_config 注入测试 CA 信任锚（仅验收构建）')
+  assert.match(src, /resolveCookieCertDir/, '构建与运行阶段必须共享同一测试证书目录，保证信任锚与服务端证书一致')
+  assert.match(src, /r41_test_ca\.pem.*rmSync|rmSync\(cookieCaRawPath/, '构建结束后必须清理测试 CA 原始资源，不得残留仓库')
+  assert.equal(fs.existsSync(path.join(ROOT, 'client/android/app/src/main/res/raw/r41_test_ca.pem')), false, '仓库内不得残留测试 CA 资源文件')
 })
 
 test('覆盖矩阵声明包含第十七阶段要求的全部验收项，且区分 pass/fail/not-covered', () => {

@@ -106,6 +106,12 @@ export function getCsrfHeaders(method, storageImpl) {
   return token ? { 'X-CSRF-Token': token } : {}
 }
 
+/** storage.js 原生 fetch 的凭据策略：cookie/both 模式显式携带同源 Cookie */
+export function getFetchCredentials(storageImpl) {
+  const mode = getAuthTransportMode(storageImpl)
+  return mode === 'cookie' || mode === 'both' ? 'include' : 'same-origin'
+}
+
 /** 为 storage.js 的 fetch 请求生成认证头：bearer 模式保持原逻辑；cookie 模式不携带 Bearer */
 export function buildFetchAuthHeaders(method, token, storageImpl, contentType = false) {
   const mode = getAuthTransportMode(storageImpl)
