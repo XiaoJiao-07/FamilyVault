@@ -841,7 +841,7 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
       JSON.stringify(loginMeReq || null))
     record('ios-no-bearer', 'Cookie 模式验收期间不存在任何 Bearer/Authorization 请求头', serverRequests.every(r => r.authorization === false),
       JSON.stringify(serverRequests.filter(r => r.authorization).slice(0, 3)))
-    record('ios-login-pid', '登录阶段应用进程已启动', Boolean(loginSeq[0] && loginSeq[0].pid), JSON.stringify(loginSeq[0] || null))
+    record('ios-login-pid', '登录阶段应用进程已启动', Boolean(launchSeq[0] && launchSeq[0].pid), JSON.stringify(launchSeq[0] || null))
 
     // 9. 强制结束进程 → 阶段二：重启自动恢复登录
     record('ios-terminate-after-login', '登录后强制结束 App 进程（xcrun simctl terminate）', terminateApp(), 'terminate')
