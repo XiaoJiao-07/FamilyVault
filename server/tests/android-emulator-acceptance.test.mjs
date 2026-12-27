@@ -37,6 +37,7 @@ import {
   evaluateMediaIndexRows,
   isChooserEmptyState,
   mediaQueryProjectionForApi,
+  parseCurrentFocus,
   isAppInForeground,
   isTransientAdbFailure
 } from '../../scripts/android-emulator-acceptance.mjs'
@@ -110,8 +111,14 @@ test('应用可交互前台判定（第四十一阶段修复）：必须由系�
   assert.equal(isAppInForeground(dev('mCurrentFocus=Window{5f7 u0 com.android.systemui/com.android.systemui.SystemUIErrorDialog} mFocusedApp=AppWindowToken{5f113c9 token=Token{4e0ae1e ActivityRecord{9fe259 u0 com.familyvault.app/.MainActivity t6}}}')), false)
   // 桌面持有焦点（API 26 权限拒绝后应用被 onStop 的实际状态）
   assert.equal(isAppInForeground(dev('mCurrentFocus=Window{8fc2f6f u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity} mFocusedApp=AppWindowToken{3b2 token=Token{5f1 ActivityRecord{6a1 u0 com.familyvault.app/.MainActivity t6}}}')), false)
-  // 无焦点信息
+  // 仅当系统完全未提供 mCurrentFocus 信息（个别 dumpsys 变体）才退化为 ResumedActivity 判定
+  assert.equal(isAppInForeground(dev('topResumedActivity=ActivityRecord{1627b36 u0 com.familyvault.app/.MainActivity t11}\nResumedActivity: ActivityRecord{1627b36 u0 com.familyvault.app/.MainActivity t11}')), true)
+  // 无任何信息
   assert.equal(isAppInForeground(dev('')), false)
+  // 焦点解析：窗口 / 明确无焦点 / 未提供
+  assert.match(parseCurrentFocus('mCurrentFocus=Window{1af9 u0 com.familyvault.app/com.familyvault.app.MainActivity}'), /^Window\{/)
+  assert.equal(parseCurrentFocus('mCurrentFocus=null mFocusedApp=AppWindowToken{x}'), 'null')
+  assert.equal(parseCurrentFocus('ResumedActivity: ActivityRecord{x u0 com.familyvault.app/.MainActivity t6}'), null)
 })
 
 test('adb 瞬时传输错误识别（设备设置恢复重试）：仅对传输层瞬时错误重试，命令失败不重试', () => {

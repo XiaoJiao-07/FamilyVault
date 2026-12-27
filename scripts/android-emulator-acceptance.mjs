@@ -716,9 +716,15 @@ class Device {
   }
 
   focusInfo() {
-    const a = this.shell('dumpsys window windows | grep -E "mCurrentFocus|mFocusedApp"').stdout || ''
+    // Android 版本差异：API 26 等旧版本 `dumpsys window windows` 输出 mCurrentFocus/mFocusedApp；
+    // Android 14+（API 34/36）上该子命令可能不再输出焦点段，依次回退 `dumpsys window`、`dumpsys window displays`。
+    let win = ''
+    for (const cmd of ['dumpsys window windows', 'dumpsys window', 'dumpsys window displays']) {
+      win = this.shell(`${cmd} | grep -E "mCurrentFocus|mFocusedApp"`).stdout || ''
+      if (/mCurrentFocus/.test(win)) break
+    }
     const b = this.shell('dumpsys activity activities | grep -E "ResumedActivity|mResumedActivity"').stdout || ''
-    return `${a}${b}`.trim()
+    return `${win}${b}`.trim()
   }
 
   uiDump() {
@@ -1178,13 +1184,25 @@ async function step(checks, id, fn, opts = {}) {
   }
 }
 
-// 应用是否处于可交互前台：必须由系统窗口焦点（mCurrentFocus 为本应用 MainActivity 窗口）证明。
+// 从 focusInfo 文本解析系统当前焦点窗口：返回 null 表示系统未提供 mCurrentFocus 信息；
+// 返回 'null' 表示系统明确报告当前无焦点窗口（mCurrentFocus=null）。
+export function parseCurrentFocus(focusText) {
+  const m = String(focusText || '').replace(/\s+/g, ' ').match(/mCurrentFocus=(Window\{[^}]*\}?|null)(?=\s|$)/)
+  return m ? m[1] : null
+}
+
+// 应用是否处于可交互前台：以系统窗口焦点（mCurrentFocus 为本应用 MainActivity 窗口）证明。
 // 仅看 ResumedActivity 不足以证明可交互：API 26 失败现场 dumpsys 同时出现
-// ResumedActivity=com.familyvault.app/.MainActivity 与 mCurrentFocus=null（SystemUI 崩溃弹窗/窗口失焦），
+// ResumedActivity=com.familyvault.app/.MainActivity 与 mCurrentFocus=null（系统崩溃弹窗/窗口失焦），
 // 此时 Capacitor 的 WebView 权限结果经 ActivityResultRegistry 派发仍会被延迟，getUserMedia 一直挂起。
+// 仅当系统在所有 dumpsys 变体中都未提供 mCurrentFocus 信息时，才退化为 ResumedActivity 判定。
 export function isAppInForeground(device) {
-  const raw = device.focusInfo().replace(/\s+/g, ' ')
-  return /mCurrentFocus=Window\{[^}]*com\.familyvault\.app\/com\.familyvault\.app\.MainActivity/.test(raw)
+  const raw = device.focusInfo()
+  const cur = parseCurrentFocus(raw)
+  if (cur === null) {
+    return raw.split(/\r?\n/).some(l => /(mResumedActivity|ResumedActivity)\b/.test(l) && /com\.familyvault\.app\/\.MainActivity/.test(l))
+  }
+  return /^Window\{[^}]*com\.familyvault\.app\/com\.familyvault\.app\.MainActivity/.test(cur)
 }
 
 // 关闭系统崩溃/无响应弹窗（API 26 旧模拟器 SystemUI 崩溃弹窗会遮挡并抢占前台焦点）
