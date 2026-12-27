@@ -1470,6 +1470,23 @@ export async function restoreSystemUiAfterPermissionStep(device, { maxWaitMs = 1
   return running
 }
 
+// 采集交互前台的系统状态摘要（仅诊断用，不参与通过判定）：电源/锁屏/Activity 栈状态，
+// 用于区分“屏幕休眠”“锁屏遮挡”“Activity 栈/焦点卡死”等不同失败原因。
+export function collectInteractionDiagnostics(device) {
+  const grab = (cmd, re, max = 360) => {
+    try {
+      const out = String(device.shell(cmd).stdout || '')
+      const lines = out.split(/\r?\n/).map(l => l.trim()).filter(l => l && (!re || re.test(l)))
+      return lines.join(' | ').replace(/\s+/g, ' ').slice(0, max)
+    } catch { return '' }
+  }
+  return {
+    power: grab('dumpsys power', /mWakefulness=|mScreenOn|Display Power|mHoldingDisplay|mUserActivitySummary/),
+    policy: grab('dumpsys window policy', /mAwake|mScreenOn|mKeyguard|mShowingLockscreen|mOccluded|mScreenLocked|mInteractive|mBootMessageNeedsHiding/, 420),
+    activity: grab('dumpsys activity activities', /ResumedActivity|mResumedActivity|mLastPausedActivity|mPausingActivity|mSleeping|mStoppingActivities|mFocusedStack|Keyguard/, 480)
+  }
+}
+
 // 需要真实用户交互（如授权后点击录音）前，把应用稳定带到可交互前台：
 // 唤醒屏幕/收起锁屏 → 关闭系统崩溃弹窗 → 若本脚本停用了 SystemUI，强制停止其被 AMS 重新拉起的实例
 // （避免刚重启的 SystemUI 再次因 keyguard occlusion NPE 崩溃抢占前台）→ am start 把既有任务带回前台
@@ -1490,9 +1507,14 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
     if (systemUiDisabled && String(device.shell('pidof com.android.systemui').stdout || '').trim()) {
       device.shell('am force-stop com.android.systemui')
     }
+    if (round === 2 || round === 3) {
+      // 切到桌面再切回（等价用户按 Home 后回到应用），尝试重置卡住的 Activity 栈/焦点状态
+      try { device.keyevent(3) } catch { /* ignore */ }
+      await sleep(600)
+    }
     wakeDeviceForInteraction(device)
     woke += 1
-    try { device.startApp() } catch { /* 交下一轮重试并给出最终焦点快照 */ }
+    try { device.startApp() } catch { /* 交下一轮重试并给出最终状态诊断 */ }
     await sleep(800)
     if (isAppInForeground(device)) {
       // 短暂观察窗口：确认没有新的系统崩溃弹窗在 am start 后立即重新抢占焦点
@@ -1501,8 +1523,8 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
     }
   }
   const sysUiPid = String(device.shell('pidof com.android.systemui').stdout || '').trim()
-  const power = String(device.shell('dumpsys power | grep -E "mWakefulness=|mScreenOn|Display Power"').stdout || '').replace(/\s+/g, ' ').trim().slice(0, 160)
-  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒尝试 ${woke} 次；SystemUI pid=${sysUiPid || 'none'}；电源状态：${power || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
+  const diag = collectInteractionDiagnostics(device)
+  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒/Home 重置尝试 ${woke} 次；SystemUI pid=${sysUiPid || 'none'}；电源：${diag.power || 'n/a'}；窗口策略：${diag.policy || 'n/a'}；Activity：${diag.activity || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
 }
 
 async function launchFresh(device, localPort, mountTimeout = 30000) {
@@ -3932,6 +3954,21 @@ async function main() {
       } catch { /* ignore */ }
       try { device.screenshot(path.join(args.outDir, 'failure-screen.png')) } catch { /* ignore */ }
       try { fs.writeFileSync(path.join(args.outDir, 'failure-focus.txt'), device.focusInfo()) } catch { /* ignore */ }
+      if (!args.cookieAcceptance) {
+        // 失败现场系统状态（电源/窗口策略/Activity 栈/焦点完整输出）：用于定位“恢复即暂停”类环境失焦根因
+        try {
+          const state = {
+            capturedAt: new Date().toISOString(),
+            focusInfo: device.focusInfo(),
+            windowPolicy: String(device.shell('dumpsys window policy').stdout || '').slice(0, 40000),
+            windowWindows: String(device.shell('dumpsys window windows').stdout || '').slice(120000),
+            activityTop: String(device.shell('dumpsys activity activities').stdout || '').slice(0, 80000),
+            power: String(device.shell('dumpsys power').stdout || '').slice(0, 40000),
+            interactionDiagnostics: collectInteractionDiagnostics(device)
+          }
+          fs.writeFileSync(path.join(args.outDir, 'failure-system-state.json'), JSON.stringify(state, null, 2))
+        } catch { /* ignore */ }
+      }
       // 保存失败时 MediaStore 索引查询结果与选择器交互证据（含夹具推送后的就绪状态与最近一次 content query 原始输出）
       try {
         const finalQuery = device.shell(`content query --uri content://media/external/images/media --projection _id:_display_name:_data:mime_type:_size --where "_display_name='${CHOOSER_FIXTURE_NAME}'"`)
