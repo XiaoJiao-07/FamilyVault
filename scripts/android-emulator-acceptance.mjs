@@ -3088,14 +3088,33 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
 
   // 原生 Cookie 桥调用辅助：只允许 fvInspectCookies / fvFlushCookies 两个方法；
   // 桥只返回 Cookie 名称/存在状态/长度/SHA-256 摘要与 flush 元数据，绝不返回原始 JWT/CSRF。
-  const callNativeBridge = async (method, arg, label) => {
+  const BRIDGE_MISSING_RE = /不存在原生 Cookie 测试桥/
+  const describePageForBridgeDiagnostics = async () => {
+    try {
+      return String(await pageEval(page, `
+        const key = ${js(NATIVE_COOKIE_BRIDGE)};
+        const bridge = window[key];
+        return JSON.stringify({
+          href: location.href,
+          readyState: document.readyState,
+          hasBridge: Object.prototype.hasOwnProperty.call(window, key),
+          bridgeType: typeof bridge,
+          bridgeMethods: bridge && (typeof bridge === 'object' || typeof bridge === 'function') ? Object.keys(bridge) : []
+        });
+      `, { timeoutMs: 5000 }) || '')
+    } catch (e) {
+      return `诊断求值失败：${String((e && e.message) || e).slice(0, 120)}`
+    }
+  }
+  const callNativeBridge = async (method, arg, label, { diagnose = false } = {}) => {
     if (!ALLOWED_NATIVE_BRIDGE_METHODS.includes(method)) throw new Error(`非法原生 Cookie 桥方法：${method}`)
     const body = arg === undefined
       ? `const b = window[${js(NATIVE_COOKIE_BRIDGE)}]; if (!b || typeof b.${method} !== 'function') return null; return b.${method}();`
       : `const b = window[${js(NATIVE_COOKIE_BRIDGE)}]; if (!b || typeof b.${method} !== 'function') return null; return b.${method}(${js(arg)});`
     const raw = await pageEval(page, body)
     if (raw === null || raw === undefined || raw === '') {
-      throw new Error(`${label}：当前页面不存在原生 Cookie 测试桥 ${NATIVE_COOKIE_BRIDGE}.${method}（仅验收构建注入）`)
+      const diag = diagnose ? `；页面诊断=${await describePageForBridgeDiagnostics()}` : ''
+      throw new Error(`${label}：当前页面不存在原生 Cookie 测试桥 ${NATIVE_COOKIE_BRIDGE}.${method}（仅验收构建注入）${diag}`)
     }
     let parsed
     if (typeof raw === 'string') {
@@ -3105,8 +3124,23 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     }
     return parsed
   }
+  // 原生桥调用重试：WebView 在路由切换/首屏渲染瞬间的求值上下文可能暂时读不到 JS 接口对象
+  // （已观测：API 34 注册成功跳转首页瞬间偶发）。仅在"桥接口对象暂时不可见"时在时间窗内重试；
+  // 构建配置缺失（正式构建不含桥）会在时间窗耗尽后失败，错误附带页面诊断（href/readyState/bridge 类型/方法名），不掩盖真正缺失。
+  const callNativeBridgeWithRetry = async (method, arg, label, { timeoutMs = 8000 } = {}) => {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      try {
+        return await callNativeBridge(method, arg, label, { diagnose: Date.now() + 300 >= deadline })
+      } catch (e) {
+        const msg = String((e && e.message) || e)
+        if (!BRIDGE_MISSING_RE.test(msg) || Date.now() >= deadline) throw e
+        await sleep(250)
+      }
+    }
+  }
   const nativeInspect = async (label) => {
-    const parsed = await callNativeBridge('fvInspectCookies', COOKIE_TEST_SERVER_URL + '/', label)
+    const parsed = await callNativeBridgeWithRetry('fvInspectCookies', COOKIE_TEST_SERVER_URL + '/', label)
     assert.equal(parsed.ok, true, `${label}：原生 CookieManager.getCookie 调用失败（${String(parsed.error || 'unknown')}）`)
     assert.equal(parsed.action, 'inspect')
     assert.equal(parsed.rawValueIncluded, false, `${label}：原生桥不得返回 Cookie 原始值`)
@@ -3164,7 +3198,7 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     }
   }
   const nativeFlush = async (label) => {
-    const result = await callNativeBridge('fvFlushCookies', undefined, `${label}：flush`)
+    const result = await callNativeBridgeWithRetry('fvFlushCookies', undefined, `${label}：flush`)
     assert.equal(result.ok, true, `${label}：CookieManager.flush() 失败（${String(result.error || 'unknown')}）`)
     assert.equal(result.action, 'flush')
     assert.equal(result.api, 'CookieManager.getInstance().flush()')

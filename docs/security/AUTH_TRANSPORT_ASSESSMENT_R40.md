@@ -271,7 +271,7 @@
 - **处理**：验收脚本先经 `dumpsys webviewupdate` / `navigator.userAgent` 探测 WebView 版本（探测失败按严格模式处理，不降级）。WebView ≥ 74（API 34/36）严格保持 `getCookie` 前后校验链路；WebView < 74（API 26）**仍调用并记录 `getCookie` 返回**，但在证据中写入 `platformLimitation: { code: 'webview-getcookie-excludes-samesite', webViewVersion, fixedInWebViewMajor: 74, getCookieStillInvokedAndRecorded: true }`，存在性改由以下证据链确认：
   1. `document.cookie`：非 HttpOnly 的 `__Host-fv_csrf` 存在性与 SHA-256 摘要（只保存摘要，不保存原始值），并断言 HttpOnly 会话 Cookie 不出现在 `document.cookie`；
   2. CDP `Network.getAllCookies`：WebView 原生 Cookie 存储全量视图（含 HttpOnly 会话 Cookie），摘要与 Set-Cookie 下发值一致；
-  3. `flush()` 成功后以 `run-as` 只读扫描 `app_webview` 下 WebView 原生 Cookie SQLite 存储（`Cookies`/`Cookies-wal`）中的 Cookie 名称标记，证明 Cookie 已落盘（不读取、不写入数据库字节到证据）；
+  3. `flush()` 成功后以 `run-as` 只读扫描 `app_webview` 下 WebView 原生 Cookie SQLite 存储（`Cookies`/`Cookies-wal`）中的 Cookie 名称标记，证明 Cookie 已落盘（数据库字节仅在内存中扫描，不写入任何证据文件）；
   4. 强杀重启后由原生 Cookie 存储自动恢复会话，直接访问 `/api/auth/me` 返回 200；
   5. 退出登录后 `document.cookie` 与 CDP 存储均确认清除，重启不复活，旧 Cookie 重放 401，`auth_sessions` 已撤销。
 - **未放宽任何安全属性**：不修改 `SameSite=Lax`/`Secure`/`HttpOnly`/`__Host-` 前缀，不提供 Cookie 写入接口，不引入固定等待。

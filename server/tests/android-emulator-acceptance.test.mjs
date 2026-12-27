@@ -278,6 +278,11 @@ test('第四十一阶段补修：WebView < 74 getCookie 平台缺陷（SameSite 
   assert.match(src, /assert\.match\(line, \/SameSite=Lax\/\)/, '不得移除 SameSite=Lax 来绕过 getCookie 平台缺陷')
   assert.doesNotMatch(src, /SameSite=None/, '不得把 Cookie 改为 SameSite=None 绕过缺陷')
   assert.doesNotMatch(src, /setCookie\s*\(/, '验收脚本不得直接写入/篡改 Cookie（setCookie 仅存在于原生桥禁止列表）')
+  // 原生桥短暂不可见（路由切换瞬间的求值上下文）需在时间窗内重试并输出页面诊断，永久缺失仍失败
+  assert.match(src, /const callNativeBridgeWithRetry = async/, '原生桥调用必须对短暂不可见提供时间窗重试')
+  assert.match(src, /const BRIDGE_MISSING_RE = \/不存在原生 Cookie 测试桥\//, '仅桥对象不可见允许重试，其余错误立即失败')
+  assert.match(src, /bridgeType: typeof bridge/, '桥缺失错误必须附带页面诊断（href/readyState/bridge 类型/方法名）')
+  assert.match(src, /bridgeMethods: bridge && \(typeof bridge === 'object' \|\| typeof bridge === 'function'\) \? Object\.keys\(bridge\) : \[\]/, '诊断只能返回方法名，不得返回值')
 })
 
 test('应用可交互前台判定（第四十一阶段修复）：必须由系统窗口焦点指向本应用证明，ResumedActivity/页面内状态不足以证明', () => {
