@@ -71,6 +71,8 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.equal(COOKIE_TEST_SERVER_URL, 'https://localhost:3101')
   const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
   assert.match(src, /Network\.getAllCookies/, '必须通过 CDP 读取 Android 原生 WebView Cookie 存储')
+  assert.match(src, /res\.getHeader\('set-cookie'\)/, 'CDP responseReceived 不含 Set-Cookie，必须记录真实 HTTPS 响应实际写出的 Set-Cookie 头')
+  assert.match(src, /am force-stop com\.android\.systemui/, 'API 26 停用 SystemUI 后必须强制停止已运行进程，避免崩溃弹窗循环遮挡权限弹窗')
   assert.match(src, /AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true'/, 'Cookie 验收服务端必须显式设置隔离验收开关')
   assert.match(src, /cleartextTrafficPermitted="false"/, 'Cookie 验收 APK 不得开启明文流量')
   assert.match(src, /assert\.equal\(env\.secure, true/, 'WebView 必须满足 Secure Cookie 的安全上下文条件')

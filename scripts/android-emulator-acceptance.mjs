@@ -51,6 +51,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import http from 'node:http'
+import https from 'node:https'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -2087,6 +2088,14 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       systemUiDisabled = guard.disableSystemUi()
       console.log(`[android-emulator] API 26 临时停用 SystemUI 规避权限弹窗崩溃循环：${systemUiDisabled ? 'ok（原始状态已在 finally 恢复）' : 'skipped（无法读取原始状态或停用失败，回退崩溃弹窗处理）'}`)
       if (systemUiDisabled) {
+        // 部分 API 26 镜像上 pm disable-user 不会终止已运行的 SystemUI，系统仍会按持久进程策略重启它；
+        // 重启后的 SystemUI 在权限弹窗触发 keyguard occluded 时立即 NPE 崩溃，形成约 3~4s 的崩溃弹窗循环。
+        // 强制停止已停用的 SystemUI，确保后续不再被拉起遮挡权限弹窗（恢复流程统一在 finally 中 pm enable）。
+        device.shell('am force-stop com.android.systemui')
+        for (let k = 0; k < 15; k += 1) {
+          if (!String(device.shell('pidof com.android.systemui').stdout || '').trim()) break
+          await sleep(200)
+        }
         await sleep(1200)
         const nodes = device.uiDump()
         const closeBtn = nodes.find(n => /^(Close app|OK|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
@@ -2142,6 +2151,10 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
           lastDismiss = 'keyevent4+broadcast'
         }
         systemDialogDismissed += 1
+        if (systemUiDisabled) {
+          // 关闭崩溃弹窗后立即强制停止任何被系统重新拉起的 SystemUI，避免其再次崩溃遮挡权限弹窗
+          device.shell('am force-stop com.android.systemui')
+        }
         // 关闭后尽快 dump：API 26 系统 SystemUI 异常弹窗约每 3s 复现，需抓住其下方的权限弹窗可见窗口
         await sleep(500)
         const after = device.uiDump()
@@ -2535,7 +2548,9 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     apiUrl: COOKIE_TEST_SERVER_URL,
     tls: { certDir, trustAnchor: 'isolated acceptance APK network_security_config (@raw/r41_test_ca) only', cert: null },
     requestOrigins: [],
+    serverRequests: [],
     setCookies: [],
+    cdpSetCookies: [],
     cookieSent: [],
     unauthorizedBearerHeaders: [],
     nativeCookies: {},
@@ -2585,7 +2600,8 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
           cookieReceived: Boolean(cookie),
           cookieNames: cookie.split(';').map(s => s.split('=')[0].trim()).filter(Boolean),
           csrfHeader: Boolean(csrf),
-          authorization: Boolean(authorization || xAuthToken)
+          authorization: Boolean(authorization || xAuthToken),
+          source: 'cdp'
         }
         cookieEvidence.requestOrigins.push(entry)
         if (cookie) cookieEvidence.cookieSent.push({ url, method: req.method, cookieNames: entry.cookieNames })
@@ -2596,7 +2612,7 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         if (!url.startsWith(COOKIE_TEST_SERVER_URL + '/api/')) return
         const setCookie = pickHeader(res.headers, 'Set-Cookie')
         if (setCookie) {
-          cookieEvidence.setCookies.push({ url, status: res.status, setCookie })
+          cookieEvidence.cdpSetCookies.push({ url, status: res.status, setCookie })
         }
       }
     })
@@ -2610,6 +2626,57 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
   const certs = started.certs
   let cookieServer = started.server
   cookieEvidence.tls.androidCaName = certs.androidCaName
+  // CDP Network.responseReceived 的 response.headers 不包含 Set-Cookie（协议层过滤），
+  // 因此在真实 HTTPS 测试服务端响应写出时记录 Set-Cookie 响应头，证明 Cookie 由真实 HTTP 响应下发
+  // （而非页面 JS document.cookie 伪造）；与 WebView 原生 Cookie 存储、请求 Cookie 头三方交叉验证。
+  const httpSetCookies = []
+  const httpRequests = []
+  cookieEvidence.serverRequests = httpRequests
+  cookieServer.prependListener('request', (req, res) => {
+    const url = `${COOKIE_TEST_SERVER_URL}${req.url}`
+    const cookie = String(req.headers.cookie || '')
+    const auth = String(req.headers.authorization || req.headers['x-auth-token'] || '')
+    const csrf = String(req.headers['x-csrf-token'] || '')
+    if (url.startsWith(COOKIE_TEST_SERVER_URL + '/api/')) {
+      const entry = {
+        url,
+        method: req.method,
+        origin: String(req.headers.origin || ''),
+        cookieReceived: Boolean(cookie),
+        cookieNames: cookie.split(';').map(s => s.split('=')[0].trim()).filter(Boolean),
+        csrfHeader: Boolean(csrf),
+        authorization: Boolean(auth),
+        source: 'https-server'
+      }
+      httpRequests.push(entry)
+      if (cookie) cookieEvidence.cookieSent.push({ url, method: req.method, cookieNames: entry.cookieNames, source: 'https-server' })
+      if (auth) cookieEvidence.unauthorizedBearerHeaders.push({ url, method: req.method, source: 'https-server' })
+    }
+    res.on('finish', () => {
+      const raw = res.getHeader('set-cookie')
+      const lines = Array.isArray(raw) ? raw : (raw ? [raw] : [])
+      for (const line of lines) {
+        httpSetCookies.push({
+          url,
+          method: req.method,
+          status: res.statusCode,
+          setCookie: String(line)
+        })
+      }
+    })
+  })
+  cookieEvidence.setCookieObservation = {
+    httpResponseHeader: true,
+    cdpResponseReceived: true,
+    note: 'CDP requestWillBeSent/responseReceived 不暴露 Cookie/Set-Cookie 头（协议层过滤）；以 HTTPS 服务端实际收到/写出的请求头与 Set-Cookie 响应头为准，并经 CDP 原生 Cookie 存储交叉验证'
+  }
+  // 服务端观测（真实 HTTPS 请求头）优先；CDP 观测作为补充（部分 WebView 版本不会在 requestWillBeSent 中携带 Cookie/Origin）
+  const lastRequest = (pred) => {
+    const fromServer = httpRequests.filter(pred)
+    if (fromServer.length) return fromServer[fromServer.length - 1]
+    const fromCdp = cookieEvidence.requestOrigins.filter(pred)
+    return fromCdp[fromCdp.length - 1]
+  }
   const rev = device.adb(['reverse', `tcp:${COOKIE_TEST_SERVER_PORT}`, `tcp:${COOKIE_TEST_SERVER_PORT}`])
   if (rev.status !== 0) throw new Error(`adb reverse tcp:${COOKIE_TEST_SERVER_PORT} 失败：${(rev.stderr || rev.stdout || '').slice(0, 300)}`)
   console.log(`[android-cookie] HTTPS 隔离测试服务端已启动：${started.base}（NODE_ENV=production AUTH_TRANSPORT=cookie AUTH_COOKIE_ROLLOUT_ACCEPTED=true，测试证书=${certCheck.certPath}）`)
@@ -2692,9 +2759,18 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         assert.equal(jwtRe.test(String(v || '')), false, `客户端不得保存 JWT：${k}`)
       }
       assert.ok(String(cookieEvidence.localStorage.afterRegister['familyvault_auth_token'] || '').startsWith('cookie-session:'), 'Cookie 模式本地仅保存非凭据会话标记')
-      const sessionSetCookie = cookieEvidence.setCookies.find(e => e.setCookie.startsWith('__Host-fv_session='))
-      const csrfSetCookie = cookieEvidence.setCookies.find(e => e.setCookie.startsWith('__Host-fv_csrf='))
-      assert.ok(sessionSetCookie && csrfSetCookie, '必须通过真实 HTTP 响应下发会话与 CSRF Cookie')
+      // 等待服务端 finish 事件写入 Set-Cookie（与客户端 fetch 完成存在极短竞态）
+      let sessionSetCookie = null
+      let csrfSetCookie = null
+      for (let i = 0; i < 20 && !(sessionSetCookie && csrfSetCookie); i += 1) {
+        const issued = httpSetCookies.concat(cookieEvidence.cdpSetCookies)
+        sessionSetCookie = issued.find(e => e.setCookie.startsWith('__Host-fv_session='))
+        csrfSetCookie = issued.find(e => e.setCookie.startsWith('__Host-fv_csrf='))
+        if (!(sessionSetCookie && csrfSetCookie)) await sleep(150)
+      }
+      cookieEvidence.setCookies = httpSetCookies.slice()
+      assert.ok(sessionSetCookie && csrfSetCookie,
+        `必须通过真实 HTTP 响应下发会话与 CSRF Cookie（服务端响应 Set-Cookie 记录=${httpSetCookies.length}，CDP=${cookieEvidence.cdpSetCookies.length}）`)
       for (const line of [sessionSetCookie.setCookie, csrfSetCookie.setCookie]) {
         assert.match(line, /Path=\//)
         assert.match(line, /SameSite=Lax/)
@@ -2710,7 +2786,7 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         return JSON.stringify({ status: res.status, user: await res.json() });
       `))
       assert.equal(me.status, 200, 'Cookie 必须能完成 /api/auth/me')
-      const meReq = cookieEvidence.requestOrigins.filter(e => e.url.endsWith('/api/auth/me')).pop()
+      const meReq = lastRequest(e => e.url.endsWith('/api/auth/me'))
       assert.ok(meReq && meReq.cookieReceived && !meReq.authorization, '/api/auth/me 必须发送 Cookie 且不发送 Bearer')
 
       // 家庭数据读取与写入（UI 真实操作）
@@ -2733,8 +2809,8 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       await pageEval(page, `const form = document.querySelector('.add-form'); form.querySelector('button[type="submit"]').click(); return true;`)
       await waitPage(page, `return __all('.card-title').some(n => (n.innerText || '').includes(${js('EmuCookieHeirloom')}));`, { timeoutMs: 8000, label: '传家宝卡片出现' })
       await sleep(1800) // 等待 500ms 防抖上传 + 网络请求
-      const writeReq = cookieEvidence.requestOrigins.filter(e => e.url.includes('/api/data/heirlooms') && e.method === 'PUT').pop()
-      assert.ok(writeReq && writeReq.cookieReceived && writeReq.csrfHeader && !writeReq.authorization, 'Cookie 模式数据写入必须携带会话 Cookie + CSRF 且无 Bearer')
+      const writeReq = lastRequest(e => e.url.includes('/api/data/heirlooms') && e.method === 'PUT')
+      assert.ok(writeReq && writeReq.cookieReceived && writeReq.csrfHeader && !writeReq.authorization, `Cookie 模式数据写入必须携带会话 Cookie + CSRF 且无 Bearer（实际记录：${JSON.stringify(writeReq || null)}）`)
       assert.ok(cookieEvidence.unauthorizedBearerHeaders.length === 0, 'Cookie 模式不得出现 Bearer 请求头')
       await navigate(page, `${COOKIE_TEST_SERVER_URL}/heirloom`)
       await waitPage(page, `return Boolean(document.querySelector('.heirloom-page')) && __all('.card-title').some(n => (n.innerText || '').includes(${js('EmuCookieHeirloom')}));`, { timeoutMs: 20000, label: '重载后读回传家宝' })
@@ -2793,9 +2869,22 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       shot('cookie-05-after-logout-restart')
 
       // 旧 Cookie 直接请求服务端必须 401，并检查 auth_sessions 撤销状态
-      const replay = await fetch(`${COOKIE_TEST_SERVER_URL}/api/auth/me`, {
-        headers: { Cookie: `__Host-fv_session=${encodeURIComponent(oldSessionValue)}` }
+      // 仅针对本机隔离测试服务端（自签名 localhost 证书）跳过证书校验，不影响任何其他 TLS 调用
+      const replayStatus = await new Promise((resolve, reject) => {
+        const req = https.request(`${COOKIE_TEST_SERVER_URL}/api/auth/me`, {
+          method: 'GET',
+          headers: { Cookie: `__Host-fv_session=${encodeURIComponent(oldSessionValue)}` },
+          rejectUnauthorized: false,
+          timeout: 15000
+        }, res => {
+          res.resume()
+          res.on('end', () => resolve(res.statusCode))
+        })
+        req.on('timeout', () => req.destroy(new Error('旧 Cookie 重放请求超时')))
+        req.on('error', reject)
+        req.end()
       })
+      const replay = { status: replayStatus }
       cookieEvidence.oldCookieReplayStatus = replay.status
       assert.equal(replay.status, 401, '退出后旧 Cookie 直接请求服务端必须 401')
       const { hashSessionId } = await import(pathToFileURL(path.join(DEFAULT_ROOT, 'server/src/services/authSessions.js')).href)
@@ -2826,6 +2915,7 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     })
   } finally {
     closePage()
+    cookieEvidence.setCookies = httpSetCookies.slice()
     try { await closeServer(cookieServer) } catch { /* ignore */ }
     try { device.adb(['reverse', '--remove', `tcp:${COOKIE_TEST_SERVER_PORT}`]) } catch { /* ignore */ }
     try { fs.rmSync(started.tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
