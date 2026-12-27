@@ -604,10 +604,12 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
   const serverRequests = []
   const serverSetCookies = []
   started.server.prependListener('request', (req, res) => {
-    const isApi = String(req.url || '').startsWith('/api/')
+    // Express 路由处理过程中会改写 req.url（剥离挂载前缀），必须在进入时固化完整路径供 finish 回调使用
+    const reqPath = String(req.url || '').split('?')[0]
+    const isApi = reqPath.startsWith('/api/')
     const entry = {
       at: Date.now(),
-      path: req.url,
+      path: reqPath,
       method: req.method,
       origin: String(req.headers.origin || ''),
       cookieNames: parseCookieNames(req.headers.cookie),
@@ -625,7 +627,7 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
       const now = Date.now()
       for (const line of lines) {
         const redacted = redactSetCookieLine(String(line))
-        serverSetCookies.push({ at: now, path: req.url, method: req.method, status: res.statusCode, source: 'https-server', ...redacted })
+        serverSetCookies.push({ at: now, path: reqPath, method: req.method, status: res.statusCode, source: 'https-server', ...redacted })
       }
     })
   })
@@ -1024,6 +1026,7 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
     try {
       evidence.serverRequests = serverRequests
       evidence.serverSetCookies = serverSetCookies
+      if (!evidence.events || evidence.events.length === 0) evidence.events = readEvents()
       evidence.securityBoundary = securityBoundary
       evidence.dbSessions = dbSessions
       evidence.checks = checks
