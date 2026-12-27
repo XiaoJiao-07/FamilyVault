@@ -164,6 +164,70 @@ function stripGradleComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
 }
 
+// 第四十一阶段收尾：验收 Cookie 桥与 Release 构建的不可绕过隔离。
+// app/build.gradle 必须同时满足：
+// - 仅显式 Gradle 属性 -PfvAcceptanceCookieBridge=true 启用（不再以 FV_ACCEPTANCE_COOKIE_BRIDGE 环境变量启用）；
+// - 显式拒绝 FV_ACCEPTANCE_COOKIE_BRIDGE / ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge / -D 系统属性；
+// - 在配置期（startParameter.taskNames）与任务图期（gradle.taskGraph.whenReady）双重阻断 Release 构建；
+// - 保留 src/acceptanceBridge 与 src/standardBridge 源集切换。
+export const BRIDGE_GUARD_MARKER = 'FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED'
+
+export function evaluateBridgeIsolation(gradleText) {
+  const errors = []
+  const text = stripGradleComments(String(gradleText || ''))
+  if (/findProperty\([^)]*fvAcceptanceCookieBridge[^)]*\)\s*\?:\s*System\.getenv\(\s*['"]FV_ACCEPTANCE_COOKIE_BRIDGE['"]/.test(text) ||
+      /System\.getenv\(\s*['"]FV_ACCEPTANCE_COOKIE_BRIDGE['"]\s*\)\s*\?:\s*findProperty/.test(text)) {
+    errors.push('app/build.gradle 不得通过 FV_ACCEPTANCE_COOKIE_BRIDGE 环境变量作为验收桥启用通道')
+  }
+  if (!/findProperty\(\s*['"]fvAcceptanceCookieBridge['"]\s*\)/.test(text)) {
+    errors.push('app/build.gradle 缺少显式项目属性 fvAcceptanceCookieBridge')
+  }
+  if (!text.includes('FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED')) {
+    errors.push('app/build.gradle 缺少 Release 构建禁止验收桥的守卫标记 FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED')
+  }
+  if (!/gradle\.startParameter\.taskNames\b/.test(text)) {
+    errors.push('app/build.gradle 必须在配置期检查 startParameter.taskNames，遇到 Release/聚合任务立即失败')
+  }
+  if (!/gradle\.taskGraph\.whenReady\b/.test(text)) {
+    errors.push('app/build.gradle 必须在任务图期进行第二次 Release 阻断（gradle.taskGraph.whenReady）')
+  }
+  if (!/System\.getenv\(\s*['"]FV_ACCEPTANCE_COOKIE_BRIDGE['"]\s*\)/.test(text)) {
+    errors.push('app/build.gradle 必须显式拒绝 FV_ACCEPTANCE_COOKIE_BRIDGE 环境变量（仅识别显式 -P 属性）')
+  }
+  if (!/ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge/.test(text)) {
+    errors.push('app/build.gradle 必须显式拒绝 Gradle 环境变量投影 ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge')
+  }
+  if (!/System\.getProperty\(\s*['"]fvAcceptanceCookieBridge['"]\s*\)/.test(text)) {
+    errors.push('app/build.gradle 必须显式拒绝 -DfvAcceptanceCookieBridge 系统属性')
+  }
+  if (!/'src\/acceptanceBridge\/java'/.test(text) || !/'src\/standardBridge\/java'/.test(text)) {
+    errors.push('app/build.gradle 必须保留 src/acceptanceBridge 与 src/standardBridge 源集切换')
+  }
+  return { ok: errors.length === 0, errors }
+}
+
+// 收集 Release 输出目录下可能被误认为本次构建产物的 APK/AAB（用于反向验证“失败不残留产物”）
+export function collectReleaseArtifacts(root = DEFAULT_ROOT) {
+  const relDirs = ['client/android/app/build/outputs/apk/release', 'client/android/app/build/outputs/bundle/release']
+  const found = []
+  const walk = dir => {
+    if (!fs.existsSync(dir)) return
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name)
+      if (ent.isDirectory()) walk(full)
+      else if (/\.(apk|aab)$/i.test(ent.name)) found.push(path.relative(root, full).replace(/\\/g, '/'))
+    }
+  }
+  for (const rel of relDirs) walk(path.join(root, rel))
+  return found.sort()
+}
+
+function purgeReleaseOutputs(root) {
+  for (const rel of ['client/android/app/build/outputs/apk/release', 'client/android/app/build/outputs/bundle/release']) {
+    fs.rmSync(path.join(root, rel), { recursive: true, force: true })
+  }
+}
+
 export function verifyAndroidLayout(root = DEFAULT_ROOT) {
   const errors = []
   const info = {}
@@ -223,6 +287,9 @@ export function verifyAndroidLayout(root = DEFAULT_ROOT) {
     if (/getDefaultProguardFile\(\s*['"]proguard-android\.txt['"]\s*\)/.test(text)) {
       errors.push("app/build.gradle 不得使用 getDefaultProguardFile('proguard-android.txt')（AGP 9 已移除，改用 proguard-android-optimize.txt）")
     }
+    const isolation = evaluateBridgeIsolation(text)
+    for (const e of isolation.errors) errors.push(e)
+    info.bridgeIsolation = isolation.ok
   }
 
   const variablesGradle = path.join(androidDir, 'variables.gradle')
@@ -820,26 +887,205 @@ function syncSleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-function gradleRun(androidDir, tasks) {
-  const args = [...tasks, '--no-daemon', '--stacktrace', '-Dorg.gradle.internal.repository.max.retries=5', '-Dorg.gradle.internal.repository.initial.backoff=3000']
+function bridgeSafeEnv(extraEnv = {}) {
+  const env = { ...process.env }
+  // 验收桥环境变量一律不继承到 Gradle 子进程；显式 -P 属性由 extraArgs 传入，环境变量反向用例由 extraEnv 显式注入
+  delete env.FV_ACCEPTANCE_COOKIE_BRIDGE
+  delete env.ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge
+  return { ...env, ...extraEnv }
+}
+
+function gradleRunCapture(androidDir, tasks, { extraArgs = [], extraEnv = {}, stacktrace = false } = {}) {
+  const args = [
+    ...tasks,
+    ...extraArgs,
+    '--no-daemon',
+    ...(stacktrace ? ['--stacktrace'] : ['--console=plain']),
+    '-Dorg.gradle.internal.repository.max.retries=5',
+    '-Dorg.gradle.internal.repository.initial.backoff=3000'
+  ]
   const cmd = process.platform === 'win32' ? 'cmd.exe' : 'bash'
   const cmdArgs = process.platform === 'win32' ? ['/c', 'gradlew.bat', ...args] : ['gradlew', ...args]
+  const res = spawnSync(cmd, cmdArgs, { cwd: androidDir, encoding: 'utf8', env: bridgeSafeEnv(extraEnv), maxBuffer: 64 * 1024 * 1024 })
+  if (res.error) throw res.error
+  return { status: res.status, stdout: res.stdout || '', stderr: res.stderr || '', args }
+}
+
+function gradleRun(androidDir, tasks, options = {}) {
   const maxAttempts = 3
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const res = spawnSync(cmd, cmdArgs, { cwd: androidDir, encoding: 'utf8', env: { ...process.env }, maxBuffer: 64 * 1024 * 1024 })
+    const res = gradleRunCapture(androidDir, tasks, { ...options, stacktrace: true })
     if (res.stdout) process.stdout.write(res.stdout)
     if (res.stderr) process.stderr.write(res.stderr)
-    if (res.error) throw res.error
     if (res.status === 0) return
-    const out = `${res.stdout || ''}\n${res.stderr || ''}`
+    const out = `${res.stdout}\n${res.stderr}`
     const transient = GRADLE_TRANSIENT_RE.test(out)
     if (!transient || attempt === maxAttempts) {
-      throw new Error(`Gradle ${tasks.join(' ')} 失败（exit=${res.status}${transient ? '，依赖下载瞬态错误重试 3 次仍失败' : ''}）`)
+      const shownArgs = [...(options.extraArgs || [])].join(' ')
+      throw new Error(`Gradle ${tasks.join(' ')}${shownArgs ? ` ${shownArgs}` : ''} 失败（exit=${res.status}${transient ? '，依赖下载瞬态错误重试 3 次仍失败' : ''}）`)
     }
     const hit = (out.match(GRADLE_TRANSIENT_RE) || [''])[0]
     console.log(`[android-build-acceptance] Gradle 依赖下载瞬态错误（第 ${attempt}/${maxAttempts} 次：${hit}），${20 * attempt}s 后重试`)
     syncSleep(20000 * attempt)
   }
+}
+
+function limitText(text, max = 2000) {
+  const s = String(text || '')
+  return s.length > max ? `${s.slice(0, max)}\n...[truncated ${s.length - max} chars]` : s
+}
+
+function extractGuardLines(text) {
+  return String(text || '').split(/\r?\n/)
+    .filter(line => line.includes(BRIDGE_GUARD_MARKER))
+    .slice(0, 6)
+    .map(line => line.trim().slice(0, 500))
+}
+
+function summarizeBridgeScan(scan) {
+  if (!scan) return null
+  return {
+    clean: scan.clean,
+    found: scan.found,
+    markers: scan.markers,
+    dexEntries: scan.dexEntries,
+    error: scan.error || null
+  }
+}
+
+// 第四十一阶段收尾：真实反向验证 —— Release 构建边界不可绕过、失败不残留 Release APK/AAB，且验收桥仅存在于
+// 显式 -PfvAcceptanceCookieBridge=true 的 Debug 验收构建。dex 扫描仍作为构建后第二道防线保留。
+async function runBridgeBoundaryVerification({ root, androidDir, apk, releaseApk, releaseAab }) {
+  const evidenceRel = 'client/android/app/build/bridge-boundary-evidence.json'
+  const evidencePath = path.join(root, evidenceRel)
+  const evidence = {
+    generatedAt: new Date().toISOString(),
+    ok: false,
+    guardMarker: BRIDGE_GUARD_MARKER,
+    gradleGuardFile: 'client/android/app/build.gradle',
+    normalBuilds: {
+      debugStandard: { ok: apk.ok, apkPath: APK_REL, bridgeScan: summarizeBridgeScan(apk.info.bridgeScan) },
+      releaseApk: { ok: releaseApk.ok, path: RELEASE_APK_REL, bridgeScan: summarizeBridgeScan(releaseApk.info.bridgeScan) },
+      releaseAab: { ok: releaseAab.ok, path: RELEASE_AAB_REL, bridgeScan: summarizeBridgeScan(releaseAab.info.bridgeScan) }
+    },
+    postAcceptanceStandardDebug: null,
+    positiveAcceptanceDebug: null,
+    negativeBuilds: [],
+    failures: []
+  }
+  const fail = message => {
+    evidence.failures.push(message)
+    console.log(`  [FAIL] ${message}`)
+  }
+  const writeEvidence = () => {
+    evidence.ok = evidence.failures.length === 0
+    fs.mkdirSync(path.dirname(evidencePath), { recursive: true })
+    fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2))
+    return evidence
+  }
+
+  // 1) Cookie 验收 Debug 构建必须可正常启用测试桥，且 APK dex 出现全部桥接标记（clean 后从零构建，避免增量缓存）
+  console.log('  [bridge-boundary] 正向：clean assembleDebug -PfvAcceptanceCookieBridge=true（验收 Debug 构建必须成功并包含桥接标记）')
+  try {
+    gradleRun(androidDir, ['clean', 'assembleDebug'], { extraArgs: ['-PfvAcceptanceCookieBridge=true'] })
+    const apkFilePath = path.join(root, APK_REL)
+    const bridgeScan = scanApkForBridgeMarkers(apkFilePath)
+    const missing = ACCEPTANCE_BRIDGE_MARKERS.filter(m => !bridgeScan.found.includes(m))
+    const positiveOk = fs.existsSync(apkFilePath) && bridgeScan.clean === false && missing.length === 0
+    evidence.positiveAcceptanceDebug = {
+      task: 'clean assembleDebug',
+      gradleArgs: ['-PfvAcceptanceCookieBridge=true'],
+      exitCode: 0,
+      ok: positiveOk,
+      apkPath: APK_REL,
+      apkBytes: fs.existsSync(apkFilePath) ? fs.statSync(apkFilePath).size : 0,
+      apkSha256: fs.existsSync(apkFilePath) ? crypto.createHash('sha256').update(fs.readFileSync(apkFilePath)).digest('hex') : null,
+      missingMarkers: missing,
+      bridgeScan: summarizeBridgeScan(bridgeScan)
+    }
+    if (!positiveOk) fail(`验收 Debug 构建未包含全部桥接标记（missing=${missing.join(', ')}，dex=${JSON.stringify(bridgeScan.dexEntries || [])}）`)
+  } catch (e) {
+    evidence.positiveAcceptanceDebug = { task: 'clean assembleDebug', gradleArgs: ['-PfvAcceptanceCookieBridge=true'], ok: false, error: e.message }
+    fail(`验收 Debug 构建（-PfvAcceptanceCookieBridge=true）失败：${e.message}`)
+  }
+
+  // 2) clean 后重建普通 Debug：不得残留验收桥（证明源集切换与干净构建均不泄漏桥）
+  console.log('  [bridge-boundary] 反向：clean assembleDebug（无参数，普通 Debug 从零重建后必须不含桥接标记）')
+  try {
+    gradleRun(androidDir, ['clean', 'assembleDebug'])
+    const apkFilePath = path.join(root, APK_REL)
+    const scan = scanApkForBridgeMarkers(apkFilePath)
+    const ok = scan.clean === true
+    evidence.postAcceptanceStandardDebug = {
+      task: 'clean assembleDebug',
+      gradleArgs: [],
+      exitCode: 0,
+      ok,
+      apkPath: APK_REL,
+      apkSha256: fs.existsSync(apkFilePath) ? crypto.createHash('sha256').update(fs.readFileSync(apkFilePath)).digest('hex') : null,
+      bridgeScan: summarizeBridgeScan(scan)
+    }
+    if (!ok) fail(`普通 Debug 重建后仍残留桥接标记（found=${scan.found.join(', ')}）`)
+  } catch (e) {
+    evidence.postAcceptanceStandardDebug = { task: 'clean assembleDebug', gradleArgs: [], ok: false, error: e.message }
+    fail(`普通 Debug 重建失败：${e.message}`)
+  }
+
+  // 3) 任何携带验收桥启用意图的 Release 构建必须在任务执行前失败，且不留下 Release APK/AAB
+  const negativeCases = [
+    { id: 'assembleRelease-with-flag', tasks: ['assembleRelease'], extraArgs: ['-PfvAcceptanceCookieBridge=true'] },
+    { id: 'bundleRelease-with-flag', tasks: ['bundleRelease'], extraArgs: ['-PfvAcceptanceCookieBridge=true'] },
+    { id: 'assembleRelease-with-flag-uppercase', tasks: ['assembleRelease'], extraArgs: ['-PfvAcceptanceCookieBridge=TRUE'] },
+    { id: 'assembleRelease-with-env', tasks: ['assembleRelease'], extraEnv: { FV_ACCEPTANCE_COOKIE_BRIDGE: 'true' } },
+    { id: 'bundleRelease-with-env', tasks: ['bundleRelease'], extraEnv: { FV_ACCEPTANCE_COOKIE_BRIDGE: 'true' } },
+    { id: 'assembleRelease-with-gradle-env-projection', tasks: ['assembleRelease'], extraEnv: { ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge: 'true' } },
+    { id: 'assembleRelease-with-system-property', tasks: ['assembleRelease'], extraArgs: ['-DfvAcceptanceCookieBridge=true'] },
+    { id: 'assemble-aggregate-with-flag', tasks: ['assemble'], extraArgs: ['-PfvAcceptanceCookieBridge=true'] },
+    { id: 'assembleDebug-with-env-rejected', tasks: ['assembleDebug'], extraEnv: { FV_ACCEPTANCE_COOKIE_BRIDGE: 'true' } }
+  ]
+  for (const c of negativeCases) {
+    purgeReleaseOutputs(root)
+    const before = collectReleaseArtifacts(root)
+    console.log(`  [bridge-boundary] 反向阻断：${c.id}（tasks=${c.tasks.join(' ')} args=${(c.extraArgs || []).join(' ') || '-'} env=${Object.keys(c.extraEnv || {}).join(',') || '-'}）`)
+    let res
+    try {
+      res = gradleRunCapture(androidDir, c.tasks, { extraArgs: c.extraArgs || [], extraEnv: c.extraEnv || {} })
+    } catch (e) {
+      evidence.negativeBuilds.push({
+        id: c.id, tasks: c.tasks, extraArgs: c.extraArgs || [], extraEnv: c.extraEnv || {},
+        exitCode: null, error: e.message, artifactsBefore: before, artifactsAfter: collectReleaseArtifacts(root), ok: false
+      })
+      fail(`${c.id}：无法执行 Gradle（${e.message}）`)
+      continue
+    }
+    const output = `${res.stdout}\n${res.stderr}`
+    if (res.stdout) process.stdout.write(res.stdout)
+    if (res.stderr) process.stderr.write(res.stderr)
+    const after = collectReleaseArtifacts(root)
+    const guardMarkerFound = output.includes(BRIDGE_GUARD_MARKER)
+    const noArtifactsLeft = after.length === 0
+    const ok = res.status !== 0 && guardMarkerFound && noArtifactsLeft
+    evidence.negativeBuilds.push({
+      id: c.id,
+      tasks: c.tasks,
+      extraArgs: c.extraArgs || [],
+      extraEnv: c.extraEnv || {},
+      exitCode: res.status,
+      guardMarkerFound,
+      guardLines: extractGuardLines(output),
+      noArtifactsLeft,
+      artifactsBefore: before,
+      artifactsAfter: after,
+      failureExcerpt: limitText(output, 1800),
+      ok
+    })
+    if (!ok) {
+      fail(`${c.id}：必须被守卫阻断且不残留 Release APK/AAB（exit=${res.status} guardMarker=${guardMarkerFound} artifactsAfter=${JSON.stringify(after)}）`)
+    }
+  }
+
+  writeEvidence()
+  return { evidence, evidenceRel, evidencePath }
 }
 
 async function main() {
@@ -863,8 +1109,12 @@ async function main() {
     console.error('[android-build-acceptance] 检测到 CAPACITOR_SERVER_URL：该变量仅用于 Android 模拟器验收构建，正式构建验收不得设置')
     process.exit(1)
   }
-  if (/^(1|true|yes)$/i.test(String(process.env.FV_ACCEPTANCE_COOKIE_BRIDGE || '').trim())) {
-    console.error('[android-build-acceptance] 检测到 FV_ACCEPTANCE_COOKIE_BRIDGE：验收专用 Cookie 测试桥仅允许 --cookie-acceptance 构建使用，正式构建验收不得设置')
+  if (/^(1|true|yes|on)$/i.test(String(process.env.FV_ACCEPTANCE_COOKIE_BRIDGE || '').trim())) {
+    console.error('[android-build-acceptance] 检测到 FV_ACCEPTANCE_COOKIE_BRIDGE：验收专用 Cookie 测试桥仅允许 --cookie-acceptance 的 Debug 构建通过显式 -PfvAcceptanceCookieBridge=true 使用，正式构建验收不得通过环境变量设置')
+    process.exit(1)
+  }
+  if (/^(1|true|yes|on)$/i.test(String(process.env.ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge || '').trim())) {
+    console.error('[android-build-acceptance] 检测到 ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge：正式构建验收不得通过 Gradle 环境变量投影启用验收 Cookie 测试桥')
     process.exit(1)
   }
 
@@ -909,6 +1159,8 @@ async function main() {
   const signing = prepareCiSigning(root)
   let releaseApk = { ok: false, errors: [], info: {} }
   let releaseAab = { ok: false, errors: [], info: {} }
+  // 构建前清理旧 Release 产物，避免历史 APK/AAB 被误认为本次构建结果
+  purgeReleaseOutputs(root)
   try {
     gradleRun(androidDir, ['assembleRelease', 'bundleRelease'])
   } finally {
@@ -941,16 +1193,53 @@ async function main() {
 
   const releaseApkOut = { ok: releaseApk.ok, path: RELEASE_APK_REL, bytes: releaseApk.info.apkBytes, manifest: releaseApk.info.manifest, signature: releaseApk.info.signature, capConfig: releaseApk.info.capConfig, bridgeScan: releaseApk.info.bridgeScan }
   const releaseAabOut = { ok: releaseAab.ok, path: RELEASE_AAB_REL, bytes: releaseAab.info.aabBytes, manifest: releaseAab.info.manifest, signature: releaseAab.info.signature, capConfig: releaseAab.info.capConfig, bridgeScan: releaseAab.info.bridgeScan }
-  const allOk = apk.ok && releaseApk.ok && releaseAab.ok
+
+  // ---------- 验收桥构建边界反向验证（真实 Gradle 构建） ----------
+  console.log('  [bridge-boundary] 开始验收 Cookie 桥构建边界反向验证（验收 Debug 可用 / Release 不可启用 / 失败不残留产物）')
+  const boundary = await runBridgeBoundaryVerification({ root, androidDir, apk, releaseApk, releaseAab })
+  const boundarySummary = {
+    ok: boundary.evidence.ok,
+    evidencePath: boundary.evidenceRel,
+    positiveAcceptanceDebugOk: Boolean(boundary.evidence.positiveAcceptanceDebug && boundary.evidence.positiveAcceptanceDebug.ok),
+    postAcceptanceStandardDebugOk: Boolean(boundary.evidence.postAcceptanceStandardDebug && boundary.evidence.postAcceptanceStandardDebug.ok),
+    positiveMarkersFound: boundary.evidence.positiveAcceptanceDebug?.bridgeScan?.found || [],
+    negativeCount: boundary.evidence.negativeBuilds.length,
+    negativeBlocked: boundary.evidence.negativeBuilds.filter(c => c.ok).length,
+    failures: boundary.evidence.failures
+  }
+  console.log(`  bridge-boundary 校验：${boundary.evidence.ok ? 'PASS' : 'FAIL'} positive=${boundarySummary.positiveAcceptanceDebugOk} postStandardDebug=${boundarySummary.postAcceptanceStandardDebugOk} negativeBlocked=${boundarySummary.negativeBlocked}/${boundarySummary.negativeCount} evidence=${boundary.evidenceRel}`)
+  const boundaryResult = {
+    ok: boundary.evidence.ok,
+    evidencePath: boundary.evidenceRel,
+    guardMarker: BRIDGE_GUARD_MARKER,
+    normalBuilds: {
+      debugStandard: boundary.evidence.normalBuilds.debugStandard.bridgeScan,
+      releaseApk: boundary.evidence.normalBuilds.releaseApk.bridgeScan,
+      releaseAab: boundary.evidence.normalBuilds.releaseAab.bridgeScan
+    },
+    positiveAcceptanceDebug: boundary.evidence.positiveAcceptanceDebug
+      ? { ok: boundary.evidence.positiveAcceptanceDebug.ok, apkSha256: boundary.evidence.positiveAcceptanceDebug.apkSha256, bridgeScan: boundary.evidence.positiveAcceptanceDebug.bridgeScan }
+      : null,
+    postAcceptanceStandardDebug: boundary.evidence.postAcceptanceStandardDebug
+      ? { ok: boundary.evidence.postAcceptanceStandardDebug.ok, bridgeScan: boundary.evidence.postAcceptanceStandardDebug.bridgeScan }
+      : null,
+    negativeBuilds: boundary.evidence.negativeBuilds.map(c => ({
+      id: c.id, exitCode: c.exitCode, guardMarkerFound: c.guardMarkerFound, noArtifactsLeft: c.noArtifactsLeft, artifactsAfter: c.artifactsAfter, ok: c.ok
+    }))
+  }
+  console.log(`ANDROID_BRIDGE_BOUNDARY_RESULT=${JSON.stringify(boundaryResult)}`)
+
+  const allOk = apk.ok && releaseApk.ok && releaseAab.ok && boundary.evidence.ok
   const result = {
     ok: allOk,
     mode: 'full+release',
     debug: debugResult,
     releaseApk: releaseApkOut,
-    releaseAab: releaseAabOut
+    releaseAab: releaseAabOut,
+    bridgeBoundary: boundarySummary
   }
   console.log(`ANDROID_RELEASE_RESULT=${JSON.stringify(result)}`)
-  console.log(`ANDROID_ACCEPTANCE_RESULT=${JSON.stringify({ ok: allOk, mode: 'full+release', apkPath: APK_REL, releaseApkPath: RELEASE_APK_REL, releaseAabPath: RELEASE_AAB_REL, ...layout.info, ...apk.info })}`)
+  console.log(`ANDROID_ACCEPTANCE_RESULT=${JSON.stringify({ ok: allOk, mode: 'full+release', apkPath: APK_REL, releaseApkPath: RELEASE_APK_REL, releaseAabPath: RELEASE_AAB_REL, bridgeBoundaryOk: boundary.evidence.ok, bridgeBoundaryEvidence: boundary.evidenceRel, ...layout.info, ...apk.info })}`)
   if (!allOk) process.exit(1)
 }
 

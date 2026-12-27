@@ -519,9 +519,13 @@ function gradleRun(androidDir, tasks, extraArgs = []) {
   const args = [...tasks, ...extraArgs, '--no-daemon', '--stacktrace', '-Dorg.gradle.internal.repository.max.retries=5', '-Dorg.gradle.internal.repository.initial.backoff=3000']
   const cmd = process.platform === 'win32' ? 'cmd.exe' : 'bash'
   const cmdArgs = process.platform === 'win32' ? ['/c', 'gradlew.bat', ...args] : ['gradlew', ...args]
+  // 验收桥只能由显式 -P 属性启用；不得从父进程继承环境变量（Gradle 侧同样拒绝环境变量通道）
+  const gradleEnv = { ...process.env }
+  delete gradleEnv.FV_ACCEPTANCE_COOKIE_BRIDGE
+  delete gradleEnv.ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge
   const maxAttempts = 3
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const res = spawnSync(cmd, cmdArgs, { cwd: androidDir, encoding: 'utf8', env: { ...process.env }, maxBuffer: 64 * 1024 * 1024 })
+    const res = spawnSync(cmd, cmdArgs, { cwd: androidDir, encoding: 'utf8', env: gradleEnv, maxBuffer: 64 * 1024 * 1024 })
     if (res.stdout) process.stdout.write(res.stdout)
     if (res.stderr) process.stderr.write(res.stderr)
     if (res.error) throw res.error

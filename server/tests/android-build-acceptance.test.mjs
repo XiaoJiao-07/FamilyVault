@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { listZipEntries, verifyApk, verifyAndroidLayout, readZipEntry, parseAaptBadging, parseBundletoolManifest, evaluateManifestPolicy, evaluateManifestHardening, parseApksignerOutput, evaluateSignerPolicy, verifyProductionCapConfig, parseKeytoolOwner, parseKeytoolCertificates, EXPECTED_MANIFEST, PRODUCTION_CAP_CONFIG, ACCEPTANCE_BRIDGE_MARKERS, scanDexForBridgeMarkers, scanApkForBridgeMarkers, scanAabForBridgeMarkers } from '../../scripts/android-build-acceptance.mjs'
+import { listZipEntries, verifyApk, verifyAndroidLayout, readZipEntry, parseAaptBadging, parseBundletoolManifest, evaluateManifestPolicy, evaluateManifestHardening, parseApksignerOutput, evaluateSignerPolicy, verifyProductionCapConfig, parseKeytoolOwner, parseKeytoolCertificates, EXPECTED_MANIFEST, PRODUCTION_CAP_CONFIG, ACCEPTANCE_BRIDGE_MARKERS, scanDexForBridgeMarkers, scanApkForBridgeMarkers, scanAabForBridgeMarkers, BRIDGE_GUARD_MARKER, evaluateBridgeIsolation, collectReleaseArtifacts } from '../../scripts/android-build-acceptance.mjs'
 
 function makeStoredZip(entries) {
   const localParts = []
@@ -157,7 +157,20 @@ function makeAndroidLayoutFixture(root) {
   write('capacitor.settings.gradle', "include ':capacitor-android'\nproject(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')\n")
   write('app/capacitor.build.gradle', 'android {\n  compileOptions {\n    sourceCompatibility JavaVersion.VERSION_21\n    targetCompatibility JavaVersion.VERSION_21\n  }\n}\n')
   write('settings.gradle', "// Capacitor 9 不静态引入 Cordova 工程\ninclude ':app'\napply from: 'capacitor.settings.gradle'\n")
-  write('app/build.gradle', "apply plugin: 'com.android.application'\napply from: 'capacitor.build.gradle'\n")
+  write('app/build.gradle', [
+    "apply plugin: 'com.android.application'",
+    "apply from: 'capacitor.build.gradle'",
+    "def fvAcceptanceCookieBridge = findProperty('fvAcceptanceCookieBridge')?.toString()?.trim()?.toLowerCase() == 'true'",
+    "def fvBridgeEnvRaw = (System.getenv('FV_ACCEPTANCE_COOKIE_BRIDGE') ?: '').trim()",
+    "def fvBridgeOrgEnvRaw = (System.getenv('ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge') ?: '').trim()",
+    "def fvBridgeSysRaw = (System.getProperty('fvAcceptanceCookieBridge') ?: '').trim()",
+    "if (fvBridgeEnvRaw || fvBridgeOrgEnvRaw || fvBridgeSysRaw) throw new GradleException('FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED: env rejected')",
+    "if (fvAcceptanceCookieBridge) {",
+    "  def fvRequestedTasks = gradle.startParameter.taskNames",
+    "  gradle.taskGraph.whenReady { graph -> throw new GradleException('FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED: release blocked') }",
+    "}",
+    "android { sourceSets { main { java.srcDir(fvAcceptanceCookieBridge ? 'src/acceptanceBridge/java' : 'src/standardBridge/java') } } }"
+  ].join('\n'))
   write('variables.gradle', 'ext {\n    minSdkVersion = 26\n    compileSdkVersion = 37\n    targetSdkVersion = 37\n}\n')
   write('build.gradle', "buildscript {\n    dependencies {\n        classpath 'com.android.tools.build:gradle:9.4.1'\n    }\n}\n")
   write('gradle/wrapper/gradle-wrapper.properties', 'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.8.2-all.zip\n')
@@ -504,4 +517,83 @@ test('第四十一阶段补修：Release APK/AAB 不得包含验收专用 Cookie
   assert.match(src, /releaseApk: releaseApkOut/, 'Release APK 结果必须包含桥接扫描证据')
   assert.match(src, /releaseAab: releaseAabOut/, 'Release AAB 结果必须包含桥接扫描证据')
   assert.match(src, /FV_ACCEPTANCE_COOKIE_BRIDGE/, '正式构建验收必须拒绝开启验收桥环境变量')
+  assert.match(src, /ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge/, '正式构建验收必须拒绝 Gradle 环境变量投影启用验收桥')
+  assert.match(src, /ANDROID_BRIDGE_BOUNDARY_RESULT/, '构建验收必须输出验收桥边界反向验证结果')
+  assert.match(src, /bridge-boundary-evidence\.json/, '反向验证证据必须写入可上传的 JSON 文件')
+})
+
+test('第四十一阶段收尾：Gradle 构建边界不可绕过（Release 禁止启用验收 Cookie 桥，环境变量不再作为启用通道）', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..')
+  const gradlePath = path.join(root, 'client/android/app/build.gradle')
+  const gradleText = fs.readFileSync(gradlePath, 'utf8')
+  // 真实现场 build.gradle 必须通过隔离评估
+  const ok = evaluateBridgeIsolation(gradleText)
+  assert.equal(ok.ok, true, ok.errors.join('；'))
+  // 旧写法（findProperty ?: System.getenv(FV_ACCEPTANCE_COOKIE_BRIDGE)）不得存在
+  assert.doesNotMatch(gradleText, /findProperty\('fvAcceptanceCookieBridge'\)\s*\?:\s*System\.getenv\('FV_ACCEPTANCE_COOKIE_BRIDGE'\)/, 'Gradle 不得回退为支持环境变量启用验收桥')
+  // 源集必须保留 standardBridge 默认与 acceptanceBridge 显式切换（不破坏标准返回键逻辑）
+  assert.match(gradleText, /'src\/standardBridge\/java'/, '必须保留标准构建源集 src/standardBridge')
+  assert.match(gradleText, /'src\/acceptanceBridge\/java'/, '必须保留验收构建源集 src/acceptanceBridge')
+  const standardMain = fs.readFileSync(path.join(root, 'client/android/app/src/standardBridge/java/com/familyvault/app/MainActivity.java'), 'utf8')
+  assert.match(standardMain, /getOnBackPressedDispatcher\(\)\.addCallback/, '正式 MainActivity 必须保留系统返回键回退 WebView 历史逻辑')
+  assert.doesNotMatch(standardMain, /AcceptanceCookieBridge|__fvNativeCookieBridge/, '正式 MainActivity 不得包含验收桥')
+  // 反向变异：任一防线缺失都必须被识别
+  const stripped = gradleText.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
+  const oldEnable = stripped
+    .replace(/def fvBridgeGuardMarker = 'FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED'[\s\S]*?def fvAcceptanceCookieBridge = [^\n]+/, "def fvAcceptanceCookieBridge = (findProperty('fvAcceptanceCookieBridge') ?: System.getenv('FV_ACCEPTANCE_COOKIE_BRIDGE') ?: 'false').toString().toLowerCase() == 'true'")
+  const oldEnableEval = evaluateBridgeIsolation(oldEnable)
+  assert.equal(oldEnableEval.ok, false)
+  assert.ok(oldEnableEval.errors.some(e => /FV_ACCEPTANCE_COOKIE_BRIDGE 环境变量/.test(e)), oldEnableEval.errors.join('；'))
+  for (const [label, mutated] of [
+    ['缺少配置期 startParameter.taskNames 检查', stripped.replace(/gradle\.startParameter\.taskNames/g, 'gradle.startParameter.taskNamesDisabled')],
+    ['缺少任务图期 taskGraph.whenReady 检查', stripped.replace(/gradle\.taskGraph\.whenReady/g, 'gradle.taskGraph.whenReadyDisabled')],
+    ['缺少 Release 守卫标记', stripped.replaceAll('FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED', 'NO_MARKER')],
+    ['缺少 standardBridge 源集', stripped.replaceAll("'src/standardBridge/java'", "'src/missingBridge/java'")],
+    ['缺少环境变量拒绝', stripped.replace(/System\.getenv\('FV_ACCEPTANCE_COOKIE_BRIDGE'\)/g, 'System.getenv("OTHER")')],
+    ['缺少 ORG_GRADLE_PROJECT 环境变量拒绝', stripped.replace(/ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge/g, 'ORG_GRADLE_PROJECT_other')],
+    ['缺少 -D 系统属性拒绝', stripped.replace(/System\.getProperty\('fvAcceptanceCookieBridge'\)/g, 'System.getProperty("other")')]
+  ]) {
+    const r = evaluateBridgeIsolation(mutated)
+    assert.equal(r.ok, false, `${label} 必须被拒绝`)
+  }
+  // collectReleaseArtifacts 只收集 Release APK/AAB，供“失败不残留产物”断言使用（临时目录验证）
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-r41-release-artifacts-'))
+  try {
+    const apkRel = 'client/android/app/build/outputs/apk/release/app-release.apk'
+    const aabRel = 'client/android/app/build/outputs/bundle/release/app-release.aab'
+    assert.deepEqual(collectReleaseArtifacts(tmp), [])
+    fs.mkdirSync(path.dirname(path.join(tmp, apkRel)), { recursive: true })
+    fs.mkdirSync(path.dirname(path.join(tmp, aabRel)), { recursive: true })
+    fs.writeFileSync(path.join(tmp, apkRel), 'apk')
+    fs.writeFileSync(path.join(tmp, aabRel), 'aab')
+    fs.mkdirSync(path.join(tmp, 'client/android/app/build/outputs/apk/debug'), { recursive: true })
+    fs.writeFileSync(path.join(tmp, 'client/android/app/build/outputs/apk/debug/app-debug.apk'), 'debug')
+    assert.deepEqual(collectReleaseArtifacts(tmp), [apkRel, aabRel])
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  // 构建验收脚本必须真实执行正向/反向 Gradle 构建并断言失败无残留产物
+  const src = fs.readFileSync(path.join(root, 'scripts/android-build-acceptance.mjs'), 'utf8')
+  assert.equal(BRIDGE_GUARD_MARKER, 'FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED')
+  assert.match(src, /async function runBridgeBoundaryVerification/, '必须存在真实反向构建验证流程')
+  assert.match(src, /assembleRelease.*-PfvAcceptanceCookieBridge=true|id: 'assembleRelease-with-flag', tasks: \['assembleRelease'\], extraArgs: \['-PfvAcceptanceCookieBridge=true'\]/, '必须真实验证 assembleRelease -PfvAcceptanceCookieBridge=true 失败')
+  assert.match(src, /id: 'bundleRelease-with-flag', tasks: \['bundleRelease'\], extraArgs: \['-PfvAcceptanceCookieBridge=true'\]/, '必须真实验证 bundleRelease -PfvAcceptanceCookieBridge=true 失败')
+  assert.match(src, /id: 'assembleRelease-with-env'[\s\S]*?FV_ACCEPTANCE_COOKIE_BRIDGE: 'true'/, '必须验证环境变量不能启用 Release 构建验收桥')
+  assert.match(src, /id: 'assembleRelease-with-gradle-env-projection'[\s\S]*?ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge: 'true'/, '必须验证 Gradle 环境变量投影不能启用 Release 构建验收桥')
+  assert.match(src, /id: 'assembleRelease-with-system-property'[\s\S]*?-DfvAcceptanceCookieBridge=true/, '必须验证 -D 系统属性不能启用 Release 构建验收桥')
+  assert.match(src, /id: 'assemble-aggregate-with-flag', tasks: \['assemble'\]/, '必须验证聚合任务隐含 Release 变体同样被阻断')
+  assert.match(src, /const noArtifactsLeft = after\.length === 0/, '反向验证必须断言失败后无 Release APK/AAB 残留')
+  assert.match(src, /fail\(`\$\{c\.id\}：必须被守卫阻断且不残留 Release APK\/AAB/, '反向验证失败即判构建验收失败')
+  assert.match(src, /purgeReleaseOutputs\(root\)/, '每次 Release 构建（含反向用例）前必须清理旧产物，避免历史 APK/AAB 被误认为成功结果')
+  assert.match(src, /postAcceptanceStandardDebug/, '必须验证验收 Debug 构建后重建普通 Debug 不含桥')
+  assert.match(src, /gradleRun\(androidDir, \['clean', 'assembleDebug'\]\)/, '普通 Debug 必须在 clean 后从零重建验证不含桥（避免增量缓存残留）')
+  // 文档必须同步记录 Release 构建禁止启用验收桥与阻断标记
+  for (const rel of ['docs/RELEASE_OPERATIONS_RUNBOOK.md', 'docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md']) {
+    const doc = fs.readFileSync(path.join(root, rel), 'utf8')
+    assert.match(doc, /FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED/, `${rel} 必须记录 Release 阻断标记`)
+    assert.match(doc, /assembleRelease/, `${rel} 必须明确 assembleRelease 被禁止启用验收桥`)
+    assert.match(doc, /bundleRelease/, `${rel} 必须明确 bundleRelease 被禁止启用验收桥`)
+    assert.match(doc, /bridge-boundary-evidence\.json/, `${rel} 必须记录反向验证证据文件`)
+  }
+  assert.match(src, /scanApkForBridgeMarkers\(apkFilePath\)/, '正向验收 Debug 构建后必须做 dex 桥标记扫描（保留 dex 扫描第二道防线）')
 })

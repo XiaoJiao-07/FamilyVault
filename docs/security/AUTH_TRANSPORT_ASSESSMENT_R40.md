@@ -259,9 +259,9 @@
 | `client/android/app/src/acceptanceBridge/java/com/familyvault/app/AcceptanceCookieBridge.java` | 仅 `-PfvAcceptanceCookieBridge=true` 编译。暴露 `__fvNativeCookieBridge.fvInspectCookies(url)` 与 `.fvFlushCookies()` 两个 `@JavascriptInterface` 方法；内部通过单线程执行器 `fv-cookie-io` 在后台线程调用 `CookieManager.getInstance().flush()`（阻塞至落盘完成）并等待结果返回；`fvInspectCookies` 仅解析 `CookieManager.getCookie(url)` 的 Cookie 名称、存在状态、长度与 SHA-256 摘要，不返回原始值；**不提供任何 Cookie 写入/删除方法**。 |
 | `client/android/app/src/acceptanceBridge/java/com/familyvault/app/MainActivity.java` | 验收构建版 MainActivity，在 WebView 初始化后立即 `AcceptanceCookieBridge.install(webView)`。 |
 | `client/android/app/src/standardBridge/java/com/familyvault/app/MainActivity.java` | 正式 Debug/Release 构建版 MainActivity（原逻辑），不含任何测试桥接引用。 |
-| `client/android/app/build.gradle` | `fvAcceptanceCookieBridge` 属性（Gradle `-P` 或环境变量，默认 false）切换 `main` 源集目录；默认只编译 `src/standardBridge`，源码中不存在验收桥类与 JS 接口。 |
+| `client/android/app/build.gradle` | `fvAcceptanceCookieBridge` 属性默认 false（仅接受显式 `-PfvAcceptanceCookieBridge=true`；不再通过 `FV_ACCEPTANCE_COOKIE_BRIDGE` 环境变量启用，并显式拒绝 `FV_ACCEPTANCE_COOKIE_BRIDGE`、`ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge` 与 `-DfvAcceptanceCookieBridge`）。启用时仅允许 Debug 任务；任何 Release 构建（`assembleRelease`、`bundleRelease` 及 `assemble`/`build` 等聚合任务带出的 Release 变体）在配置期（`gradle.startParameter.taskNames`）与任务图期（`gradle.taskGraph.whenReady`）双重失败（标记 `FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED`），失败发生在任何任务执行之前、不产出 Release APK/AAB。默认只编译 `src/standardBridge`，源码中不存在验收桥类与 JS 接口。 |
 | `scripts/android-emulator-acceptance.mjs` | Cookie 验收构建传入 `-PfvAcceptanceCookieBridge=true`，构建后扫描验收 APK dex 确认桥接标记存在并写出 `cookie-bridge-build-evidence.json`；运行阶段在注册/登录成功后执行 `getCookie` 确认 → `flush()` → 再次 `getCookie` 确认摘要不变，退出登录后 `getCookie` 确认清除 → `flush()` → 再次确认清除，随后立即 force-stop（已移除 38000ms 固定等待）。WebView < 74 的 `getCookie` 平台缺陷（见 12.1.1）下仍调用并记录 `getCookie`，存在性改用 `document.cookie`（非 HttpOnly CSRF）+ CDP 原生存储 + `flush` 后 SQLite 落盘扫描验证，并在证据中写入 `platformLimitation`。 |
-| `scripts/android-build-acceptance.mjs` | 对正式 Debug/Release APK 与 AAB 的 dex 扫描 `__fvNativeCookieBridge`/`fvInspectCookies`/`fvFlushCookies` 标记，任一命中即失败；并拒绝 `FV_ACCEPTANCE_COOKIE_BRIDGE` 环境变量。 |
+| `scripts/android-build-acceptance.mjs` | 对正式 Debug/Release APK 与 AAB 的 dex 扫描 `__fvNativeCookieBridge`/`fvInspectCookies`/`fvFlushCookies` 标记，任一命中即失败（构建后第二道防线，不放宽）；拒绝 `FV_ACCEPTANCE_COOKIE_BRIDGE` / `ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge` 环境变量；`--release` 额外执行真实反向验证：验收 Debug 构建（`-PfvAcceptanceCookieBridge=true`）必须成功且三标记齐全、随后无参数重建普通 Debug 必须不含桥、清理旧产物后以 `assembleRelease`/`bundleRelease` + 属性/大小写变体/环境变量/Gradle 环境投影/`-D` 系统属性/聚合任务请求 Release 构建必须失败且不残留任何 Release APK/AAB，证据写入 `client/android/app/build/bridge-boundary-evidence.json` 并作为 CI artifact 上传。 |
 
 **验收顺序（API 26/34/36 分别执行）**：清理应用数据并安装验收 APK → UI 注册/登录 → 校验 `Secure`/`HttpOnly`/`SameSite=Lax`/`Path=/`/无 `Domain` → 原生 `getCookie` 确认会话与 CSRF 存在且摘要与 WebView 存储一致 → 后台线程 `flush()` → 复核摘要不变 → 强杀重启（两轮，不复制 Cookie、不重新登录）→ 原生 Cookie 存储自动恢复并访问 `/api/auth/me` → UI 退出（服务端 `Max-Age=0` 删除 Cookie）→ 原生 `getCookie` 确认清除 → `flush()` → 复核清除 → 强杀重启确认不复活 → 旧 Cookie 重放 401 且 `auth_sessions` 已撤销 → logcat 无应用崩溃。
 
@@ -288,3 +288,14 @@
 
 - 实体 Android 真机（仅 CI 模拟器 API 26/34/36）；Android Chrome 设备级；原生 Safari 真机；iOS（无工程）仍为未验证。Playwright WebKit 不等同原生 Safari。生产默认保持 `bearer`，`AUTH_COOKIE_ROLLOUT_ACCEPTED` 门禁不关闭。
 - API 26 的 CI 模拟器镜像自带 WebView 69，`CookieManager.getCookie()` 受 Chromium M74 之前的 SameSite 过滤缺陷影响（12.1.1），该 API 的 `getCookie` 存在性确认由 `document.cookie` + CDP 原生存储 + `flush` 后 SQLite 落盘扫描 + 重启功能恢复替代；**在 WebView ≥ 74 的设备上 `getCookie` 链路已由 API 34/36 严格验证**。若需在 API 26 上直接获得 `getCookie` 阳性结果，需将模拟器 WebView 升级至 ≥ 74（当前镜像无 Play 商店且无官方离线 WebView APK 渠道，未采用非官方来源）。
+
+### 12.4 收尾补强：Release 构建对验收 Cookie 桥的不可绕过隔离
+
+- **Gradle 启用通道收敛**：`client/android/app/build.gradle` 不再读取 `FV_ACCEPTANCE_COOKIE_BRIDGE` 环境变量启用验收桥；仅接受显式 `-PfvAcceptanceCookieBridge=true`（非法值直接失败），并显式拒绝 `FV_ACCEPTANCE_COOKIE_BRIDGE`、`ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge`、`-DfvAcceptanceCookieBridge` 等隐式通道，避免 CI/本地环境无意继承。
+- **配置期 + 任务图期双重阻断**：启用验收桥时，配置期检查 `gradle.startParameter.taskNames`（仅允许含 `debug` 的任务及 `clean`/`help` 等辅助任务；任何含 `Release` 或 `assemble`/`build` 等聚合任务立即抛 `GradleException`，消息带固定标记 `FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED`）；任务图期 `gradle.taskGraph.whenReady` 再次检查任务图，发现任何名称含 `release` 的任务即失败。失败发生在任务执行前，不产出 Release APK/AAB，不依赖构建后的 dex 扫描作为唯一防线。
+- **真实反向验证**：`scripts/android-build-acceptance.mjs --release` 在正常 Debug/Release 验收后执行：
+  1. 正向：`assembleDebug -PfvAcceptanceCookieBridge=true` 必须成功，验收 APK dex 三标记（`__fvNativeCookieBridge`/`fvInspectCookies`/`fvFlushCookies`）齐全；
+  2. 普通 Debug 恢复：无参数 `assembleDebug` 重建后 APK 必须完全不含桥标记；
+  3. 反向阻断：清理旧 Release 输出后，分别以 `assembleRelease`/`bundleRelease` 搭配 `-PfvAcceptanceCookieBridge=true`、大写变体、`FV_ACCEPTANCE_COOKIE_BRIDGE` 环境变量、`ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge`、`-DfvAcceptanceCookieBridge`、`assemble` 聚合任务、`assembleDebug` + 环境变量等请求构建，必须非零退出、命中守卫标记，且 `outputs/apk/release`、`outputs/bundle/release` 下不残留任何 APK/AAB；
+  4. 正向/反向全部结果、失败输出摘录、产物清理前后列表写入 `client/android/app/build/bridge-boundary-evidence.json`，随 `android-build-acceptance` Job 作为 `android-bridge-boundary-evidence` artifact 上传（保留 14 天）。
+- **第二道防线保留**：正式 Debug/Release APK 与 AAB 的 dex 桥接标记扫描保持原样，不因反向验证或任何原因放宽；CI `android-build-acceptance` 同时验证 Release APK/AAB 的 `bridgeScan.clean=true`。

@@ -130,6 +130,14 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(appGradle, /findProperty\('fvAcceptanceCookieBridge'\)/, 'Gradle 必须按 fvAcceptanceCookieBridge 属性切换源集')
   assert.match(appGradle, /src\/acceptanceBridge\/java/, '验收源集必须在显式属性开启时加入')
   assert.match(appGradle, /src\/standardBridge\/java/, '正式构建默认只使用 standardBridge 源集')
+  // 第四十一阶段收尾：验收桥不可通过环境变量启用，且 Release 构建必须提前失败（不依赖构建后 dex 扫描）
+  assert.doesNotMatch(appGradle, /findProperty\('fvAcceptanceCookieBridge'\)\s*\?:\s*System\.getenv\('FV_ACCEPTANCE_COOKIE_BRIDGE'\)/, 'Gradle 不得再通过 FV_ACCEPTANCE_COOKIE_BRIDGE 环境变量启用验收桥')
+  assert.match(appGradle, /FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED/, 'Gradle 必须在 Release 构建启用验收桥时以固定标记提前失败')
+  assert.match(appGradle, /gradle\.startParameter\.taskNames/, 'Gradle 必须在配置期检查请求任务，拒绝 Release/聚合任务启用验收桥')
+  assert.match(appGradle, /gradle\.taskGraph\.whenReady/, 'Gradle 必须在任务图期再次阻断 Release 任务启用验收桥')
+  assert.match(appGradle, /ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge/, 'Gradle 必须拒绝环境变量投影启用验收桥')
+  assert.match(src, /delete gradleEnv\.FV_ACCEPTANCE_COOKIE_BRIDGE/, '验收脚本构建子进程不得继承 FV_ACCEPTANCE_COOKIE_BRIDGE 环境变量')
+  assert.match(src, /delete gradleEnv\.ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge/, '验收脚本构建子进程不得继承 Gradle 环境变量投影')
   assert.match(src, /'-PfvAcceptanceCookieBridge=true'/, 'Cookie 验收构建必须显式传入 -PfvAcceptanceCookieBridge=true')
   assert.match(src, /scanApkForBridgeMarkers\(apkPath\)/, '验收构建必须检查 APK dex 是否包含原生桥标记')
   // 文档/CI/脚本验收参数必须一致：实际 CLI 为 --cookie-acceptance，不得残留 --cookie-webview

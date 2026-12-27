@@ -288,8 +288,17 @@ jobs:
           npm run build
           node scripts/verify-client-build.mjs
 
-      - name: Capacitor Android 同步、Debug APK 与 Release APK/AAB（仅 CI 临时测试签名）构建验收
+      - name: Capacitor Android 同步、Debug APK 与 Release APK/AAB（仅 CI 临时测试签名）构建验收，含验收 Cookie 桥构建边界反向验证
         run: node scripts/android-build-acceptance.mjs --release
+
+      - name: 上传验收 Cookie 桥构建边界证据（Release 阻断失败证据 / 验收 Debug 桥标记 / 普通 Debug/Release/AAB 不含桥）
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-bridge-boundary-evidence
+          path: client/android/app/build/bridge-boundary-evidence.json
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: 检查未提交签名密钥或生产签名引用
         run: |
