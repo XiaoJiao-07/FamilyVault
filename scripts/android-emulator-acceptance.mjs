@@ -1441,12 +1441,23 @@ async function dismissSystemCrashDialogs(device, maxRounds = 2) {
   return dismissed
 }
 
+// 唤醒可能处于休眠/锁屏遮挡的设备（仅发送 KEYCODE_WAKEUP 224 并尝试收起锁屏，均为幂等操作，
+// 不修改任何系统设置、不放宽任何前台判定）：API 26 上 SystemUI 被临时停用并强制停止后，设备可能进入
+// 无焦点休眠态（系统日志表现为 App resumed → App paused → App stopped、mCurrentFocus=null、截图全黑），
+// 此时仅反复 am start 只会“恢复后立刻被暂停”；先唤醒屏幕，再由 am start 把既有任务带回前台。
+export function wakeDeviceForInteraction(device) {
+  try { device.keyevent(224) } catch { /* 设备不支持 KEYCODE_WAKEUP 时忽略，仍由 am start 与焦点校验兜底 */ }
+  try { device.shell('wm dismiss-keyguard') } catch { /* 锁屏已关闭或命令不可用时忽略 */ }
+}
+
 // 需要真实用户交互（如授权后点击录音）前，把应用稳定带到可交互前台：
-// 关闭系统崩溃弹窗 → 若本脚本停用了 SystemUI，强制停止其被 AMS 重新拉起的实例（避免刚重启的 SystemUI
-// 再次因 keyguard occlusion NPE 崩溃抢占前台）→ am start 把既有任务带回前台（相当于用户切回应用，
-// 不重启进程、不重建页面、不修改应用行为）→ 以系统窗口焦点确认真正可交互，并观察短暂稳定窗口。
+// 唤醒屏幕/收起锁屏 → 关闭系统崩溃弹窗 → 若本脚本停用了 SystemUI，强制停止其被 AMS 重新拉起的实例
+// （避免刚重启的 SystemUI 再次因 keyguard occlusion NPE 崩溃抢占前台）→ am start 把既有任务带回前台
+// （相当于用户切回应用，不重启进程、不重建页面、不修改应用行为）→ 以系统窗口焦点确认真正可交互，
+// 并观察短暂稳定窗口。
 async function prepareAppInteraction(device, { systemUiDisabled = false, label = '应用可交互前台' } = {}) {
   let dismissed = 0
+  let woke = 0
   for (let round = 0; round < 5; round += 1) {
     if (isAppInForeground(device)) {
       const n = await dismissSystemCrashDialogs(device, 1)
@@ -1459,6 +1470,8 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
     if (systemUiDisabled && String(device.shell('pidof com.android.systemui').stdout || '').trim()) {
       device.shell('am force-stop com.android.systemui')
     }
+    wakeDeviceForInteraction(device)
+    woke += 1
     try { device.startApp() } catch { /* 交下一轮重试并给出最终焦点快照 */ }
     await sleep(800)
     if (isAppInForeground(device)) {
@@ -1467,7 +1480,9 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
       if (isAppInForeground(device)) return { dismissed, rounds: round + 1 }
     }
   }
-  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
+  const sysUiPid = String(device.shell('pidof com.android.systemui').stdout || '').trim()
+  const power = String(device.shell('dumpsys power | grep -E "mWakefulness=|mScreenOn|Display Power"').stdout || '').replace(/\s+/g, ' ').trim().slice(0, 160)
+  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒尝试 ${woke} 次；SystemUI pid=${sysUiPid || 'none'}；电源状态：${power || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
 }
 
 async function launchFresh(device, localPort, mountTimeout = 30000) {

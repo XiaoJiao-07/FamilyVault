@@ -40,6 +40,7 @@ import {
   mediaQueryProjectionForApi,
   parseCurrentFocus,
   isAppInForeground,
+  wakeDeviceForInteraction,
   isTransientAdbFailure,
   NATIVE_COOKIE_BRIDGE,
   NATIVE_BRIDGE_MARKERS,
@@ -154,6 +155,8 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /await prepareAppInteraction\(device, \{ systemUiDisabled: recordStepSystemUiDisabled/, '录音上传前必须把应用稳定带到可交互前台，避免失焦/后台 Activity 下 WebView 权限结果被延迟导致 getUserMedia 挂起')
   assert.match(src, /isAppInForeground/, '前台判定必须基于系统窗口焦点（mCurrentFocus），不得凭应用内状态或仅 ResumedActivity 推断')
   assert.match(src, /dismissSystemCrashDialogs/, '交互前必须关闭可能抢占焦点的系统崩溃弹窗')
+  assert.match(src, /wakeDeviceForInteraction\(device\)/, '交互前必须先唤醒可能休眠的设备（KEYCODE_WAKEUP），避免恢复后立即被暂停')
+  assert.match(src, /mWakefulness=/, '前台准备失败诊断必须包含电源/唤醒状态，便于区分休眠与窗口失焦')
   assert.match(src, /AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true'/, 'Cookie 验收服务端必须显式设置隔离验收开关')
   assert.match(src, /cleartextTrafficPermitted="false"/, 'Cookie 验收 APK 不得开启明文流量')
   assert.match(src, /assert\.equal\(env\.secure, true/, 'WebView 必须满足 Secure Cookie 的安全上下文条件')
@@ -313,6 +316,21 @@ test('应用可交互前台判定（第四十一阶段修复）：必须由系�
   assert.match(parseCurrentFocus('mCurrentFocus=Window{1af9 u0 com.familyvault.app/com.familyvault.app.MainActivity}'), /^Window\{/)
   assert.equal(parseCurrentFocus('mCurrentFocus=null mFocusedApp=AppWindowToken{x}'), 'null')
   assert.equal(parseCurrentFocus('ResumedActivity: ActivityRecord{x u0 com.familyvault.app/.MainActivity t6}'), null)
+})
+
+test('交互前唤醒设备（API 26 休眠/无焦点恢复）：仅发送幂等唤醒与收起锁屏，不修改设置、不放宽前台判定', () => {
+  const calls = []
+  const dev = {
+    keyevent: code => calls.push(['keyevent', code]),
+    shell: cmd => { calls.push(['shell', cmd]); return { status: 0, stdout: '', stderr: '' } }
+  }
+  wakeDeviceForInteraction(dev)
+  assert.deepEqual(calls[0], ['keyevent', 224], '必须先发送 KEYCODE_WAKEUP(224)')
+  assert.deepEqual(calls[1], ['shell', 'wm dismiss-keyguard'], '随后尝试收起可能遮挡的锁屏')
+  assert.equal(calls.length, 2, '唤醒只允许这两条幂等命令，不得修改屏幕常亮等系统设置')
+  // 命令失败不得抛出，交由后续焦点校验判定（失败即失败，不放宽）
+  const failing = { keyevent: () => { throw new Error('boom') }, shell: () => { throw new Error('boom') } }
+  assert.doesNotThrow(() => wakeDeviceForInteraction(failing))
 })
 
 test('adb 瞬时传输错误识别（设备设置恢复重试）：仅对传输层瞬时错误重试，命令失败不重试', () => {
