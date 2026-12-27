@@ -73,6 +73,8 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /Network\.getAllCookies/, '必须通过 CDP 读取 Android 原生 WebView Cookie 存储')
   assert.match(src, /res\.getHeader\('set-cookie'\)/, 'CDP responseReceived 不含 Set-Cookie，必须记录真实 HTTPS 响应实际写出的 Set-Cookie 头')
   assert.match(src, /am force-stop com\.android\.systemui/, 'API 26 停用 SystemUI 后必须强制停止已运行进程，避免崩溃弹窗循环遮挡权限弹窗')
+  assert.match(src, /waitCookieStoreDurable/, '强杀重启前必须等待 WebView 持久化 Cookie 批量提交落盘，验证的是已持久化的原生 Cookie 存储')
+  assert.match(src, /__fvRecProbe/, '录音上传前必须通过测试探针确认 MediaRecorder 已启动并产生首个非空分片，避免未就绪即停止')
   assert.match(src, /AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true'/, 'Cookie 验收服务端必须显式设置隔离验收开关')
   assert.match(src, /cleartextTrafficPermitted="false"/, 'Cookie 验收 APK 不得开启明文流量')
   assert.match(src, /assert\.equal\(env\.secure, true/, 'WebView 必须满足 Secure Cookie 的安全上下文条件')

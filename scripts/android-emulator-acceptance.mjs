@@ -2252,9 +2252,29 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   await step(checks, 'record-upload', async () => {
     device.shell(`pm grant ${PKG} android.permission.RECORD_AUDIO`)
     await sleep(400)
+    // isRecording 在 getUserMedia/MediaRecorder 就绪前即置为 true；通过仅在测试页面注入的探针
+    // 观察 MediaRecorder.start 是否真正执行且至少产生 1 个非空分片（start(1000) 每 1s 产出一个分片），
+    // 避免在录音器尚未就绪时点击停止导致误报“没录到声音”（不修改应用代码与行为）
+    await pageEval(page, `
+      if (!window.__fvRecProbe) {
+        window.__fvRecProbe = { started: false, chunks: 0 };
+        const origStart = MediaRecorder.prototype.start;
+        MediaRecorder.prototype.start = function (...args) {
+          try {
+            this.addEventListener('dataavailable', e => {
+              if (e.data && e.data.size > 0) window.__fvRecProbe.chunks += 1;
+            });
+          } catch { /* ignore */ }
+          window.__fvRecProbe.started = true;
+          return origStart.apply(this, args);
+        };
+      }
+      return true;
+    `)
     await pageEval(page, `__watchToasts(); window.__fvToasts = []; __click('.record-btn'); return true;`)
     await waitPage(page, `return Boolean(document.querySelector('.recording-indicator'));`, { timeoutMs: 8000, label: '录音指示器出现' })
-    await sleep(1900)
+    await waitPage(page, `return Boolean(window.__fvRecProbe && window.__fvRecProbe.started && window.__fvRecProbe.chunks >= 1);`, { timeoutMs: 20000, label: 'MediaRecorder 已启动并产生首个非空音频分片' })
+    await sleep(300)
     shot('06-recording')
     await pageEval(page, `const ind = document.querySelector('.recording-indicator'); if (ind) ind.click(); else __clickText('.van-button', '停止录音'); return true;`)
     await waitPage(page, `return __all('audio.voice-audio').length >= 1 && Boolean(__all('audio.voice-audio')[0].getAttribute('src'));`, { timeoutMs: 45000, label: '录音上传并生成语音消息' })
@@ -2556,6 +2576,7 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     nativeCookies: {},
     localStorage: {},
     restartProfiles: [],
+    cookieStoreCommitWaitMs: 0,
     logoutCleared: false,
     oldCookieReplayStatus: null,
     dbSessionRevoked: null,
@@ -2816,6 +2837,17 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       await waitPage(page, `return Boolean(document.querySelector('.heirloom-page')) && __all('.card-title').some(n => (n.innerText || '').includes(${js('EmuCookieHeirloom')}));`, { timeoutMs: 20000, label: '重载后读回传家宝' })
       shot('cookie-02-data-readwrite')
 
+      // Android WebView 持久化 Cookie 由 Chromium SQLite 存储按批量提交周期（约 30s）异步落盘，
+      // 而 force-stop 会直接杀死进程、不等待落盘。为验证“已持久化的原生 WebView Cookie 在强杀后保留/清除”，
+      // 在会修改 Cookie 的操作（注册下发、退出清除）后等待提交窗口再强杀；不复制、不注入、不手动设置任何 Cookie。
+      const waitCookieStoreDurable = async (label) => {
+        const waitMs = 38000
+        cookieEvidence.cookieStoreCommitWaitMs = waitMs
+        console.log(`[android-cookie] 等待 WebView Cookie 存储批量提交落盘（${label}，${waitMs}ms）`)
+        await sleep(waitMs)
+      }
+      await waitCookieStoreDurable('注册下发 Cookie 后')
+
       // 强制停止并重启两次：通过 Android 原生 WebView Cookie 存储恢复，绝不手动复制 Cookie
       for (let cycle = 1; cycle <= 2; cycle += 1) {
         device.forceStop()
@@ -2824,11 +2856,11 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         const restarted = await launchFresh(device, localPort, 60000)
         page = restarted.page
         await enableNetworkCapture(page)
-        await waitHomeUser(page, TEST_USER.displayName, 30000)
         const cookiesAfterRestart = await readNativeCookies(page)
         cookieEvidence.nativeCookies[`afterForceStopRestart${cycle}`] = cookiesAfterRestart
         const pair = assertNativeCookieContract(cookiesAfterRestart, `第 ${cycle} 次强杀重启后`)
         assert.equal(pair.session.value, oldSessionValue, `第 ${cycle} 次重启后原生 WebView Cookie 值未保持`)
+        await waitHomeUser(page, TEST_USER.displayName, 30000)
         cookieEvidence.restartProfiles.push({
           cycle,
           restoredHomeUser: TEST_USER.displayName,
@@ -2856,16 +2888,17 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       assert.equal(cookieEvidence.localStorage.afterLogout['familyvault_auth_token'], undefined)
 
       // 再次强制停止重启 → 旧 Cookie 不复活、不自动登录
+      await waitCookieStoreDurable('退出清除 Cookie 后')
       device.forceStop()
       await sleep(1000)
       closePage()
       const finalLaunch = await launchFresh(device, localPort, 60000)
       page = finalLaunch.page
       await enableNetworkCapture(page)
-      await waitPage(page, `return location.pathname === '/login' || location.pathname === '/welcome';`, { timeoutMs: 25000, label: '退出重启后未自动登录' })
       const cookiesAfterLogoutRestart = await readNativeCookies(page)
       cookieEvidence.nativeCookies.afterLogoutRestart = cookiesAfterLogoutRestart
       assert.ok(!cookiesAfterLogoutRestart.some(c => c.name === '__Host-fv_session' && c.value), '退出重启后旧 Cookie 不得复活')
+      await waitPage(page, `return location.pathname === '/login' || location.pathname === '/welcome';`, { timeoutMs: 25000, label: '退出重启后未自动登录' })
       shot('cookie-05-after-logout-restart')
 
       // 旧 Cookie 直接请求服务端必须 401，并检查 auth_sessions 撤销状态
