@@ -37,7 +37,8 @@ import {
   evaluateMediaIndexRows,
   isChooserEmptyState,
   mediaQueryProjectionForApi,
-  isAppInForeground
+  isAppInForeground,
+  isTransientAdbFailure
 } from '../../scripts/android-emulator-acceptance.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -76,8 +77,9 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /am force-stop com\.android\.systemui/, 'API 26 停用 SystemUI 后必须强制停止已运行进程，避免崩溃弹窗循环遮挡权限弹窗')
   assert.match(src, /waitCookieStoreDurable/, '强杀重启前必须等待 WebView 持久化 Cookie 批量提交落盘，验证的是已持久化的原生 Cookie 存储')
   assert.match(src, /__fvRecProbe/, '录音上传前必须通过测试探针确认 MediaRecorder 已启动并产生首个非空分片，避免未就绪即停止')
-  assert.match(src, /await ensureAppForeground\(device\)/, '录音上传前必须确认应用处于前台，避免后台 Activity 下 WebView 权限结果被延迟导致 getUserMedia 挂起')
-  assert.match(src, /isAppInForeground/, '前台判定必须基于系统 ResumedActivity/当前焦点，不得凭应用内状态推断')
+  assert.match(src, /await prepareAppInteraction\(device, \{ systemUiDisabled: recordStepSystemUiDisabled/, '录音上传前必须把应用稳定带到可交互前台，避免失焦/后台 Activity 下 WebView 权限结果被延迟导致 getUserMedia 挂起')
+  assert.match(src, /isAppInForeground/, '前台判定必须基于系统窗口焦点（mCurrentFocus），不得凭应用内状态或仅 ResumedActivity 推断')
+  assert.match(src, /dismissSystemCrashDialogs/, '交互前必须关闭可能抢占焦点的系统崩溃弹窗')
   assert.match(src, /AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true'/, 'Cookie 验收服务端必须显式设置隔离验收开关')
   assert.match(src, /cleartextTrafficPermitted="false"/, 'Cookie 验收 APK 不得开启明文流量')
   assert.match(src, /assert\.equal\(env\.secure, true/, 'WebView 必须满足 Secure Cookie 的安全上下文条件')
@@ -96,18 +98,33 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.doesNotMatch(src, /if \(!result\.ok\) process\.exit\(1\)/, '结果写入后不得在 main 内部提前 process.exit（交由入口统一处理）')
 })
 
-test('应用前台判定（第四十一阶段修复）：按系统 ResumedActivity/当前焦点判断，后台不得误判为前台', () => {
+test('应用可交互前台判定（第四十一阶段修复）：必须由系统窗口焦点指向本应用证明，ResumedActivity/页面内状态不足以证明', () => {
   const dev = focusInfo => ({ device: 1, focusInfo: () => focusInfo })
-  // 前台：mResumedActivity 指向本应用 MainActivity（dumpsys 输出含换行与制表符）
+  // 可交互前台：mCurrentFocus 窗口即本应用 MainActivity
   assert.equal(isAppInForeground(dev('  mCurrentFocus=Window{1af9f1d u0 com.familyvault.app/com.familyvault.app.MainActivity}\n  mResumedActivity: ActivityRecord{9576db7 u0 com.familyvault.app/.MainActivity t6}')), true)
-  // 前台：Android 10+ 字段名无 m 前缀
-  assert.equal(isAppInForeground(dev('ResumedActivity: ActivityRecord{abc u0 com.familyvault.app/.MainActivity t6}')), true)
-  // 后台：权限弹窗/系统崩溃弹窗在前台，应用仅 mFocusedApp，不属于前台
+  // Android 10+ dumpsys 格式（ResumedActivity 字段无 m 前缀）同样成立
+  assert.equal(isAppInForeground(dev('mCurrentFocus=Window{cf8eb82 u0 com.familyvault.app/com.familyvault.app.MainActivity}\nResumedActivity: ActivityRecord{abc u0 com.familyvault.app/.MainActivity t6}')), true)
+  // 关键失败现场：ResumedActivity 指向本应用但 mCurrentFocus=null（SystemUI 崩溃弹窗/失焦），不可交互
+  assert.equal(isAppInForeground(dev('mCurrentFocus=null\n  mFocusedApp=AppWindowToken{b8014db token=Token{f7dc048 ActivityRecord{c9e9aeb u0 com.familyvault.app/.MainActivity t9}}}\n  ResumedActivity: ActivityRecord{c9e9aeb u0 com.familyvault.app/.MainActivity t9}')), false)
+  // 系统崩溃弹窗持有焦点：即使 mFocusedApp 仍是本应用，也不可交互
   assert.equal(isAppInForeground(dev('mCurrentFocus=Window{5f7 u0 com.android.systemui/com.android.systemui.SystemUIErrorDialog} mFocusedApp=AppWindowToken{5f113c9 token=Token{4e0ae1e ActivityRecord{9fe259 u0 com.familyvault.app/.MainActivity t6}}}')), false)
-  // 后台：桌面在前台（logcat 中 API 26 权限拒绝后应用被 onStop 的实际状态）
+  // 桌面持有焦点（API 26 权限拒绝后应用被 onStop 的实际状态）
   assert.equal(isAppInForeground(dev('mCurrentFocus=Window{8fc2f6f u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity} mFocusedApp=AppWindowToken{3b2 token=Token{5f1 ActivityRecord{6a1 u0 com.familyvault.app/.MainActivity t6}}}')), false)
-  // 后台：应用已不可见且无焦点信息
+  // 无焦点信息
   assert.equal(isAppInForeground(dev('')), false)
+})
+
+test('adb 瞬时传输错误识别（设备设置恢复重试）：仅对传输层瞬时错误重试，命令失败不重试', () => {
+  // 真实失败现场：收尾恢复时 adb: device offline
+  assert.equal(isTransientAdbFailure({ status: 1, stdout: '', stderr: 'adb: device offline' }), true)
+  assert.equal(isTransientAdbFailure({ status: 1, stdout: '', stderr: "error: device 'emulator-5554' not found" }), true)
+  assert.equal(isTransientAdbFailure({ status: 1, stdout: '', stderr: 'error: closed' }), true)
+  assert.equal(isTransientAdbFailure({ status: 1, stdout: '', stderr: 'error: no devices/emulators found' }), true)
+  // 命令本身失败（设置被拒绝/权限不足）不得重试，必须如实失败
+  assert.equal(isTransientAdbFailure({ status: 1, stdout: '', stderr: 'java.lang.SecurityException: Permission denial' }), false)
+  assert.equal(isTransientAdbFailure({ status: 1, stdout: '', stderr: 'injected failure' }), false)
+  // 成功命令不重试
+  assert.equal(isTransientAdbFailure({ status: 0, stdout: 'null', stderr: '' }), false)
 })
 
 test('覆盖矩阵声明包含第十七阶段要求的全部验收项，且区分 pass/fail/not-covered', () => {

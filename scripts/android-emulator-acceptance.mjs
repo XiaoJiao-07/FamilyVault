@@ -513,6 +513,20 @@ export function parseSystemUiDisabled(output) {
  * 真机一律拒绝由脚本改设置，避免影响真实用户设备。
  * 所有变更都在 finally 中调用 restoreAll() 恢复；任一恢复/回读失败都会写入 errors 并使整体验收失败。
  */
+// 同步等待（仅用于 DeviceStateGuard 的同步重试路径；不用于设备工作线程）
+function syncSleepMs(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch { /* ignore */ }
+}
+
+// adb 瞬时传输错误：设备短暂 offline / adb server 重连 / 设备节点暂不可见。
+// 只对这类传输层瞬时错误重试；命令本身失败（exit != 0 且非瞬时错误）不重试。
+export function isTransientAdbFailure(result) {
+  if (!result) return false
+  if (result.status === 0) return false
+  const text = `${result.stdout || ''}\n${result.stderr || ''}`
+  return /device offline|no devices\/emulators found|device '[^']*' not found|error: closed|protocol fault|device still connecting|device unauthorized/i.test(text)
+}
+
 export class DeviceStateGuard {
   constructor(device, serial, logger = console) {
     this.device = device
@@ -525,7 +539,23 @@ export class DeviceStateGuard {
   }
 
   sh(command) {
-    const r = this.device.shell(command)
+    // 单次 adb 瞬时传输错误（如模拟器收尾时短暂 adb: device offline）不直接判定设备设置恢复失败：
+    // 等待 adb 重新就绪后有限重试（最多 3 次）；最终仍失败，或命令成功但回读不符，仍按原规则判定失败，
+    // 不降低任何恢复校验要求。
+    let r = null
+    let tries = 0
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      tries = attempt
+      r = this.device.shell(command)
+      if (!isTransientAdbFailure(r)) break
+      if (attempt < 3) {
+        try { if (typeof this.device.adb === 'function') this.device.adb(['wait-for-device'], { timeout: 15000 }) } catch { /* ignore */ }
+        syncSleepMs(1000)
+      }
+    }
+    if (tries > 1 && r && r.status === 0) {
+      this.logger.log(`[android-emulator] adb 瞬时不可用，重试 ${tries - 1} 次后命令成功：${command}`)
+    }
     return { status: r && r.status, stdout: String((r && r.stdout) || ''), stderr: String((r && r.stderr) || '') }
   }
 
@@ -1148,29 +1178,63 @@ async function step(checks, id, fn, opts = {}) {
   }
 }
 
-// 应用是否处于前台（mResumedActivity/ResumedActivity 指向本应用 MainActivity，或当前焦点窗口即本应用）。
-// 系统弹窗 / SystemUI 崩溃恢复可能把应用留在后台（logcat: Capacitor "App stopped"）：
-// 此时 WebView 内页面脚本仍可执行，但 Capacitor 的 WebView 权限结果回调依赖 Activity 生命周期
-// （STOPPED 时 ActivityResultRegistry 会延迟派发），getUserMedia 会一直挂起而不是报错。
+// 应用是否处于可交互前台：必须由系统窗口焦点（mCurrentFocus 为本应用 MainActivity 窗口）证明。
+// 仅看 ResumedActivity 不足以证明可交互：API 26 失败现场 dumpsys 同时出现
+// ResumedActivity=com.familyvault.app/.MainActivity 与 mCurrentFocus=null（SystemUI 崩溃弹窗/窗口失焦），
+// 此时 Capacitor 的 WebView 权限结果经 ActivityResultRegistry 派发仍会被延迟，getUserMedia 一直挂起。
 export function isAppInForeground(device) {
-  const raw = device.focusInfo()
-  const resumed = raw.split(/\r?\n/).some(l => /(mResumedActivity|ResumedActivity)\b/.test(l) && /com\.familyvault\.app\/\.MainActivity/.test(l))
-  if (resumed) return true
-  return /mCurrentFocus=Window\{[^}]*com\.familyvault\.app\/com\.familyvault\.app\.MainActivity/.test(raw.replace(/\s+/g, ' '))
+  const raw = device.focusInfo().replace(/\s+/g, ' ')
+  return /mCurrentFocus=Window\{[^}]*com\.familyvault\.app\/com\.familyvault\.app\.MainActivity/.test(raw)
 }
 
-// 需要真实用户交互的步骤开始前确认应用在前台；若在后台，仅通过系统 am start 把既有任务带回前台
-// （相当于用户切回应用，不重启进程、不重建页面、不改变应用行为）。
-async function ensureAppForeground(device, label = '应用前台') {
-  if (isAppInForeground(device)) return { brought: false }
-  const before = device.focusInfo().replace(/\s+/g, ' ').slice(0, 180)
-  device.startApp()
-  const deadline = Date.now() + 12000
-  while (Date.now() < deadline) {
-    await sleep(400)
-    if (isAppInForeground(device)) return { brought: true, before }
+// 关闭系统崩溃/无响应弹窗（API 26 旧模拟器 SystemUI 崩溃弹窗会遮挡并抢占前台焦点）
+async function dismissSystemCrashDialogs(device, maxRounds = 2) {
+  let dismissed = 0
+  for (let i = 0; i < maxRounds; i += 1) {
+    const nodes = device.uiDump()
+    const texts = nodes.map(n => String(n.text || n.desc || ''))
+    const crash = texts.some(t => /System UI has stopped|System UI isn't responding|System UI keeps stopping|isn't responding|Application Error/i.test(t))
+    if (!crash) break
+    const closeBtn = nodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
+    if (closeBtn && closeBtn.center) {
+      device.tap(closeBtn.center[0], closeBtn.center[1])
+    } else {
+      device.keyevent(4)
+      device.shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
+    }
+    dismissed += 1
+    await sleep(450)
   }
-  throw new Error(`应用不在前台且 am start 后仍未恢复（${label}）：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 220)}`)
+  return dismissed
+}
+
+// 需要真实用户交互（如授权后点击录音）前，把应用稳定带到可交互前台：
+// 关闭系统崩溃弹窗 → 若本脚本停用了 SystemUI，强制停止其被 AMS 重新拉起的实例（避免刚重启的 SystemUI
+// 再次因 keyguard occlusion NPE 崩溃抢占前台）→ am start 把既有任务带回前台（相当于用户切回应用，
+// 不重启进程、不重建页面、不修改应用行为）→ 以系统窗口焦点确认真正可交互，并观察短暂稳定窗口。
+async function prepareAppInteraction(device, { systemUiDisabled = false, label = '应用可交互前台' } = {}) {
+  let dismissed = 0
+  for (let round = 0; round < 5; round += 1) {
+    if (isAppInForeground(device)) {
+      const n = await dismissSystemCrashDialogs(device, 1)
+      dismissed += n
+      if (n === 0 && isAppInForeground(device)) return { dismissed, rounds: round + 1 }
+      continue
+    }
+    dismissed += await dismissSystemCrashDialogs(device, 2)
+    // 仅当 SystemUI 仍在运行时强制停止（已被关闭时再 force-stop 可能触发 AMS 重启持久进程并再次 NPE 崩溃抢占焦点）
+    if (systemUiDisabled && String(device.shell('pidof com.android.systemui').stdout || '').trim()) {
+      device.shell('am force-stop com.android.systemui')
+    }
+    try { device.startApp() } catch { /* 交下一轮重试并给出最终焦点快照 */ }
+    await sleep(800)
+    if (isAppInForeground(device)) {
+      // 短暂观察窗口：确认没有新的系统崩溃弹窗在 am start 后立即重新抢占焦点
+      await sleep(800)
+      if (isAppInForeground(device)) return { dismissed, rounds: round + 1 }
+    }
+  }
+  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
 }
 
 async function launchFresh(device, localPort, mountTimeout = 30000) {
@@ -2116,6 +2180,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   })
 
   // 16. 录音权限申请弹窗 + 拒绝处理
+  // 记录本步骤是否临时停用了 SystemUI（仅 API 26），供后续录音上传步骤在必要时清理被系统重新拉起的 SystemUI 实例
+  let recordStepSystemUiDisabled = false
   await step(checks, 'record-permission-request', async () => {
     // API 26 旧模拟器 SystemUI 在权限弹窗触发 keyguard occluded 时反复 NPE 崩溃并弹出
     // "System UI has stopped" 长期遮挡权限弹窗；若允许（google_apis 模拟器 shell 具备组件启用状态权限），
@@ -2124,6 +2190,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     if (Number(apiLevel) === 26 && guard) {
       // 原始启用状态在验收前已由 DeviceStateGuard 保存；此处只做临时修改，恢复统一在 finally 中执行
       systemUiDisabled = guard.disableSystemUi()
+      recordStepSystemUiDisabled = systemUiDisabled
       console.log(`[android-emulator] API 26 临时停用 SystemUI 规避权限弹窗崩溃循环：${systemUiDisabled ? 'ok（原始状态已在 finally 恢复）' : 'skipped（无法读取原始状态或停用失败，回退崩溃弹窗处理）'}`)
       if (systemUiDisabled) {
         // 部分 API 26 镜像上 pm disable-user 不会终止已运行的 SystemUI，系统仍会按持久进程策略重启它；
@@ -2288,12 +2355,11 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
 
   // 17. 授权后录音 → 上传 → 音频下载与完整性
   await step(checks, 'record-upload', async () => {
-    // 上一步的权限拒绝与系统弹窗（API 26 上 SystemUI 崩溃/恢复）可能把应用留在后台：
-    // 先把应用切回前台并确认页面可见，再授予权限、点击录音，避免 getUserMedia 因 Activity 非前台而挂起
-    const fg = await ensureAppForeground(device)
-    if (fg.brought) {
-      await waitPage(page, `return document.visibilityState === 'visible' && Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null;`, { timeoutMs: 12000, label: '应用回到前台且录音按钮可见' })
-    }
+    // 上一步的权限拒绝与系统弹窗（API 26 上 SystemUI 崩溃/恢复）可能把应用留在后台或失焦：
+    // 先把应用稳定带到可交互前台（系统窗口焦点指向本应用 MainActivity），再授予权限、点击录音，
+    // 避免 Capacitor 的 WebView 权限结果在 Activity 非前台/失焦时被延迟，导致 getUserMedia 挂起
+    await prepareAppInteraction(device, { systemUiDisabled: recordStepSystemUiDisabled, label: '授权后录音前' })
+    await waitPage(page, `return document.visibilityState === 'visible' && Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null;`, { timeoutMs: 12000, label: '应用可交互前台且录音按钮可见' })
     device.shell(`pm grant ${PKG} android.permission.RECORD_AUDIO`)
     await sleep(400)
     // isRecording 在 getUserMedia/MediaRecorder 就绪前即置为 true；通过仅在测试页面注入的探针
