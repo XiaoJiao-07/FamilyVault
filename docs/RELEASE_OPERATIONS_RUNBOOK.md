@@ -1468,7 +1468,7 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
   1. 将 `AUTH_TRANSPORT` 改回 `bearer`（或删除该变量）并重启；登录/响应/旧客户端立即恢复原状，旧 Bearer token 继续有效，不导致已有用户全部登出。
   2. 需要强制失效已签发 Cookie 时，执行既有全量会话撤销流程（`auth_sessions` 持久化撤销）；否则 `bearer` 模式忽略 Cookie 请求头，残留 Cookie 最迟 7 天自然过期。
   3. 回滚不得删除家庭数据、本地归档或更改 SQLite/sql.js；若客户端处于隔离阻断态，按隔离恢复页流程归档后重新登录。
-- **跨平台验收状态**：`server/tests/auth-cookie-security-r40.test.mjs`（9 项）与 `client/tests/auth-transport-r40.test.mjs`（7 项）仅覆盖真实 HTTP/Axios 协议层与 Android WebView UA 模拟；**Android API 26/34/36 设备级 WebView Cookie 持久化/退出清除、Android Chrome、macOS 实机与 iOS 均未验证**（iOS 无工程）。第四十一阶段接入 `cookie-session-webview` 必需项并通过前，生产保持 `bearer`。完整评估见 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`。
+- **跨平台验收状态**：`server/tests/auth-cookie-security-r40.test.mjs`（9 项）与 `client/tests/auth-transport-r40.test.mjs`（7 项）仅覆盖真实 HTTP/Axios 协议层与 Android WebView UA 模拟；**Android 设备级 WebView Cookie 验收已在第四十一阶段补齐（见第 33 节，原生 `CookieManager.flush()` 于第四十一阶段补修加入）**，Android Chrome、macOS 实机原生 Safari 与 iOS 仍为未验证（iOS 无工程）。在设备级验收全部通过前，生产保持 `bearer`。完整评估见 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`。
 
 ---
 
@@ -1489,6 +1489,9 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
   - `node --test e2e/csrf-rotation-multitab-r41.test.mjs`（CSRF 轮换契约、多标签页并发、旧响应不覆盖新会话）；
   - `node --test e2e/browser-cross-platform-r41.test.mjs`（Chromium/WebKit 真实浏览器 Cookie 生命周期；`FV_R41_PLATFORM=windows|macos` 标记运行平台，WebKit 不等同原生 Safari）。
   - 辅助基建：`e2e/tls-test-server.mjs`（隔离 HTTPS 服务端与本地 CA/证书，供 Secure Cookie 与 WebView 验收）、`e2e/auth-transport-helper.mjs`（真实浏览器上下文、请求/响应凭据采集、UI 流程）。
-- **Android 设备级验收**：`scripts/android-emulator-acceptance.mjs` 新增必需项 `cookie-session-webview`（`--cookie-webview` 入口），测试服务端显式注入 `NODE_ENV=production`、`AUTH_TRANSPORT=cookie`、`AUTH_COOKIE_ROLLOUT_ACCEPTED=true`，通过原生 WebView 实际 Cookie 存储完成 UI 登录 → 强杀进程重启恢复（两轮）→ 数据读写 → UI 退出 → 重启不复活 → 旧 Cookie 401 → logcat 无崩溃，并记录 WebView `location.origin`、API URL、请求 Origin 与 Cookie 收发证据到 `cookie-webview-evidence.json`。API 26/34/36 分别执行；**若测试环境无法满足 Secure Cookie 条件，必须报告并修复环境，禁止关闭 Secure 或放宽生产白名单**。
+- **Android 设备级验收**：`scripts/android-emulator-acceptance.mjs` 的必需项 `cookie-session-webview` 由 `--cookie-acceptance` 入口执行，测试服务端显式注入 `NODE_ENV=production`、`AUTH_TRANSPORT=cookie`、`AUTH_COOKIE_ROLLOUT_ACCEPTED=true`。构建与运行必须共享同一证书目录：
+  - 构建：`node scripts/android-emulator-acceptance.mjs --cookie-acceptance --build-only --tls-cert-dir <dir>`（仅验收 APK 注入测试 CA 与 `-PfvAcceptanceCookieBridge=true`，构建后还原 `AndroidManifest.xml` 并删除临时 CA 资源）；
+  - 运行：`node scripts/android-emulator-acceptance.mjs --cookie-acceptance --run --api-level <26|34|36> --out-dir <out-dir> --tls-cert-dir <dir>`。
+  流程：真实 UI 注册/登录 → 原生 WebView Cookie 存储校验（`Secure`/`HttpOnly`/`SameSite=Lax`/`Path=/`/无 `Domain`）→ 原生 `CookieManager.getCookie(url)` 确认会话与 CSRF Cookie 存在并核对 SHA-256 摘要 → 专用后台线程 `CookieManager.getInstance().flush()` 同步落盘后复核摘要 → 立即 force-stop 并重启两次（不复制/不注入 Cookie、不重新登录）→ `/api/auth/me` 自动恢复 → UI 退出（服务端 `Max-Age=0` 删除 Cookie）→ 原生 `getCookie` 确认清除 → 再次 `flush()` → 重启确认旧 Cookie 不复活 → 旧 Cookie 重放 401 与 `auth_sessions` 撤销 → logcat 无崩溃。**不得以固定等待时间（如 38000ms）代替 `CookieManager.flush()`**。验收构建的原生桥 `__fvNativeCookieBridge` 只暴露 `fvInspectCookies`/`fvFlushCookies`（只返回 Cookie 名称、存在状态、长度与 SHA-256 摘要，不返回原始值，无写入接口）；`scripts/android-build-acceptance.mjs` 扫描 Debug/Release APK 与 AAB 的 dex 标记，确保正式构建不包含该接口。证据文件 `cookie-webview-evidence.json`、`cookie-webview-logcat.txt`、截图与 `result.json` 全部脱敏（Set-Cookie/CDP Cookie 值仅保留 SHA-256 摘要与安全属性；日志中 JWT/Cookie 赋值替换为摘要占位；写入后对含截图的输出目录执行敏感信息扫描并记录 `artifactScan`）。API 26/34/36 分别执行，任一 API 失败不得宣称通过；**若测试环境无法满足 Secure Cookie 条件，必须报告并修复环境，禁止关闭 Secure 或放宽生产白名单**。
 - **CSRF 轮换契约**：`POST /api/auth/csrf/rotate` 在 `cookie`/`both` 且 Cookie 认证下签发新 CSRF 令牌（与会话 Cookie 分离、非 HttpOnly），旧令牌立即失效；轮换失败不得撤销或清除有效会话；客户端通过 `refreshCsrfToken()` 刷新。多标签页以服务端会话状态为唯一事实源，旧响应不得覆盖新会话的 CSRF 状态。
 - **未验证项如实标注**：原生 Safari 真机、Android Chrome 设备级、iOS WKWebView 真机（无 `client/ios` 工程）仍为未验证；Playwright WebKit 不得标记为 Safari 真机验收。

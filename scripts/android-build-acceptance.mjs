@@ -110,6 +110,40 @@ export function listZipEntries(zipPath) {
   return entries
 }
 
+// 第四十一阶段补修：验收专用 Cookie 测试桥接标记。仅 -PfvAcceptanceCookieBridge=true 的验收 APK 可包含；
+// 正式 Debug / Release APK 与 AAB 的 dex 中必须完全不出现（android.webkit.CookieManager.flush 等原生能力
+// 只存在于验收构建的 AcceptanceCookieBridge 类，标准源集只有不含任何接口的 MainActivity）。
+export const ACCEPTANCE_BRIDGE_MARKERS = Object.freeze([
+  '__fvNativeCookieBridge',
+  'fvInspectCookies',
+  'fvFlushCookies'
+])
+
+export function scanDexForBridgeMarkers(dexBuffers, markers = ACCEPTANCE_BRIDGE_MARKERS) {
+  const haystacks = (dexBuffers || []).map(b => (Buffer.isBuffer(b) ? b.toString('latin1') : String(b || '')))
+  const found = []
+  for (const marker of markers) {
+    if (haystacks.some(h => h.includes(marker))) found.push(marker)
+  }
+  return { markers: [...markers], found, clean: found.length === 0 }
+}
+
+export function scanApkForBridgeMarkers(apkPath, markers = ACCEPTANCE_BRIDGE_MARKERS) {
+  const entries = listZipEntries(apkPath).filter(e => /^classes\d*\.dex$/.test(e.name))
+  if (!entries.length) return { markers: [...markers], found: [], clean: false, error: 'APK 内未找到 classes*.dex', dexEntries: [] }
+  const buffers = entries.map(e => readZipEntry(apkPath, e.name))
+  const scan = scanDexForBridgeMarkers(buffers, markers)
+  return { ...scan, dexEntries: entries.map(e => e.name) }
+}
+
+export function scanAabForBridgeMarkers(aabPath, markers = ACCEPTANCE_BRIDGE_MARKERS) {
+  const entries = listZipEntries(aabPath).filter(e => /^base\/dex\/classes\d*\.dex$/.test(e.name))
+  if (!entries.length) return { markers: [...markers], found: [], clean: false, error: 'AAB 内未找到 base/dex/classes*.dex', dexEntries: [] }
+  const buffers = entries.map(e => readZipEntry(aabPath, e.name))
+  const scan = scanDexForBridgeMarkers(buffers, markers)
+  return { ...scan, dexEntries: entries.map(e => e.name) }
+}
+
 // 从 ZIP/APK/AAB 中读取指定条目（支持 stored 与 deflate，忽略 ZIP64 与大文件边界）
 export function readZipEntry(zipPath, entryName) {
   const buf = fs.readFileSync(zipPath)
@@ -664,6 +698,16 @@ export function verifyInstalledApk({ apkPath, buildToolsDir, kind }) {
     }
     info.signature = policy.info
   }
+  // 第四十一阶段补修：正式构建（Debug 验收 / Release CI 签名）不得包含验收专用 Cookie 测试桥接接口
+  try {
+    const bridgeScan = scanApkForBridgeMarkers(apkPath)
+    info.bridgeScan = bridgeScan
+    if (!bridgeScan.clean) {
+      errors.push(`APK 不得包含验收专用 Cookie 桥接接口（kind=${kind}）：${bridgeScan.error || `dex 出现标记 ${bridgeScan.found.join(', ')}`}`)
+    }
+  } catch (e) {
+    errors.push(`APK dex 桥接标记扫描失败：${e.message}`)
+  }
   return { ok: errors.length === 0, errors, info }
 }
 
@@ -742,6 +786,16 @@ export async function verifyBundleArtifact({ aabPath, buildToolsDir, tmpDir }) {
   } catch (e) {
     errors.push(`AAB manifest 校验失败：${e.message}`)
   }
+  // 第四十一阶段补修：Release AAB 的 base/dex/*.dex 不得包含验收专用 Cookie 测试桥接接口
+  try {
+    const bridgeScan = scanAabForBridgeMarkers(aabPath)
+    info.bridgeScan = bridgeScan
+    if (!bridgeScan.clean) {
+      errors.push(`AAB 不得包含验收专用 Cookie 桥接接口：${bridgeScan.error || `dex 出现标记 ${bridgeScan.found.join(', ')}`}`)
+    }
+  } catch (e) {
+    errors.push(`AAB dex 桥接标记扫描失败：${e.message}`)
+  }
   return { ok: errors.length === 0, errors, info }
 }
 
@@ -807,6 +861,10 @@ async function main() {
   }
   if (process.env.CAPACITOR_SERVER_URL) {
     console.error('[android-build-acceptance] 检测到 CAPACITOR_SERVER_URL：该变量仅用于 Android 模拟器验收构建，正式构建验收不得设置')
+    process.exit(1)
+  }
+  if (/^(1|true|yes)$/i.test(String(process.env.FV_ACCEPTANCE_COOKIE_BRIDGE || '').trim())) {
+    console.error('[android-build-acceptance] 检测到 FV_ACCEPTANCE_COOKIE_BRIDGE：验收专用 Cookie 测试桥仅允许 --cookie-acceptance 构建使用，正式构建验收不得设置')
     process.exit(1)
   }
 
@@ -881,13 +939,15 @@ async function main() {
   console.log(`  Release AAB 校验：${releaseAab.ok ? 'PASS' : 'FAIL'} bytes=${releaseAab.info.aabBytes} entries=${releaseAab.info.entryCount}`)
   console.log(`  Release AAB manifest：${JSON.stringify(releaseAab.info.manifest)} signer=${JSON.stringify(releaseAab.info.signature)}`)
 
+  const releaseApkOut = { ok: releaseApk.ok, path: RELEASE_APK_REL, bytes: releaseApk.info.apkBytes, manifest: releaseApk.info.manifest, signature: releaseApk.info.signature, capConfig: releaseApk.info.capConfig, bridgeScan: releaseApk.info.bridgeScan }
+  const releaseAabOut = { ok: releaseAab.ok, path: RELEASE_AAB_REL, bytes: releaseAab.info.aabBytes, manifest: releaseAab.info.manifest, signature: releaseAab.info.signature, capConfig: releaseAab.info.capConfig, bridgeScan: releaseAab.info.bridgeScan }
   const allOk = apk.ok && releaseApk.ok && releaseAab.ok
   const result = {
     ok: allOk,
     mode: 'full+release',
     debug: debugResult,
-    releaseApk: { ok: releaseApk.ok, path: RELEASE_APK_REL, bytes: releaseApk.info.apkBytes, manifest: releaseApk.info.manifest, signature: releaseApk.info.signature, capConfig: releaseApk.info.capConfig },
-    releaseAab: { ok: releaseAab.ok, path: RELEASE_AAB_REL, bytes: releaseAab.info.aabBytes, manifest: releaseAab.info.manifest, signature: releaseAab.info.signature, capConfig: releaseAab.info.capConfig }
+    releaseApk: releaseApkOut,
+    releaseAab: releaseAabOut
   }
   console.log(`ANDROID_RELEASE_RESULT=${JSON.stringify(result)}`)
   console.log(`ANDROID_ACCEPTANCE_RESULT=${JSON.stringify({ ok: allOk, mode: 'full+release', apkPath: APK_REL, releaseApkPath: RELEASE_APK_REL, releaseAabPath: RELEASE_AAB_REL, ...layout.info, ...apk.info })}`)

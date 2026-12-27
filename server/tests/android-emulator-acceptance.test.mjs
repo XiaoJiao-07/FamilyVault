@@ -5,6 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -39,7 +40,20 @@ import {
   mediaQueryProjectionForApi,
   parseCurrentFocus,
   isAppInForeground,
-  isTransientAdbFailure
+  isTransientAdbFailure,
+  NATIVE_COOKIE_BRIDGE,
+  NATIVE_BRIDGE_MARKERS,
+  ALLOWED_NATIVE_BRIDGE_METHODS,
+  sha256Hex,
+  parseSetCookie,
+  redactSetCookieLine,
+  redactCookie,
+  redactCookies,
+  redactLocalStorage,
+  summarizeNativeInspect,
+  sanitizeSensitiveText,
+  scanSensitiveText,
+  scanArtifactDirectory
 } from '../../scripts/android-emulator-acceptance.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -76,8 +90,57 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /Network\.getAllCookies/, '必须通过 CDP 读取 Android 原生 WebView Cookie 存储')
   assert.match(src, /res\.getHeader\('set-cookie'\)/, 'CDP responseReceived 不含 Set-Cookie，必须记录真实 HTTPS 响应实际写出的 Set-Cookie 头')
   assert.match(src, /am force-stop com\.android\.systemui/, 'API 26 停用 SystemUI 后必须强制停止已运行进程，避免崩溃弹窗循环遮挡权限弹窗')
-  assert.match(src, /waitCookieStoreDurable/, '强杀重启前必须等待 WebView 持久化 Cookie 批量提交落盘，验证的是已持久化的原生 Cookie 存储')
   assert.match(src, /__fvRecProbe/, '录音上传前必须通过测试探针确认 MediaRecorder 已启动并产生首个非空分片，避免未就绪即停止')
+  // 第四十一阶段补修：持久化必须由原生 CookieManager.flush() 同步，不得以固定等待作为判据
+  assert.doesNotMatch(src, /waitCookieStoreDurable/, '不得保留固定等待批量提交窗口的旧实现')
+  assert.doesNotMatch(src, /cookieStoreCommitWaitMs/, '证据不得再记录固定等待时间作为持久化判据')
+  assert.doesNotMatch(src, /38000/, '不得以 38000ms 固定等待代替原生 CookieManager.flush()')
+  assert.match(src, /fvInspectCookies/, '必须通过原生桥调用 CookieManager.getCookie 校验 Cookie 名称/存在状态/摘要')
+  assert.match(src, /fvFlushCookies/, '必须通过原生桥调用 CookieManager.flush() 同步持久化')
+  assert.match(src, /assertNativeState\(nativeBeforeFlush, nativeAfterFlush, true/, '注册后 flush 前后必须复核 Cookie 摘要一致')
+  assert.match(src, /assertNativeState\(logoutNativeBefore, logoutNativeAfter, false/, '退出后 flush 前后必须复核 Cookie 已清除')
+  assert.match(src, /forceStopAfterFlush: true/, 'flush 成功并复核后才允许 force-stop')
+  assert.match(src, /scanArtifactDirectory\(outDir/, '证据写入后必须扫描输出目录，确保无 JWT/CSRF/Cookie 原始值')
+  for (const marker of NATIVE_BRIDGE_MARKERS) {
+    assert.ok(src.includes(marker), `验收脚本必须声明原生桥接标记 ${marker}`)
+  }
+  // Java 原生桥源集：仅验收构建编译，提供 getCookie/flush，且不提供写入方法、不返回原始值
+  const bridgeJava = fs.readFileSync(path.join(ROOT, 'client/android/app/src/acceptanceBridge/java/com/familyvault/app/AcceptanceCookieBridge.java'), 'utf8')
+  assert.match(bridgeJava, /CookieManager\.getInstance\(\)/, '原生桥必须获取 Android 原生 CookieManager 单例')
+  assert.match(bridgeJava, /manager\.flush\(\)|cookieManager\.flush\(\)/, '原生桥必须调用 CookieManager.flush() 落盘')
+  assert.match(bridgeJava, /manager\.getCookie\(url\)/, '原生桥必须调用 CookieManager.getCookie(url) 检查 Cookie 状态')
+  assert.match(bridgeJava, /@JavascriptInterface/, '原生桥方法必须带 @JavascriptInterface')
+  assert.match(bridgeJava, /fvFlushCookies/, '原生桥必须暴露 flush 方法')
+  assert.match(bridgeJava, /fvInspectCookies/, '原生桥必须暴露 inspect 方法')
+  assert.match(bridgeJava, /Looper\.getMainLooper\(\)\.getThread\(\)/, '原生桥必须记录并校验 flush 不在主线程执行')
+  assert.match(bridgeJava, /"fv-cookie-io"/, '原生桥必须在专用后台线程执行 flush')
+  assert.doesNotMatch(bridgeJava, /setCookie\s*\(|removeAllCookies|removeSessionCookies/, '原生桥不得提供任意 Cookie 写入/删除接口')
+  assert.doesNotMatch(bridgeJava, /["']value["']\s*,/, '原生桥不得返回 Cookie 原始值字段')
+  assert.match(bridgeJava, /sha256Hex/, '原生桥只能返回 Cookie 值的 SHA-256 摘要')
+  assert.match(bridgeJava, /rawValueIncluded", false|rawValueIncluded.*false/, '原生桥响应必须声明未包含原始值')
+  // 正式构建（standardBridge）MainActivity 不得引用测试桥；验收构建（acceptanceBridge）才注册
+  const standardMain = fs.readFileSync(path.join(ROOT, 'client/android/app/src/standardBridge/java/com/familyvault/app/MainActivity.java'), 'utf8')
+  const acceptanceMain = fs.readFileSync(path.join(ROOT, 'client/android/app/src/acceptanceBridge/java/com/familyvault/app/MainActivity.java'), 'utf8')
+  assert.doesNotMatch(standardMain, /AcceptanceCookieBridge|__fvNativeCookieBridge/, '正式构建 MainActivity 不得包含任何测试桥接引用')
+  assert.match(acceptanceMain, /AcceptanceCookieBridge\.install\(webView\)/, '验收构建 MainActivity 必须在 WebView 加载前安装原生测试桥')
+  assert.equal(fs.existsSync(path.join(ROOT, 'client/android/app/src/main/java/com/familyvault/app/MainActivity.java')), false, 'MainActivity 不得留在 main 源集，避免正式构建与验收构建同时编译')
+  const appGradle = fs.readFileSync(path.join(ROOT, 'client/android/app/build.gradle'), 'utf8')
+  assert.match(appGradle, /findProperty\('fvAcceptanceCookieBridge'\)/, 'Gradle 必须按 fvAcceptanceCookieBridge 属性切换源集')
+  assert.match(appGradle, /src\/acceptanceBridge\/java/, '验收源集必须在显式属性开启时加入')
+  assert.match(appGradle, /src\/standardBridge\/java/, '正式构建默认只使用 standardBridge 源集')
+  assert.match(src, /'-PfvAcceptanceCookieBridge=true'/, 'Cookie 验收构建必须显式传入 -PfvAcceptanceCookieBridge=true')
+  assert.match(src, /scanApkForBridgeMarkers\(apkPath\)/, '验收构建必须检查 APK dex 是否包含原生桥标记')
+  // 文档/CI/脚本验收参数必须一致：实际 CLI 为 --cookie-acceptance，不得残留 --cookie-webview
+  for (const rel of ['docs/RELEASE_OPERATIONS_RUNBOOK.md', 'docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md']) {
+    const doc = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+    assert.doesNotMatch(doc, /--cookie-webview\b/, `${rel} 不得引用不存在的 --cookie-webview 参数`)
+    assert.match(doc, /--cookie-acceptance/, `${rel} 必须记录实际 CLI 参数 --cookie-acceptance`)
+  }
+  const ciYml = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8')
+  assert.match(ciYml, /--cookie-acceptance --build-only/, 'CI 构建步骤必须使用 --cookie-acceptance --build-only')
+  assert.match(ciYml, /--cookie-acceptance --run --api-level/, 'CI 运行步骤必须使用 --cookie-acceptance --run --api-level')
+  assert.doesNotMatch(ciYml, /--cookie-webview\b/, 'CI 不得引用不存在的 --cookie-webview 参数')
+  assert.doesNotMatch(src, /AUTH_COOKIE_SECURE.*'false'/, '不得为通过验收关闭 Secure')
   assert.match(src, /await prepareAppInteraction\(device, \{ systemUiDisabled: recordStepSystemUiDisabled/, '录音上传前必须把应用稳定带到可交互前台，避免失焦/后台 Activity 下 WebView 权限结果被延迟导致 getUserMedia 挂起')
   assert.match(src, /isAppInForeground/, '前台判定必须基于系统窗口焦点（mCurrentFocus），不得凭应用内状态或仅 ResumedActivity 推断')
   assert.match(src, /dismissSystemCrashDialogs/, '交互前必须关闭可能抢占焦点的系统崩溃弹窗')
@@ -97,6 +160,91 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /getActiveResourcesInfo/, '验收结束后必须处理残留句柄并强制退出，避免验收已通过但进程不退出导致 CI 步骤挂起')
   assert.match(src, /process\.exitCode = exitCode/, '入口必须以退出码反映验收结论，失败时不得误报成功')
   assert.doesNotMatch(src, /if \(!result\.ok\) process\.exit\(1\)/, '结果写入后不得在 main 内部提前 process.exit（交由入口统一处理）')
+})
+
+test('第四十一阶段补修：Cookie 证据脱敏（SHA-256 摘要）与敏感信息扫描', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIiwic2lkIjoiYWJjIn0.c2lnbmF0dXJl'
+  const csrf = 'a'.repeat(64)
+  const cookieHeader = `__Host-fv_session=${jwt}; Path=/; Max-Age=604800; HttpOnly; Secure; SameSite=Lax`
+  const parsed = parseSetCookie(cookieHeader)
+  assert.equal(parsed.name, '__Host-fv_session')
+  assert.equal(parsed.attributes.path, '/')
+  assert.equal(parsed.attributes.maxAge, 604800)
+  assert.equal(parsed.attributes.httpOnly, true)
+  assert.equal(parsed.attributes.secure, true)
+  assert.equal(parsed.attributes.sameSite, 'Lax')
+  assert.equal(parsed.attributes.domain, null)
+  assert.equal(parsed.valueSha256, sha256Hex(jwt))
+  assert.equal(parsed.valueLength, jwt.length)
+  assert.equal(parsed.value, undefined, '脱敏解析结果不得携带原始值')
+  assert.equal(JSON.stringify(parsed).includes(jwt), false, '脱敏结果不得包含原始 JWT')
+  const redacted = redactSetCookieLine(cookieHeader)
+  assert.equal(JSON.stringify(redacted).includes(jwt), false)
+  const csrfRedacted = redactSetCookieLine(`__Host-fv_csrf=${csrf}; Path=/; Max-Age=604800; Secure; SameSite=Lax`)
+  assert.equal(csrfRedacted.attributes.httpOnly, false)
+  assert.equal(JSON.stringify(csrfRedacted).includes(csrf), false, '脱敏结果不得包含原始 CSRF 令牌')
+  // 清除 Cookie（退出登录）：属性仍完整保留用于断言
+  const cleared = redactSetCookieLine('__Host-fv_session=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax')
+  assert.equal(cleared.valueLength, 0)
+  assert.equal(cleared.attributes.maxAge, 0)
+  assert.equal(cleared.attributes.httpOnly, true)
+  // CDP 原生 Cookie 存储脱敏
+  const cookie = redactCookie({ name: '__Host-fv_session', value: jwt, domain: 'localhost', path: '/', httpOnly: true, secure: true, sameSite: 'Lax', expires: 999 })
+  assert.equal(cookie.valueSha256, sha256Hex(jwt))
+  assert.equal(cookie.name, '__Host-fv_session')
+  assert.equal(JSON.stringify(cookie).includes(jwt), false, 'CDP Cookie 证据不得包含原始 JWT')
+  assert.equal(redactCookies([cookie]).length, 1)
+  // 原生桥返回摘要（不信任原始值透传）：只保留名称/存在状态/长度/摘要
+  const summary = summarizeNativeInspect({ ok: true, cookies: [{ name: '__Host-fv_session', present: true, valueLength: jwt.length, valueSha256: sha256Hex(jwt), value: jwt }], otherCookies: [] })
+  assert.equal(summary.cookies['__Host-fv_session'].valueSha256, sha256Hex(jwt))
+  assert.equal(summary.cookies['__Host-fv_session'].value, undefined, '原生桥摘要不得透传原始值')
+  assert.equal(JSON.stringify(summary).includes(jwt), false)
+  // localStorage 证据：CSRF 双提交令牌 / JWT 形态值只保留摘要；非凭据会话标记保留
+  const ls = redactLocalStorage({
+    familyvault_auth_token: 'cookie-session:0123456789abcdef0123456789abcdef',
+    familyvault_csrf_token: csrf,
+    familyvault_auth_transport: 'cookie',
+    familyvault_csrf_cookie_name: '__Host-fv_csrf'
+  })
+  assert.match(ls.familyvault_csrf_token, /^sha256:[0-9a-f]{64}$/)
+  assert.equal(JSON.stringify(ls).includes(csrf), false, 'localStorage 证据不得包含原始 CSRF 令牌')
+  assert.equal(ls.familyvault_csrf_token__redaction.valueSha256, sha256Hex(csrf))
+  assert.equal(ls.familyvault_auth_token, 'cookie-session:0123456789abcdef0123456789abcdef')
+  assert.equal(ls.familyvault_auth_transport, 'cookie')
+  assert.equal(ls.familyvault_csrf_cookie_name, '__Host-fv_csrf')
+  assert.match(redactLocalStorage({ other_token: jwt }).other_token, /^sha256:[0-9a-f]{64}$/)
+  // 日志脱敏：JWT、Cookie 赋值、已知敏感值全部替换为摘要标记且不可还原
+  const log = `2026-12-27 D/WebView: Set-Cookie __Host-fv_session=${jwt}; Path=/\nCookie: __Host-fv_csrf=${csrf}\ntoken=${jwt}`
+  const san = sanitizeSensitiveText(log, [jwt, csrf])
+  assert.equal(san.text.includes(jwt), false)
+  assert.equal(san.text.includes(csrf), false)
+  assert.ok(san.redactions.total >= 2)
+  assert.equal(san.redactions.knownSecrets, 2)
+  assert.match(san.text, /__Host-fv_session=\[REDACTED:sha256:[0-9a-f]{16}\]/)
+  assert.deepEqual(scanSensitiveText(san.text, [jwt, csrf]), [])
+  // 扫描命中检测（不返回命中值本身）
+  assert.ok(scanSensitiveText(log, [jwt, csrf]).some(h => h.type === 'jwt-pattern'))
+  assert.ok(scanSensitiveText(`x __Host-fv_csrf=${csrf}`, [csrf]).some(h => h.type === 'cookie-value-assignment'))
+  assert.ok(scanSensitiveText(`prefix ${jwt} suffix`, [jwt]).some(h => h.type === 'known-secret'))
+  // 输出目录扫描：脱敏 JSON/日志/截图字节全部通过；原始值残留则失败
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-r41-redact-'))
+  try {
+    fs.writeFileSync(path.join(tmp, 'cookie-webview-evidence.json'), JSON.stringify({ setCookies: [redacted], nativeCookies: [cookie], logSanitization: san.redactions }))
+    fs.writeFileSync(path.join(tmp, 'cookie-webview-logcat.txt'), san.text)
+    fs.writeFileSync(path.join(tmp, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, ...Buffer.from('ui screenshot')]))
+    const clean = scanArtifactDirectory(tmp, { exclude: ['result.json'], secrets: [jwt, csrf] })
+    assert.equal(clean.ok, true, JSON.stringify(clean.hits))
+    assert.equal(clean.filesScanned.length, 3)
+    assert.ok(clean.filesScanned.some(f => f.name === 'shot.png' && f.kind === 'binary'))
+    fs.writeFileSync(path.join(tmp, 'leak.txt'), `raw cookie __Host-fv_session=${jwt}`)
+    const dirty = scanArtifactDirectory(tmp, { secrets: [jwt, csrf] })
+    assert.equal(dirty.ok, false)
+    assert.ok(dirty.hits.some(h => h.file === 'leak.txt'))
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  assert.equal(NATIVE_COOKIE_BRIDGE, '__fvNativeCookieBridge')
+  assert.deepEqual([...ALLOWED_NATIVE_BRIDGE_METHODS], ['fvInspectCookies', 'fvFlushCookies'])
 })
 
 test('应用可交互前台判定（第四十一阶段修复）：必须由系统窗口焦点指向本应用证明，ResumedActivity/页面内状态不足以证明', () => {

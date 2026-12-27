@@ -57,6 +57,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 import { generateLocalhostCert } from '../e2e/tls-test-server.mjs'
+import { ACCEPTANCE_BRIDGE_MARKERS, scanApkForBridgeMarkers } from './android-build-acceptance.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -84,10 +85,192 @@ export const PNG_SHA256 = createHash('sha256').update(PNG_BYTES).digest('hex')
 export const CHOOSER_FIXTURE_NAME = 'fv-chooser-e2e.png'
 export const CHOOSER_REMOTE_PATH = `/sdcard/Download/${CHOOSER_FIXTURE_NAME}`
 
+// 第四十一阶段补修：仅验收构建注入的原生 Cookie 持久化测试桥（src/acceptanceBridge）。
+// 正式 Debug/Release 构建不包含该接口（android-build-acceptance.mjs 对产物 dex 做标记缺失检查）。
+export const NATIVE_COOKIE_BRIDGE = '__fvNativeCookieBridge'
+export const NATIVE_BRIDGE_MARKERS = ACCEPTANCE_BRIDGE_MARKERS
+export const ALLOWED_NATIVE_BRIDGE_METHODS = Object.freeze(['fvInspectCookies', 'fvFlushCookies'])
+
+// 运行期敏感值只保留在内存中（用于日志脱敏/产物扫描），绝不写入任何证据文件或控制台
+const runtimeSensitiveValues = new Set()
+
+export function sha256Hex(value) {
+  return createHash('sha256').update(String(value == null ? '' : value), 'utf8').digest('hex')
+}
+
+/**
+ * 解析单条 Set-Cookie 并立即脱敏：保留名称、属性（Path/Domain/Max-Age/Expires/SameSite/Secure/HttpOnly 等）、
+ * 值长度与 SHA-256 摘要，不保留/不返回原始 Cookie 值（避免 JWT/CSRF 进入 artifact）。
+ */
+export function parseSetCookie(raw, { includeValue = false } = {}) {
+  const text = String(raw == null ? '' : raw)
+  const parts = text.split(';').map(s => s.trim()).filter(Boolean)
+  const first = parts.shift() || ''
+  const eq = first.indexOf('=')
+  const name = (eq >= 0 ? first.slice(0, eq) : first).trim()
+  const value = eq >= 0 ? first.slice(eq + 1) : ''
+  const attributes = {
+    path: null,
+    domain: null,
+    maxAge: null,
+    expires: null,
+    sameSite: null,
+    secure: false,
+    httpOnly: false,
+    partitioned: false,
+    priority: null,
+    extra: []
+  }
+  for (const part of parts) {
+    const i = part.indexOf('=')
+    const key = (i >= 0 ? part.slice(0, i) : part).trim().toLowerCase()
+    const val = i >= 0 ? part.slice(i + 1).trim() : ''
+    if (key === 'path') attributes.path = val
+    else if (key === 'domain') attributes.domain = val
+    else if (key === 'max-age') attributes.maxAge = Number(val)
+    else if (key === 'expires') attributes.expires = val
+    else if (key === 'samesite') attributes.sameSite = val
+    else if (key === 'secure') attributes.secure = true
+    else if (key === 'httponly') attributes.httpOnly = true
+    else if (key === 'partitioned') attributes.partitioned = true
+    else if (key === 'priority') attributes.priority = val
+    else if (key) attributes.extra.push(key)
+  }
+  const out = {
+    name,
+    valueLength: value.length,
+    valueSha256: sha256Hex(value),
+    attributes,
+    rawValueStored: false
+  }
+  if (includeValue) out.value = value
+  return out
+}
+
+export function redactSetCookieLine(raw) {
+  return parseSetCookie(raw)
+}
+
+export function redactCookie(cookie) {
+  const raw = String(cookie && cookie.value != null ? cookie.value : '')
+  return {
+    name: cookie && cookie.name,
+    domain: cookie && cookie.domain != null ? cookie.domain : null,
+    path: cookie && cookie.path != null ? cookie.path : null,
+    httpOnly: Boolean(cookie && cookie.httpOnly),
+    secure: Boolean(cookie && cookie.secure),
+    sameSite: cookie && cookie.sameSite ? cookie.sameSite : '',
+    expires: cookie && cookie.expires != null ? cookie.expires : null,
+    valueLength: raw.length,
+    valueSha256: sha256Hex(raw),
+    rawValueStored: false
+  }
+}
+
+export function redactCookies(cookies) {
+  return (cookies || []).map(redactCookie)
+}
+
+// localStorage 证据脱敏：CSRF 双提交令牌（familyvault_csrf_token）与任何 JWT 形态值不得原样进入 artifact，
+// 仅保留 SHA-256 摘要；非凭据会话标记（cookie-session:<tag>）与传输模式等保留原值便于断言。
+export function redactLocalStorage(map) {
+  const out = {}
+  for (const [key, value] of Object.entries(map || {})) {
+    const raw = String(value == null ? '' : value)
+    if (/csrf[_-]?token/i.test(key) || /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(raw)) {
+      out[key] = `sha256:${sha256Hex(raw)}`
+      out[`${key}__redaction`] = { redacted: true, valueLength: raw.length, valueSha256: sha256Hex(raw) }
+    } else {
+      out[key] = raw
+    }
+  }
+  return out
+}
+
+// 原生桥返回值摘要（再次确保只保留名称/存在状态/长度/摘要）
+export function summarizeNativeInspect(result) {
+  const cookies = {}
+  for (const c of (result && result.cookies) || []) {
+    cookies[c.name] = {
+      present: Boolean(c.present),
+      valueLength: Number(c.valueLength) || 0,
+      valueSha256: c.present ? String(c.valueSha256 || '') : ''
+    }
+  }
+  return { ok: Boolean(result && result.ok), cookies, otherCookies: ((result && result.otherCookies) || []).map(c => c.name) }
+}
+
+const JWT_RE = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g
+const COOKIE_ASSIGN_RE = /(__Host-fv_(?:session|csrf))=([^\s;,"'<>]+)/g
+
+// 对日志/文本做脱敏（已知运行期敏感值 + JWT 形态 + Set-Cookie 形态），返回脱敏计数（不包含敏感值本身）
+export function sanitizeSensitiveText(text, secrets = []) {
+  let out = String(text == null ? '' : text)
+  const redactions = { knownSecrets: 0, jwt: 0, cookieAssignments: 0 }
+  const secretList = [...new Set((secrets || []).filter(v => typeof v === 'string' && v.length >= 12))]
+  for (const secret of secretList) {
+    if (!out.includes(secret)) continue
+    const tag = `[REDACTED:sha256:${sha256Hex(secret).slice(0, 16)}]`
+    out = out.split(secret).join(tag)
+    redactions.knownSecrets += 1
+  }
+  out = out.replace(JWT_RE, m => {
+    redactions.jwt += 1
+    return `[REDACTED_JWT:sha256:${sha256Hex(m).slice(0, 16)}]`
+  })
+  out = out.replace(COOKIE_ASSIGN_RE, (m, name, value) => {
+    if (value.startsWith('[REDACTED')) return m
+    redactions.cookieAssignments += 1
+    return `${name}=[REDACTED:sha256:${sha256Hex(value).slice(0, 16)}]`
+  })
+  redactions.total = redactions.knownSecrets + redactions.jwt + redactions.cookieAssignments
+  return { text: out, redactions }
+}
+
+// 扫描文本/二进制（latin1）中是否残留 JWT、Cookie 赋值或已知运行期敏感值
+export function scanSensitiveText(text, secrets = []) {
+  const s = String(text == null ? '' : text)
+  const hits = []
+  const secretList = [...new Set((secrets || []).filter(v => typeof v === 'string' && v.length >= 12))]
+  let known = 0
+  for (const secret of secretList) if (s.includes(secret)) known += 1
+  if (known) hits.push({ type: 'known-secret', count: known })
+  const jwt = s.match(JWT_RE) || []
+  if (jwt.length) hits.push({ type: 'jwt-pattern', count: jwt.length })
+  const assigns = (s.match(COOKIE_ASSIGN_RE) || []).filter(m => !/=\[REDACTED/.test(m))
+  if (assigns.length) hits.push({ type: 'cookie-value-assignment', count: assigns.length })
+  return hits
+}
+
+// 扫描输出目录中的证据文件（文本/JSON/logcat 与截图原始字节），确保 artifact 不包含可重放凭据
+export function scanArtifactDirectory(dir, { exclude = [], secrets = [] } = {}) {
+  const files = []
+  const allHits = []
+  for (const name of fs.readdirSync(dir).sort()) {
+    if (exclude.includes(name)) continue
+    const full = path.join(dir, name)
+    let st
+    try { st = fs.statSync(full) } catch { continue }
+    if (!st.isFile()) continue
+    if (st.size > 64 * 1024 * 1024) continue
+    const binary = /\.(?:png|jpe?g|webp|gif)$/i.test(name)
+    const text = binary ? fs.readFileSync(full).toString('latin1') : fs.readFileSync(full, 'utf8')
+    const hits = scanSensitiveText(text, secrets)
+    files.push({ name, bytes: st.size, kind: binary ? 'binary' : 'text', hits: hits.length })
+    for (const h of hits) allHits.push({ file: name, type: h.type, count: h.count })
+  }
+  return {
+    ok: allHits.length === 0,
+    checkedAt: new Date().toISOString(),
+    filesScanned: files,
+    hits: allHits
+  }
+}
+
 // 覆盖矩阵（声明顺序即报告顺序）；pending 的项在流程异常中断时统一记为 fail（前置步骤失败，未执行）
 export const CHECKS = COOKIE_ACCEPTANCE ? [
   ['install', 'APK 真实安装（adb install）'],
-  ['cookie-session-webview', 'Android WebView Cookie 真实生命周期（API 26/34/36，HTTPS Secure + 进程强杀重启 + 退出清除不复活 + 旧 Cookie 401）'],
+  ['cookie-session-webview', 'Android WebView Cookie 真实生命周期（API 26/34/36，原生 CookieManager.getCookie/flush 持久化同步 + HTTPS Secure + 进程强杀重启 + 退出清除不复活 + 旧 Cookie 401）'],
   ['no-app-crash', '全程 logcat 无应用崩溃（FATAL EXCEPTION）'],
   ['device-settings-restored', '设备原始设置在 finally 中完整恢复（恢复失败即失败）']
 ] : [
@@ -332,8 +515,8 @@ function syncSleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-function gradleRun(androidDir, tasks) {
-  const args = [...tasks, '--no-daemon', '--stacktrace', '-Dorg.gradle.internal.repository.max.retries=5', '-Dorg.gradle.internal.repository.initial.backoff=3000']
+function gradleRun(androidDir, tasks, extraArgs = []) {
+  const args = [...tasks, ...extraArgs, '--no-daemon', '--stacktrace', '-Dorg.gradle.internal.repository.max.retries=5', '-Dorg.gradle.internal.repository.initial.backoff=3000']
   const cmd = process.platform === 'win32' ? 'cmd.exe' : 'bash'
   const cmdArgs = process.platform === 'win32' ? ['/c', 'gradlew.bat', ...args] : ['gradlew', ...args]
   const maxAttempts = 3
@@ -436,10 +619,38 @@ export function buildAcceptanceApk(root = DEFAULT_ROOT, { cookieMode = false, ce
     if (manifestAfterSync === manifestBefore.toString('utf8') || !manifestAfterSync.includes('networkSecurityConfig') || !fs.existsSync(nscPath)) {
       throw new Error(`${cookieMode ? 'HTTPS' : 'HTTP'} 验收构建未生成 network_security_config.xml / manifest 配置`)
     }
-    console.log('[android-emulator] 3/4 Gradle assembleDebug')
-    gradleRun(androidDir, ['assembleDebug'])
+    console.log(`[android-emulator] 3/4 Gradle assembleDebug${cookieMode ? '（-PfvAcceptanceCookieBridge=true：仅验收构建启用原生 Cookie 测试桥）' : ''}`)
+    gradleRun(androidDir, ['assembleDebug'], cookieMode ? ['-PfvAcceptanceCookieBridge=true'] : [])
     const apkPath = path.join(root, APK_REL)
     if (!fs.existsSync(apkPath)) throw new Error(`未生成 Debug APK：${apkPath}`)
+    // 第四十一阶段补修：验收 APK 必须包含原生 Cookie 桥标记；非 Cookie 验收构建（Bearer）不得包含
+    const bridgeScan = scanApkForBridgeMarkers(apkPath)
+    if (cookieMode) {
+      const missing = NATIVE_BRIDGE_MARKERS.filter(m => !bridgeScan.found.includes(m))
+      if (missing.length) {
+        throw new Error(`Cookie 验收 APK 缺少原生 Cookie 测试桥标记：${missing.join(', ')}（dex=${JSON.stringify(bridgeScan.dexEntries)}）`)
+      }
+      const bridgeEvidence = {
+        ok: true,
+        apk: APK_REL,
+        apkBytes: fs.statSync(apkPath).size,
+        apkSha256: createHash('sha256').update(fs.readFileSync(apkPath)).digest('hex'),
+        builtWithFlag: true,
+        gradleProperty: 'fvAcceptanceCookieBridge=true',
+        jsInterface: NATIVE_COOKIE_BRIDGE,
+        methods: [...ALLOWED_NATIVE_BRIDGE_METHODS],
+        markers: bridgeScan.markers,
+        markersFound: bridgeScan.found,
+        dexEntries: bridgeScan.dexEntries,
+        checkedAt: new Date().toISOString()
+      }
+      const resolvedCertDir = resolveCookieCertDir(certDir)
+      fs.mkdirSync(resolvedCertDir, { recursive: true })
+      fs.writeFileSync(path.join(resolvedCertDir, 'cookie-bridge-build-evidence.json'), JSON.stringify(bridgeEvidence, null, 2))
+      console.log('COOKIE_BRIDGE_APK_CHECK=' + JSON.stringify({ ok: true, apk: APK_REL, markersFound: bridgeScan.found, dexEntries: bridgeScan.dexEntries }))
+    } else if (!bridgeScan.clean) {
+      throw new Error(`Bearer 验收构建不得包含 Cookie 测试桥（发现标记：${bridgeScan.found.join(', ')}）`)
+    }
     console.log(`[android-emulator] 4/4 APK 就绪：${APK_REL}（${fs.statSync(apkPath).size} bytes）`)
     ok = true
   } finally {
@@ -2695,6 +2906,17 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     isSecureContext: null,
     apiUrl: COOKIE_TEST_SERVER_URL,
     tls: { certDir, trustAnchor: 'isolated acceptance APK network_security_config (@raw/r41_test_ca) only', cert: null },
+    nativeBridge: {
+      jsInterface: NATIVE_COOKIE_BRIDGE,
+      methods: [...ALLOWED_NATIVE_BRIDGE_METHODS],
+      acceptanceBuildOnly: true,
+      gradleProperty: 'fvAcceptanceCookieBridge=true',
+      rawValuesReturned: false,
+      writeMethodsExposed: false,
+      fieldsReturned: ['name', 'present', 'valueLength', 'valueSha256'],
+      attributesVerifiedVia: 'cdp Network.getAllCookies（CookieManager API 不暴露属性）'
+    },
+    bridgeBuild: null,
     requestOrigins: [],
     serverRequests: [],
     setCookies: [],
@@ -2702,13 +2924,23 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     cookieSent: [],
     unauthorizedBearerHeaders: [],
     nativeCookies: {},
+    nativeFlush: [],
+    nativeRestartChecks: [],
     localStorage: {},
     restartProfiles: [],
-    cookieStoreCommitWaitMs: 0,
+    logoutRestart: null,
     logoutCleared: false,
     oldCookieReplayStatus: null,
     dbSessionRevoked: null,
-    logcatFatalCount: 0
+    logcatFatalCount: 0,
+    redaction: {
+      applied: true,
+      rawValuesStored: false,
+      valueRepresentation: 'sha256-hex',
+      nativeBridgeReturnsRawValues: false,
+      logcatSanitization: null
+    },
+    artifactScan: null
   }
   evidence.cookieWebview = cookieEvidence
   let page = null
@@ -2761,7 +2993,12 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         if (!url.startsWith(COOKIE_TEST_SERVER_URL + '/api/')) return
         const setCookie = pickHeader(res.headers, 'Set-Cookie')
         if (setCookie) {
-          cookieEvidence.cdpSetCookies.push({ url, status: res.status, setCookie })
+          cookieEvidence.cdpSetCookies.push({
+            url,
+            status: res.status,
+            source: 'cdp',
+            ...redactSetCookieLine(setCookie)
+          })
         }
       }
     })
@@ -2778,7 +3015,7 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
   // CDP Network.responseReceived 的 response.headers 不包含 Set-Cookie（协议层过滤），
   // 因此在真实 HTTPS 测试服务端响应写出时记录 Set-Cookie 响应头，证明 Cookie 由真实 HTTP 响应下发
   // （而非页面 JS document.cookie 伪造）；与 WebView 原生 Cookie 存储、请求 Cookie 头三方交叉验证。
-  const httpSetCookies = []
+  const httpSetCookiesRaw = []
   const httpRequests = []
   cookieEvidence.serverRequests = httpRequests
   cookieServer.prependListener('request', (req, res) => {
@@ -2805,11 +3042,19 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       const raw = res.getHeader('set-cookie')
       const lines = Array.isArray(raw) ? raw : (raw ? [raw] : [])
       for (const line of lines) {
-        httpSetCookies.push({
+        httpSetCookiesRaw.push({
           url,
           method: req.method,
           status: res.statusCode,
           setCookie: String(line)
+        })
+        // 证据只保存名称/长度/SHA-256 摘要与安全属性，绝不保存 Set-Cookie 原始值（JWT/CSRF）
+        cookieEvidence.setCookies.push({
+          url,
+          method: req.method,
+          status: res.statusCode,
+          source: 'https-server',
+          ...redactSetCookieLine(String(line))
         })
       }
     })
@@ -2830,6 +3075,105 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
   if (rev.status !== 0) throw new Error(`adb reverse tcp:${COOKIE_TEST_SERVER_PORT} 失败：${(rev.stderr || rev.stdout || '').slice(0, 300)}`)
   console.log(`[android-cookie] HTTPS 隔离测试服务端已启动：${started.base}（NODE_ENV=production AUTH_TRANSPORT=cookie AUTH_COOKIE_ROLLOUT_ACCEPTED=true，测试证书=${certCheck.certPath}）`)
 
+  // 2. 原生 Cookie 测试桥构建证据（由 --cookie-acceptance --build-only 写入共享证书目录）：
+  //    证明验收 APK 以 -PfvAcceptanceCookieBridge=true 构建且 dex 包含桥接标记；正式构建不含该桥（android-build-acceptance 校验）。
+  const bridgeBuildPath = path.join(certDir, 'cookie-bridge-build-evidence.json')
+  if (!fs.existsSync(bridgeBuildPath)) throw new Error(`缺少验收 APK 桥接构建证据：${bridgeBuildPath}（请先执行 --cookie-acceptance --build-only）`)
+  const bridgeBuild = JSON.parse(fs.readFileSync(bridgeBuildPath, 'utf8'))
+  if (!bridgeBuild.ok || !bridgeBuild.builtWithFlag || !(bridgeBuild.markersFound || []).includes(NATIVE_COOKIE_BRIDGE)) {
+    throw new Error(`验收 APK 桥接构建证据无效：${JSON.stringify(bridgeBuild).slice(0, 300)}`)
+  }
+  cookieEvidence.bridgeBuild = bridgeBuild
+  fs.writeFileSync(path.join(outDir, 'cookie-bridge-build-evidence.json'), JSON.stringify(bridgeBuild, null, 2))
+
+  // 原生 Cookie 桥调用辅助：只允许 fvInspectCookies / fvFlushCookies 两个方法；
+  // 桥只返回 Cookie 名称/存在状态/长度/SHA-256 摘要与 flush 元数据，绝不返回原始 JWT/CSRF。
+  const callNativeBridge = async (method, arg, label) => {
+    if (!ALLOWED_NATIVE_BRIDGE_METHODS.includes(method)) throw new Error(`非法原生 Cookie 桥方法：${method}`)
+    const body = arg === undefined
+      ? `const b = window[${js(NATIVE_COOKIE_BRIDGE)}]; if (!b || typeof b.${method} !== 'function') return null; return b.${method}();`
+      : `const b = window[${js(NATIVE_COOKIE_BRIDGE)}]; if (!b || typeof b.${method} !== 'function') return null; return b.${method}(${js(arg)});`
+    const raw = await pageEval(page, body)
+    if (raw === null || raw === undefined || raw === '') {
+      throw new Error(`${label}：当前页面不存在原生 Cookie 测试桥 ${NATIVE_COOKIE_BRIDGE}.${method}（仅验收构建注入）`)
+    }
+    let parsed
+    if (typeof raw === 'string') {
+      try { parsed = JSON.parse(raw) } catch { throw new Error(`${label}：原生桥返回非 JSON：${String(raw).slice(0, 120)}`) }
+    } else {
+      parsed = raw
+    }
+    return parsed
+  }
+  const nativeInspect = async (label) => {
+    const parsed = await callNativeBridge('fvInspectCookies', COOKIE_TEST_SERVER_URL + '/', label)
+    assert.equal(parsed.ok, true, `${label}：原生 CookieManager.getCookie 调用失败（${String(parsed.error || 'unknown')}）`)
+    assert.equal(parsed.action, 'inspect')
+    assert.equal(parsed.rawValueIncluded, false, `${label}：原生桥不得返回 Cookie 原始值`)
+    assert.ok(Array.isArray(parsed.cookies), `${label}：原生桥返回缺少 cookies 列表`)
+    return parsed
+  }
+  const waitNativeCookieState = async ({ present, label, timeoutMs = 20000 }) => {
+    const deadline = Date.now() + timeoutMs
+    let last = null
+    let lastError = null
+    while (Date.now() < deadline) {
+      try {
+        last = await nativeInspect(label)
+        lastError = null
+      } catch (e) {
+        const msg = String((e && e.message) || e)
+        // 桥接接口本身缺失属于构建配置错误，立即失败；页面跳转/上下文切换导致的求值异常则重试
+        if (/不存在原生 Cookie 测试桥|非法原生 Cookie 桥方法|原生桥返回非 JSON/.test(msg)) throw e
+        lastError = e
+        await sleep(250)
+        continue
+      }
+      const state = Object.fromEntries((last.cookies || []).map(c => [c.name, c]))
+      const s = state['__Host-fv_session']
+      const c = state['__Host-fv_csrf']
+      if (s && c && s.present === present && c.present === present) return last
+      await sleep(200)
+    }
+    throw new Error(`${label}：原生 CookieManager.getCookie 未在 ${timeoutMs}ms 内确认会话与 CSRF Cookie ${present ? '存在' : '已清除'}（最后观测：${JSON.stringify((last && last.cookies) || [])}${lastError ? `；最后错误：${String(lastError.message || lastError).slice(0, 200)}` : ''}）`)
+  }
+  const assertNativeState = (before, after, expectedPresent, stage) => {
+    for (const name of ['__Host-fv_session', '__Host-fv_csrf']) {
+      const b = (before.cookies || []).find(c => c.name === name)
+      const a = (after.cookies || []).find(c => c.name === name)
+      assert.ok(b && a, `${stage}：原生桥返回缺少 ${name}`)
+      assert.equal(b.present, expectedPresent, `${stage}：flush 前 ${name} 存在状态应为 ${expectedPresent}`)
+      assert.equal(a.present, expectedPresent, `${stage}：flush 后 ${name} 存在状态应为 ${expectedPresent}`)
+      if (expectedPresent) {
+        assert.equal(a.valueSha256, b.valueSha256, `${stage}：flush 前后 ${name} 摘要不一致（Cookie 被意外修改）`)
+        assert.match(a.valueSha256, /^[0-9a-f]{64}$/, `${stage}：${name} 摘要必须为 SHA-256 hex`)
+      } else {
+        assert.equal(a.valueSha256, '', `${stage}：${name} 已清除时摘要必须为空`)
+      }
+    }
+  }
+  const assertNativeMatchesCdp = (nativeResult, cdpCookies, stage) => {
+    const map = Object.fromEntries((nativeResult.cookies || []).map(c => [c.name, c]))
+    for (const [name, label] of [['__Host-fv_session', '会话'], ['__Host-fv_csrf', 'CSRF']]) {
+      const cdp = (cdpCookies || []).find(c => c.name === name)
+      assert.ok(cdp, `${stage}：CDP 原生 Cookie 存储缺少 ${name}`)
+      const nat = map[name]
+      assert.ok(nat && nat.present === true, `${stage}：CookieManager.getCookie 未确认${label} Cookie 存在`)
+      assert.equal(nat.valueSha256, sha256Hex(cdp.value), `${stage}：CookieManager.getCookie 摘要与 WebView 原生 Cookie 存储不一致（${name}）`)
+      assert.equal(Number(nat.valueLength), String(cdp.value || '').length, `${stage}：CookieManager.getCookie 长度与 WebView 原生 Cookie 存储不一致（${name}）`)
+    }
+  }
+  const nativeFlush = async (label) => {
+    const result = await callNativeBridge('fvFlushCookies', undefined, `${label}：flush`)
+    assert.equal(result.ok, true, `${label}：CookieManager.flush() 失败（${String(result.error || 'unknown')}）`)
+    assert.equal(result.action, 'flush')
+    assert.equal(result.api, 'CookieManager.getInstance().flush()')
+    assert.equal(result.mainThread, false, `${label}：flush() 不得在 Android UI 主线程执行`)
+    assert.equal(result.thread, 'fv-cookie-io', `${label}：flush() 必须在专用后台线程 fv-cookie-io 执行`)
+    assert.ok(Number(result.sdkInt) >= 21, `${label}：CookieManager.flush() 要求 API >= 21`)
+    return result
+  }
+
   await step(checks, 'install', async () => {
     device.shell(`pm clear ${PKG}`)
     const apkPath = path.join(DEFAULT_ROOT, APK_REL)
@@ -2840,7 +3184,7 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
   })
 
   let oldSessionValue = ''
-  let capturedToken = ''
+  let oldSessionSha256 = ''
 
   try {
     await step(checks, 'cookie-session-webview', async () => {
@@ -2903,33 +3247,38 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       await waitHomeUser(page, TEST_USER.displayName, 30000)
       shot('cookie-01-register')
 
-      // 原生 WebView Cookie 存储校验 + Set-Cookie 属性校验
+      // 原生 WebView Cookie 存储校验（证据只保留摘要，不含原始值）+ Set-Cookie 属性校验（值已脱敏）
       const afterRegister = await readNativeCookies(page)
-      cookieEvidence.nativeCookies.afterRegister = afterRegister
+      cookieEvidence.nativeCookies.afterRegister = redactCookies(afterRegister)
       const { session, csrf } = assertNativeCookieContract(afterRegister, '注册后')
       oldSessionValue = session.value
-      cookieEvidence.localStorage.afterRegister = JSON.parse(await pageEval(page, `
+      oldSessionSha256 = sha256Hex(oldSessionValue)
+      // 运行期敏感值只用于脱敏与产物扫描（仅内存），不写入任何证据文件
+      runtimeSensitiveValues.add(session.value)
+      runtimeSensitiveValues.add(csrf.value)
+      cookieEvidence.localStorage.afterRegister = redactLocalStorage(JSON.parse(await pageEval(page, `
         const out = {};
         for (let i = 0; i < localStorage.length; i += 1) out[localStorage.key(i)] = localStorage.getItem(localStorage.key(i));
         return JSON.stringify(out);
-      `))
+      `)))
       const jwtRe = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
       for (const [k, v] of Object.entries(cookieEvidence.localStorage.afterRegister)) {
         assert.equal(jwtRe.test(String(v || '')), false, `客户端不得保存 JWT：${k}`)
       }
       assert.ok(String(cookieEvidence.localStorage.afterRegister['familyvault_auth_token'] || '').startsWith('cookie-session:'), 'Cookie 模式本地仅保存非凭据会话标记')
+      // 客户端为 CSRF 双提交在 localStorage 保存令牌：证据只允许 SHA-256 摘要，不得保存原始令牌
+      assert.match(String(cookieEvidence.localStorage.afterRegister['familyvault_csrf_token'] || ''), /^sha256:[0-9a-f]{64}$/, 'CSRF 令牌进入证据前必须以 SHA-256 摘要脱敏')
+      assert.equal(JSON.stringify(cookieEvidence.localStorage.afterRegister).includes(csrf.value), false, 'localStorage 证据不得包含原始 CSRF 令牌')
       // 等待服务端 finish 事件写入 Set-Cookie（与客户端 fetch 完成存在极短竞态）
       let sessionSetCookie = null
       let csrfSetCookie = null
       for (let i = 0; i < 20 && !(sessionSetCookie && csrfSetCookie); i += 1) {
-        const issued = httpSetCookies.concat(cookieEvidence.cdpSetCookies)
-        sessionSetCookie = issued.find(e => e.setCookie.startsWith('__Host-fv_session='))
-        csrfSetCookie = issued.find(e => e.setCookie.startsWith('__Host-fv_csrf='))
+        sessionSetCookie = httpSetCookiesRaw.find(e => e.setCookie.startsWith('__Host-fv_session='))
+        csrfSetCookie = httpSetCookiesRaw.find(e => e.setCookie.startsWith('__Host-fv_csrf='))
         if (!(sessionSetCookie && csrfSetCookie)) await sleep(150)
       }
-      cookieEvidence.setCookies = httpSetCookies.slice()
       assert.ok(sessionSetCookie && csrfSetCookie,
-        `必须通过真实 HTTP 响应下发会话与 CSRF Cookie（服务端响应 Set-Cookie 记录=${httpSetCookies.length}，CDP=${cookieEvidence.cdpSetCookies.length}）`)
+        `必须通过真实 HTTP 响应下发会话与 CSRF Cookie（服务端响应 Set-Cookie 记录=${httpSetCookiesRaw.length}，CDP=${cookieEvidence.cdpSetCookies.length}）`)
       for (const line of [sessionSetCookie.setCookie, csrfSetCookie.setCookie]) {
         assert.match(line, /Path=\//)
         assert.match(line, /SameSite=Lax/)
@@ -2938,6 +3287,25 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       }
       assert.match(sessionSetCookie.setCookie, /HttpOnly/)
       assert.doesNotMatch(csrfSetCookie.setCookie, /HttpOnly/)
+
+      // 第四十一阶段补修：登录成功后先用原生 CookieManager.getCookie 确认会话与 CSRF Cookie 存在，
+      // 再在专用后台线程调用原生 CookieManager.flush() 同步落盘，flush 成功且复核 Cookie 摘要未变化后
+      // 才允许 force-stop。不再以固定批量提交等待时间作为持久化判据。
+      const nativeBeforeFlush = await waitNativeCookieState({ present: true, label: '注册后原生 getCookie' })
+      assertNativeMatchesCdp(nativeBeforeFlush, afterRegister, '注册后')
+      const registerFlush = await nativeFlush('注册后')
+      const nativeAfterFlush = await waitNativeCookieState({ present: true, label: '注册后 flush 后原生 getCookie' })
+      assertNativeMatchesCdp(nativeAfterFlush, afterRegister, '注册后 flush 复核')
+      assertNativeState(nativeBeforeFlush, nativeAfterFlush, true, '注册后')
+      cookieEvidence.nativeFlush.push({
+        stage: 'afterRegister',
+        trigger: 'register',
+        flush: registerFlush,
+        before: summarizeNativeInspect(nativeBeforeFlush),
+        after: summarizeNativeInspect(nativeAfterFlush),
+        hashesUnchanged: true,
+        forceStopAfterFlush: true
+      })
 
       // /api/auth/me 由 Cookie 完成，无 Authorization
       const me = JSON.parse(await pageEval(page, `
@@ -2975,18 +3343,9 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       await waitPage(page, `return Boolean(document.querySelector('.heirloom-page')) && __all('.card-title').some(n => (n.innerText || '').includes(${js('EmuCookieHeirloom')}));`, { timeoutMs: 20000, label: '重载后读回传家宝' })
       shot('cookie-02-data-readwrite')
 
-      // Android WebView 持久化 Cookie 由 Chromium SQLite 存储按批量提交周期（约 30s）异步落盘，
-      // 而 force-stop 会直接杀死进程、不等待落盘。为验证“已持久化的原生 WebView Cookie 在强杀后保留/清除”，
-      // 在会修改 Cookie 的操作（注册下发、退出清除）后等待提交窗口再强杀；不复制、不注入、不手动设置任何 Cookie。
-      const waitCookieStoreDurable = async (label) => {
-        const waitMs = 38000
-        cookieEvidence.cookieStoreCommitWaitMs = waitMs
-        console.log(`[android-cookie] 等待 WebView Cookie 存储批量提交落盘（${label}，${waitMs}ms）`)
-        await sleep(waitMs)
-      }
-      await waitCookieStoreDurable('注册下发 Cookie 后')
-
-      // 强制停止并重启两次：通过 Android 原生 WebView Cookie 存储恢复，绝不手动复制 Cookie
+      // 第四十一阶段补修：注册后原生 CookieManager.flush() 已同步落盘（不使用固定等待）。
+      // 直接强制停止并重启两次：验证已落盘 Cookie 由 Android 原生 WebView Cookie 存储自动恢复，
+      // 不复制、不注入、不手动设置任何 Cookie，也不重新登录。
       for (let cycle = 1; cycle <= 2; cycle += 1) {
         device.forceStop()
         await sleep(1000)
@@ -2995,38 +3354,81 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         page = restarted.page
         await enableNetworkCapture(page)
         const cookiesAfterRestart = await readNativeCookies(page)
-        cookieEvidence.nativeCookies[`afterForceStopRestart${cycle}`] = cookiesAfterRestart
+        cookieEvidence.nativeCookies[`afterForceStopRestart${cycle}`] = redactCookies(cookiesAfterRestart)
         const pair = assertNativeCookieContract(cookiesAfterRestart, `第 ${cycle} 次强杀重启后`)
-        assert.equal(pair.session.value, oldSessionValue, `第 ${cycle} 次重启后原生 WebView Cookie 值未保持`)
+        const restartedSha = sha256Hex(pair.session.value)
+        assert.equal(restartedSha, oldSessionSha256, `第 ${cycle} 次重启后原生 WebView 会话 Cookie 摘要未保持（未手动复制 Cookie，必须由原生持久化存储恢复）`)
+        const nativeRestart = await waitNativeCookieState({ present: true, label: `第 ${cycle} 次强杀重启后原生 getCookie` })
+        assertNativeMatchesCdp(nativeRestart, cookiesAfterRestart, `第 ${cycle} 次强杀重启后`)
+        cookieEvidence.nativeRestartChecks.push({
+          cycle,
+          nativeGetCookie: summarizeNativeInspect(nativeRestart),
+          sessionSha256Preserved: restartedSha === oldSessionSha256,
+          cookieCount: cookiesAfterRestart.length
+        })
         await waitHomeUser(page, TEST_USER.displayName, 30000)
         cookieEvidence.restartProfiles.push({
           cycle,
           restoredHomeUser: TEST_USER.displayName,
-          sessionCookiePreserved: pair.session.value === oldSessionValue,
-          nativeCookieCount: cookiesAfterRestart.length
+          sessionCookiePreserved: restartedSha === oldSessionSha256,
+          sessionValueSha256: restartedSha,
+          nativeCookieCount: cookiesAfterRestart.length,
+          restoredByNativeCookieStore: true,
+          cookieCopiedByTest: false
         })
         shot(`cookie-0${cycle + 2}-restart${cycle}`)
       }
 
-      // UI 退出登录 → 检查原生 Cookie 真正清除
+      // UI 退出登录 → 服务端 Set-Cookie 删除响应 → 原生 getCookie 确认清除 → 原生 flush → 复核清除
       await navigate(page, COOKIE_TEST_SERVER_URL)
       await waitHomeUser(page, TEST_USER.displayName, 20000)
       await pageEval(page, `__clickText('.van-button', '^退出$'); return true;`)
       await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 20000, label: '退出后登录页' })
+      // 等待服务端 logout 响应的 Set-Cookie 删除头（空值 + Max-Age=0）
+      let logoutClears = []
+      for (let i = 0; i < 25; i += 1) {
+        logoutClears = httpSetCookiesRaw.filter(e => e.url.endsWith('/api/auth/logout') && e.method === 'POST')
+        const hasSession = logoutClears.some(e => e.setCookie.startsWith('__Host-fv_session='))
+        const hasCsrf = logoutClears.some(e => e.setCookie.startsWith('__Host-fv_csrf='))
+        if (hasSession && hasCsrf) break
+        await sleep(150)
+      }
+      for (const name of ['__Host-fv_session', '__Host-fv_csrf']) {
+        const clearing = logoutClears.find(e => e.setCookie.startsWith(`${name}=`) && /Max-Age=0/i.test(e.setCookie))
+        assert.ok(clearing, `退出登录服务端响应必须下发 ${name} 删除 Cookie（空值 + Max-Age=0）`)
+        assert.match(clearing.setCookie, /Secure/)
+        assert.match(clearing.setCookie, /Path=\//)
+        assert.match(clearing.setCookie, /SameSite=Lax/)
+        if (name === '__Host-fv_session') assert.match(clearing.setCookie, /HttpOnly/)
+        else assert.doesNotMatch(clearing.setCookie, /HttpOnly/)
+      }
       const afterLogout = await readNativeCookies(page)
-      cookieEvidence.nativeCookies.afterLogout = afterLogout
+      cookieEvidence.nativeCookies.afterLogout = redactCookies(afterLogout)
       assert.ok(!afterLogout.some(c => c.name === '__Host-fv_session' && c.value), '退出后原生 WebView 会话 Cookie 必须清除')
       assert.ok(!afterLogout.some(c => c.name === '__Host-fv_csrf' && c.value), '退出后原生 WebView CSRF Cookie 必须清除')
+      const logoutNativeBefore = await waitNativeCookieState({ present: false, label: '退出后原生 getCookie' })
+      const logoutFlush = await nativeFlush('退出后')
+      const logoutNativeAfter = await waitNativeCookieState({ present: false, label: '退出后 flush 后原生 getCookie' })
+      assertNativeState(logoutNativeBefore, logoutNativeAfter, false, '退出后')
+      cookieEvidence.nativeFlush.push({
+        stage: 'afterLogout',
+        trigger: 'logout',
+        flush: logoutFlush,
+        before: summarizeNativeInspect(logoutNativeBefore),
+        after: summarizeNativeInspect(logoutNativeAfter),
+        clearedConfirmed: true,
+        forceStopAfterFlush: true
+      })
       cookieEvidence.logoutCleared = true
-      cookieEvidence.localStorage.afterLogout = JSON.parse(await pageEval(page, `
+      cookieEvidence.localStorage.afterLogout = redactLocalStorage(JSON.parse(await pageEval(page, `
         const out = {};
         for (let i = 0; i < localStorage.length; i += 1) out[localStorage.key(i)] = localStorage.getItem(localStorage.key(i));
         return JSON.stringify(out);
-      `))
+      `)))
       assert.equal(cookieEvidence.localStorage.afterLogout['familyvault_auth_token'], undefined)
+      assert.equal(JSON.stringify(cookieEvidence.localStorage.afterLogout).includes(oldSessionValue), false, '退出后 localStorage 证据不得包含旧会话 JWT')
 
-      // 再次强制停止重启 → 旧 Cookie 不复活、不自动登录
-      await waitCookieStoreDurable('退出清除 Cookie 后')
+      // 再次强制停止并重启 → 旧 Cookie 不复活、不自动登录（flush 成功后立即强杀，无固定等待）
       device.forceStop()
       await sleep(1000)
       closePage()
@@ -3034,8 +3436,24 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       page = finalLaunch.page
       await enableNetworkCapture(page)
       const cookiesAfterLogoutRestart = await readNativeCookies(page)
-      cookieEvidence.nativeCookies.afterLogoutRestart = cookiesAfterLogoutRestart
+      cookieEvidence.nativeCookies.afterLogoutRestart = redactCookies(cookiesAfterLogoutRestart)
       assert.ok(!cookiesAfterLogoutRestart.some(c => c.name === '__Host-fv_session' && c.value), '退出重启后旧 Cookie 不得复活')
+      assert.ok(!cookiesAfterLogoutRestart.some(c => c.name === '__Host-fv_csrf' && c.value), '退出重启后 CSRF Cookie 不得复活')
+      const nativeAfterLogoutRestart = await waitNativeCookieState({ present: false, label: '退出重启后原生 getCookie' })
+      cookieEvidence.nativeRestartChecks.push({
+        cycle: 'afterLogout',
+        nativeGetCookie: summarizeNativeInspect(nativeAfterLogoutRestart),
+        oldCookieRevived: false,
+        cookieCount: cookiesAfterLogoutRestart.length
+      })
+      cookieEvidence.logoutRestart = {
+        cdpSessionAbsent: true,
+        cdpCsrfAbsent: true,
+        nativeSessionPresent: false,
+        nativeCsrfPresent: false,
+        nativeGetCookie: summarizeNativeInspect(nativeAfterLogoutRestart),
+        cookieCopiedByTest: false
+      }
       await waitPage(page, `return location.pathname === '/login' || location.pathname === '/welcome';`, { timeoutMs: 25000, label: '退出重启后未自动登录' })
       shot('cookie-05-after-logout-restart')
 
@@ -3069,12 +3487,27 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
       cookieEvidence.dbSessionRevoked = row
       assert.ok(row && row.revoked_at, '数据库 auth_sessions 必须记录会话撤销')
 
-      const logcat = device.logcat()
-      cookieEvidence.logcatFatalCount = (logcat.match(/FATAL EXCEPTION[\s\S]{0,600}Process: com\.familyvault\.app/g) || []).length
-      fs.writeFileSync(path.join(outDir, 'cookie-webview-evidence.json'), JSON.stringify(cookieEvidence, null, 2))
-      fs.writeFileSync(path.join(outDir, 'cookie-webview-logcat.txt'), logcat)
+      const rawLogcat = device.logcat()
+      cookieEvidence.logcatFatalCount = (rawLogcat.match(/FATAL EXCEPTION[\s\S]{0,600}Process: com\.familyvault\.app/g) || []).length
+      const sanitizedLogcat = sanitizeSensitiveText(rawLogcat, [...runtimeSensitiveValues])
+      cookieEvidence.redaction.logcatSanitization = { applied: true, ...sanitizedLogcat.redactions }
+      fs.writeFileSync(path.join(outDir, 'cookie-webview-logcat.txt'), sanitizedLogcat.text)
 
-      return `origin=${env.origin} secure=${env.secure} restarts=2+1 logoutCleared=true replay=${replay.status} ca=${certs.androidCaName} setCookies=${cookieEvidence.setCookies.length} sent=${cookieEvidence.cookieSent.length}`
+      // 先写入脱敏后的证据与日志，再对输出目录（含截图原始字节、logcat、evidence JSON）做敏感信息扫描：
+      // artifact 必须能证明持久化成功/退出清除/旧 Cookie 401，但不得包含任何可重放凭据。
+      fs.writeFileSync(path.join(outDir, 'cookie-webview-evidence.json'), JSON.stringify(cookieEvidence, null, 2))
+      const artifactScan = scanArtifactDirectory(outDir, { exclude: ['result.json'], secrets: [...runtimeSensitiveValues] })
+      cookieEvidence.artifactScan = artifactScan
+      cookieEvidence.redaction.artifactScan = {
+        ok: artifactScan.ok,
+        filesScanned: artifactScan.filesScanned.length,
+        hits: artifactScan.hits.length,
+        checkedFiles: artifactScan.filesScanned.map(f => f.name)
+      }
+      fs.writeFileSync(path.join(outDir, 'cookie-webview-evidence.json'), JSON.stringify(cookieEvidence, null, 2))
+      assert.equal(artifactScan.ok, true, `artifact 敏感信息扫描未通过：${JSON.stringify(artifactScan.hits)}`)
+
+      return `origin=${env.origin} secure=${env.secure} restarts=2+1 logoutCleared=true replay=${replay.status} ca=${certs.androidCaName} setCookies=${cookieEvidence.setCookies.length} sent=${cookieEvidence.cookieSent.length} nativeFlush=${cookieEvidence.nativeFlush.map(f => `${f.stage}:${f.flush.ok ? 'ok' : 'fail'}`).join(',')} artifactScan=${artifactScan.ok ? 'clean' : 'HITS'}`
     })
 
     await step(checks, 'no-app-crash', async () => {
@@ -3086,11 +3519,10 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     })
   } finally {
     closePage()
-    cookieEvidence.setCookies = httpSetCookies.slice()
     try { await closeServer(cookieServer) } catch { /* ignore */ }
     try { device.adb(['reverse', '--remove', `tcp:${COOKIE_TEST_SERVER_PORT}`]) } catch { /* ignore */ }
     try { fs.rmSync(started.tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
-    fs.writeFileSync(path.join(outDir, 'cookie-webview-evidence.json'), JSON.stringify(cookieEvidence, null, 2))
+    try { fs.writeFileSync(path.join(outDir, 'cookie-webview-evidence.json'), JSON.stringify(cookieEvidence, null, 2)) } catch { /* ignore */ }
   }
   return { deviceInfo: {} }
 }
@@ -3208,7 +3640,11 @@ async function main() {
   } catch (e) {
     // 失败时保留现场证据（logcat/截图/焦点窗口），随 artifact 一同上传，避免只有覆盖矩阵无法定位环境问题
     if (device) {
-      try { fs.writeFileSync(path.join(args.outDir, 'failure-logcat.txt'), device.logcat()) } catch { /* ignore */ }
+      try {
+        // 失败现场日志同样脱敏（已知运行期敏感值 + JWT/Cookie 赋值模式），避免 artifact 泄漏可重放凭据
+        const failureLogcat = sanitizeSensitiveText(device.logcat(), [...runtimeSensitiveValues])
+        fs.writeFileSync(path.join(args.outDir, 'failure-logcat.txt'), failureLogcat.text)
+      } catch { /* ignore */ }
       try { device.screenshot(path.join(args.outDir, 'failure-screen.png')) } catch { /* ignore */ }
       try { fs.writeFileSync(path.join(args.outDir, 'failure-focus.txt'), device.focusInfo()) } catch { /* ignore */ }
       // 保存失败时 MediaStore 索引查询结果与选择器交互证据（含夹具推送后的就绪状态与最近一次 content query 原始输出）
@@ -3226,6 +3662,13 @@ async function main() {
         fs.writeFileSync(path.join(args.outDir, 'failure-mediastore.json'), JSON.stringify(failureStore, null, 2))
         fs.writeFileSync(path.join(args.outDir, 'failure-mediastore.txt'), `# final MediaStore query\n${failureStore.finalQuery.stdout}${failureStore.finalQuery.stderr}\n# evidence during run\n${JSON.stringify({ mediaStore: evidence.mediaStore, chooser: evidence.chooser }, null, 2)}\n`)
       } catch { /* ignore */ }
+      if (args.cookieAcceptance) {
+        // 失败现场同样做敏感信息扫描（failure-logcat 已脱敏；截图/证据/MediaStore 查询结果一并扫描）
+        try {
+          const failureScan = scanArtifactDirectory(args.outDir, { exclude: ['result.json'], secrets: [...runtimeSensitiveValues] })
+          fs.writeFileSync(path.join(args.outDir, 'failure-artifact-scan.json'), JSON.stringify(failureScan, null, 2))
+        } catch { /* ignore */ }
+      }
     }
     if (e instanceof StepAbort) {
       console.error(`[android-emulator] 流程中断：${e.message}`)
@@ -3274,6 +3717,15 @@ async function main() {
     mediaStoreEvidence: evidence,
     checks,
     screenshots: shots
+  }
+  if (args.cookieAcceptance) {
+    // result.json 汇总写入前再次扫描（与 evidence 文件扫描互补），确保不包含可重放 JWT/CSRF 或 Cookie 原始值
+    const finalScan = scanSensitiveText(JSON.stringify(result, null, 2), [...runtimeSensitiveValues])
+    result.artifactFinalScan = { ok: finalScan.length === 0, hits: finalScan }
+    if (finalScan.length > 0) {
+      console.error(`[android-cookie] result.json 敏感信息扫描命中，验收判失败：${JSON.stringify(finalScan)}`)
+      result.ok = false
+    }
   }
   fs.writeFileSync(path.join(args.outDir, 'result.json'), JSON.stringify(result, null, 2))
   printMatrix(checks, summary)

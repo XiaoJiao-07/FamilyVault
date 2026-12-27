@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { listZipEntries, verifyApk, verifyAndroidLayout, readZipEntry, parseAaptBadging, parseBundletoolManifest, evaluateManifestPolicy, evaluateManifestHardening, parseApksignerOutput, evaluateSignerPolicy, verifyProductionCapConfig, parseKeytoolOwner, parseKeytoolCertificates, EXPECTED_MANIFEST, PRODUCTION_CAP_CONFIG } from '../../scripts/android-build-acceptance.mjs'
+import { listZipEntries, verifyApk, verifyAndroidLayout, readZipEntry, parseAaptBadging, parseBundletoolManifest, evaluateManifestPolicy, evaluateManifestHardening, parseApksignerOutput, evaluateSignerPolicy, verifyProductionCapConfig, parseKeytoolOwner, parseKeytoolCertificates, EXPECTED_MANIFEST, PRODUCTION_CAP_CONFIG, ACCEPTANCE_BRIDGE_MARKERS, scanDexForBridgeMarkers, scanApkForBridgeMarkers, scanAabForBridgeMarkers } from '../../scripts/android-build-acceptance.mjs'
 
 function makeStoredZip(entries) {
   const localParts = []
@@ -447,4 +447,61 @@ test('ZIP 条目读取：可读取 APK/AAB 中 capacitor.config.json 等文本�
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+test('第四十一阶段补修：Release APK/AAB 不得包含验收专用 Cookie 测试桥（dex 标记扫描），验收 APK 必须包含', () => {
+  const markers = [...ACCEPTANCE_BRIDGE_MARKERS]
+  assert.ok(markers.includes('__fvNativeCookieBridge'))
+  assert.ok(markers.includes('fvInspectCookies'))
+  assert.ok(markers.includes('fvFlushCookies'))
+  // 纯 dex 缓冲扫描
+  assert.equal(scanDexForBridgeMarkers([Buffer.from('standard app dex')]).clean, true)
+  assert.equal(scanDexForBridgeMarkers([]).clean, true)
+  const found = scanDexForBridgeMarkers([Buffer.from('...__fvNativeCookieBridge...fvInspectCookies...')])
+  assert.equal(found.clean, false)
+  assert.deepEqual(found.found, ['__fvNativeCookieBridge', 'fvInspectCookies'])
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-r41-bridge-'))
+  try {
+    const apkClean = path.join(tmp, 'clean.apk')
+    fs.writeFileSync(apkClean, makeStoredZip([
+      ['classes.dex', Buffer.from('standard dex')],
+      ['classes2.dex', Buffer.from('libraries')],
+      ['AndroidManifest.xml', '<manifest/>']
+    ]))
+    assert.equal(scanApkForBridgeMarkers(apkClean).clean, true)
+    const apkBridge = path.join(tmp, 'acceptance.apk')
+    fs.writeFileSync(apkBridge, makeStoredZip([
+      ['classes.dex', Buffer.from('xx__fvNativeCookieBridgexxfvFlushCookiesxx')],
+      ['classes2.dex', Buffer.from('aaa')]
+    ]))
+    const scan = scanApkForBridgeMarkers(apkBridge)
+    assert.equal(scan.clean, false)
+    assert.deepEqual(scan.found, ['__fvNativeCookieBridge', 'fvFlushCookies'])
+    const aabClean = path.join(tmp, 'clean.aab')
+    fs.writeFileSync(aabClean, makeStoredZip([
+      ['base/dex/classes.dex', Buffer.from('standard dex')],
+      ['base/manifest/AndroidManifest.xml', '<manifest/>']
+    ]))
+    assert.equal(scanAabForBridgeMarkers(aabClean).clean, true)
+    const aabBridge = path.join(tmp, 'acceptance.aab')
+    fs.writeFileSync(aabBridge, makeStoredZip([['base/dex/classes.dex', Buffer.from('fvInspectCookies')]]))
+    const scanAab = scanAabForBridgeMarkers(aabBridge)
+    assert.equal(scanAab.clean, false)
+    assert.deepEqual(scanAab.found, ['fvInspectCookies'])
+    // 无 dex 条目：不能因扫描不到标记而误判干净
+    const noDex = path.join(tmp, 'nodex.apk')
+    fs.writeFileSync(noDex, makeStoredZip([['AndroidManifest.xml', '<manifest/>']]))
+    assert.equal(scanApkForBridgeMarkers(noDex).clean, false)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  // 构建验收脚本必须对 Debug/Release APK 与 AAB 执行桥接标记扫描，并拒绝带验收桥环境变量
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..')
+  const src = fs.readFileSync(path.join(root, 'scripts/android-build-acceptance.mjs'), 'utf8')
+  assert.match(src, /scanApkForBridgeMarkers\(apkPath\)/, 'verifyInstalledApk 必须扫描 APK dex 桥接标记')
+  assert.match(src, /scanAabForBridgeMarkers\(aabPath\)/, 'verifyBundleArtifact 必须扫描 AAB dex 桥接标记')
+  assert.match(src, /不得包含验收专用 Cookie 桥接接口/, '发现桥接标记必须使构建验收失败')
+  assert.match(src, /releaseApk: releaseApkOut/, 'Release APK 结果必须包含桥接扫描证据')
+  assert.match(src, /releaseAab: releaseAabOut/, 'Release AAB 结果必须包含桥接扫描证据')
+  assert.match(src, /FV_ACCEPTANCE_COOKIE_BRIDGE/, '正式构建验收必须拒绝开启验收桥环境变量')
 })

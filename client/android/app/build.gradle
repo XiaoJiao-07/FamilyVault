@@ -14,6 +14,12 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// 第四十一阶段补修：Android WebView Cookie 持久化验收桥默认关闭。
+// 仅 scripts/android-emulator-acceptance.mjs --cookie-acceptance --build-only 显式传入
+// -PfvAcceptanceCookieBridge=true 时加入 src/acceptanceBridge（含原生 CookieManager.flush/getCookie 桥）；
+// 正式 Debug/Release 构建只加入 src/standardBridge，不包含测试桥接类与 JS 接口。
+def fvAcceptanceCookieBridge = (findProperty('fvAcceptanceCookieBridge') ?: System.getenv('FV_ACCEPTANCE_COOKIE_BRIDGE') ?: 'false').toString().toLowerCase() == 'true'
+
 android {
     namespace = "com.familyvault.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -28,6 +34,11 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    sourceSets {
+        main {
+            java.srcDir(fvAcceptanceCookieBridge ? 'src/acceptanceBridge/java' : 'src/standardBridge/java')
         }
     }
     buildTypes {

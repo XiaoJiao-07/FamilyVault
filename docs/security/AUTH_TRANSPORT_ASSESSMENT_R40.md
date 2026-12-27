@@ -152,11 +152,11 @@
 |---|---|---|
 | Windows 桌面浏览器 | 部分验证 | 本机（Windows）通过全部既有 Playwright 浏览器 E2E（release-browser 6/6、pwa-offline 1/1、media-cache 6/6、session-csp 11/11、session-isolation 1/1+5/5）与真实 HTTP/Axios Cookie Jar 回归（r40 服务端 9 项 + 客户端 7 项）；`__Host-` 在 `https`/`localhost` 安全上下文下由浏览器强制 Secure+Path=/+无 Domain。**未在真实桌面浏览器窗口内执行 Cookie 模式端到端登录/退出 E2E**（既有浏览器 E2E 均为默认 bearer 模式），标记该部分未验证，列入第四十一阶段 |
 | macOS 桌面浏览器 | 未验证 | 本地与 CI Linux/Windows 环境均未运行 macOS 实机浏览器；与 Windows 使用同一标准 Cookie 语义（HTTP/Axios Cookie Jar 已覆盖属性与生命周期）。**macOS 实机 Safari/Chrome 验收未执行**，发布前补验 |
-| Android WebView（协议层） | 已通过协议层模拟验证 | r40 服务端测试 9、客户端测试 7 使用 Android 14 `wv` User-Agent 与真实 Cookie Jar 验证：Cookie 保存/跨会话对象持久化、请求携带、CSRF 写入、退出清除与旧 Cookie 401。**设备级（模拟器/真机 API 26/34/36 应用内 WebView）Cookie 持久化/杀进程重启/WebView `CookieManager` 行为未验证**；现有 `scripts/android-emulator-acceptance.mjs` 仍以默认 Bearer 模式运行，未新增 `cookie-session-webview` 项（不在本阶段声称通过）；后续计划见下 |
+| Android WebView（协议层 + 设备级） | 已通过设备级验收（第四十一阶段，含补修） | r40 协议层模拟见上文；第四十一阶段已在 API 26/34/36 模拟器完成真实 WebView Cookie 生命周期验收（`--cookie-acceptance` 入口，`cookie-session-webview` 必需项）。第四十一阶段补修新增仅验收构建包含的原生桥 `__fvNativeCookieBridge`，在真实登录/退出后调用 Android 原生 `CookieManager.getCookie(url)` 与后台线程 `CookieManager.flush()` 同步落盘（不以固定等待为判据），并复核 flush 前后 Cookie 摘要；证据全部脱敏为 SHA-256 摘要。**未在实体 Android 真机执行**（仅 CI 模拟器） |
 | Android Chrome | 未验证 | 与桌面 Chromium 同源 Cookie 语义；由标准 HTTP/Cookie Jar 测试与既有 Linux 浏览器 E2E 覆盖基础行为。**设备级 Android Chrome 未执行**，标记未验证 |
 | iOS | 未验证（无 `client/ios` 工程与测试环境） | 仓库无 iOS 工程，本阶段不声称 iOS 验收。兼容设计：WKWebView 使用 `WKWebsiteDataStore` 持久化 Cookie；远程 HTTPS 同源下 `HttpOnly`/`Secure`/`SameSite=Lax` 为标准行为；若未来采用 `capacitor://localhost` 自定义 scheme，需评估代理/域名映射以避免 `Secure`/`__Host-` 失效，并在服务端 Origin 白名单显式配置；后续验收计划：新增 iOS 工程后按 `TOKEN_STORAGE_THREAT_MODEL.md` 10.7 验证登录态重启保持、退出清除、ITP 限制、媒体签名 URL 与深链回调，全部通过前 iOS 保持 Bearer |
 
-**Android Cookie 设备级验收计划（后续阶段）**：在 `android-emulator-acceptance.mjs` 增加受控 Cookie 模式分支（测试服务端注入 `AUTH_TRANSPORT=cookie`、`AUTH_COOKIE_ROLLOUT_ACCEPTED=true`；宿主预置账号与登录流程适配无 `token` 响应），新增 `cookie-session-webview` 必需项：UI 登录 → Cookie 持久化 → 杀进程重启仍登录 → 数据读写 → 退出后 Cookie 清除且重启不复活 → 旧 Cookie 重放 401；并在 API 26/34/36 全部通过前，保持生产默认 `bearer` 与 `AUTH_COOKIE_ROLLOUT_ACCEPTED` 门禁。
+**Android Cookie 设备级验收计划（第四十一阶段已落地，补修见第 12 节）**：`android-emulator-acceptance.mjs` 已增加受控 Cookie 模式分支（`--cookie-acceptance`；测试服务端注入 `AUTH_TRANSPORT=cookie`、`AUTH_COOKIE_ROLLOUT_ACCEPTED=true`），新增 `cookie-session-webview` 必需项：真实 UI 注册/登录 → 原生 Cookie 存储与安全属性校验 → 强杀重启仍登录（两轮）→ 数据读写 → UI 退出清除且重启不复活 → 旧 Cookie 重放 401 → logcat 无崩溃。第四十一阶段补修把持久化判据从固定等待替换为原生 `CookieManager.flush()`；API 26/34/36 全部通过前，生产仍保持默认 `bearer` 与 `AUTH_COOKIE_ROLLOUT_ACCEPTED` 门禁。
 
 ---
 
@@ -245,3 +245,34 @@
 `ok=true`，`isolated=true`，`productionModified=false`，`realUserSessionsRevoked=false`；阶段 `bearer`/`both`/`cookie` 全通过（含 `both` 的 Bearer-only/Cookie-only/同用户同 sid 双凭据与跨会话冲突 401、`cookie` 的响应体无 JWT 与 Bearer 被拒 401），回滚 `toBoth`/`toBearer` 全通过，全量撤销风险演练通过。证据文件由脚本写入临时目录 `migration-rollback-drill.json`，不包含任何真实用户数据或凭据。
 
 **结论**：迁移与回滚方案在隔离环境具备可执行性；是否进入 Cookie 灰度验收阶段，仍取决于第四十一阶段设备级（Android API 26/34/36 WebView）与跨平台浏览器验收的独立复核结论，本演练不替代该结论。
+
+---
+
+## 12. 第四十一阶段补修：Android WebView Cookie 原生持久化同步与验收证据脱敏
+
+第四十一阶段主体验收以固定 38000ms 等待 WebView 批量提交落盘，独立复核认为不能作为持久化唯一判据；本补修改为调用 Android 原生 `CookieManager.flush()` 同步落盘并对全部验收证据脱敏。
+
+### 12.1 原生持久化同步（仅验收构建）
+
+| 组件 | 说明 |
+|---|---|
+| `client/android/app/src/acceptanceBridge/java/com/familyvault/app/AcceptanceCookieBridge.java` | 仅 `-PfvAcceptanceCookieBridge=true` 编译。暴露 `__fvNativeCookieBridge.fvInspectCookies(url)` 与 `.fvFlushCookies()` 两个 `@JavascriptInterface` 方法；内部通过单线程执行器 `fv-cookie-io` 在后台线程调用 `CookieManager.getInstance().flush()`（阻塞至落盘完成）并等待结果返回；`fvInspectCookies` 仅解析 `CookieManager.getCookie(url)` 的 Cookie 名称、存在状态、长度与 SHA-256 摘要，不返回原始值；**不提供任何 Cookie 写入/删除方法**。 |
+| `client/android/app/src/acceptanceBridge/java/com/familyvault/app/MainActivity.java` | 验收构建版 MainActivity，在 WebView 初始化后立即 `AcceptanceCookieBridge.install(webView)`。 |
+| `client/android/app/src/standardBridge/java/com/familyvault/app/MainActivity.java` | 正式 Debug/Release 构建版 MainActivity（原逻辑），不含任何测试桥接引用。 |
+| `client/android/app/build.gradle` | `fvAcceptanceCookieBridge` 属性（Gradle `-P` 或环境变量，默认 false）切换 `main` 源集目录；默认只编译 `src/standardBridge`，源码中不存在验收桥类与 JS 接口。 |
+| `scripts/android-emulator-acceptance.mjs` | Cookie 验收构建传入 `-PfvAcceptanceCookieBridge=true`，构建后扫描验收 APK dex 确认桥接标记存在并写出 `cookie-bridge-build-evidence.json`；运行阶段在注册/登录成功后执行 `getCookie` 确认 → `flush()` → 再次 `getCookie` 确认摘要不变，退出登录后 `getCookie` 确认清除 → `flush()` → 再次确认清除，随后立即 force-stop（已移除 38000ms 固定等待）。 |
+| `scripts/android-build-acceptance.mjs` | 对正式 Debug/Release APK 与 AAB 的 dex 扫描 `__fvNativeCookieBridge`/`fvInspectCookies`/`fvFlushCookies` 标记，任一命中即失败；并拒绝 `FV_ACCEPTANCE_COOKIE_BRIDGE` 环境变量。 |
+
+**验收顺序（API 26/34/36 分别执行）**：清理应用数据并安装验收 APK → UI 注册/登录 → 校验 `Secure`/`HttpOnly`/`SameSite=Lax`/`Path=/`/无 `Domain` → 原生 `getCookie` 确认会话与 CSRF 存在且摘要与 WebView 存储一致 → 后台线程 `flush()` → 复核摘要不变 → 强杀重启（两轮，不复制 Cookie、不重新登录）→ 原生 Cookie 存储自动恢复并访问 `/api/auth/me` → UI 退出（服务端 `Max-Age=0` 删除 Cookie）→ 原生 `getCookie` 确认清除 → `flush()` → 复核清除 → 强杀重启确认不复活 → 旧 Cookie 重放 401 且 `auth_sessions` 已撤销 → logcat 无应用崩溃。
+
+### 12.2 证据脱敏
+
+- `cookie-webview-evidence.json` 与 `result.json` 中所有 Set-Cookie（服务端观测与 CDP 观测）、CDP `Network.getAllCookies` 结果不再保存原始值，仅保存 Cookie 名称、值长度、SHA-256 摘要与属性（`Path`/`Domain`/`Max-Age`/`Expires`/`SameSite`/`Secure`/`HttpOnly`）。
+- 重启前后一致性比较改为比较 SHA-256 摘要；旧 Cookie 重放仅在内存中使用原始值发起请求，不落盘、不打印。
+- `cookie-webview-logcat.txt` 与失败现场 `failure-logcat.txt` 在写入前将 JWT 形态、`__Host-fv_session=`/`__Host-fv_csrf=` 赋值及已知运行期敏感值替换为 `[REDACTED:sha256:…]` 占位。
+- 写入证据与日志后，对输出目录（含 JSON、logcat、`failure-*` 与 PNG 截图的原始字节）执行敏感信息扫描并在 evidence 中记录 `artifactScan`（文件清单、命中类型计数）；`result.json` 序列化后再次扫描，命中即判验收失败。
+- **限制**：PNG 截图为压缩像素数据，字节扫描不能证明截图像素中绝无敏感信息；本流程截图仅取应用 UI 页面（不打开 Cookie/DevTools 面板），页面不渲染 Cookie 值。
+
+### 12.3 未验证项
+
+- 实体 Android 真机（仅 CI 模拟器 API 26/34/36）；Android Chrome 设备级；原生 Safari 真机；iOS（无工程）仍为未验证。Playwright WebKit 不等同原生 Safari。生产默认保持 `bearer`，`AUTH_COOKIE_ROLLOUT_ACCEPTED` 门禁不关闭。
