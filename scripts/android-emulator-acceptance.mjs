@@ -416,9 +416,10 @@ export function buildAcceptanceApk(root = DEFAULT_ROOT, { cookieMode = false, ce
       ].join('\n'))
       let manifestAfterSync = fs.readFileSync(manifestPath, 'utf8')
       if (!manifestAfterSync.includes('android:networkSecurityConfig')) {
+        // <application 可能紧跟换行（多行属性格式），必须用单词边界匹配而非固定空格
         manifestAfterSync = manifestAfterSync.replace(
-          '<application ',
-          '<application android:networkSecurityConfig="@xml/network_security_config" '
+          /<application\b/,
+          '<application android:networkSecurityConfig="@xml/network_security_config"'
         )
         fs.writeFileSync(manifestPath, manifestAfterSync)
       }
@@ -2476,7 +2477,8 @@ async function startCookieTestServer(root, certDir) {
       NODE_ENV: 'production',
       AUTH_TRANSPORT: 'cookie',
       AUTH_COOKIE_ROLLOUT_ACCEPTED: 'true',
-      PUBLIC_BASE_URL: COOKIE_TEST_SERVER_URL
+      PUBLIC_BASE_URL: COOKIE_TEST_SERVER_URL,
+      INITIAL_INVITATION_CODE: INVITE_CODE
     }
   })
   return started
@@ -2724,16 +2726,18 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         form.querySelector('input[name="category"]').click();
         return true;
       `)
-      await pageEval(page, `const b = __all('.van-picker__confirm')[0]; if (b) b.click(); return true;`)
-      await sleep(200)
-      await pageEval(page, `__click('.add-form button[type="submit"]'); return true;`)
-      await waitPage(page, `return __hasText(${js('EmuCookieHeirloom')});`, { timeoutMs: 15000, label: '传家宝写入成功' })
-      await sleep(900)
+      await waitPage(page, `return Boolean(document.querySelector('.van-picker__confirm'));`, { timeoutMs: 6000, label: '分类选择器' })
+      await sleep(350)
+      await pageEval(page, `__click('.van-picker__confirm'); return true;`)
+      await sleep(350)
+      await pageEval(page, `const form = document.querySelector('.add-form'); form.querySelector('button[type="submit"]').click(); return true;`)
+      await waitPage(page, `return __all('.card-title').some(n => (n.innerText || '').includes(${js('EmuCookieHeirloom')}));`, { timeoutMs: 8000, label: '传家宝卡片出现' })
+      await sleep(1800) // 等待 500ms 防抖上传 + 网络请求
       const writeReq = cookieEvidence.requestOrigins.filter(e => e.url.includes('/api/data/heirlooms') && e.method === 'PUT').pop()
       assert.ok(writeReq && writeReq.cookieReceived && writeReq.csrfHeader && !writeReq.authorization, 'Cookie 模式数据写入必须携带会话 Cookie + CSRF 且无 Bearer')
       assert.ok(cookieEvidence.unauthorizedBearerHeaders.length === 0, 'Cookie 模式不得出现 Bearer 请求头')
       await navigate(page, `${COOKIE_TEST_SERVER_URL}/heirloom`)
-      await waitPage(page, `return __hasText(${js('EmuCookieHeirloom')});`, { timeoutMs: 20000, label: '重载读回传家宝' })
+      await waitPage(page, `return Boolean(document.querySelector('.heirloom-page')) && __all('.card-title').some(n => (n.innerText || '').includes(${js('EmuCookieHeirloom')}));`, { timeoutMs: 20000, label: '重载后读回传家宝' })
       shot('cookie-02-data-readwrite')
 
       // 强制停止并重启两次：通过 Android 原生 WebView Cookie 存储恢复，绝不手动复制 Cookie
@@ -2760,14 +2764,9 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
 
       // UI 退出登录 → 检查原生 Cookie 真正清除
       await navigate(page, COOKIE_TEST_SERVER_URL)
-      await waitPage(page, `return location.pathname === '/';`, { timeoutMs: 15000, label: '返回首页' })
-      await pageEval(page, `
-        const btn = __all('button').find(b => (b.innerText || b.textContent || '').trim() === '退出');
-        if (!btn) throw new Error('首页未找到退出按钮');
-        btn.click();
-        return true;
-      `)
-      await waitPage(page, `return location.pathname === '/login';`, { timeoutMs: 20000, label: '退出后登录页' })
+      await waitHomeUser(page, TEST_USER.displayName, 20000)
+      await pageEval(page, `__clickText('.van-button', '^退出$'); return true;`)
+      await waitPage(page, `return location.pathname === '/login' && Boolean(document.querySelector('#panel-login'));`, { timeoutMs: 20000, label: '退出后登录页' })
       const afterLogout = await readNativeCookies(page)
       cookieEvidence.nativeCookies.afterLogout = afterLogout
       assert.ok(!afterLogout.some(c => c.name === '__Host-fv_session' && c.value), '退出后原生 WebView 会话 Cookie 必须清除')

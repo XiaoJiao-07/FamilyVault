@@ -78,6 +78,7 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /oldCookieReplayStatus/, '必须验证退出后旧 Cookie 直接请求服务端返回 401')
   assert.doesNotMatch(src, /AUTH_COOKIE_SECURE.*'false'/, '不得为通过验收关闭 Secure')
   assert.match(src, /@raw\/r41_test_ca/, '隔离验收 APK 必须通过 network_security_config 注入测试 CA 信任锚（仅验收构建）')
+  assert.match(src, /replace\(\s*\/<application\\b\//, 'manifest 注入必须用单词边界匹配多行 <application 标签（固定空格会静默注入失败）')
   assert.match(src, /resolveCookieCertDir/, '构建与运行阶段必须共享同一测试证书目录，保证信任锚与服务端证书一致')
   assert.match(src, /r41_test_ca\.pem.*rmSync|rmSync\(cookieCaRawPath/, '构建结束后必须清理测试 CA 原始资源，不得残留仓库')
   assert.equal(fs.existsSync(path.join(ROOT, 'client/android/app/src/main/res/raw/r41_test_ca.pem')), false, '仓库内不得残留测试 CA 资源文件')

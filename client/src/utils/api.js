@@ -767,9 +767,11 @@ export const mediaAPI = {
     try {
       const form = new FormData()
       form.append('image', file)
-      // 第四十一阶段：不可手动设置 Content-Type: multipart/form-data——浏览器/XHR 需要自动生成带 boundary 的
-      // Content-Type；实例默认 application/json 会在 FormData 场景由 axios 自动移除，不可覆写。
-      const data = await request.post('/upload/image', form, {})
+      // 第四十一阶段：显式清除实例默认 application/json（否则 axios 会把 FormData 序列化成 JSON），
+      // 交由浏览器/axios 适配器自动生成带 boundary 的 multipart/form-data，禁止手写缺失 boundary 的字面量。
+      const data = await request.post('/upload/image', form, {
+        headers: { 'Content-Type': undefined }
+      })
       return { success: true, data: data.data }
     } catch (error) {
       return { success: false, message: errorMessage(error, '上传失败') }
@@ -784,6 +786,7 @@ export const mediaAPI = {
       // 服务端要用分享码拼出外部可访问的音频链接，交给语音识别
       form.append('sharecode', getSharecode())
       const data = await request.post('/upload/audio', form, {
+        headers: { 'Content-Type': undefined },
         timeout: 60000
       })
       return { success: true, data: data.data }

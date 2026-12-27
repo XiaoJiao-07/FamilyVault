@@ -5,7 +5,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import crypto from 'node:crypto'
+import axios from 'axios'
 import { startHttpsTestServer } from './tls-test-server.mjs'
 import {
   assertDistBuilt, newTransportContext, snapshotEvents, uiRegister, uiLogout,
@@ -169,6 +171,31 @@ test('6. 未手动设置 Content-Type 不破坏 boundary（客户端 mediaAPI �
   const clientApi = fs.readFileSync(new URL('../client/src/utils/api.js', import.meta.url), 'utf8')
   const uploadBlock = clientApi.slice(clientApi.indexOf('export const mediaAPI'))
   assert.doesNotMatch(uploadBlock, /['"]Content-Type['"]\s*:\s*['"]multipart\/form-data['"]/, 'mediaAPI 不得手动设置缺失 boundary 的 Content-Type')
+  assert.match(uploadBlock, /headers:\s*\{\s*'Content-Type':\s*undefined\s*\}/, 'mediaAPI 必须清除实例默认 application/json，交由运行时生成带 boundary 的 multipart 头')
+  // 真实 axios 行为回归（与 client 实例相同的默认 application/json 配置）：不清除默认头会把 FormData 序列化为 JSON；
+  // 清除后 FormData 必须按 multipart/form-data 且带 boundary 发出（此前 CI Bearer/Cookie 模拟器上传失败即此根因）
+  const received = await new Promise((resolve, reject) => {
+    const srv = http.createServer((req, res) => {
+      const chunks = []
+      req.on('data', c => chunks.push(c))
+      req.on('end', () => {
+        res.end('ok')
+        srv.close()
+        resolve({ contentType: req.headers['content-type'] || '', body: Buffer.concat(chunks).toString('utf8') })
+      })
+    })
+    srv.on('error', reject)
+    srv.listen(0, '127.0.0.1', async () => {
+      try {
+        const inst = axios.create({ baseURL: `http://127.0.0.1:${srv.address().port}`, headers: { 'Content-Type': 'application/json' } })
+        const fd = new FormData()
+        fd.append('image', new Blob([PNG_BYTES], { type: 'image/png' }), 'r41_axios.png')
+        await inst.post('/up', fd, { headers: { 'Content-Type': undefined } })
+      } catch (e) { srv.close(); reject(e) }
+    })
+  })
+  assert.match(received.contentType, /^multipart\/form-data; boundary=/, `axios FormData 必须以带 boundary 的 multipart 发送，实际 ${received.contentType}`)
+  assert.doesNotMatch(received.body, /^\{"image":\{/, 'FormData 不得被序列化为 JSON')
   const s = await loggedInContext()
   try {
     const res = await browserUpload(s.page, {
