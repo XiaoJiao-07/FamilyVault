@@ -733,19 +733,32 @@ class CdpConnection {
     this.listeners = []
   }
 
-  connect(wsUrl) {
+  connect(wsUrl, timeoutMs = 15000) {
     return new Promise((resolve, reject) => {
       let settled = false
       const ws = new WebSocket(wsUrl)
       this.ws = ws
-      ws.addEventListener('open', () => {
+      // WebSocket 握手可能既无 open 也无 error（WebView 渲染进程无响应 / adb forward 半开），必须设置超时避免永久挂起
+      const handshakeTimer = setTimeout(() => {
+        if (settled) return
         settled = true
+        try { ws.close() } catch { /* ignore */ }
+        reject(new Error(`CDP WebSocket 连接超时（${timeoutMs}ms）`))
+      }, timeoutMs)
+      ws.addEventListener('open', () => {
+        if (settled) return
+        settled = true
+        clearTimeout(handshakeTimer)
         resolve()
       })
       ws.addEventListener('error', () => {
-        if (!settled) reject(new Error('CDP WebSocket 连接失败'))
+        if (settled) return
+        settled = true
+        clearTimeout(handshakeTimer)
+        reject(new Error('CDP WebSocket 连接失败'))
       })
       ws.addEventListener('close', () => {
+        clearTimeout(handshakeTimer)
         this.closed = true
         for (const p of this.pending.values()) p.reject(new Error('CDP 连接已关闭'))
         this.pending.clear()
