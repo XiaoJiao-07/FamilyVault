@@ -362,6 +362,10 @@ export async function buildIosApps(args) {
   for (const [name, configuration, conditions] of variants) {
     const derived = path.join(args.workDir, `derived-${name}`)
     fs.rmSync(derived, { recursive: true, force: true })
+    // Xcode 26 的 iOS Simulator SDK 已不再提供 x86_64 模拟器切片；generic 目的地在 Apple Silicon 上
+    // 仍会尝试同时编译 arm64 + x86_64 导致 Capacitor 模块在 x86_64 下找不到 UIKit/Foundation。
+    // 这里显式只编译 runner 本机架构（Apple Silicon 为 arm64），模拟器也运行同一架构。
+    const targetArch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
     const xbArgs = [
       '-project', 'ios/App/App.xcodeproj',
       '-scheme', 'App',
@@ -369,9 +373,11 @@ export async function buildIosApps(args) {
       '-sdk', 'iphonesimulator',
       '-destination', 'generic/platform=iOS Simulator',
       '-derivedDataPath', derived,
-      'build'
+      `ARCHS=${targetArch}`,
+      'ONLY_ACTIVE_ARCH=YES'
     ]
     if (conditions) xbArgs.push(`SWIFT_ACTIVE_COMPILATION_CONDITIONS=${conditions}`)
+    xbArgs.push('build')
     const res = runCmd('xcodebuild', xbArgs, { cwd: clientDir, timeout: 1800000, allowFailure: true })
     const combined = `${res.stdout || ''}\n${res.stderr || ''}`
     writeLog(`xcodebuild-${name}.log`, combined)
