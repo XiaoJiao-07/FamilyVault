@@ -309,6 +309,7 @@ test('iOS 工程接入：Capacitor iOS 依赖、iOS 16 部署目标、SPM 包、
   assert.equal(pbxproj.includes(IOS_BRIDGE_CONDITION), false, '工程文件不得写入验收桥编译条件（只能由验收脚本命令行注入）')
   assert.match(pbxproj, /FvAcceptanceCookieBridge\.swift in Sources/, '验收桥 Swift 文件必须加入 App target Sources（在非验收构建中由 #if 整体排除）')
   assert.match(pbxproj, /IPHONEOS_DEPLOYMENT_TARGET = 16\.0;/, 'iOS 部署目标必须为 16.0')
+  assert.equal((pbxproj.match(/ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;/g) || []).length, 2, '关闭 Xcode 26 自动资源符号生成（避免 GeneratedAssetSymbols 误解析到 Capacitor SPM 内部 Bundle.module）')
   assert.match(pbxproj, /PRODUCT_BUNDLE_IDENTIFIER = com\.familyvault\.app;/)
 
   const scheme = read('client/ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme')
