@@ -578,6 +578,9 @@ jobs:
       - name: CSRF 轮换与多标签页并发（旧令牌失效/并发写不串家庭/迟到响应不覆盖新会话）
         run: node --test e2e/csrf-rotation-multitab-r41.test.mjs
 
+      - name: Cookie 模式认证异常恢复（系统清理 Cookie/后台唤醒/账号切换数据隔离/离线恢复/无 401 循环）
+        run: node --test e2e/auth-recovery-cookie-r43.test.mjs
+
       - name: both → cookie 迁移与回滚隔离演练（不修改生产配置、不撤销真实会话）
         run: node scripts/migration-rollback-drill-r41.mjs
 

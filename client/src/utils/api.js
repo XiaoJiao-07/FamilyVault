@@ -130,6 +130,15 @@ function redirectToIsolation(reason = 'session-clear-failed') {
   } catch { /* 重定向失败时由路由守卫继续阻断 */ }
 }
 
+/**
+ * 第四十三阶段：Cookie 模式会话被服务端判定失效（401/认证检查失败）且本地会话已完整清理时，
+ * 同步清除非凭据的传输元数据（传输模式、旧 CSRF 令牌、CSRF Cookie 名），避免 Cookie 被系统清理后
+ * 残留旧 CSRF 元数据；未完整清理（隔离阻断/旧令牌残留）时保留元数据，确保阻断恢复时仍能携带 CSRF 撤销旧会话。
+ */
+function clearTransportMetadataIfFullyCleared(cleared) {
+  if (cleared && cleared.ok === true) clearAuthTransportMetadata()
+}
+
 request.interceptors.response.use(
   (response) => {
     const config = response.config
@@ -149,6 +158,7 @@ request.interceptors.response.use(
       } else if (requestSessionMatchesCurrent(config)) {
         // 仅当请求使用的 Token + sessionEpoch 仍属于当前活动会话，才执行清理与归档保护
         const cleared = clearSession('unauthorized')
+        clearTransportMetadataIfFullyCleared(cleared)
         error.__sessionCleared = cleared
         if (!cleared.ok) redirectToIsolation(cleared.reason || 'session-clear-failed')
       } else {
@@ -377,6 +387,7 @@ export const authAPI = {
       if (error?.response?.status === 401) {
         // 401 响应拦截器已尝试清理；若清理/归档失败则不得继续进入业务页
         const cleared = error.__sessionCleared || clearSession('unauthorized')
+        clearTransportMetadataIfFullyCleared(cleared)
         if (!cleared.ok) redirectToIsolation(cleared.reason || 'session-clear-failed')
         return {
           loggedIn: false,
@@ -401,6 +412,7 @@ export const authAPI = {
       }
       const priorToken = readStoredTokenSafely()
       const cleared = clearSession('auth-check-failed')
+      clearTransportMetadataIfFullyCleared(cleared)
       if (!cleared.ok && cleared.tokenCleared !== true && priorToken) {
         await revokeTokenBestEffort(priorToken)
       }

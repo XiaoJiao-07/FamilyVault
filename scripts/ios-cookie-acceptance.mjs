@@ -310,6 +310,56 @@ export function selectSimulatorFromList(listJson, deviceFilter = '') {
   return candidates.length ? candidates[0] : null
 }
 
+/**
+ * 第四十三阶段任务四：最低 iOS 版本兼容性探测（纯函数）。
+ * - 只读取 Xcode 已安装的模拟器运行时清单，绝不下载/安装或声称兼容通过；
+ * - 未发现 iOS 16.x 运行时（例如 Xcode 26 runner 仅带 iOS 26.x 运行时）时明确标记 ios16Verified=false；
+ * - deploymentTarget 来自工程文件（当前 16.0），未擅自提高。
+ */
+export function evaluateRuntimeCompatibility({ runtimesJson = null, devicesJson = null, deploymentTarget = '16.0' } = {}) {
+  const runtimes = Array.isArray(runtimesJson?.runtimes) ? runtimesJson.runtimes : []
+  const installedRuntimes = runtimes
+    .filter(r => r && /com\.apple\.CoreSimulator\.SimRuntime\.iOS-/.test(String(r.identifier || '')))
+    .map(r => ({
+      identifier: String(r.identifier || ''),
+      name: String(r.name || ''),
+      version: String(r.version || ''),
+      isAvailable: r.isAvailable === true
+    }))
+    .sort((a, b) => String(b.version).localeCompare(String(a.version), undefined, { numeric: true }))
+  const ios16Runtime = installedRuntimes.find(r => /^iOS[ -]?16(\.|$)/i.test(r.name) || /\.iOS-16[-.]/.test(r.identifier)) || null
+  const latestRuntime = installedRuntimes.find(r => r.isAvailable) || installedRuntimes[0] || null
+  const deviceCounts = {}
+  for (const [runtime, devices] of Object.entries((devicesJson && devicesJson.devices) || {})) {
+    if (!/\.iOS-/.test(runtime)) continue
+    deviceCounts[runtime] = (devices || []).filter(d => d && d.isAvailable === true && /iPhone/i.test(String(d.name || ''))).length
+  }
+  const ios16DeviceCount = ios16Runtime ? (deviceCounts[ios16Runtime.identifier] || 0) : 0
+  const ios16RuntimeAvailable = Boolean(ios16Runtime && ios16Runtime.isAvailable)
+  return {
+    deploymentTarget: String(deploymentTarget || '16.0'),
+    deploymentTargetRaised: false,
+    installedRuntimes,
+    installedIosRuntimeCount: installedRuntimes.length,
+    ios16RuntimeAvailable,
+    ios16Runtime: ios16Runtime ? ios16Runtime.identifier : null,
+    ios16DeviceCount,
+    latestRuntime: latestRuntime ? { identifier: latestRuntime.identifier, name: latestRuntime.name, version: latestRuntime.version } : null,
+    ios16Attempted: false,
+    ios16Verified: false,
+    ios16Status: ios16RuntimeAvailable ? 'available-not-executed-in-r43' : 'runtime-unavailable-on-runner',
+    reason: ios16RuntimeAvailable
+      ? 'runner 已安装 iOS 16 运行时，但本阶段验收脚本未在 iOS 16 运行时上执行完整生命周期，不能声称兼容通过'
+      : 'runner 未安装 iOS 16.x 模拟器运行时；无法在 iOS 16 模拟器上执行，最低版本兼容性保持未验证（不提高最低部署版本）',
+    note: 'Windows 本机无 Xcode 无法探测；探测在 macOS CI 运行阶段执行并把已安装运行时清单写入证据，未安装即明确标记未验证'
+  }
+}
+
+export function parseDeploymentTarget(pbxprojText, fallback = '16.0') {
+  const matches = [...String(pbxprojText || '').matchAll(/IPHONEOS_DEPLOYMENT_TARGET\s*=\s*([0-9]+(?:\.[0-9]+)*)\s*;/g)]
+  return matches.length ? matches[0][1] : fallback
+}
+
 // ---------------------------------------------------------------------------
 // 构建（macOS + Xcode）
 // ---------------------------------------------------------------------------
@@ -632,6 +682,20 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
     })
   })
 
+  const runtimeProbe = xcrun(['list', 'runtimes', '-j'], { allowFailure: true, timeout: 60000 })
+  const runtimeDevicesProbe = xcrun(['list', 'devices', 'available', '-j'], { allowFailure: true, timeout: 60000 })
+  const parseJsonSafe = (text) => { try { return JSON.parse(text) } catch { return null } }
+  const pbxprojText = fs.readFileSync(path.join(args.root, 'client/ios/App/App.xcodeproj/project.pbxproj'), 'utf8')
+  const deploymentTarget = parseDeploymentTarget(pbxprojText)
+  const runtimeCompatibility = evaluateRuntimeCompatibility({
+    runtimesJson: parseJsonSafe(runtimeProbe.stdout),
+    devicesJson: parseJsonSafe(runtimeDevicesProbe.stdout),
+    deploymentTarget
+  })
+  runtimeCompatibility.probeCommand = 'xcrun simctl list runtimes -j'
+  runtimeCompatibility.probeExitStatus = runtimeProbe.status
+  runtimeCompatibility.probeAvailable = Boolean(parseJsonSafe(runtimeProbe.stdout))
+
   const evidence = {
     startedAt: new Date().toISOString(),
     platform: 'ios',
@@ -642,6 +706,24 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
     physicalDevice: {
       verified: false,
       reason: 'CI 仅提供 macOS runner + Xcode iOS Simulator，没有可用 iOS 真机设备；未在真机上执行，不以模拟器结果冒充真机结果'
+    },
+    runtimeCompatibility,
+    sourceModes: {
+      currentReleaseMode: 'remote-https-server-url',
+      productionServerUrl: buildEvidence.productionServerUrl || IOS_PRODUCTION_SERVER_URL,
+      testedSource: {
+        mode: 'remote-https-server-url（隔离等价来源）',
+        pageOrigin: IOS_ACCEPTANCE_BASE_URL,
+        verified: true,
+        note: '验收经 CAPACITOR_SERVER_URL=https://localhost:3101 覆盖 server.url；页面 Origin 为 HTTPS 源，与生产远程 HTTPS server.url 同属 HTTPS 来源形态'
+      },
+      bundledLocalMode: {
+        mode: 'bundled-local-capacitor-scheme',
+        pageOrigin: 'capacitor://localhost',
+        tested: false,
+        verified: false,
+        note: '本阶段未在 iOS 模拟器/真机上运行无 server.url 的本地打包模式；仅服务端 Origin/CSRF 合同由 server 测试覆盖，不能据此声称 WKWebView 下 Secure/__Host- Cookie 可用'
+      }
     },
     tls: {
       cert: path.basename(certPath),
@@ -1003,12 +1085,22 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
       kind: 'ios-wkwebview-cookie-acceptance',
       simulator: sim,
       physicalDevice: evidence.physicalDevice,
+      runtimeCompatibility: {
+        deploymentTarget: runtimeCompatibility.deploymentTarget,
+        installedRuntimes: runtimeCompatibility.installedRuntimes,
+        ios16RuntimeAvailable: runtimeCompatibility.ios16RuntimeAvailable,
+        ios16Verified: runtimeCompatibility.ios16Verified,
+        ios16Status: runtimeCompatibility.ios16Status,
+        latestRuntime: runtimeCompatibility.latestRuntime
+      },
+      sourceModes: evidence.sourceModes,
       phases: Object.fromEntries(Object.entries(evidence.phases).map(([k, v]) => [k, { ok: v.ok, pid: v.pid, launchCounter: v.launchCounter, launchId: v.launchId }])),
       replayStatus: evidence.replay ? evidence.replay.status : null,
       dbSessions,
       checks,
       finishedAt: new Date().toISOString()
     }
+    fs.writeFileSync(path.join(outDir, 'ios-runtime-compatibility.json'), JSON.stringify(runtimeCompatibility, null, 2))
     evidence.checks = checks
     fs.writeFileSync(path.join(outDir, 'ios-webview-evidence.json'), JSON.stringify(evidence, null, 2))
     fs.writeFileSync(path.join(outDir, 'ios-acceptance-result.json'), JSON.stringify(resultSummary, null, 2))
@@ -1230,6 +1322,8 @@ async function main() {
     ok: result.ok,
     simulator: result.simulator,
     physicalDeviceVerified: false,
+    runtimeCompatibility: result.runtimeCompatibility,
+    sourceModes: result.sourceModes,
     replayStatus: result.replayStatus,
     dbSessions: result.dbSessions,
     artifactScan: result.artifactScan,

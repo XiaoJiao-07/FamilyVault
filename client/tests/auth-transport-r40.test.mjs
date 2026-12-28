@@ -56,7 +56,9 @@ const state = {
   familyData: new Map(),
   requests: [],
   seq: 1,
-  userAgent: null
+  userAgent: null,
+  offline: false,
+  meGate: null
 }
 
 function resetServer(mode) {
@@ -67,6 +69,8 @@ function resetServer(mode) {
   state.requests.length = 0
   state.seq = 1
   state.userAgent = null
+  state.offline = false
+  state.meGate = null
   addUser({ id: 1, username: 'alice', displayName: 'Alice', familyId: '11' })
   addUser({ id: 2, username: 'bob', displayName: 'Bob', familyId: '22' })
   state.familyData.set('11', { heirlooms: [{ id: 'a1', title: 'A 家庭传家宝' }] })
@@ -317,6 +321,10 @@ function handleDataPut(req, res, key, body) {
 let baseOrigin = ''
 
 const server = http.createServer((req, res) => {
+  if (state.offline) {
+    req.socket.destroy()
+    return
+  }
   const chunks = []
   req.on('data', chunk => chunks.push(chunk))
   req.on('end', () => {
@@ -337,10 +345,13 @@ const server = http.createServer((req, res) => {
     if (url.pathname === '/api/auth/register' && req.method === 'POST') return handleRegister(req, res, body)
     if (url.pathname === '/api/auth/logout' && req.method === 'POST') return handleLogout(req, res)
     if (url.pathname === '/api/auth/me' && req.method === 'GET') {
-      const auth = resolveAuth(req)
-      if (!auth.ok) return sendJson(res, auth.status, { success: false, reason: auth.reason })
-      const user = state.users.get(auth.session.username)
-      return sendJson(res, 200, { success: true, user: publicUser(user) })
+      return (async () => {
+        if (state.meGate) await state.meGate
+        const auth = resolveAuth(req)
+        if (!auth.ok) return sendJson(res, auth.status, { success: false, reason: auth.reason })
+        const user = state.users.get(auth.session.username)
+        return sendJson(res, 200, { success: true, user: publicUser(user) })
+      })().catch(() => { try { res.destroy() } catch { /* ignore */ } })
     }
     if (url.pathname === '/api/data' && req.method === 'GET') return handleDataGet(req, res)
     const dataMatch = url.pathname.match(/^\/api\/data\/([^/]+)$/)
@@ -702,4 +713,190 @@ test('7. 双轨/Android WebView 协议层兼容：WebView UA 下 Cookie 登录�
   assert.equal(logout.success, true)
   assert.equal(jar.size, 0)
   assert.equal(fake.getItem(TOKEN_KEY), null)
+})
+
+// ---------------- 第四十三阶段任务五：Cookie 模式认证异常恢复 ----------------
+
+test('8. Cookie 被系统清理：路由守卫优雅回到登录页、清理本地标记/归档/旧 CSRF 元数据，且不产生 401 循环', async () => {
+  resetWorld('cookie')
+  await loginCookieUser('alice')
+  assert.equal((await storage.hydrate(true)).ok, true)
+  assert.ok(fake.getItem(TOKEN_KEY))
+  assert.ok(fake.getItem(CSRF_TOKEN_STORAGE_KEY))
+  const { evaluateRouteAccess } = await import('../src/utils/sessionGuard.js')
+
+  // 模拟浏览器/系统清空 Cookie 存储（HttpOnly 会话 Cookie 与非 HttpOnly CSRF Cookie 均消失）
+  jar.delete(SESSION_COOKIE)
+  jar.delete(CSRF_COOKIE)
+  const access = await evaluateRouteAccess(
+    { path: '/heirloom', meta: { requiresAuth: true } },
+    { authAPI, storage, storageImpl: fake }
+  )
+  assert.equal(access.action, 'redirect')
+  assert.equal(access.path, '/login')
+  assert.equal(requestsTo('/api/auth/me', 'GET').length, 1, '仅发起一次 /auth/me 并收到 401')
+
+  assert.equal(fake.getItem(TOKEN_KEY), null, '本地会话标记必须清理')
+  assert.equal(fake.getItem(USER_KEY), null, '本地用户必须清理')
+  assert.equal(fake.getItem(ACTIVE_FAMILY_KEY), null, '活动家庭指针必须清理')
+  assert.equal(fake.getItem(AUTH_TRANSPORT_STORAGE_KEY), null, 'cookie 模式传输标记必须清理')
+  assert.equal(fake.getItem(CSRF_TOKEN_STORAGE_KEY), null, '旧 CSRF 令牌元数据必须清理')
+  assert.equal(fake.getItem(CSRF_COOKIE_NAME_STORAGE_KEY), null, '旧 CSRF Cookie 名必须清理')
+  assert.equal(storage.isIsolationBlocked(), false, '正常清理不应误触隔离阻断')
+  assert.equal(archiveKeys().length, 1, '旧家庭作用域应归档而不是删除')
+
+  // 登录页与再次访问受保护路由都不应再发起任何 /auth/me（无 401 循环）
+  const loginAccess = await evaluateRouteAccess(
+    { path: '/login', meta: { requiresAuth: false } },
+    { authAPI, storage, storageImpl: fake }
+  )
+  assert.equal(loginAccess.action, 'proceed')
+  const retryAccess = await evaluateRouteAccess(
+    { path: '/', meta: { requiresAuth: true } },
+    { authAPI, storage, storageImpl: fake }
+  )
+  assert.equal(retryAccess.action, 'redirect')
+  assert.equal(retryAccess.path, '/login')
+  const countBefore = state.requests.length
+  const dataAfter = await dataAPI.getAll()
+  assert.equal(dataAfter.success, false)
+  assert.equal(dataAfter.reason, 'session-invalidated', '无当前会话时的旧请求 401 被识别为已失效会话而非再次触发清理循环')
+  assert.equal(state.requests.length, countBefore + 1, '无会话时业务请求最多失败一次而非循环重试')
+  assert.equal(requestsTo('/api/auth/me', 'GET').length, 1, '全过程仅一次 401 认证检查')
+})
+
+test('9. Cookie 模式多标签页/多 WebView：旧页面迟到 401 不得清理已切换的新账号与会话元数据', async () => {
+  resetWorld('cookie')
+  await loginCookieUser('alice')
+  const markerA = fake.getItem(TOKEN_KEY)
+  const cookieA = jar.get(SESSION_COOKIE)
+  let releaseMe
+  state.meGate = new Promise(resolve => { releaseMe = resolve })
+  const pendingCheck = authAPI.checkAuth()
+  // 等待旧页面的 /auth/me 已经发出（携带 A 的 Cookie）
+  while (requestsTo('/api/auth/me', 'GET').length < 1) await new Promise(r => setTimeout(r, 10))
+
+  // 另一标签页/WebView 完成 B 登录：Cookie 与本地标记/CSRF 元数据切换为 B
+  await loginCookieUser('bob')
+  const markerB = fake.getItem(TOKEN_KEY)
+  const csrfB = fake.getItem(CSRF_TOKEN_STORAGE_KEY)
+  assert.notEqual(markerB, markerA)
+  assert.equal(jar.get(SESSION_COOKIE), state.sessions.get([...state.sessions.keys()].find(t => state.sessions.get(t).username === 'bob')).token)
+  // 旧会话在服务端被撤销后释放迟到响应：A 请求得到 401
+  state.sessions.get(cookieA).valid = false
+  releaseMe()
+  state.meGate = null
+  const result = await pendingCheck
+
+  assert.equal(result.loggedIn, true, '迟到 401 不应让调用方误判当前会话失效')
+  assert.equal(result.user.username, 'bob')
+  assert.equal(result.sessionChanged, true)
+  assert.equal(fake.getItem(TOKEN_KEY), markerB, 'B 的本地会话标记必须保留')
+  assert.equal(fake.getItem(CSRF_TOKEN_STORAGE_KEY), csrfB, 'B 的 CSRF 元数据必须保留')
+  assert.equal(parseStoredUser().username, 'bob')
+  assert.equal(storage.isIsolationBlocked(), false)
+  assert.equal(jar.get(SESSION_COOKIE) !== undefined, true)
+  const meAfter = await authAPI.checkAuth()
+  assert.equal(meAfter.loggedIn, true)
+  assert.equal(meAfter.user.username, 'bob')
+})
+
+test('10. Cookie 模式账号切换：旧账号数据归档隔离，新账号不继承旧数据与旧 CSRF 元数据', async () => {
+  resetWorld('cookie')
+  await loginCookieUser('alice')
+  assert.equal((await storage.hydrate(true)).ok, true)
+  assert.equal(fake.getItem(ACTIVE_FAMILY_KEY), '11')
+  const { scopeKey } = await import('../src/utils/storage.js')
+  assert.match(fake.getItem(scopeKey('11', 'heirlooms')), /A 家庭传家宝/)
+  const csrfA = fake.getItem(CSRF_TOKEN_STORAGE_KEY)
+
+  // 不先退出，直接登录 B（账号切换）
+  await loginCookieUser('bob')
+  const markerB = fake.getItem(TOKEN_KEY)
+  const cookieB = jar.get(SESSION_COOKIE)
+  assert.match(markerB, /^cookie-session:/)
+  assert.notEqual(fake.getItem(CSRF_TOKEN_STORAGE_KEY), csrfA, 'B 的 CSRF 令牌必须刷新')
+  assert.equal(fake.getItem(CSRF_TOKEN_STORAGE_KEY), state.sessions.get(cookieB).csrf)
+  assert.equal(archiveKeys().length, 1, 'A 的作用域必须归档')
+  assert.match(fake.getItem(archiveKeys()[0]), /A 家庭传家宝/)
+  assert.equal(fake.getItem(scopeKey('11', 'heirlooms')), null, '旧作用域数据不得留在活动存储中')
+
+  const checkB = await authAPI.checkAuth()
+  assert.equal(checkB.loggedIn, true)
+  assert.equal(checkB.user.username, 'bob')
+  assert.equal((await storage.hydrate(true)).ok, true)
+  assert.equal(fake.getItem(ACTIVE_FAMILY_KEY), '22')
+  assert.match(fake.getItem(scopeKey('22', 'heirlooms')), /B 家庭传家宝/)
+  assert.doesNotMatch(fake.getItem(scopeKey('22', 'heirlooms')) || '', /A 家庭传家宝/)
+  assert.equal(parseStoredUser().username, 'bob')
+})
+
+test('11. Cookie 模式网络中断/恢复与后台唤醒：离线不误清会话，恢复后复核有效；会话被撤销时唤醒回到登录页且无循环', async () => {
+  resetWorld('cookie')
+  await loginCookieUser('alice')
+  assert.equal((await storage.hydrate(true)).ok, true)
+  const marker = fake.getItem(TOKEN_KEY)
+  const csrf = fake.getItem(CSRF_TOKEN_STORAGE_KEY)
+  const { installSessionSync } = await import('../src/utils/sessionSync.js')
+  const redirects = []
+  const router = {
+    currentRoute: { value: { path: '/heirloom', query: {} } },
+    replace: (loc) => { redirects.push(loc) }
+  }
+  const dispose = installSessionSync({
+    router,
+    storageImpl: storage,
+    windowImpl: { localStorage: fake, BroadcastChannel: null },
+    verifySession: () => authAPI.checkAuth()
+  })
+  try {
+    // 网络中断：checkAuth 返回网络错误但不清除本地会话、不归档、不跳转
+    state.offline = true
+    const offline = await authAPI.checkAuth()
+    assert.equal(offline.loggedIn, true)
+    assert.equal(offline.networkError, true)
+    assert.equal(fake.getItem(TOKEN_KEY), marker)
+    assert.equal(fake.getItem(USER_KEY) !== null, true)
+    assert.equal(fake.getItem(ACTIVE_FAMILY_KEY), '11')
+    assert.equal(fake.getItem(CSRF_TOKEN_STORAGE_KEY), csrf)
+    assert.equal(archiveKeys().length, 0)
+    assert.equal(storage.isIsolationBlocked(), false)
+
+    // 后台唤醒（网络仍不可用）：复核异常不得登出
+    storage.runResumeHooks('visibility')
+    await new Promise(r => setTimeout(r, 150))
+    assert.equal(redirects.length, 0, '离线唤醒复核不得跳转登录页或阻断页')
+    assert.equal(fake.getItem(TOKEN_KEY), marker)
+    assert.equal(fake.getItem(CSRF_TOKEN_STORAGE_KEY), csrf)
+
+    // 网络恢复：复核成功，会话保持
+    state.offline = false
+    const online = await authAPI.checkAuth()
+    assert.equal(online.loggedIn, true)
+    assert.equal(online.user.username, 'alice')
+    assert.equal(fake.getItem(TOKEN_KEY), marker)
+    assert.equal(fake.getItem(CSRF_TOKEN_STORAGE_KEY), csrf)
+
+    // 后台期间服务端会话被撤销：唤醒复核 401 → 清理并回登录页，无重复跳转/401 循环
+    state.sessions.get(jar.get(SESSION_COOKIE)).valid = false
+    const reqBefore = state.requests.length
+    storage.runResumeHooks('visibility')
+    for (let i = 0; i < 100; i += 1) {
+      if (redirects.length > 0) break
+      await new Promise(r => setTimeout(r, 20))
+    }
+    await new Promise(r => setTimeout(r, 200))
+    assert.equal(redirects.length, 1, '唤醒复核失效只跳转一次')
+    assert.equal(redirects[0].path, '/login')
+    assert.equal(fake.getItem(TOKEN_KEY), null)
+    assert.equal(fake.getItem(USER_KEY), null)
+    assert.equal(fake.getItem(ACTIVE_FAMILY_KEY), null)
+    assert.equal(fake.getItem(AUTH_TRANSPORT_STORAGE_KEY), null)
+    assert.equal(fake.getItem(CSRF_TOKEN_STORAGE_KEY), null)
+    assert.equal(archiveKeys().length, 1)
+    assert.ok(state.requests.length - reqBefore <= 1, '唤醒复核只应产生一次 /auth/me 请求')
+  } finally {
+    dispose()
+    state.offline = false
+  }
 })

@@ -20,9 +20,11 @@ import {
   IOS_REQUIRED_ACCEPTANCE_MARKERS,
   evaluateBuildBoundary,
   evaluateCookieSnapshot,
+  evaluateRuntimeCompatibility,
   evaluateSetCookieContract,
   evaluateStoreState,
   parseArgs,
+  parseDeploymentTarget,
   scanArtifactTree,
   scanBundleForMarkers,
   selectSimulatorFromList
@@ -380,8 +382,7 @@ test('验收脚本本身：Cookie 安全约束与验收配置（不关闭 Secure
   assert.equal(/rejectUnauthorized:\s*true/.test(script), false)
 })
 
-test('CI 工作流：ios-cookie-webview-acceptance（macos-latest / Node 24）执行构建边界+模拟器验收并上传证据', () => {
-  const ci = read('.github/workflows/ci.yml')
+test('CI 工作流：ios-cookie-webview-acceptance（macos-latest / Node 24）执行构建边界+模拟器验收并上传证据', () => {  const ci = read('.github/workflows/ci.yml')
   const jobStart = ci.indexOf('  ios-cookie-webview-acceptance:')
   assert.ok(jobStart > 0, 'CI 必须包含 ios-cookie-webview-acceptance Job')
   const jobText = ci.slice(jobStart)
@@ -398,4 +399,54 @@ test('CI 工作流：ios-cookie-webview-acceptance（macos-latest / Node 24）�
     const script = read('scripts/ios-cookie-acceptance.mjs')
     return script.includes(IOS_PRODUCTION_SERVER_URL) && script.includes(IOS_ACCEPTANCE_BASE_URL)
   }
+})
+
+test('第四十三阶段：最低 iOS 版本探测（iOS 16 运行时缺失必须标记未验证，不提高部署目标，不把最新版本当 iOS 16）', () => {
+  const onlyLatest = {
+    runtimes: [
+      { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-18-5', name: 'iOS 18.5', version: '18.5', isAvailable: true },
+      { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-26-5', name: 'iOS 26.5', version: '26.5', isAvailable: true },
+      { identifier: 'com.apple.CoreSimulator.SimRuntime.watchOS-26-0', name: 'watchOS 26.0', version: '26.0', isAvailable: true }
+    ]
+  }
+  const devices = {
+    devices: {
+      'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [{ name: 'iPhone 17', udid: 'u1', isAvailable: true }]
+    }
+  }
+  const no16 = evaluateRuntimeCompatibility({ runtimesJson: onlyLatest, devicesJson: devices, deploymentTarget: parseDeploymentTarget('IPHONEOS_DEPLOYMENT_TARGET = 16.0;') })
+  assert.equal(no16.deploymentTarget, '16.0')
+  assert.equal(no16.deploymentTargetRaised, false)
+  assert.equal(no16.installedIosRuntimeCount, 2, '只统计 iOS 运行时')
+  assert.equal(no16.ios16RuntimeAvailable, false)
+  assert.equal(no16.ios16Verified, false, '缺少 iOS 16 运行时不得声称兼容通过')
+  assert.equal(no16.ios16Attempted, false)
+  assert.equal(no16.ios16Status, 'runtime-unavailable-on-runner')
+  assert.equal(no16.latestRuntime.identifier, 'com.apple.CoreSimulator.SimRuntime.iOS-26-5')
+  assert.match(no16.reason, /未安装 iOS 16/)
+
+  const with16 = evaluateRuntimeCompatibility({
+    runtimesJson: {
+      runtimes: [
+        { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-16-4', name: 'iOS 16.4', version: '16.4', isAvailable: true },
+        { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-26-5', name: 'iOS 26.5', version: '26.5', isAvailable: true }
+      ]
+    },
+    devicesJson: { devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-16-4': [{ name: 'iPhone 14', isAvailable: true }] } },
+    deploymentTarget: '16.0'
+  })
+  assert.equal(with16.ios16RuntimeAvailable, true)
+  assert.equal(with16.ios16Runtime, 'com.apple.CoreSimulator.SimRuntime.iOS-16-4')
+  assert.equal(with16.ios16DeviceCount, 1)
+  assert.equal(with16.ios16Verified, false, '即使运行时存在，未实际执行完整生命周期仍不得标记已通过')
+
+  assert.equal(parseDeploymentTarget('IPHONEOS_DEPLOYMENT_TARGET = 16.0;\nIPHONEOS_DEPLOYMENT_TARGET = 15.0;'), '16.0')
+  assert.equal(parseDeploymentTarget('no target', '16.0'), '16.0')
+
+  const script = read('scripts/ios-cookie-acceptance.mjs')
+  assert.match(script, /xcrun\(\['list', 'runtimes', '-j'\]/, '验收脚本必须探测 runner 已安装的模拟器运行时')
+  assert.match(script, /runtimeCompatibility,/, '运行时兼容性结果必须写入证据/汇总')
+  assert.ok(script.includes('bundledLocalMode:') && script.includes("pageOrigin: 'capacitor://localhost'") && script.includes('tested: false'), '本地打包来源形态必须明确标记未测试')
+  const pbxproj = read('client/ios/App/App.xcodeproj/project.pbxproj')
+  assert.equal(parseDeploymentTarget(pbxproj), '16.0', '不得未经评估提高最低 iOS 部署版本')
 })
