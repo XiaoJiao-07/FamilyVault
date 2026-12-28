@@ -164,6 +164,11 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /device\.keyevent\(82\)/, '锁屏态必须使用与用户输入等价的 MENU 键解锁（幂等且无需额外权限）')
   assert.match(src, /startApp\(20000\)/, '交互恢复中的 am start 必须设置单轮超时，避免锁屏态每轮挂起 60s 掩盖失败阶段')
   assert.match(src, /restoreSystemUiAfterPermissionStep\(device\)/, 'API 26 权限弹窗验证后必须恢复 SystemUI，避免权限弹窗在 SystemUI 停用/被杀状态关闭后陷入恢复即暂停的失焦态')
+  assert.match(src, /const stalePid = readPid\(\)/, 'SystemUI 恢复必须先识别可能残留的旧进程，不能只凭 pidof 有值就判恢复成功')
+  assert.match(src, /pid !== stalePid/, 'SystemUI 恢复必须等到与残留 pid 不同的新进程')
+  assert.match(src, /pid === candidate/, 'SystemUI 恢复必须确认新进程在 settle 间隔内稳定存在（排除重启即崩溃循环）')
+  assert.doesNotMatch(src, /if \(systemUiDisabled && String\(device\.shell\('pidof com\.android\.systemui'\)/, 'prepareAppInteraction 不得在轮询中反复 force-stop SystemUI（会制造无服务的僵尸进程并使锁屏无法恢复）')
+  assert.match(src, /SystemUI 再次恢复仍未检测到稳定新进程/, '交互准备失败诊断必须如实标注 SystemUI 恢复未确认稳定，不得静默放行')
   assert.match(src, /mWakefulness=/, '前台准备失败诊断必须包含电源/唤醒状态，便于区分休眠与窗口失焦')
   assert.match(src, /collectInteractionDiagnostics\(device\)/, '前台准备失败必须采集电源/窗口策略/Activity 栈诊断，区分休眠、锁屏遮挡与栈状态卡死')
   assert.match(src, /failure-system-state\.json/, 'Bearer 验收失败现场必须落盘完整系统状态（电源/窗口策略/Activity 栈）供复核')
@@ -370,7 +375,8 @@ test('交互前唤醒解锁（API 26 修复）：锁屏显示时用幂等用户�
   assert.equal(isKeyguardShowing(failing), null, '读取失败必须返回未知，不得猜测为已解锁')
 })
 
-test('权限弹窗验证后恢复 SystemUI（API 26 失焦态修复）：先 pm enable，再等待进程拉起，失败交由 finally 复核', async () => {
+test('权限弹窗验证后恢复 SystemUI（API 26 失焦态修复）：必须清掉残留僵尸进程并确认稳定的新进程，失败交由 finally 复核', async () => {
+  // 常规：无残留进程，先 pm enable，再等待新进程连续两次稳定读数
   const calls = []
   let pidChecks = 0
   const dev = {
@@ -383,11 +389,58 @@ test('权限弹窗验证后恢复 SystemUI（API 26 失焦态修复）：先 pm 
       return { status: 0, stdout: '', stderr: '' }
     }
   }
-  const ok = await restoreSystemUiAfterPermissionStep(dev, { maxWaitMs: 1000, intervalMs: 5, settleMs: 1 })
+  const ok = await restoreSystemUiAfterPermissionStep(dev, { maxWaitMs: 2000, intervalMs: 5, settleMs: 1 })
   assert.equal(ok, true)
   assert.equal(calls[0], 'pm enable com.android.systemui', '必须先恢复 SystemUI 启用状态')
   assert.ok(calls.filter(c => c === 'pidof com.android.systemui').length >= 2, '须等待 SystemUI 进程重新拉起')
-  // 超时未拉起：如实返回 false，交由 finally 的恢复校验判定，不静默视为成功
+  assert.ok(!calls.includes('am force-stop com.android.systemui'), '无残留进程时不得多余 force-stop')
+
+  // R45 真实失败现场：pidof 持续报告“已 force-stop 但进程仍存活”的残留 pid=6994（无 StatusBar/KeyguardService，
+  // 锁屏停死在 mKeyguardShowing=true）。必须先 force-stop 清掉残留，且只有出现不同于 6994 的新 pid 并稳定存在才判成功。
+  const staleCalls = []
+  let staleReads = 0
+  const staleDev = {
+    shell: cmd => {
+      staleCalls.push(cmd)
+      if (cmd === 'pidof com.android.systemui') {
+        staleReads += 1
+        if (staleCalls.filter(c => c === 'am force-stop com.android.systemui').length === 0) return { status: 0, stdout: '6994\n', stderr: '' }
+        return { status: 0, stdout: staleReads <= 3 ? '' : '7102\n', stderr: '' }
+      }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+  }
+  const okStale = await restoreSystemUiAfterPermissionStep(staleDev, { maxWaitMs: 2000, intervalMs: 5, settleMs: 1 })
+  assert.equal(okStale, true, '清理残留进程并等到新进程稳定后应判恢复成功')
+  const stopIdx = staleCalls.indexOf('am force-stop com.android.systemui')
+  assert.ok(stopIdx > 0 && staleCalls[0] === 'pm enable com.android.systemui', '必须先 pm enable 再 force-stop 清理残留')
+  const afterStop = staleCalls.slice(stopIdx + 1)
+  assert.ok(afterStop.filter(c => c === 'pidof com.android.systemui').length >= 2, 'force-stop 后必须重新读取新 pid')
+  assert.ok(!afterStop.some(c => c === 'am force-stop com.android.systemui'), '清理残留只执行一次，不得在等待中反复 force-stop')
+
+  // 残留进程始终不退出：超时如实返回 false，交由 finally 的恢复校验与 mCurrentFocus 前台判定，绝不把残留 pid 当成功
+  const zombieDev = {
+    shell: cmd => cmd === 'pidof com.android.systemui' ? { status: 0, stdout: '6994\n', stderr: '' } : { status: 0, stdout: '', stderr: '' }
+  }
+  const okZombie = await restoreSystemUiAfterPermissionStep(zombieDev, { maxWaitMs: 60, intervalMs: 5, settleMs: 1 })
+  assert.equal(okZombie, false, '残留 pid 未更换为新进程时不得判恢复成功')
+
+  // 新进程 pid 每次读取都在变化（重启即崩溃循环）：无法确认稳定，超时如实返回 false
+  let flips = 0
+  const crashLoopDev = {
+    shell: cmd => {
+      if (cmd === 'pidof com.android.systemui') {
+        flips += 1
+        if (flips === 1) return { status: 0, stdout: '', stderr: '' }
+        return { status: 0, stdout: `${flips % 2 ? '7201' : '7202'}\n`, stderr: '' }
+      }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+  }
+  const okCrashLoop = await restoreSystemUiAfterPermissionStep(crashLoopDev, { maxWaitMs: 80, intervalMs: 5, settleMs: 5 })
+  assert.equal(okCrashLoop, false, 'pid 持续变化的崩溃循环不得判恢复成功')
+
+  // 无任何进程：超时如实返回 false
   const noPid = { shell: () => ({ status: 0, stdout: '', stderr: '' }) }
   const ok2 = await restoreSystemUiAfterPermissionStep(noPid, { maxWaitMs: 20, intervalMs: 5, settleMs: 1 })
   assert.equal(ok2, false)

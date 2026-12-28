@@ -1494,19 +1494,46 @@ export function wakeDeviceForInteraction(device) {
 // （mCurrentFocus=null、App resumed → App paused → App stopped、截图全黑），此时仅反复 am start 无法恢复；
 // 先恢复 SystemUI 并等待其进程重新拉起，再由 prepareAppInteraction 唤醒并带回前台。
 // 该恢复是幂等的：finally 中的 guard.restoreAll() 仍会再次执行 pm enable 并回读校验，恢复失败依然判失败。
+// 第四十五阶段补修（R45 真实 API 26 失败现场）：权限步骤循环中的 `am force-stop` 可能恰好命中
+// AMS 刚重新拉起的 SystemUI 进程，留下“进程仍存活（pidof 有值）但 SystemUIService/KeyguardService
+// 已被强制停止”的残留实例。旧实现仅凭 pidof 即判定恢复成功（restored=true），实际系统没有
+// StatusBar/KeyguardService：锁屏永久停留在 mKeyguardShowing=true、mCurrentFocus=null，应用反复 ANR，
+// 后续任何唤醒/解锁输入都无人处理。这里改为：pm enable 后若仍存在 SystemUI 进程，先 force-stop
+// 清掉该残留实例并等待其退出，再等待一个与残留 pid 不同的新进程且稳定存在（间隔 settleMs 连续两次
+// 读到同一 pid）才判定恢复成功；超时或进程持续变化（崩溃循环）一律返回 false，仍由 finally 中
+// guard.restoreAll() 回读校验，并且后续 prepareAppInteraction 仍以 mCurrentFocus 严格判定。
 export async function restoreSystemUiAfterPermissionStep(device, { maxWaitMs = 12000, intervalMs = 500, settleMs = 1200 } = {}) {
   try { device.shell('pm enable com.android.systemui') } catch { /* 仍由 finally 的 guard.restoreAll() 兜底并校验 */ }
+  const readPid = () => {
+    try { return String(device.shell('pidof com.android.systemui').stdout || '').trim().split(/\s+/)[0] || '' } catch { return '' }
+  }
+  const stalePid = readPid()
+  if (stalePid) {
+    // 残留实例不会再提供 StatusBar/KeyguardService，也不会自行退出：显式 force-stop 后由 AMS 重新拉起持久进程
+    try { device.shell('am force-stop com.android.systemui') } catch { /* 失败由后续等待判定 */ }
+    const goneDeadline = Date.now() + Math.min(maxWaitMs, 4000)
+    while (Date.now() < goneDeadline && readPid() === stalePid) {
+      await sleep(200)
+    }
+  }
   const deadline = Date.now() + maxWaitMs
-  let running = false
+  let candidate = ''
   for (;;) {
-    try {
-      if (String(device.shell('pidof com.android.systemui').stdout || '').trim()) { running = true; break }
-    } catch { /* 单次查询失败继续等待 */ }
-    if (Date.now() >= deadline) break
+    const pid = readPid()
+    if (pid && pid !== stalePid) {
+      if (candidate && pid === candidate) {
+        await sleep(settleMs)
+        if (readPid() === candidate) return true
+        candidate = ''
+        continue
+      }
+      candidate = pid
+    } else {
+      candidate = ''
+    }
+    if (Date.now() >= deadline) return false
     await sleep(intervalMs)
   }
-  if (running) await sleep(settleMs)
-  return running
 }
 
 // 采集交互前台的系统状态摘要（仅诊断用，不参与通过判定）：电源/锁屏/Activity 栈状态，
@@ -1527,13 +1554,21 @@ export function collectInteractionDiagnostics(device) {
 }
 
 // 需要真实用户交互（如授权后点击录音）前，把应用稳定带到可交互前台：
-// 唤醒屏幕/收起锁屏 → 关闭系统崩溃弹窗 → 若本脚本停用了 SystemUI，强制停止其被 AMS 重新拉起的实例
-// （避免刚重启的 SystemUI 再次因 keyguard occlusion NPE 崩溃抢占前台）→ am start 把既有任务带回前台
+// 唤醒屏幕/收起锁屏 → 关闭系统崩溃弹窗 → am start 把既有任务带回前台
 // （相当于用户切回应用，不重启进程、不重建页面、不修改应用行为）→ 以系统窗口焦点确认真正可交互，
 // 并观察短暂稳定窗口。
+// 第四十五阶段补修：不再在轮询中反复 force-stop com.android.systemui —— 残留/重启中的 SystemUI 被再次
+// 强制停止后只会留下无 StatusBar/KeyguardService 的僵尸进程，锁屏与状态栏永远无法恢复；若上一步
+// restoreSystemUiAfterPermissionStep 未确认稳定新进程（systemUiDisabled=true），此处只做一次幂等恢复尝试，
+// 且恢复本身不作为通过依据，最终仍以 mCurrentFocus 严格判定。
 async function prepareAppInteraction(device, { systemUiDisabled = false, label = '应用可交互前台' } = {}) {
   let dismissed = 0
   let woke = 0
+  let systemUiNote = ''
+  if (systemUiDisabled) {
+    const recovered = await restoreSystemUiAfterPermissionStep(device)
+    systemUiNote = recovered ? 'SystemUI 已再次恢复；' : 'SystemUI 再次恢复仍未检测到稳定新进程；'
+  }
   for (let round = 0; round < 5; round += 1) {
     if (isAppInForeground(device)) {
       const n = await dismissSystemCrashDialogs(device, 1)
@@ -1542,10 +1577,6 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
       continue
     }
     dismissed += await dismissSystemCrashDialogs(device, 2)
-    // 仅当 SystemUI 仍在运行时强制停止（已被关闭时再 force-stop 可能触发 AMS 重启持久进程并再次 NPE 崩溃抢占焦点）
-    if (systemUiDisabled && String(device.shell('pidof com.android.systemui').stdout || '').trim()) {
-      device.shell('am force-stop com.android.systemui')
-    }
     if (round === 2 || round === 3) {
       // 切到桌面再切回（等价用户按 Home 后回到应用），尝试重置卡住的 Activity 栈/焦点状态
       try { device.keyevent(3) } catch { /* ignore */ }
@@ -1564,7 +1595,7 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
   const sysUiPid = String(device.shell('pidof com.android.systemui').stdout || '').trim()
   const diag = collectInteractionDiagnostics(device)
   const keyguardShowing = isKeyguardShowing(device)
-  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒/Home 重置尝试 ${woke} 次；SystemUI pid=${sysUiPid || 'none'}；锁屏显示=${keyguardShowing === null ? 'unknown' : keyguardShowing}；电源：${diag.power || 'n/a'}；窗口策略：${diag.policy || 'n/a'}；Activity：${diag.activity || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
+  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒/Home 重置尝试 ${woke} 次；${systemUiNote}SystemUI pid=${sysUiPid || 'none'}；锁屏显示=${keyguardShowing === null ? 'unknown' : keyguardShowing}；电源：${diag.power || 'n/a'}；窗口策略：${diag.policy || 'n/a'}；Activity：${diag.activity || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
 }
 
 async function launchFresh(device, localPort, mountTimeout = 30000) {
