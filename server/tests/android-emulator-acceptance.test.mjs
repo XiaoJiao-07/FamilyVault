@@ -40,6 +40,8 @@ import {
   mediaQueryProjectionForApi,
   parseCurrentFocus,
   isAppInForeground,
+  parseKeyguardShowing,
+  isKeyguardShowing,
   wakeDeviceForInteraction,
   restoreSystemUiAfterPermissionStep,
   isTransientAdbFailure,
@@ -157,6 +159,10 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /isAppInForeground/, '前台判定必须基于系统窗口焦点（mCurrentFocus），不得凭应用内状态或仅 ResumedActivity 推断')
   assert.match(src, /dismissSystemCrashDialogs/, '交互前必须关闭可能抢占焦点的系统崩溃弹窗')
   assert.match(src, /wakeDeviceForInteraction\(device\)/, '交互前必须先唤醒可能休眠的设备（KEYCODE_WAKEUP），避免恢复后立即被暂停')
+  assert.doesNotMatch(src, /device\.shell\('wm dismiss-keyguard'\)/, 'API 26 shell 无 CONTROL_KEYGUARD 权限，不得再依赖会被拒绝的 wm dismiss-keyguard')
+  assert.match(src, /isKeyguardShowing\(device\)/, '解锁前后必须只读探测锁屏状态，不能用未知状态冒充已解锁')
+  assert.match(src, /device\.keyevent\(82\)/, '锁屏态必须使用与用户输入等价的 MENU 键解锁（幂等且无需额外权限）')
+  assert.match(src, /startApp\(20000\)/, '交互恢复中的 am start 必须设置单轮超时，避免锁屏态每轮挂起 60s 掩盖失败阶段')
   assert.match(src, /restoreSystemUiAfterPermissionStep\(device\)/, 'API 26 权限弹窗验证后必须恢复 SystemUI，避免权限弹窗在 SystemUI 停用/被杀状态关闭后陷入恢复即暂停的失焦态')
   assert.match(src, /mWakefulness=/, '前台准备失败诊断必须包含电源/唤醒状态，便于区分休眠与窗口失焦')
   assert.match(src, /collectInteractionDiagnostics\(device\)/, '前台准备失败必须采集电源/窗口策略/Activity 栈诊断，区分休眠、锁屏遮挡与栈状态卡死')
@@ -323,19 +329,45 @@ test('应用可交互前台判定（第四十一阶段修复）：必须由系�
   assert.equal(parseCurrentFocus('ResumedActivity: ActivityRecord{x u0 com.familyvault.app/.MainActivity t6}'), null)
 })
 
-test('交互前唤醒设备（API 26 休眠/无焦点恢复）：仅发送幂等唤醒与收起锁屏，不修改设置、不放宽前台判定', () => {
-  const calls = []
-  const dev = {
-    keyevent: code => calls.push(['keyevent', code]),
-    shell: cmd => { calls.push(['shell', cmd]); return { status: 0, stdout: '', stderr: '' } }
+test('交互前唤醒解锁（API 26 修复）：锁屏显示时用幂等用户输入（MENU/上滑）解锁，绝不调用会被 Permission Denial 拒绝的 wm dismiss-keyguard', () => {
+  assert.equal(parseKeyguardShowing('mKeyguardShowing=true\nmKeyguardGoingAway=false'), true)
+  assert.equal(parseKeyguardShowing('mShowingLockscreen=false'), false)
+  assert.equal(parseKeyguardShowing('mAwake=true'), null)
+  // 已解锁：仅唤醒后只读探测到 false，不注入 MENU，保持最小操作
+  const unlockedCalls = []
+  const unlocked = {
+    keyevent: code => unlockedCalls.push(['keyevent', code]),
+    shell: cmd => { unlockedCalls.push(['shell', cmd]); return { status: 0, stdout: 'mKeyguardShowing=false', stderr: '' } }
   }
-  wakeDeviceForInteraction(dev)
-  assert.deepEqual(calls[0], ['keyevent', 224], '必须先发送 KEYCODE_WAKEUP(224)')
-  assert.deepEqual(calls[1], ['shell', 'wm dismiss-keyguard'], '随后尝试收起可能遮挡的锁屏')
-  assert.equal(calls.length, 2, '唤醒只允许这两条幂等命令，不得修改屏幕常亮等系统设置')
-  // 命令失败不得抛出，交由后续焦点校验判定（失败即失败，不放宽）
+  wakeDeviceForInteraction(unlocked)
+  assert.deepEqual(unlockedCalls[0], ['keyevent', 224], '必须先发送 KEYCODE_WAKEUP(224)')
+  assert.ok(unlockedCalls.every(([kind, value]) => kind !== 'keyevent' || value !== 82), '已解锁时不得注入 MENU 键')
+  assert.ok(!unlockedCalls.some(([, value]) => /wm dismiss-keyguard/.test(String(value))), '不得调用无权限的 wm dismiss-keyguard')
+  // 锁屏显示：MENU 键注入后只读探测仍为 true，则按 wm size 计算上滑并再次 MENU
+  const lockedCalls = []
+  let keyguardProbes = 0
+  const locked = {
+    keyevent: code => lockedCalls.push(['keyevent', code]),
+    shell: cmd => {
+      lockedCalls.push(['shell', cmd])
+      if (/dumpsys/.test(cmd)) {
+        keyguardProbes += 1
+        return { status: 0, stdout: 'mKeyguardShowing=true', stderr: '' }
+      }
+      if (cmd === 'wm size') return { status: 0, stdout: 'Physical size: 1080x1920\nOverride size: 720x1280', stderr: '' }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+  }
+  wakeDeviceForInteraction(locked)
+  assert.deepEqual(lockedCalls[0], ['keyevent', 224])
+  assert.ok(lockedCalls.some(([k, v]) => k === 'keyevent' && v === 82), '锁屏态必须注入 MENU 键')
+  assert.ok(lockedCalls.some(([k, v]) => k === 'shell' && v === 'input swipe 360 1050 360 282 200'), '仍锁屏时必须按 Override size 上滑')
+  assert.equal(keyguardProbes >= 2, true, 'MENU 后必须再次只读探测锁屏状态')
+  assert.ok(!lockedCalls.some(([, value]) => /wm dismiss-keyguard/.test(String(value))), '不得调用无权限的 wm dismiss-keyguard')
+  // 命令/探针失败不抛出，交由后续焦点校验判定失败（不静默判成功）
   const failing = { keyevent: () => { throw new Error('boom') }, shell: () => { throw new Error('boom') } }
   assert.doesNotThrow(() => wakeDeviceForInteraction(failing))
+  assert.equal(isKeyguardShowing(failing), null, '读取失败必须返回未知，不得猜测为已解锁')
 })
 
 test('权限弹窗验证后恢复 SystemUI（API 26 失焦态修复）：先 pm enable，再等待进程拉起，失败交由 finally 复核', async () => {

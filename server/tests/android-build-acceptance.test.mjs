@@ -596,4 +596,8 @@ test('第四十一阶段收尾：Gradle 构建边界不可绕过（Release 禁�
     assert.match(doc, /bridge-boundary-evidence\.json/, `${rel} 必须记录反向验证证据文件`)
   }
   assert.match(src, /scanApkForBridgeMarkers\(apkFilePath\)/, '正向验收 Debug 构建后必须做 dex 桥标记扫描（保留 dex 扫描第二道防线）')
+  // 第四十五阶段：Release 签名门禁，缺少 keystore.properties 时禁止静默回退 debug 签名产出 Release APK/AAB
+  const appGradle = fs.readFileSync(path.join(root, 'client/android/app/build.gradle'), 'utf8')
+  assert.match(appGradle, /FV_RELEASE_SIGNING_REQUIRED/, '缺少生产/CI 测试签名时，Release 任务必须在任务图阶段失败并给出固定标记')
+  assert.match(appGradle, /taskGraph\.whenReady[\s\S]*?keystorePropertiesFile\.exists\(\)[\s\S]*?release[\s\S]*?GradleException/, 'Release 签名门禁必须检查 keystore.properties 并阻断所有 Release 任务')
 })

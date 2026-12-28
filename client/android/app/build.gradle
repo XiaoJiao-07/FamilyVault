@@ -63,6 +63,20 @@ if (fvAcceptanceCookieBridge) {
     }
 }
 
+// 第四十五阶段：Release 签名门禁。缺少 client/android/keystore.properties 时，任何 Release 任务在任务图
+// 就绪后、执行前直接失败，禁止静默回退到 debug 签名产出可分发 APK/AAB（正式发布必须使用生产签名；
+// CI 仅由 android-build-acceptance.mjs 生成临时测试签名并清理）。失败标记供测试/流水线识别。
+def fvReleaseSigningGuardMarker = 'FV_RELEASE_SIGNING_REQUIRED'
+gradle.taskGraph.whenReady { graph ->
+    if (!keystorePropertiesFile.exists()) {
+        def fvReleaseTasks = graph.allTasks.findAll { it.name.toLowerCase().contains('release') }
+        if (!fvReleaseTasks.isEmpty()) {
+            def fvNames = fvReleaseTasks.collect { it.path }.take(10).join(', ')
+            throw new GradleException("${fvReleaseSigningGuardMarker}: 缺少 client/android/keystore.properties，禁止 Release 构建回退 debug 签名（检测到 Release 任务：${fvNames}）")
+        }
+    }
+}
+
 android {
     namespace = "com.familyvault.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -88,6 +102,7 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // 任务图期门禁已阻止缺签名构建；保留配置期 fallback 以兼容 Gradle 配置模型，但不会产出 Release 产物
             signingConfig keystorePropertiesFile.exists() ? signingConfigs.create('release') {
                 storeFile rootProject.file(keystoreProperties['storeFile'])
                 storePassword keystoreProperties['storePassword']

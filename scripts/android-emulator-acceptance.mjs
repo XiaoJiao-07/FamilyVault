@@ -917,8 +917,8 @@ class Device {
     this.shell(`am force-stop ${PKG}`)
   }
 
-  startApp() {
-    const res = this.shell(`am start -W -n ${PKG}/.MainActivity`)
+  startApp(timeoutMs = 60000) {
+    const res = this.shell(`am start -W -n ${PKG}/.MainActivity`, { timeout: timeoutMs })
     const text = `${res.stdout}\n${res.stderr}`
     if (res.status !== 0 || !/Status:\s*ok/i.test(text)) {
       throw new Error(`am start 失败：${text.slice(0, 400)}`)
@@ -1441,13 +1441,52 @@ async function dismissSystemCrashDialogs(device, maxRounds = 2) {
   return dismissed
 }
 
-// 唤醒可能处于休眠/锁屏遮挡的设备（仅发送 KEYCODE_WAKEUP 224 并尝试收起锁屏，均为幂等操作，
-// 不修改任何系统设置、不放宽任何前台判定）：API 26 上 SystemUI 被临时停用并强制停止后，设备可能进入
-// 无焦点休眠态（系统日志表现为 App resumed → App paused → App stopped、mCurrentFocus=null、截图全黑），
-// 此时仅反复 am start 只会“恢复后立刻被暂停”；先唤醒屏幕，再由 am start 把既有任务带回前台。
+// 解析 dumpsys 中的锁屏状态：true/false；无法读取或字段不存在时返回 null（不猜测）。
+export function parseKeyguardShowing(text) {
+  const m = String(text || '').replace(/\s+/g, ' ').match(/m(?:KeyguardShowing|ShowingLockscreen)=(true|false)/)
+  return m ? m[1] === 'true' : null
+}
+
+// 读取系统当前是否显示锁屏：先查 Activity 栈的 KeyguardController，再回退窗口策略。
+// 只读诊断；读取失败返回 null，由后续窗口焦点/app start 结果最终判定，不把“未知”当作“已解锁”。
+export function isKeyguardShowing(device) {
+  const probes = [
+    'dumpsys activity activities | grep -E "mKeyguardShowing|mShowingLockscreen"',
+    'dumpsys window policy | grep -E "mKeyguardShowing|mShowingLockscreen"'
+  ]
+  for (const cmd of probes) {
+    try {
+      const value = parseKeyguardShowing(String(device.shell(cmd).stdout || ''))
+      if (value !== null) return value
+    } catch { /* 继续下一个只读探针 */ }
+  }
+  return null
+}
+
+// 唤醒并解锁可能处于休眠/锁屏遮挡的设备：API 26 上 adb shell(uid 2000) 没有 CONTROL_KEYGUARD 权限，
+// 历史实现使用的 `wm dismiss-keyguard` 会被 WindowManager 以 Permission Denial 拒绝（第四十四阶段失败
+// 现场已证实：keyguard 实际仍显示，重复 am start 只会超时）。这里改为与真实用户输入等价的幂等操作：
+// KEYCODE_WAKEUP(224) → MENU 键(82，Android 8 非安全锁屏可解锁) → 仍显示锁屏时按屏幕尺寸上滑并再次 MENU。
+// 不修改系统设置、不授予额外权限、不放宽前台判定；是否真正进入可交互前台仍由 mCurrentFocus 严格证明。
 export function wakeDeviceForInteraction(device) {
-  try { device.keyevent(224) } catch { /* 设备不支持 KEYCODE_WAKEUP 时忽略，仍由 am start 与焦点校验兜底 */ }
-  try { device.shell('wm dismiss-keyguard') } catch { /* 锁屏已关闭或命令不可用时忽略 */ }
+  try { device.keyevent(224) } catch { /* 设备不支持 KEYCODE_WAKEUP 时忽略，仍由后续焦点校验兜底 */ }
+  let showing = isKeyguardShowing(device)
+  if (showing === false) return
+  try { device.keyevent(82) } catch { /* 锁屏键注入失败仍尝试上滑兜底 */ }
+  showing = isKeyguardShowing(device)
+  if (showing !== true) return
+  try {
+    const sizeOut = String(device.shell('wm size').stdout || '')
+    const m = /Override size:\s*(\d+)x(\d+)/.exec(sizeOut) || /Physical size:\s*(\d+)x(\d+)/.exec(sizeOut)
+    if (m) {
+      const w = Number(m[1])
+      const h = Number(m[2])
+      if (w > 0 && h > 0) {
+        device.shell(`input swipe ${Math.round(w / 2)} ${Math.round(h * 0.82)} ${Math.round(w / 2)} ${Math.round(h * 0.22)} 200`)
+      }
+    }
+  } catch { /* 上滑失败不单独抛出，交给最终焦点/锁屏诊断 */ }
+  try { device.keyevent(82) } catch { /* 仍由最终焦点校验判定 */ }
 }
 
 // 权限弹窗验证结束后恢复 SystemUI（API 26 上本脚本曾临时停用并强制停止 SystemUI）：
@@ -1514,7 +1553,7 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
     }
     wakeDeviceForInteraction(device)
     woke += 1
-    try { device.startApp() } catch { /* 交下一轮重试并给出最终状态诊断 */ }
+    try { device.startApp(20000) } catch { /* 交下一轮重试并给出最终状态诊断（单轮 20s 上限，避免 am start -W 在锁屏态长时间挂起） */ }
     await sleep(800)
     if (isAppInForeground(device)) {
       // 短暂观察窗口：确认没有新的系统崩溃弹窗在 am start 后立即重新抢占焦点
@@ -1524,7 +1563,8 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
   }
   const sysUiPid = String(device.shell('pidof com.android.systemui').stdout || '').trim()
   const diag = collectInteractionDiagnostics(device)
-  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒/Home 重置尝试 ${woke} 次；SystemUI pid=${sysUiPid || 'none'}；电源：${diag.power || 'n/a'}；窗口策略：${diag.policy || 'n/a'}；Activity：${diag.activity || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
+  const keyguardShowing = isKeyguardShowing(device)
+  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒/Home 重置尝试 ${woke} 次；SystemUI pid=${sysUiPid || 'none'}；锁屏显示=${keyguardShowing === null ? 'unknown' : keyguardShowing}；电源：${diag.power || 'n/a'}；窗口策略：${diag.policy || 'n/a'}；Activity：${diag.activity || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
 }
 
 async function launchFresh(device, localPort, mountTimeout = 30000) {
@@ -3917,7 +3957,9 @@ async function main() {
     // 关闭锁屏：API 26 模拟器上 GrantPermissionsActivity 触发 KeyguardViewMediator.setOccluded，
     // 旧 SystemUI 会因 NavigationBarFragment 为空反复 NPE 崩溃并弹出 "System UI has stopped" 遮挡权限弹窗
     guard.disableLock()
-    device.shell('wm dismiss-keyguard')
+    // 初始收起可能已显示的锁屏：使用与用户输入等价的幂等唤醒/解锁（adb shell 无 CONTROL_KEYGUARD，
+    // 旧 `wm dismiss-keyguard` 会被 Permission Denial 拒绝）；失败不阻断，后续首次交互前台校验会严格判定。
+    wakeDeviceForInteraction(device)
 
     if (args.cookieAcceptance) {
       const res = await runCookieAcceptance({ device, apiLevel: args.apiLevel, outDir: args.outDir, checks, shots, server, guard, evidence, certDir: args.tlsCertDir })
