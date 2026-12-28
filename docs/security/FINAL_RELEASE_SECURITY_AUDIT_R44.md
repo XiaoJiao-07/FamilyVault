@@ -1,6 +1,6 @@
 # FamilyVault 第四十四阶段：全量代码审计与正式发布阻断项收敛（R44）
 
-- 审计基准：PR #2 `fix/family-switch-data-leak` 最新 HEAD `ceb61bb089f5c1b6b9d55fc24c7957c1780bd590`
+- 审计基准：PR #2 `fix/family-switch-data-leak` 代码基线 `ceb61bb089f5c1b6b9d55fc24c7957c1780bd590`；本报告文档提交为 `80a212bea6af550e0409664c3e8e68757641a6b6`（在 `ceb61bb` 之上仅新增本报告，代码/测试/配置/依赖与 `292c0cc`、`ceb61bb` 完全一致，仅 `docs/security/` 下文档差异）
 - 对比基线：`main` @ `bee2855532c630ecfc8e071cfac48dffe76e1e4c`（`git diff` 统计：229 个变更文件，modified 55 / added 173 / removed 1，+70411 / -3331）
 - PR #2 状态：open，未合并（`merged=false`，`mergeable_state=unstable`）
 - 审计执行：WorkBuddy（2026-12-28，第四十四阶段任务书）
@@ -18,8 +18,8 @@
 | 依赖安全（任务三） | 根 `npm audit` 0 漏洞；依赖门禁 `ok=true`（errors=0/warnings=0）；处置台账 26 条记录：19 fixed / 7 accepted / 0 mitigated；7 项 `plist` High 告警经上游版本复核**无兼容修复版本，维持 accepted，不改为 fixed**（第 5 节）。 |
 | 运行环境（任务四） | Docker 始终非 root；权限门禁 fail-closed；健康检查可反映持久化失败（503）；`.bak` 恢复与恢复标记严格持久化、失败拒绝启动；密钥/凭证无危险默认值。**残余风险：单实例约束无技术层写锁，仅文档+日志+编排约束（P2-1）**（附录 A）。 |
 | 跨平台发布门禁（任务五） | 9 项中：0 项具备"真机/实网"完整证据；iOS WKWebView 仅模拟器通过；Android API 26/34/36 仅模拟器通过；macOS 浏览器仅 Playwright WebKit/Chromium（不等同原生 Safari）；本地打包资源模式未实测；Cookie 长期持久化、客户端版本覆盖率、生产灰度监控、Cookie 回滚演练均未验证（第 6 节）。 |
-| CI 回归（任务七） | 本地：根 22/22、服务端 379 pass + 2 skipped（Linux 专属条件跳过）、客户端 104/104、依赖门禁通过。CI：最新 HEAD `ceb61bb` 的 Run `52267269018` attempt 1 为 **failure**（`android-emulator-acceptance (API 26)` `record-upload` 前台失焦 flake），另有 3 个 job 因 macOS runner 未分配被 cancelled（0 步）、1 个门控 job skipped；同代码树（仅文档差异）上一提交 `292c0cc` 的 Run `52259641546` attempt 4 为 success（18 success + 1 skipped）。第一次失败记录已保留，未以重跑掩盖（附录 B）。 |
-| 是否具备进入最终验收条件 | **有条件具备**。代码与安全维度无未修复 P0/P1，可进入"最终验收（真机/灰度/生产演练）"阶段；但**不具备直接合并/正式发布/开启生产 Cookie 模式的条件**：须先完成第 8 节清单（最新 HEAD CI 全绿、跨平台未验证项实测证据、单实例运维确认、生产灰度与回滚演练）。 |
+| CI 回归（任务七） | 本地：根 22/22、服务端 379 pass + 2 skipped（Linux 专属条件跳过）、客户端 104/104、依赖门禁通过。CI（同一代码树 `292c0cc`→`ceb61bb`→`80a212b`，仅 `docs/security` 文档差异）：Run `52259641546`（`292c0cc`）attempt 4 success；Run `52267269018`（`ceb61bb`）attempt 1 **failure**（`android-emulator-acceptance (API 26)` `record-upload` 前台失焦 flake）+ 3 个 macOS/iOS job cancelled（0 步）；Run `52271733135`（`80a212b`）attempt 1–3 中 iOS 模拟器 job 连续 3 次因 macOS runner 未分配、排队满 15 分钟被 cancelled（0 步；attempt 1 另有 2 个 macOS 浏览器 job 同因取消），attempt 4 iOS job 获分配并在 11:13:05–11:21:42 37/37 通过，**Run 最终 success（18 success + 1 skipped）**。所有首次失败与取消记录均保留（附录 B），未以重跑掩盖。 |
+| 是否具备进入最终验收条件 | **具备进入"最终验收"阶段的条件**：代码与安全维度无未修复 P0/P1，同一代码树 CI Run `52271733135` attempt 4 最终 **success**（18 success + 1 skipped，首次失败/取消记录完整保留）。**不具备直接合并/正式发布/开启生产 Cookie 模式的条件**：跨平台 G1–G9 无真机/生产实证、单实例约束需运维确认、生产灰度与回滚演练未执行（第 8 节）。 |
 
 ---
 
@@ -301,7 +301,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | 111 | `e2e/auth-recovery-cookie-r43.test.mjs` | Cookie 被清理/唤醒后的异常恢复 E2E（无 401 循环） | 断言弱化 | 经 CI `cookie-e2e-and-migration` 执行通过（C） | 自身 | 未逐行 |
 | 112 | `e2e/auth-transport-helper.mjs` | 真实浏览器 Cookie/Bearer 验收公共夹具（HTTPS 自签证书） | 夹具放宽生产强度 | 已登记（C）：头部说明确认不放宽 Secure/Origin/CSRF | 被 e2e 共用 | 未逐行 |
-| 113 | `e2e/browser-cross-platform-r41.test.mjs` | Windows/macOS Chromium/WebKit Cookie 生命周期 | 同上 | CI Windows chromium 通过；macOS chromium/webkit 在 Run `52267269018` 被取消（0 步），此前 Run `52259641546` 通过（C） | 自身 | 未逐行；WebKit 不等同原生 Safari |
+| 113 | `e2e/browser-cross-platform-r41.test.mjs` | Windows/macOS Chromium/WebKit Cookie 生命周期 | 同上 | CI Windows chromium 通过；macOS chromium/webkit 在 Run `52267269018` 被取消（0 步），同一代码树 Run `52271733135` attempt 3 通过（10:41:11–10:42:10），此前 Run `52259641546` 通过（C） | 自身 | 未逐行；WebKit 不等同原生 Safari |
 | 114 | `e2e/cookie-transport-r41.test.mjs` | both/cookie 模式真实浏览器 16 项 | 同上 | 经 CI 执行通过（C） | 自身 | 未逐行 |
 | 115 | `e2e/csrf-rotation-multitab-r41.test.mjs` | CSRF 轮换与多标签页 10 项 | 同上 | 经 CI 执行通过（C） | 自身 | 未逐行 |
 | 116 | `e2e/media-cache-revocation-e2e.test.mjs` | 媒体缓存与撤销 | 同上 | 经 CI 执行通过（C） | 自身 | 未逐行 |
@@ -381,8 +381,8 @@
 | P0-1 | P0 | （历史）家庭切换/数据写入跨家庭污染、退出后旧会话/旧家庭数据可见等泄漏链 | 已在本 PR 前 43 个阶段修复（见第 3 节） | **已修复**（证据见第 3 节）；本轮全量复核未发现残留 P0 |
 | P1-1 | P1 | （历史）写盘失败仍返回成功导致内存/磁盘不一致；`.bak` 恢复后旧会话仍有效；恢复标记清理非持久；媒体备份/恢复可覆盖不同内容文件 | 已修复（第 3 节） | **已修复** |
 | P2-1 | P2 | **单实例约束无技术层强制**：SQLite/sql.js 整库内存 + 单写者，若运维误部署多副本/多进程共享同一数据目录，两个进程各自持有内存快照并互相覆盖主库/`.bak`，可导致已确认写入丢失或数据库损坏。当前仅靠 `docker-compose.yml` `user`/注释、README、运行手册、启动日志提示，无文件锁或互斥检测。 | `server/src/app.js:199` 仅打印单实例提示；`README.md` 单实例声明；`docker-compose.yml` 注释禁止 scale；`deployment-single-instance-r35` 仅文档/配置断言 | **未修复（已声明约束）**；原因：进程级文件锁/单实例强制属架构变更，且单实例限制是产品明确前提，超出本阶段"先证据后针对性修复"的范围；须由发布编排与运维门禁保证（第 8 节） |
-| P2-2 | P2 | **Android API 26 模拟器验收在 `record-upload` 反复出现"无法把应用稳定带到可交互前台"（KeyguardShowing=true / mCurrentFocus=null）**，致 CI 失败：Run `52267269018`（HEAD `ceb61bb`）attempt 1 失败；R43 Run `52259641546` attempt 1–3 同样失败、attempt 4 重跑通过。属于 CI 模拟器/SystemUI 稳定性 flake，不是产品逻辑缺陷（同代码树在模拟器稳定后 22/22 通过）。 | `r44-evidence/run52267269018/api26-fail-attempt1.log`（第 756–783 行）；`r43-evidence/run185/api26-FAIL-attempt*.log` | **未修复**；原因：修复验收脚本的前台稳定逻辑必须在真实 Android 模拟器上验证，本阶段无本地模拟器/Android SDK 运行环境，擅自改动 4081 行验收脚本无法自证不降低验收强度；已保留首次失败记录（附录 B） |
-| P2-3 | P2 | **macOS runner 未分配导致 3 个 job 被取消（0 步）**：Run `52267269018` 中 `browser-cookie-cross-platform (macos-latest / chromium)`、`(macos-latest / webkit)`、`ios-cookie-webview-acceptance` 在 09:34:35 启动后 0 步、09:49:37 被 cancelled；同代码树 Run `52259641546` 重跑通过。 | `r44-evidence/run52267269018-jobs.json`（3 个 job `steps.length===0`、`conclusion=cancelled`） | **未修复（外部基础设施）**；原因：GitHub 托管 macOS runner 排队/配额问题，仓库侧无法修复；需重跑并在发布流程中要求 macOS/iOS job 实际执行 |
+| P2-2 | P2 | **Android API 26 模拟器验收在 `record-upload` 反复出现"无法把应用稳定带到可交互前台"（KeyguardShowing=true / mCurrentFocus=null）**，致 CI 失败：Run `52267269018`（HEAD `ceb61bb`）attempt 1 失败；R43 Run `52259641546` attempt 1–3 同样失败、attempt 4 重跑通过。属于 CI 模拟器/SystemUI 稳定性 flake，不是产品逻辑缺陷（同代码树在模拟器稳定后 22/22 通过；Run `52271733135`（`80a212b`）attempt 1 中 API 26 于 10:02:35–10:08:45 一次通过，进一步佐证为 flake）。 | `r44-evidence/run52267269018/api26-fail-attempt1.log`（第 756–783 行）；`r43-evidence/run185/api26-FAIL-attempt*.log` | **未修复**；原因：修复验收脚本的前台稳定逻辑必须在真实 Android 模拟器上验证，本阶段无本地模拟器/Android SDK 运行环境，擅自改动 4081 行验收脚本无法自证不降低验收强度；已保留首次失败记录（附录 B） |
+| P2-3 | P2 | **macOS runner 未分配导致 macOS/iOS job 排队约 15 分钟后被取消（0 步）**：Run `52267269018` 中 `browser-cookie-cross-platform (macos-latest / chromium)`、`(macos-latest / webkit)`、`ios-cookie-webview-acceptance` 于 09:34:35 启动、09:49:37 被 cancelled（0 步）；Run `52271733135`（`80a212b`）attempt 1（10:02:28→10:17:29）同样 3 个 job cancelled、attempt 2（10:19:42→10:34:42）同样 3 个 cancelled、attempt 3 中 2 个 macOS 浏览器 job 于 10:41:11 获 runner 并 1 分钟内通过而 iOS job 仍于 10:36:08→10:51:09 被 cancelled、attempt 4 iOS job 11:03:02 入队、11:13:05 获 runner、11:21:42 通过（37/37）。同代码树 Run `52259641546` 与 Run `52271733135` attempt 4 最终均通过。 | `r44-evidence/run52267269018-jobs.json`、`r44-evidence/run52271733135-attempt1-jobs.json`、`run52271733135-attempt2-jobs.json`、`run52271733135-attempt3-jobs.json`、`run52271733135-attempt4-jobs.json`（cancelled job 均 `steps.length===0`、`runner_name` 为空） | **未修复（外部基础设施）**；原因：GitHub 托管 macOS runner 排队/配额波动，仓库侧无法修复；发布流程须确保 macOS/iOS job 在最终运行中实际执行并留存证据 |
 | P3-1 | P3 | **归档恢复后同一家庭可能出现多个 owner**：原 owner 离开后成员继任 owner，原 owner 恢复归档时按归档角色恢复为 owner，家庭同时存在两位 owner（`server/tests/family-join.test.mjs:242-263` 明确断言为预期行为）。不构成越权（双方均为原合法 owner，服务端仍按 membership 校验），仅管理语义冗余。 | `familyJoin.js:370`、`:414-420`、`:118`（已有 owner 时 `ensureFamilyOwner` 不降级）；测试第 259–260 行断言两名 owner | **接受（设计取舍）**，未改；如未来需要"单 owner"语义，应在产品层明确规则（如恢复为 member 或仅当无 owner 时恢复 owner） |
 | P3-2 | P3 | **归档恢复的媒体校验/恢复在 DB 事务外执行**：`restoreMembershipArchive` 先 `backupBeforeLeaving` 与 `restoreFamilyMediaSync`（同步 fs + SHA-256 校验、不覆盖已有不同内容文件、幂等），之后才进入 DB 事务；若 DB 事务失败或写盘回滚，已恢复/已备份的媒体文件保留。无数据损坏或越权（严格校验、不覆盖、幂等可重入）。 | `familyJoin.js:373-392`、`mediaIntegrity.js:1040-1206` | **接受（幂等设计）**，未改；同进程单线程同步执行无交错，多实例被禁止，故无并发竞争 |
 | P3-3 | P3 | **公开地理接口 `GET /api/geo/search` 与 `GET /api/geo/reverse` 无认证**（设计为未登录也可用），仅按 IP 内存限流 40 次/分钟，`hits.size>2000` 时整体清空可被用于重置计数；地图搜索参数经 `geoService` 处理，未发现 SSRF/任意 URL 代理。 | `server/src/routes/geo.js:15-62` | **接受（低风险）**，未改；限流为轻量防滥用，非安全边界；如需更强可在网关层限流 |
@@ -531,7 +531,7 @@
    - Docker（`docker-deploy-acceptance`）；
    - Windows NTFS（`windows-ntfs-recovery`）；
    - Node 24/26（`node-runtime-compat`）。
-   - 当前最新 HEAD `ceb61bb` 的 Run `52267269018` 为 failure（P2-2）+ 3 个 cancelled（P2-3），**尚未满足**。
+   - 代码树 `80a212b`（与 `292c0cc`、`ceb61bb` 仅 `docs/security` 文档差异）的 Run `52271733135` 经 attempt 1–4（前 3 次因 macOS runner 未分配导致 iOS 模拟器 job cancelled，见 P2-3）最终 **success**（18 success + 1 skipped；API 26/34/36、Android Cookie WebView 3 档、iOS 模拟器 37/37、Windows/macOS 浏览器、Docker、NTFS、Node 24/26、依赖门禁、Release 验收桥扫描均实际执行并通过）。**本项已达成**（首次失败与取消记录保留于附录 B）；本报告文档提交后的最终 HEAD 运行记录见 PR #2 交付评论。
 2. **跨平台发布门禁 G1–G9 取得实际证据**（第 6 节）：iPhone 真机、iOS 16、Android 实体设备、原生 Safari、本地打包资源模式、Cookie 长期持久化（≥7 天）、客户端版本覆盖率、生产灰度监控、Cookie 回滚演练；缺一项不得启用生产 Cookie-only/both。
 3. **运维确认单实例部署边界（P2-1）**：生产编排保证同一 `database.sqlite` 只有单一写进程（禁止 `--scale N>1`、K8s `replicas>1`、多主机共享卷、滚动更新期间新旧进程并发写）；恢复流程按运行手册执行（`.bak` 自动恢复会导致全部会话撤销并要求重新登录；目录 fsync 不支持时拒绝启动）。
 4. **密钥与首启凭证流程**：生产 `JWT_SECRET` 与 `MEDIA_SECRET` 各自独立强随机（≥32 字节 hex，不同值）；首次初始化由密钥管理注入 `ADMIN_PASSWORD`（≥16 位非弱口令）与 `INITIAL_INVITATION_CODE`；不在日志/工单中留存。
@@ -544,7 +544,7 @@
 
 ## 9. PR #2 是否具备进入最终验收的条件
 
-**结论：有条件具备进入"最终验收"阶段的条件；不具备直接合并、正式发布或开启生产 Cookie 模式的条件。**
+**结论：具备进入"最终验收"阶段的条件；不具备直接合并、正式发布或开启生产 Cookie 模式的条件。**
 
 依据：
 
@@ -553,11 +553,14 @@
    - 未发现未修复的 P0/P1；第 7 节 9 项核心数据安全全部有服务端强制校验与自动化测试证据。
    - 依赖门禁通过（`npm audit` 0，门禁 `ok=true`，7 项 plist 维持 accepted 并附上游无兼容修复的证据）。
    - 运行环境审计（附录 A）：非 root、权限门禁、健康检查、恢复 fail-closed、无危险默认值均通过；仅单实例约束无技术强制（P2-1，已声明并由编排/运维保证）。
-2. **仍不满足直接发布/合并条件的阻断项**：
-   - 最新 HEAD `ceb61bb` 的 CI Run `52267269018` 为 failure（API 26 模拟器 flake，P2-2）且有 3 个 macOS/iOS job 被取消（P2-3），不满足"最新代码完整 CI 通过"。
+2. **CI 回归维度**：
+   - 同一代码树（`292c0cc`、`ceb61bb`、`80a212b`，仅 `docs/security` 文档差异）的 Run `52271733135`（`80a212b`）attempt 4 最终 **success**（18 success + 1 skipped）：iOS 模拟器 37/37、Android API 26/34/36、Android Cookie WebView API 26/34/36、Windows/macOS Chromium 与 macOS WebKit、Docker、Windows NTFS、Node 24/26、依赖安全门禁、Release 验收桥扫描均实际执行并通过；"最新代码完整 CI 通过"已达成。
+   - 首次失败/取消记录未以重跑掩盖：Run `52267269018` attempt 1 的 API 26 flake（P2-2）与 3 个 macOS/iOS job cancelled、Run `52271733135` attempt 1–3 的 macOS runner 排队取消（P2-3）均已登记（附录 B）；CI 稳定性问题需在发布流程中通过重试与人工确认兜底。
+3. **仍不满足直接发布/合并条件的阻断项**：
    - 跨平台发布门禁 G1–G9 均无真机/生产类环境实证（第 6 节），其中 G1–G6 为产品在 iOS 真机/原生 Safari/实体 Android/本地打包/Cookie 长期持久化上的核心未知项。
    - 生产灰度、客户端版本覆盖率、Cookie 回滚演练尚未执行。
-3. **进入最终验收的准入条件**：完成第 8 节第 1 项（最新 HEAD CI 全绿，完整保留首次失败记录）后，可进入最终验收阶段开展 G1–G9 真机/预发验收与灰度演练；最终验收通过并签署后，方可将 `AUTH_TRANSPORT` 由 `bearer` 逐步过渡到 `both`/`cookie` 或合并 PR #2。
+   - 单实例运维边界（P2-1）尚未形成签署的运维确认单。
+4. **进入最终验收的准入条件**：第 8 节第 1 项（最新代码树 CI 全绿，完整保留首次失败记录）已达成；据此可进入最终验收阶段开展 G1–G9 真机/预发验收、灰度与回滚演练，并补齐运维确认单；最终验收通过并签署后，方可将 `AUTH_TRANSPORT` 由 `bearer` 逐步过渡到 `both`/`cookie` 或合并 PR #2。
 
 ---
 
@@ -589,7 +592,7 @@
 
 > 说明：本地为 Windows Node 22（低于项目要求 Node≥24），仅用于快速回归；Node 24/26 与 Linux/macOS/Android/iOS/Docker 以 CI 为准。
 
-### B.2 CI 运行记录：最新 HEAD `ceb61bb` → Run `52267269018`（attempt 1，**首次失败，保留**）
+### B.2 提交 `ceb61bb`（R43 报告文档提交）→ Run `52267269018`（attempt 1，**failure，首次失败记录保留**）
 
 结论：**failure**。19 个 job：14 success、1 failure、3 cancelled、1 skipped。
 
@@ -611,16 +614,31 @@
 | `browser-cookie-cross-platform (macos-latest / webkit)` | **cancelled** | 09:34:35–09:49:37 | 0 steps（同上） |
 | `ios-cookie-webview-acceptance (iOS Simulator / WKWebView)` | **cancelled** | 09:34:35–09:49:37 | 0 steps（同上） |
 
-job 清单证据：`r44-evidence/run52267269018-jobs.json`；PR 状态：`r44-evidence/pr2-state.json`。
+job 清单证据：`r44-evidence/run52267269018-jobs.json`；PR 状态：`r44-evidence/pr2-state.json`。本 Run 为 `ceb61bb`（R43 报告文档提交，代码树与 `292c0cc` 相同）触发的运行；其 3 个 macOS/iOS job 被取消后未在该 Run 上重跑，同一代码树的完整验证由后续 `80a212b` 的 Run `52271733135` 完成（B.4）。
 
 ### B.3 同代码树（仅文档差异）上一提交 `292c0cc` → Run `52259641546`（attempt 4，**success**）
 
 - attempt 1–3 同样在 `android-emulator-acceptance (API 26)` `record-upload` 出现"无法把应用稳定带到可交互前台"失败（日志保存在 `r43-evidence/run185/`：`api26-FAIL-attempt1/2/3.log`）；attempt 4 原样重跑 22/22 通过（bytes=9367、audio/webm、integrity ok，`api26-PASS-attempt4.log`）；该 Run 最终 success（19 job = 18 success + 1 skipped），iOS 模拟器 37/37 通过（`ios-simulator-PASS-attempt1.log`）。
 - 这证明 API 26 失败为模拟器/SystemUI 前台状态 flake，而非代码回归；但按任务书要求，**首次失败记录不被重跑通过掩盖**，已在本表与 P2-2 中完整登记。
 
-### B.4 本报告提交触发的确认运行
+### B.4 提交 `80a212b`（本报告文档提交）→ Run `52271733135`（attempt 1–4，**最终 success**；首次取消记录全部保留）
 
-本报告为纯文档新增（不改代码/测试/门禁/依赖）。提交推送后将触发新的 PR CI 运行；其 run 编号、各 attempt 的首次失败（若发生）与最终结论将写入 PR #2 交付评论（与本附录同口径：保留全部失败记录与原因，不以重跑掩盖）。截至本报告定稿，最新 HEAD `ceb61bb` 的完整 CI 尚未达到全绿，第 9 节结论已据此给出。
+同一代码树（`80a212b` 仅新增本报告文档；代码/测试/配置/依赖与 `292c0cc`、`ceb61bb` 完全一致）。19 个 job 的最终结果：18 success + 1 skipped（`android-api24-emulator` 门控跳过）。
+
+| Attempt | 触发方式 | 时间（UTC） | 结果 | 说明 |
+| --- | --- | --- | --- | --- |
+| 1 | push 自动触发 | 10:02:28–10:17:31 | **failure** | 15 success + 1 skipped + **3 cancelled**：`ios-cookie-webview-acceptance`、`browser-cookie-cross-platform (macos-latest / chromium)`、`(macos-latest / webkit)` 均 `steps.length===0`、`runner_name` 为空，入队约 15 分钟后被取消；`android-emulator-acceptance (API 26)` 于 10:02:35–10:08:45 一次通过 |
+| 2 | `rerun-failed-jobs` | 10:19:42–10:34:44 | **failure** | 重跑的 3 个 macOS/iOS job 再次全部 cancelled（0 步，10:19:42→10:34:42，入队约 15 分钟） |
+| 3 | `rerun-failed-jobs` | 10:36:08–10:51:10 | **failure** | 2 个 macOS 浏览器 job 于 10:41:11 获 runner 并分别于 10:42:00 / 10:42:10 通过；`ios-cookie-webview-acceptance` 仍 cancelled（0 步，10:36:08→10:51:09） |
+| 4 | `rerun-failed-jobs` | 11:03:02–11:21:43 | **success** | iOS job 11:03:02 入队、11:13:05 获 runner（GitHub Actions 1000001524）、11:21:42 通过（10 步）；其余 17 success + 1 skipped 保持 |
+
+- iOS 验收结果（attempt 4，`IOS_ACCEPTANCE_RESULT`）：`ok=true`，模拟器 iPhone 17 / iOS 26.5，37/37 检查 pass，`replayStatus=401`，`artifactScan.ok=true (filesScanned=19, hits=[])`；`physicalDeviceVerified=false`、`ios16RuntimeAvailable=false`、`ios16Verified=false`、`ios16Status=runtime-unavailable-on-runner`、`sourceModes.testedSource=remote-https-server-url（隔离等价来源，pageOrigin https://localhost:3101）`、`bundledLocalMode.tested=false`。
+- 失败性质：attempt 1–3 均为 GitHub 托管 macOS runner 未分配（0 步、空 runner 名、固定约 15 分钟被取消），与代码无关；按任务书要求全部保留（P2-3）。
+- 证据：`r44-evidence/run52271733135.json`、`run52271733135-jobs.json`（attempt 4 全部 job）、`run52271733135-attempt1-jobs.json` / `-attempt2-jobs.json` / `-attempt3-jobs.json` / `-attempt4-jobs.json`、`run52271733135/ios-success-attempt4.log`、`runs-80a212b.json`。
+
+### B.5 本报告文档提交后的最终 HEAD 运行
+
+本报告为纯文档新增（不改代码/测试/门禁/依赖）。其最终提交推送后触发的新 CI 运行编号、各 attempt 的首次失败（若发生）与最终结论，记录于 PR #2 交付评论（与本附录同口径：保留全部失败记录与原因，不以重跑掩盖）。截至本附录定稿，同一代码树的完整 CI 已由 Run `52271733135` attempt 4 达到全绿（18 success + 1 skipped），第 9 节结论据此给出。
 
 ---
 
@@ -635,4 +653,7 @@ job 清单证据：`r44-evidence/run52267269018-jobs.json`；PR 状态：`r44-ev
 | `runs-ceb61bb.json` / `runs-recent.json` / `pr2-state.json` | Run 列表与 PR #2 状态 |
 | `run52267269018-jobs.json` | Run `52267269018` 全部 19 个 job 结果与步骤 |
 | `run52267269018/api26-fail-attempt1.log` | API 26 首次失败完整日志（864 行） |
+| `runs-80a212b.json` / `run52271733135.json` | `80a212b` 触发运行列表与 Run `52271733135` 状态（attempt 1–4） |
+| `run52271733135-jobs.json` / `run52271733135-attempt1..4-jobs.json` | Run `52271733135` 各 attempt 全部 job 结果（attempt 1–3 的 macOS/iOS cancelled 记录） |
+| `run52271733135/ios-success-attempt4.log` | iOS 模拟器验收 attempt 4 通过日志（含 `IOS_ACCEPTANCE_RESULT` 37/37） |
 | `r43-evidence/run185/`（上一阶段保留） | Run `52259641546` 各 attempt 日志（API 26 FAIL×3 / PASS、iOS PASS） |
