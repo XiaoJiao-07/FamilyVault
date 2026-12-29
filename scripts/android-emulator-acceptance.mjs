@@ -3968,6 +3968,20 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
         console.log(`[android-cookie] WebView 探测：${JSON.stringify(webView)}`)
       }
 
+      // 第四十六阶段补修（API 34 首文档竞态）：注册/登录前的首个文档即验证原生测试桥可见。
+      // 根因：验收 MainActivity 曾在 super.onCreate() 之后才 addJavascriptInterface，晚于 Capacitor
+      // 在 Bridge 构造中执行的首个 webView.loadUrl(appUrl)；WebView 113 上偶发首文档未携带 JS 接口，
+      // 且 SPA 全程不重建文档，注册后重试 8s 也无法恢复。修复后将注册提前到 load() 覆写中（loadUrl 之前），
+      // 此处首屏探测真实证明桥在首个文档即存在；若仍缺失（构建未启用验收桥），立即以明确错误失败。
+      const startupBridgeProbe = await nativeInspect('启动首屏原生桥探活')
+      cookieEvidence.nativeBridgeStartupProbe = {
+        checkedAt: 'first-route-ready-before-register',
+        ok: startupBridgeProbe.ok === true,
+        action: startupBridgeProbe.action,
+        rawValueIncluded: startupBridgeProbe.rawValueIncluded,
+        webViewMajor: webView.major
+      }
+
       // 欢迎页 → 登录/注册页
       if (env.path === '/welcome' || await pageEval(page, `return Boolean(document.querySelector('.welcome-page'));`)) {
         await waitPage(page, `return Boolean(document.querySelector('.welcome-page button'));`, { timeoutMs: 15000, label: '欢迎页开始按钮' })

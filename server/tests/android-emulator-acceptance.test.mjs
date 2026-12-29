@@ -342,6 +342,38 @@ test('第四十一阶段补修：WebView < 74 getCookie 平台缺陷（SameSite 
   assert.match(src, /bridgeMethods: bridge && \(typeof bridge === 'object' \|\| typeof bridge === 'function'\) \? Object\.keys\(bridge\) : \[\]/, '诊断只能返回方法名，不得返回值')
 })
 
+test('第四十六阶段（API 34 Cookie 桥首文档竞态修复）：验收 MainActivity 必须在 Capacitor 首个 loadUrl 之前注册原生测试桥，且安装状态按 WebView 实例幂等', () => {
+  const acceptanceMain = fs.readFileSync(path.join(ROOT, 'client/android/app/src/acceptanceBridge/java/com/familyvault/app/MainActivity.java'), 'utf8')
+  const bridgeJava = fs.readFileSync(path.join(ROOT, 'client/android/app/src/acceptanceBridge/java/com/familyvault/app/AcceptanceCookieBridge.java'), 'utf8')
+  const standardMain = fs.readFileSync(path.join(ROOT, 'client/android/app/src/standardBridge/java/com/familyvault/app/MainActivity.java'), 'utf8')
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+
+  // 根因：BridgeActivity.onCreate 先 setContentView（布局含 R.id.webview）再调用 this.load()，
+  // 而 load() 内创建 Bridge 会立即 webView.loadUrl(appUrl)。此前在 super.onCreate() 之后才 install，
+  // addJavascriptInterface 晚于首个 loadUrl，WebView 113（API 34）偶发首文档丢失 JS 接口且 SPA 不重建文档。
+  assert.match(acceptanceMain, /@Override\s+protected void load\(\)\s*\{/, '验收 MainActivity 必须覆写 load() 以在 Bridge 创建/首个 loadUrl 之前注册测试桥')
+  const loadBody = acceptanceMain.slice(acceptanceMain.indexOf('protected void load()'))
+  const installIdx = loadBody.indexOf('AcceptanceCookieBridge.install(webView)')
+  const superLoadIdx = loadBody.indexOf('super.load()')
+  assert.ok(installIdx >= 0, 'load() 覆写内必须调用 AcceptanceCookieBridge.install(webView)')
+  assert.ok(superLoadIdx > installIdx, '必须先 install 再调用 super.load()（super.load() 会立即 loadUrl 首个文档）')
+  assert.match(acceptanceMain, /findViewById\(com\.getcapacitor\.android\.R\.id\.webview\)/, 'load() 覆写必须从已 setContentView 的 Capacitor 布局取 R.id.webview（此时 WebView 已存在且尚未 loadUrl）')
+  assert.doesNotMatch(standardMain, /AcceptanceCookieBridge|protected void load\(\)/, '正式构建 MainActivity 不得包含测试桥或其 load() 覆写')
+
+  // 安装状态必须按 WebView 实例幂等：进程级布尔会让 Activity/WebView 重建后的新实例被误判为已安装而永久缺少测试桥
+  assert.doesNotMatch(bridgeJava, /AtomicBoolean\s+INSTALLED\b/, '不得使用进程级布尔 INSTALLED 阻止新 WebView 重新注册测试桥')
+  assert.match(bridgeJava, /Map<WebView, Boolean>\s+INSTALLED_WEBVIEWS\s*=\s*Collections\.synchronizedMap\(new WeakHashMap<>\(\)\)/, '安装状态必须按 WebView 实例记录（WeakHashMap，键弱引用不阻止回收）')
+  assert.match(bridgeJava, /if \(INSTALLED_WEBVIEWS\.containsKey\(webView\)\) return;/, '同一 WebView 重复 install 必须幂等')
+  assert.match(bridgeJava, /INSTALLED_WEBVIEWS\.put\(webView, Boolean\.TRUE\)/, '注册成功后记录该 WebView 实例已安装')
+
+  // 脚本：首个文档（注册前）即探测原生桥可见性，证明桥在首文档存在而不是依赖注册后的 8s 重试
+  assert.match(src, /nativeInspect\('启动首屏原生桥探活'\)/, 'Cookie 验收必须在注册前探测首屏原生桥可见性')
+  assert.match(src, /nativeBridgeStartupProbe\s*=\s*\{[\s\S]*?checkedAt: 'first-route-ready-before-register'/, '证据必须记录首屏桥探测（注册前）')
+  const startupIdx = src.indexOf("nativeInspect('启动首屏原生桥探活')")
+  const registerIdx = src.indexOf("shot('cookie-01-register')")
+  assert.ok(startupIdx > 0 && registerIdx > startupIdx, '首屏桥探测必须发生在提交注册表单（cookie-01-register 截图）之前')
+})
+
 test('应用可交互前台判定（第四十一阶段修复）：必须由系统窗口焦点指向本应用证明，ResumedActivity/页面内状态不足以证明', () => {
   const dev = focusInfo => ({ device: 1, focusInfo: () => focusInfo })
   // 可交互前台：mCurrentFocus 窗口即本应用 MainActivity

@@ -14,11 +14,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 第四十一阶段补修：仅验收构建（Gradle -PfvAcceptanceCookieBridge=true）编译的 Cookie 持久化测试桥。
@@ -36,7 +38,9 @@ public final class AcceptanceCookieBridge {
     static final String JS_INTERFACE_NAME = "__fvNativeCookieBridge";
     private static final String[] TRACKED_COOKIES = { "__Host-fv_session", "__Host-fv_csrf" };
     private static final long TASK_TIMEOUT_SECONDS = 30L;
-    private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
+    // 第四十六阶段补修：按 WebView 实例记录是否已注册 JS 接口（WeakHashMap 键弱引用，不阻止 WebView 回收）。
+    // 旧实现使用进程级布尔 INSTALLED：Activity/WebView 重建后新实例会被误判为"已安装"而永久缺少测试桥。
+    private static final Map<WebView, Boolean> INSTALLED_WEBVIEWS = Collections.synchronizedMap(new WeakHashMap<>());
 
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "fv-cookie-io");
@@ -52,13 +56,16 @@ public final class AcceptanceCookieBridge {
     private AcceptanceCookieBridge() {
     }
 
-    /** 在 UI 线程调用：注册 JS 接口。重复调用无副作用。 */
+    /** 在 UI 线程调用：注册 JS 接口。同一 WebView 实例重复调用无副作用；新 WebView 实例会重新注册。 */
     public static void install(WebView webView) {
         if (webView == null) return;
-        if (!INSTALLED.compareAndSet(false, true)) return;
-        cookieManager = CookieManager.getInstance();
-        mainHandler = new Handler(Looper.getMainLooper());
-        webView.addJavascriptInterface(new AcceptanceCookieBridge(), JS_INTERFACE_NAME);
+        synchronized (INSTALLED_WEBVIEWS) {
+            if (INSTALLED_WEBVIEWS.containsKey(webView)) return;
+            cookieManager = CookieManager.getInstance();
+            mainHandler = new Handler(Looper.getMainLooper());
+            webView.addJavascriptInterface(new AcceptanceCookieBridge(), JS_INTERFACE_NAME);
+            INSTALLED_WEBVIEWS.put(webView, Boolean.TRUE);
+        }
     }
 
     /** 读取 CookieManager.getCookie(url) 中跟踪的 Cookie 名称、存在状态与 SHA-256 摘要（绝不返回原始值）。 */
