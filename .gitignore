@@ -68,3 +68,11 @@ client/android/keystore.properties
 
 # 本地截图与调试脚本
 .shots/
+
+# 第五十阶段（R50）原型本地产物：隔离演示数据与运行证据不入库
+client/dist-prototype/
+r50-demo/
+r50-demo-backup-*/
+r50-evidence/*
+!r50-evidence/r50-e2e-result.json
+!r50-evidence/e2e-run.log

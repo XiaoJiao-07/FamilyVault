@@ -123,9 +123,14 @@ const REQUIRED_SCHEMA_COLUMNS = {
 
 // 第二十阶段：Schema v3 新增 auth_sessions。旧版本（v1/v2）数据库允许启动后由迁移补齐该表，
 // 只有声明为 v3 及以上的数据库才要求该表/列已存在（防止 v3 库缺失会话表时被误判为完整）。
+// 第四十九阶段：Schema v4 新增家庭共享相册表；v4 数据库必须包含对应表与关键列。
 const VERSIONED_REQUIRED_SCHEMA_COLUMNS = {
   3: {
     auth_sessions: ['id', 'user_id', 'expires_at', 'revoked_at']
+  },
+  4: {
+    family_albums: ['id', 'family_id', 'name', 'cover_media_id', 'created_by', 'deleted_at', 'version'],
+    family_album_items: ['id', 'family_id', 'album_id', 'media_id', 'uploaded_by', 'captured_at', 'added_at', 'deleted_at', 'version']
   }
 }
 

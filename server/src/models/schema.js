@@ -22,6 +22,69 @@ export const AUTH_SESSIONS_SQL = `
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
   `
 
+/**
+ * 第四十九阶段（R49）：家庭共享相册 Schema（Schema v4 增量，纯新增表/索引，不修改既有表数据）。
+ *
+ * 设计要点：
+ * - family_albums 与 family_album_items 都带 family_id，并在数据库层通过复合外键
+ *   (album_id, family_id) → family_albums(id, family_id) 与 (media_id, family_id) → media_files(id, family_id)
+ *   保证相册、相册项与原始媒体必须属于同一家庭，禁止跨家庭引用；
+ * - family_album_items 对 (album_id, media_id) 设唯一约束：同一媒体在同一相册只能有一条关联记录，
+ *   软删除后重新添加复用并恢复原记录，避免重复关联；
+ * - 媒体物理文件与 media_files 记录只属于既有媒体系统：删除相册/移除相册项只做软删除，
+ *   绝不删除 media_files 记录或物理文件；当既有媒体系统真正删除媒体记录时，
+ *   通过 ON DELETE CASCADE / SET NULL 自动清理关联与封面引用，避免悬挂外键；
+ * - 所有删除均为软删除（deleted_at/deleted_by），支持回收站与恢复；
+ * - 复用既有 version 乐观锁字段（每次变更原子递增）与 runPersistedMutation 持久化边界。
+ */
+export const ALBUM_SCHEMA_SQL = `
+    -- 复合外键所依赖的父表唯一索引：保证 (id, family_id) 组合可被外键引用
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_media_files_id_family ON media_files(id, family_id);
+
+    -- 家庭共享相册
+    CREATE TABLE IF NOT EXISTS family_albums (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      family_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT,
+      cover_media_id INTEGER,
+      created_by INTEGER NOT NULL,
+      created_at DATETIME NOT NULL,
+      updated_at DATETIME NOT NULL,
+      deleted_at DATETIME,
+      deleted_by INTEGER,
+      version INTEGER NOT NULL DEFAULT 1,
+      UNIQUE (id, family_id),
+      FOREIGN KEY (family_id) REFERENCES families(id),
+      FOREIGN KEY (created_by) REFERENCES users(id),
+      FOREIGN KEY (deleted_by) REFERENCES users(id),
+      FOREIGN KEY (cover_media_id) REFERENCES media_files(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_family_albums_family ON family_albums(family_id, deleted_at, updated_at DESC);
+
+    -- 相册照片关联
+    CREATE TABLE IF NOT EXISTS family_album_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      family_id INTEGER NOT NULL,
+      album_id INTEGER NOT NULL,
+      media_id INTEGER NOT NULL,
+      uploaded_by INTEGER NOT NULL,
+      captured_at DATETIME,
+      added_at DATETIME NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      deleted_at DATETIME,
+      deleted_by INTEGER,
+      version INTEGER NOT NULL DEFAULT 1,
+      UNIQUE (album_id, media_id),
+      FOREIGN KEY (album_id, family_id) REFERENCES family_albums(id, family_id) ON DELETE CASCADE,
+      FOREIGN KEY (media_id, family_id) REFERENCES media_files(id, family_id) ON DELETE CASCADE,
+      FOREIGN KEY (uploaded_by) REFERENCES users(id),
+      FOREIGN KEY (deleted_by) REFERENCES users(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_album_items_album ON family_album_items(album_id, deleted_at, captured_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_album_items_family ON family_album_items(family_id, deleted_at, uploaded_by);
+  `
+
 export const SCHEMA_SQL = `
     -- 采访对象表
     CREATE TABLE IF NOT EXISTS interviewees (
@@ -239,7 +302,7 @@ export const SCHEMA_SQL = `
     CREATE INDEX IF NOT EXISTS idx_memberships_user ON family_memberships(user_id);
     CREATE INDEX IF NOT EXISTS idx_family_data_family ON family_data(family_id);
     CREATE INDEX IF NOT EXISTS idx_media_family ON media_files(family_id);
-  ` + AUTH_SESSIONS_SQL
+  ` + AUTH_SESSIONS_SQL + ALBUM_SCHEMA_SQL
 
 /**
  * 数据库 Schema 版本与迁移机制（第十一阶段）：
@@ -247,13 +310,14 @@ export const SCHEMA_SQL = `
  * - 版本 1 是引入版本控制前的基线（旧生产库 user_version = 0，按旧基线处理）；
  * - 版本 2：补全 media_files.sha256 列与 family_join_archives 表（纯增量、可重复执行）；
  * - 版本 3（第二十阶段）：新增 auth_sessions 表与索引，支持会话绑定的媒体授权撤销（纯增量、可重复执行）；
+ * - 版本 4（第四十九阶段）：新增 family_albums / family_album_items 家庭共享相册表与索引（纯增量、可重复执行）；
  * - 所有建表 + 迁移 + 版本号更新在同一 SQLite 事务内完成，任一步失败整体 ROLLBACK，
  *   内存数据库回到迁移前状态；启动流程在 applySchema 成功前不会保存数据库文件，
  *   因此不会产生「半完成数据库」覆盖原文件；
  * - 已处于目标版本时不重复执行迁移；若数据库版本高于当前代码支持版本（降级场景）
  *   直接拒绝启动，要求使用快照/升级后的版本恢复，避免旧代码误写新结构。
  */
-export const CURRENT_SCHEMA_VERSION = 3
+export const CURRENT_SCHEMA_VERSION = 4
 export const BASELINE_SCHEMA_VERSION = 1
 
 const SCHEMA_MIGRATIONS_TABLE_SQL = `
@@ -323,6 +387,14 @@ export function applySessionTableMigration(database) {
   database.run(AUTH_SESSIONS_SQL)
 }
 
+/**
+ * 版本 4 增量迁移（幂等）：新增 family_albums / family_album_items 及索引，不删除/改写任何既有表或数据。
+ * 注意：该函数本身不做事务控制；正式启动迁移由 applySchema() 在事务中调用。
+ */
+export function applyAlbumSchemaMigration(database) {
+  database.run(ALBUM_SCHEMA_SQL)
+}
+
 export const SCHEMA_MIGRATIONS = [
   {
     version: 2,
@@ -336,6 +408,13 @@ export const SCHEMA_MIGRATIONS = [
     description: '新增 auth_sessions 会话表与索引（会话绑定媒体授权撤销，纯增量、幂等）',
     up(database) {
       applySessionTableMigration(database)
+    }
+  },
+  {
+    version: 4,
+    description: '新增 family_albums / family_album_items 家庭共享相册表与索引（纯增量、幂等）',
+    up(database) {
+      applyAlbumSchemaMigration(database)
     }
   }
 ]
