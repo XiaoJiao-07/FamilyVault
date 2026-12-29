@@ -365,15 +365,26 @@ export function validateOwnerRecord(record) {
   return { ok: errors.length === 0, errors }
 }
 
+/** 校验 POSIX 锁文件/目录权限位必须“恰好”为 0600/0700：既不能缺少属主读写/执行位，也不得向组/其他用户开放任何位。 */
+export function lockPermissionProblem(mode, isDir) {
+  if (typeof mode !== 'number' || !Number.isFinite(mode)) return null
+  const required = isDir ? 0o700 : 0o600
+  const perms = mode & 0o777
+  if ((perms & required) !== required || (perms & ~required) !== 0) {
+    return { required, actual: perms }
+  }
+  return null
+}
+
 function inspectPosixOwnership(stat, fsImpl, expectedUid, { isDir, label }) {
   if (process.platform === 'win32') return null
   const getuid = typeof process.getuid === 'function' ? process.getuid() : null
   if (expectedUid != null && typeof stat.uid === 'number' && getuid != null && stat.uid !== getuid) {
     return { code: LOCK_ERROR_CODES.LOCK_INSECURE_PERMISSIONS, message: `${label} 属主 UID ${stat.uid} 与当前进程 UID ${getuid} 不一致（可能被其他用户篡改/替换），拒绝自动处理` }
   }
-  const required = isDir ? 0o700 : 0o600
-  if (typeof stat.mode === 'number' && (stat.mode & required) !== required) {
-    return { code: LOCK_ERROR_CODES.LOCK_INSECURE_PERMISSIONS, message: `${label} 权限位 ${(stat.mode & 0o777).toString(8)} 不满足至少 0${(required).toString(8)}，拒绝自动处理` }
+  const permProblem = lockPermissionProblem(stat.mode, isDir)
+  if (permProblem) {
+    return { code: LOCK_ERROR_CODES.LOCK_INSECURE_PERMISSIONS, message: `${label} 权限位 ${permProblem.actual.toString(8)} 必须恰好为 0${permProblem.required.toString(8)}（不得向组/其他用户开放，也不得缺少属主权限），拒绝自动处理` }
   }
   return null
 }

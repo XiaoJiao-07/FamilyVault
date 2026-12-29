@@ -41,6 +41,7 @@ import {
   defaultProbeProcessIdentity,
   evaluateOwnerLiveness,
   validateOwnerRecord,
+  lockPermissionProblem,
   inspectExistingLock,
   acquireInstanceLock,
   verifyInstanceLockHeld,
@@ -514,6 +515,24 @@ test('篡改/损坏锁路径拒绝启动：普通文件/符号链接/owner.json 
   }
 
   for (const dir of cases) safeRm(dir)
+})
+
+test('lockPermissionProblem：POSIX 锁权限必须恰好为 0600/0700，不得缺少属主权限或向组/其他用户开放（Linux CI 回归）', () => {
+  // 正常值
+  assert.equal(lockPermissionProblem(0o100600, false), null, 'owner.json 0600（含 S_IFREG）必须通过')
+  assert.equal(lockPermissionProblem(0o040700, true), null, '锁目录 0700（含 S_IFDIR）必须通过')
+  // 开放组/其他用户位：Linux 上曾因只检查 required 位被置位而漏判 0644/0755，导致拒绝启动测试失败
+  for (const [mode, isDir] of [[0o100644, false], [0o100666, false], [0o100604, false], [0o040755, true], [0o040777, true], [0o040701, true]]) {
+    const problem = lockPermissionProblem(mode, isDir)
+    assert.ok(problem, `mode 0${(mode & 0o777).toString(8)} isDir=${isDir} 必须被判为不安全`)
+    assert.equal(problem.actual, mode & 0o777)
+    assert.equal(problem.required, isDir ? 0o700 : 0o600)
+  }
+  // 缺少属主权限位
+  assert.ok(lockPermissionProblem(0o100400, false), '0400 owner.json 缺少写位必须拒绝')
+  assert.ok(lockPermissionProblem(0o040500, true), '0500 锁目录缺少写位必须拒绝')
+  // 非数值 mode（Windows 语义）不误报
+  assert.equal(lockPermissionProblem(undefined, false), null)
 })
 
 test('锁记录 dataDir 指向不同物理目录（复制/恢复残留）：隔离清理外来锁后重新获取，原目录锁不受影响', async () => {
