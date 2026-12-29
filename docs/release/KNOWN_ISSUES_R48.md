@@ -51,4 +51,4 @@
 
 | ID | 事项 | 证据 |
 |---|---|---|
-| KI-48-21 | GitHub 托管 macOS arm64 runner 容量排队 15 分钟导致 Run 203–206 与纯文档 Run 208/209 的必需 Job 被系统自动取消（iOS 或 macOS Chromium） | 已将 macOS Chromium 分流至 `macos-15-intel`（测试/超时/断言不变，arm64 形态已在 Run 202 通过）；iOS Job 需保持 Xcode arm64，权威完整代码 CI 证据为 Run 207 `completed/success` |
+| KI-48-21 | GitHub 托管 macOS arm64 runner 容量排队 15 分钟导致 Run 203–206 与纯文档 Run 208/209 的必需 Job 被系统自动取消（iOS 或 macOS Chromium） | 已将 macOS Chromium 分流至 `macos-15-intel`（测试/超时/断言不变，arm64 形态已在 Run 202 通过）；iOS Job 需保持 Xcode arm64，权威完整代码 CI 证据为 Run 207（`ef409ef`）与 Run 210（R48 最终 HEAD `8d9e070`）均 `completed/success` |

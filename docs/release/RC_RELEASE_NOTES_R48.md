@@ -16,6 +16,7 @@
 | **结论：两者之间是否只有文档变化** | **是，仅 1 个 Markdown 报告文件变化，零运行时代码/CI/脚本差异** | `git diff --stat ef409ef..b3d6733` |
 | 纯文档提交触发的 CI | [Run 208](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52485155752)（`23af108`）、[Run 209](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52487732020)（`b3d6733`）：均 17 success + 1 cancelled（`ios-cookie-webview-acceptance` 托管 arm64 runner 排队 15 分钟未获 runner）+ 1 skipped；无测试失败 | `r47-evidence/run208-jobs-final.json`、`run209-jobs-final.json` |
 | R48 阶段变更性质 | **文档与发布验收证据**；未改认证模式、未改 SQLite/sql.js 架构、未引入 Redis、未改 CI 门禁、未删测试 | `docs/release/` 与本次修改清单 |
+| **R48 最终 HEAD 完整 CI** | **`8d9e070`** → [Run 210](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52495530797) `completed/success`（18 success + 1 按设计 skipped，09:54:29Z–10:12:24Z）；与 `ef409ef` 之间仅文档变化 | `r48-evidence/run210-jobs-final.json`、`art-ios-210/ios-acceptance-result.json` |
 
 ## 2. RC 功能清单（与当前真实代码一致）
 
