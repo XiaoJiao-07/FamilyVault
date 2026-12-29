@@ -241,6 +241,7 @@ distributionSha256Sum=a1bb7e9651ef09e4cd9a62d471564e0ee23b5757e5f21fd7358d7cfc21
 | [Run 205](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52478371062) | `25394f9` | 08:05:44Z | `completed/failure` | 17 success + 1 cancelled（macOS Chromium 未获 runner）+ 1 skipped；iOS success；详见 §9.4 |
 | [Run 206](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52480782629) | `07581c3` | 08:21:36Z | `completed/failure` | 16 success + 3 cancelled（全部 macOS arm64 Job 未获 runner）+ 1 skipped |
 | [Run 207](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52483290111) | `ef409ef` | 08:37:53Z | **`completed/success`** | 18 success + 1 按设计 skipped；macOS Chromium 分流至 `macos-15-intel`（测试/超时/断言不变），详见 §9.5 |
+| [Run 208](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52485155752) | `23af108` | 08:50:02Z | `completed/failure` | 纯文档提交；17 success + 1 cancelled（iOS arm64 runner 容量排队 15 分钟）+ 1 skipped；详见 §9.6 |
 | [Run 201](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52461905358)（R46 基线） | `6c99a2c` | 06:08:38Z | `completed/success` | 18 success + 1 skipped，R46 安全基线 |
 
 ### 9.2 Run 202（`49939fe`）逐 Job 状态与失败日志
@@ -299,6 +300,10 @@ Run 207（08:37:53–08:48:14Z）**18 success + 0 failure + 0 cancelled + 1 skip
 
 Run 207 iOS 产物 `ios-cookie-webview-evidence`（artifact `18128822396`）核验：`ios-acceptance-result.json` `ok:true`；`evidence.requestLifecycle={"total":29,"finished":29,"unfinishedCount":0,"unfinished":[]}`；4 个 `simulator-network-*.log` 已生成；`physicalDevice.verified=false`、`sourceModes.bundledLocalMode.tested=false, verified=false`，如实保留未验证项。**OBS-46-5 在 Run 203/204/205/207 多次 iOS 真实运行中均未复现，但无法证明已根除，继续作为观察项跟踪。**
 
+### 9.6 Run 208（纯报告提交 `23af108`）与最终状态说明
+
+Run 208（08:50:02–09:05:04Z）为纯文档提交（仅新增本报告，代码与 `ef409ef` 完全一致）：17 success + 1 cancelled + 1 skipped。被取消的是 `ios-cookie-webview-acceptance (iOS Simulator / WKWebView)`（job `162369184727`，08:50:02–09:05:03Z，`runner_name=""`、`steps=[]`），同样是托管 macOS arm64 runner 排队 15 分钟未获资源；同次 `macos-15-intel / chromium` 与 `macos-latest / webkit` 均 success。该取消不是代码或测试失败，**最终代码与 CI 配置的完整绿色 CI 证据为 Run 207（`completed/success`）**。
+
 ---
 
 ## 10. 未解决问题、风险、退出条件与下一阶段建议
@@ -326,7 +331,7 @@ Run 207 iOS 产物 `ios-cookie-webview-evidence`（artifact `18128822396`）核�
 | 1. 没有未解决的 P0/P1 安全问题 | **满足** | §0、§7 |
 | 2. 身份认证、家庭数据隔离和媒体访问权限经过验证 | **满足** | §7 行 1–3，本地 E2E 与 CI 实测 |
 | 3. 数据库单实例锁和持久化机制经过验证 | **满足** | §7 行 4（26/26×3 + 演练 + Docker） |
-| 4. 所有要求执行的 CI 项目通过 | **满足** | §9.5 Run 207 `completed/success`（18 success + 1 按设计 skipped）；Node 24/26、API 26/34/36、iOS WKWebView、NTFS、Windows/macOS Chromium、macOS WebKit、Docker、Cookie E2E、迁移回滚、Android 构建、Build and Smoke 全部 success |
+| 4. 所有要求执行的 CI 项目通过 | **满足（最终代码/CI Run 207）** | §9.5 Run 207 `completed/success`（18 success + 1 按设计 skipped）；Node 24/26、API 26/34/36、iOS WKWebView、NTFS、Windows/macOS Chromium、macOS WebKit、Docker、Cookie E2E、迁移回滚、Android 构建、Build and Smoke 全部 success。纯文档提交 Run 208 的 iOS arm64 runner 容量取消如实记录于 §9.6 |
 | 5. 所有跳过项和无法验证项都有明确说明 | **满足** | §4、§7、§10.1 |
 | 6. 剩余风险有记录、有依据、有后续处理建议 | **满足** | §7.9、§10.2、§10.4 |
 | 7. 最终审计报告完整 | **满足** | 本报告十项内容齐全 |
