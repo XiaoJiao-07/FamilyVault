@@ -628,14 +628,20 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
   const sim = selectSimulatorFromList(JSON.parse(listRes.stdout), args.device)
   if (!sim) throw new Error(`未找到可用的 iPhone 模拟器${args.device ? `（--device ${args.device}）` : ''}；请确认 Xcode 已安装 iOS Simulator Runtime`)
   xcrun(['boot', sim.udid], { allowFailure: true, timeout: 120000 })
+  const bootStartedAt = Date.now()
   xcrun(['bootstatus', sim.udid, '-b'], { timeout: 420000 })
+  const bootElapsedMs = Date.now() - bootStartedAt
 
   // 3. 仅在模拟器信任库安装测试 CA（与服务端同一张证书），不关闭 ATS、不改生产信任
   const certPath = path.join(args.tlsCertDir, 'localhost-cert.pem')
   if (!fs.existsSync(certPath)) throw new Error(`未找到测试证书 ${certPath}（请先执行构建阶段生成/信任同一张 localhost 测试证书）`)
+  const kcStartedAt = Date.now()
   const kc = xcrun(['keychain', sim.udid, 'add-root-cert', certPath], { allowFailure: true, timeout: 60000 })
   if (kc.error || kc.status !== 0) {
-    throw new Error(`向 iOS 模拟器信任库安装 localhost 测试 CA 失败（xcrun simctl keychain add-root-cert）：${sanitizeSensitiveText(`${kc.stderr || ''}${kc.stdout || ''}`).text.slice(-400)}`)
+    // 诊断信息包含 bootstatus/keychain 耗时与退出码/错误对象（不含证书内容或任何敏感值）；
+    // 失败仍直接抛出，不做自动重试、不降低信任门槛。
+    const detail = sanitizeSensitiveText(`${kc.stderr || ''}${kc.stdout || ''}`).text.slice(-400)
+    throw new Error(`向 iOS 模拟器信任库安装 localhost 测试 CA 失败（xcrun simctl keychain add-root-cert；bootElapsedMs=${bootElapsedMs}, keychainElapsedMs=${Date.now() - kcStartedAt}, status=${kc.status}, error=${kc.error ? kc.error.message : 'null'}）：${detail}`)
   }
 
   // 4. 安装验收 App（先卸载确保全新容器与存储）
