@@ -187,3 +187,18 @@ CI（`.github/workflows/ci.yml`）：
 
 - 本节复核为第三十九阶段任务五（依赖与发布风险持续复核），无新增依赖、无锁文件变更；`npm audit` total=0 与门禁 ok 仍**不解读为已修复**。
 - 第 7–10 节及更早的审计数据为当时状态，保留作历史证据。
+
+## 12. 第四十六阶段复核与更新（2026-12-29）
+
+| 范围 | 复核结果 |
+|---|---|
+| `npm audit`（全部依赖）与 `--omit=dev` | **0 项**（critical 0 / high 0 / moderate 0 / low 0）；门禁 `GATE_RESULT={"ok":true,"errors":0,"warnings":0}`（本机 2026-12-29 实跑） |
+| server 生产依赖闭包 | **107 包、0 个安装脚本、0 critical / 0 high**（无 `plist`/`capacitor`） |
+| 处置记录 | `docs/security/dependency-dispositions.json` 仍为 26 条 = 19 项 `fixed` + 7 项 `plist` 工具链 `accepted`；本阶段未修改依赖版本、锁文件或 overrides，未将 accepted 改为 fixed、未删除记录 |
+| 锁文件复核 | `package-lock.json` `lockfileVersion=3`、795 个包；除 2 个 workspace 本地链接（`familyvault-client`→`client`、`familyvault-server`→`server`，`link:true` 无 integrity 属正常）外全部含 integrity 且 `resolved` 仅指向 `registry.npmjs.org` |
+
+### 12.1 7 项 `plist` High 复核（维持 accepted）
+
+- 锁文件实际版本：`plist@3.1.1`、`simple-plist@1.3.1`、`xcode@4.0.0`、`native-run@2.1.0`、`@capacitor/cli@9.2.0`、`@capacitor/assets@4.0.0`、`@trapezedev/project@7.1.13`；依赖链与第 10、11 节一致，无变化。
+- 结论：维持 7 项 `accepted`；`npm audit` total=0 **不解读为已修复**；不强制 override 不兼容的 ESM 主版本；仅构建/开发机工具链，不进入 server 生产闭包与 APK/iOS 运行时产物。详见 `docs/security/FINAL_RELEASE_SECURITY_AUDIT_R46.md` 第 5.2 节。
+- 第 7–11 节及更早的审计数据为当时状态，保留作历史证据。
