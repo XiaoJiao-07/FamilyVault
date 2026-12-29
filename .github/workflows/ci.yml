@@ -594,7 +594,11 @@ jobs:
         include:
           - os: windows-latest
             engine: chromium
-          - os: macos-latest
+          # R47：macOS Chromium 分流至 Intel 托管 runner（macos-15-intel），
+          # 与 macos-latest（arm64）的 WebKit/iOS 作业错峰，规避托管 macOS arm64 容量排队 15 分钟被系统取消；
+          # 测试命令、浏览器引擎、超时与断言完全不变，仍为真实 macOS Chromium 验收，并额外覆盖 x64 架构。
+          # macos-latest（arm64）/ chromium 已在 R47 Run 202（commit 49939fe）真实通过。
+          - os: macos-15-intel
             engine: chromium
           - os: macos-latest
             engine: webkit
