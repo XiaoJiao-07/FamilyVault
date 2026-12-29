@@ -912,6 +912,9 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
         run('docker', ['volume', 'create', '--label', `com.docker.compose.project=${project}`, '--name', volume], { env: process.env, timeout: 30000 })
       }
       run('docker', ['cp', `${container}:/app/data/.`, seedDir], { env: process.env, timeout: 60000 })
+      // 第四十六阶段：实例锁目录是运行时互斥状态，不属于数据快照/旧卷种子；若把它复制进种子卷，迁移会（正确地）拒绝或破坏锁权限，
+      // 且新容器会看到属于旧容器 hostname 的残留锁。这里与生产备份/迁移口径保持一致：先移除实例锁目录再构造种子。
+      fs.rmSync(path.join(seedDir, '.familyvault-instance.lock'), { recursive: true, force: true })
 
       const seedCode = [
         "const fs=require('fs'),path=require('path'),crypto=require('crypto');",

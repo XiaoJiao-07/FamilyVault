@@ -182,6 +182,38 @@ test('第三十四/四十六阶段（P3-3）：isInside 不误伤以 ".." 开头
   assert.throws(() => assertBackupLocation(parent, path.join(parent, '..foo')), /备份目录不得位于数据目录内部/, '..foo 真正位于数据目录内时必须拒绝')
 })
 
+test('第四十六阶段（P0 回归）：数据卷存在 .familyvault-instance.lock 时迁移必须前置拒绝，不创建锁/标记/备份且不修改数据', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-migration-instance-lock-'))
+  try {
+    const dataDir = path.join(root, 'data')
+    const backupDir = path.join(root, 'backup')
+    const { io } = makeVirtualFs()
+    seedFixture(root, { dataDir, backupDir, io })
+    const lockDir = path.join(dataDir, '.familyvault-instance.lock')
+    fs.mkdirSync(lockDir, { mode: 0o700 })
+    fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: 4321, hostname: 'other-container' }), { mode: 0o600 })
+    const dbBefore = crypto.createHash('sha256').update(fs.readFileSync(path.join(dataDir, 'database.sqlite'))).digest('hex')
+    const result = await runMigration(baseOptions(dataDir, backupDir), { fsImpl: io, processUid: 0, faults: { handleSignals: false } })
+    assert.equal(result.ok, false)
+    assert.equal(result.status, MIGRATION_STATUS.PREFLIGHT_REJECTED, '必须在前置阶段拒绝')
+    assert.match(String(result.message), /familyvault-instance\.lock/, '错误信息必须明确指出实例锁目录')
+    assert.equal(result.lock.status, 'not-created', '拒绝前不得创建迁移锁')
+    assert.equal(result.marker.status, 'absent', '拒绝前不得创建迁移标记')
+    assert.equal(fs.existsSync(lockDir), true, '拒绝迁移不得删除或改动实例锁目录')
+    assert.equal(fs.existsSync(path.join(lockDir, 'owner.json')), true)
+    assert.equal(fs.existsSync(path.join(dataDir, MIGRATION_MARKER)), false)
+    assert.equal(fs.existsSync(path.join(dataDir, LOCK_FILE)), false)
+    assert.equal(fs.readdirSync(backupDir).filter(n => n.startsWith('familyvault-volume-backup-')).length, 0, '拒绝前不得创建备份目录')
+    const dbAfter = crypto.createHash('sha256').update(fs.readFileSync(path.join(dataDir, 'database.sqlite'))).digest('hex')
+    assert.equal(dbAfter, dbBefore, '拒绝迁移不得修改数据库')
+    assert.equal(fs.readFileSync(path.join(dataDir, 'uploads', 'a.bin'), 'utf8'), 'upload-content')
+    assert.equal(io.lstatSync(dataDir).uid, 0, '拒绝迁移不得改动数据属主')
+    assert.equal(fs.existsSync(path.join(dataDir, 'familyvault-volume-migrated.json')), false)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('故障注入点清单与参数门禁', () => {
   assert.deepEqual([...FAULT_NAMES].sort(), [
     'backup-dir-fsync', 'backup-file-close', 'backup-file-fsync',

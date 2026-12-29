@@ -1129,6 +1129,13 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     await checkpoint('preflight-realpaths', state, faults, () => aborted)
 
     setStage(state, 'preflight-marker')
+    // 第四十六阶段：应用实例锁（.familyvault-instance.lock）是运行时互斥状态，不属于迁移数据。
+    // 存在该目录说明应用可能仍在运行或异常退出后残留实例锁；若被当作数据递归迁移会破坏锁权限/把旧属主带到新卷，
+    // 导致后续服务启动被实例锁门禁拒绝（INSECURE_PERMISSIONS / HELD_OTHER_HOST）。必须在改动任何数据前拒绝迁移。
+    const instanceLockDir = path.join(options.dataDir, '.familyvault-instance.lock')
+    if (fsImpl.existsSync(instanceLockDir)) {
+      throw new Error('数据卷存在应用实例锁目录 .familyvault-instance.lock（应用可能正在运行或异常退出残留），拒绝迁移；请先停止服务并确认实例锁已释放（见运行手册第 34 节）后再执行迁移')
+    }
     if (fsImpl.existsSync(state.markerPath)) {
       state.markerPreexisting = true
       const consistent = markerOwnershipConsistent(options.dataDir, options.expectedUid, options.expectedGid, io)
