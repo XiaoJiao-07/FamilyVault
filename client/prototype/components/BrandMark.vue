@@ -1,92 +1,36 @@
 <template>
-  <svg
-    class="brand-mark"
-    :width="size"
-    :height="size"
-    viewBox="0 0 64 64"
-    role="img"
-    :aria-label="ariaLabel"
-  >
-    <!-- 极简房屋轮廓 + 抽象字母 K：单一连续几何线条，可独立作为应用图标 -->
-    <template v-if="variant === 'mono'">
-      <path
-        d="M32 10.5 54.5 28.5V53a4.5 4.5 0 0 1-4.5 4.5H14A4.5 4.5 0 0 1 9.5 53V28.5Z"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="3.4"
-        stroke-linejoin="round"
-      />
-      <path
-        d="M26.8 23.5v18M38.6 23.5 28.8 32.5l9.8 9"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="3.4"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </template>
-
-    <template v-else>
-      <defs>
-        <mask :id="maskId">
-          <path d="M32 10.5 54.5 28.5V53a4.5 4.5 0 0 1-4.5 4.5H14A4.5 4.5 0 0 1 9.5 53V28.5Z" fill="#fff" />
-          <path
-            d="M26.8 23.5v18M38.6 23.5 28.8 32.5l9.8 9"
-            fill="none"
-            stroke="#000"
-            stroke-width="4"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </mask>
-      </defs>
-      <rect v-if="variant === 'app'" width="64" height="64" rx="14" :fill="iconBg" />
-      <rect
-        v-if="variant === 'app'"
-        width="64"
-        height="64"
-        rx="14"
-        :fill="iconFg"
-        :mask="`url(#${maskId})`"
-      />
-      <rect
-        v-else
-        width="64"
-        height="64"
-        :fill="variant === 'on-dark' ? iconFg : 'currentColor'"
-        :mask="`url(#${maskId})`"
-      />
-    </template>
+  <svg class="brand-mark" :width="size" :height="size" viewBox="0 0 64 64" role="img" :aria-label="ariaLabel">
+    <rect v-if="variant === 'app'" width="64" height="64" rx="14" :fill="bg" />
+    <!-- B 并肩（默认）：三代人并肩剪影 -->
+    <g v-if="logo === 'B'" :fill="fg">
+      <circle cx="20" cy="24" r="5.2"/><path d="M11 48c0-7 4-11 9-11s9 4 9 11v2H11z"/>
+      <circle cx="44" cy="24" r="5.2"/><path d="M35 48c0-7 4-11 9-11s9 4 9 11v2H35z"/>
+      <circle cx="32" cy="19" r="6"/><path d="M22 50c0-8 4.5-12.5 10-12.5S42 42 42 50v2H22z" :fill="accent"/>
+    </g>
+    <!-- A 汇流：三条故事线汇成一条河 -->
+    <g v-else-if="logo === 'A'" fill="none" :stroke="fg" stroke-width="4" stroke-linecap="round">
+      <path d="M14 12c10 8 10 14 18 20"/><path d="M32 10v22"/><path d="M50 12c-10 8-10 14-18 20"/>
+      <path d="M32 32c0 8-6 10-6 20" :stroke="accent"/>
+    </g>
+    <!-- C 家书：摊开的家书 -->
+    <g v-else fill="none" :stroke="fg" stroke-width="3.6" stroke-linejoin="round">
+      <path d="M32 18c-6-4-13-5-20-3v34c7-2 14-1 20 3 6-4 13-5 20-3V15c-7-2-14-1-20 3z"/>
+      <path d="M32 18v34" :stroke="accent"/>
+    </g>
   </svg>
 </template>
-
 <script setup>
-import { computed, useId } from 'vue'
+import { computed } from 'vue'
 import BRAND from '../brand.js'
-
 const props = defineProps({
-  /** app：酒红圆角方形应用图标；on-dark：深色底上的奶油色房屋；light：浅色底上的单色实心；mono：描边单色 */
-  variant: {
-    type: String,
-    default: 'app',
-    validator: (v) => ['app', 'on-dark', 'light', 'mono'].includes(v)
-  },
+  variant: { type: String, default: 'app', validator: (v) => ['app','on-dark','light','mono'].includes(v) },
+  logoVariant: { type: String, default: '' },
   size: { type: [Number, String], default: 32 },
-  ariaLabel: { type: String, default: 'Kinvelin' }
+  ariaLabel: { type: String, default: 'Yingqin 映亲' }
 })
-
-// 同一页面会同时挂载多个 BrandMark（侧边栏 + 移动端顶部栏），
-// 蒙版 id 必须全局唯一，否则 <mask> 引用会串到另一个实例上导致蒙版失效。
-const maskId = `kv-mark-${useId()}`
-const iconBg = BRAND.brandSecondaryColor
-const iconFg = '#FAF7F3'
-
-const variant = computed(() => props.variant)
+const logo = computed(() => props.logoVariant || BRAND.logoVariant || 'B')
+const bg = computed(() => '#682337')
+const fg = computed(() => (props.variant === 'app' || props.variant === 'on-dark' ? '#FAF7F3' : '#682337'))
+const accent = computed(() => '#C5A675')
 </script>
-
-<style scoped>
-.brand-mark {
-  display: block;
-  flex: none;
-}
-</style>
+<style scoped>.brand-mark{display:block;flex:none}</style>

@@ -1,5 +1,5 @@
 /**
- * Kinvelin 原型 · 应用状态与业务编排
+ * Yingqin 原型 · 应用状态与业务编排
  * ---------------------------------------------------------------------------
  * 安全与隔离设计：
  * 1. 认证复用 client/src/utils/api.js（authAPI / familyAPI / mediaAPI / apiRequest）与

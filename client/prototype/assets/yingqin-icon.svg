@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Yingqin 映亲">
+  <!-- Yingqin Logo B「并肩」：三代人并肩剪影（默认方案，A汇流/C家书可替换） -->
+  <rect width="64" height="64" rx="14" fill="#682337"/>
+  <g fill="#FAF7F3">
+    <circle cx="20" cy="24" r="5.2"/><path d="M11 48c0-7 4-11 9-11s9 4 9 11v2H11z"/>
+    <circle cx="44" cy="24" r="5.2"/><path d="M35 48c0-7 4-11 9-11s9 4 9 11v2H35z"/>
+    <circle cx="32" cy="19" r="6"/><path d="M22 50c0-8 4.5-12.5 10-12.5S42 42 42 50v2H22z" fill="#C5A675"/>
+  </g>
+</svg>

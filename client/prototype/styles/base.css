@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Kinvelin Prototype · Base & Shared Components
+   Yingqin Prototype · Base & Shared Components
    ========================================================================== */
 
 *,
@@ -538,7 +538,7 @@ img {
 .skeleton {
   position: relative;
   overflow: hidden;
-  background: #ECECEA;
+  background: var(--c-field);
   border-radius: var(--r-card);
 }
 

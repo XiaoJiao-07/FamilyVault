@@ -1,4 +1,4 @@
-// Kinvelin 原型 · 简体中文语言资源（zh-CN）
+// Yingqin 原型 · 简体中文语言资源（zh-CN）
 // 所有界面文案与业务代码分离；新增文案必须同步补齐 en-US.js（由 tests/r50-prototype-static.test.mjs 校验键一致性）。
 export default {
   /* ------------------------------ 通用 ------------------------------ */
@@ -42,7 +42,7 @@ export default {
   'nav.settings': '设置',
   'nav.account': '个人账户',
   'nav.futureTitle': '即将推出',
-  'nav.futureAi': 'Kinvelin AI',
+  'nav.futureAi': 'Yingqin AI',
   'nav.futureStories': '家庭故事',
   'nav.futureMemories': '智能回忆',
   'nav.comingSoon': '规划中',
@@ -296,7 +296,7 @@ export default {
   'members.rotatedToast': '邀请码已更新',
   'members.copyInvite': '复制邀请码',
   'members.copyInviteLink': '复制邀请说明',
-  'members.inviteText': '来加入「{family}」的家庭空间，在 Kinvelin 注册后填写邀请码：{code}',
+  'members.inviteText': '来加入「{family}」的家庭空间，在 Yingqin 注册后填写邀请码：{code}',
   'members.copiedToast': '已复制到剪贴板',
   'members.you': '我',
   'members.joinedAt': '{date} 加入',

@@ -1,4 +1,4 @@
-// Kinvelin 原型线性图标集（自绘 SVG，viewBox 24，1.6 描边，无第三方图标依赖）
+// Yingqin 原型线性图标集（自绘 SVG，viewBox 24，1.6 描边，无第三方图标依赖）
 // 禁止使用 Emoji 代替功能图标；所有图标均为 currentColor，可随文字颜色继承。
 
 const P = (d) => ['path', { d }]
@@ -7,6 +7,8 @@ const R = (x, y, width, height, rx) => ['rect', { x, y, width, height, rx }]
 const DOT = (cx, cy, r = 1.3) => ['circle', { cx, cy, r, fill: 'currentColor', stroke: 'none' }]
 
 export const ICONS = {
+  sun: [C(12,12,4),P('M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4')],
+  moon: [P('M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z')],
   home: [
     P('M3.5 10.7 12 3.8l8.5 6.9'),
     P('M5.7 9.4v10.2a1.4 1.4 0 0 0 1.4 1.4h9.8a1.4 1.4 0 0 0 1.4-1.4V9.4'),

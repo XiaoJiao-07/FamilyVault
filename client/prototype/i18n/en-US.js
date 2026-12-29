@@ -1,4 +1,4 @@
-// Kinvelin Prototype · English (en-US)
+// Yingqin Prototype · English (en-US)
 // UI copy stays separated from business code. Keys must mirror zh-CN.js exactly.
 export default {
   /* ------------------------------ Common ------------------------------ */
@@ -42,7 +42,7 @@ export default {
   'nav.settings': 'Settings',
   'nav.account': 'Account',
   'nav.futureTitle': 'Coming later',
-  'nav.futureAi': 'Kinvelin AI',
+  'nav.futureAi': 'Yingqin AI',
   'nav.futureStories': 'Family Stories',
   'nav.futureMemories': 'Smart Memories',
   'nav.comingSoon': 'Planned',
@@ -296,7 +296,7 @@ export default {
   'members.rotatedToast': 'Invite code updated',
   'members.copyInvite': 'Copy code',
   'members.copyInviteLink': 'Copy invitation',
-  'members.inviteText': 'Join our family space “{family}” on Kinvelin. Sign up and enter the invite code: {code}',
+  'members.inviteText': 'Join our family space “{family}” on Yingqin. Sign up and enter the invite code: {code}',
   'members.copiedToast': 'Copied to clipboard',
   'members.you': 'You',
   'members.joinedAt': 'Joined {date}',

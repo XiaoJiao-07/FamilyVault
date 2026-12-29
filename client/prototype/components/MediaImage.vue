@@ -67,6 +67,7 @@ function onLoad(event) {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center 18%;
   background: var(--c-bg-sunken);
 }
 
