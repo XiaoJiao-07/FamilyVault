@@ -991,7 +991,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       run('docker', ['rm', '-f', legacyContainer], { env: process.env, timeout: 30000 })
       facts.legacyVolumeMigration = {
         permissionDeniedBeforeMigration: denied.status !== 0 && /FAMILYVAULT_DATA_PERMISSION/.test(denied.out),
-        backupVerifiedBeforeChown: migrated.status === 0 && migrated.json?.verified?.backup === true && migrated.json?.verified?.hashes === true,
+        backupVerifiedBeforeChown: migrate.status === 0 && migrated.ok === true && migrated.verified?.backup === true && migrated.verified?.hashes === true,
         databaseHashUnchanged: Boolean(dbHashAfter) && dbHashAfter === seed.dbHash,
         mediaHashesUnchanged: hashes.length === 2 && hashes.every(line => line === PNG_SHA256),
         ownershipVerifiedAfterMigration: legacyUidGid === '10001:10001' && ownership.ok === true && ownership.checked > 0
@@ -1356,8 +1356,8 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       const faultObserved = (name) => faultResults[name] || null
       const faultOk = (list, predicate) => list.length > 0 && list.every(name => faultObserved(name) !== null && predicate(faultObserved(name), name))
       const backupFaultOk = (f) => f.status === 'migration-failed-rollback-not-needed' && f.durableBackup === false && f.durableMarker === false
-      const rollbackSuccessFaultOk = (f) => f.status === 'migration-failed-rollback-success' && f.durableBackup === true && f.durableMarker === true && f.rollback === 'rollback-complete'
-      const cleanupFailedFaultOk = (f) => f.status === 'migration-failed-cleanup-failed' && f.rollback === 'cleanup-failed' && f.durableBackup === true
+      const rollbackSuccessFaultOk = (f) => f.status === 'migration-failed-rollback-success' && f.durableBackup === true && f.durableMarker === false && f.rollback === 'rollback-complete'
+      const cleanupFailedFaultOk = (f) => f.status === 'migration-failed-cleanup-failed' && f.rollback === 'cleanup-failed' && f.durableBackup === true && f.durableMarker === false
       const rollbackIncompleteFaultOk = (f) => f.status === 'migration-failed-rollback-incomplete' && f.rollback === 'rollback-incomplete'
       const lockCleanupFailed = lockFault.status !== 0 && lockFault.json?.status === 'migration-success-cleanup-failed' && lockFault.json?.lock?.status === 'cleanup-failed'
       const faultGroupOk = {
