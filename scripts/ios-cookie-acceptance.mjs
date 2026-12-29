@@ -49,6 +49,7 @@ import {
   sanitizeSensitiveText,
   scanSensitiveText
 } from './android-emulator-acceptance.mjs'
+import { trackRequestLifecycle, summarizeRequestLifecycle } from './request-lifecycle-diagnostics.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -680,6 +681,9 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
       source: 'https-server'
     }
     if (isApi) serverRequests.push(entry)
+    // 第四十七阶段（OBS-46-5）：非侵入请求生命周期诊断——区分请求头到达后 body 未读完、客户端中止/断连、
+    // 响应未 finish 即 close 等情况；不读取/记录 body、密码、Token 或 Cookie 原值，不改变任何超时门槛。
+    trackRequestLifecycle(req, res, entry, { logger: console, stallMs: 5000 })
     res.on('finish', () => {
       entry.status = res.statusCode
       const raw = res.getHeader('set-cookie')
@@ -797,6 +801,11 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
     const text = `${res.stdout || ''}${res.stderr || ''}`
     const sanitized = sanitizeSensitiveText(text, [...runtimeSecrets])
     fs.writeFileSync(path.join(logDir, `simulator-${phase}.log`), sanitized.text.slice(-300000))
+    // OBS-46-5 补充：单独采集 WKWebView 网络进程 com.apple.WebKit.Networking 的默认/错误级系统日志
+    // （不开启 --info/--debug，避免请求体明细；同样做敏感值脱敏，供后续若再次发生 body 传输停滞时定位 NetworkProcess 侧 socket/TLS 状态）
+    const netRes = runCmd('xcrun', ['simctl', 'spawn', sim.udid, 'log', 'show', '--last', '4m', '--style', 'compact', '--predicate', 'process == "com.apple.WebKit.Networking"'], { allowFailure: true, timeout: 120000 })
+    const netSan = sanitizeSensitiveText(`${netRes.stdout || ''}${netRes.stderr || ''}`, [...runtimeSecrets])
+    fs.writeFileSync(path.join(logDir, `simulator-network-${phase}.log`), netSan.text.slice(-300000))
     return sanitized.redactions
   }
   const terminateApp = () => {
@@ -1112,6 +1121,7 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
     }
     fs.writeFileSync(path.join(outDir, 'ios-runtime-compatibility.json'), JSON.stringify(runtimeCompatibility, null, 2))
     evidence.checks = checks
+    evidence.requestLifecycle = summarizeRequestLifecycle(serverRequests)
     fs.writeFileSync(path.join(outDir, 'ios-webview-evidence.json'), JSON.stringify(evidence, null, 2))
     fs.writeFileSync(path.join(outDir, 'ios-acceptance-result.json'), JSON.stringify(resultSummary, null, 2))
     const scan = scanArtifactTree(outDir, [...runtimeSecrets])
@@ -1134,6 +1144,11 @@ async function runIosAcceptance(args, preloadedBuildEvidence = null) {
     try {
       evidence.serverRequests = serverRequests
       evidence.serverSetCookies = serverSetCookies
+      // 在 started.close() 之后重新汇总：拆除强制关闭残留半开 socket 触发的 req aborted/close、res close 也会如实记录
+      evidence.requestLifecycle = summarizeRequestLifecycle(serverRequests)
+      if (evidence.requestLifecycle.unfinishedCount > 0) {
+        console.error('[ios-cookie] 未完成服务端请求生命周期摘要（OBS-46-5 诊断，不含 body/Cookie/Token）：' + JSON.stringify(evidence.requestLifecycle))
+      }
       if (!evidence.events || evidence.events.length === 0) evidence.events = readEvents()
       evidence.securityBoundary = securityBoundary
       evidence.dbSessions = dbSessions

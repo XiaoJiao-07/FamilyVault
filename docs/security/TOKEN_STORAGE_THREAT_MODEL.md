@@ -4,6 +4,22 @@
 评估范围：`client/src/utils/api.js`、`client/src/utils/sessionGuard.js`、`client/src/utils/storage.js`、`client/src/router/index.js`、登录/退出/自动登录/会话恢复流程、`client/capacitor.config.ts`、服务端 `server/src/routes/auth.js` 与 `server/src/services/mediaAccess.js` 的令牌使用方式。
 评估性质：**设计阶段威胁建模**。以下风险为基于当前实现的理论威胁与残余风险，**不是已证实的可利用漏洞**；本阶段未发现客户端源码中的 `v-html` / `innerHTML` 注入点，也未有证据表明存在实际 XSS 或令牌泄露事件。本阶段**不替换认证架构**，仅形成评估与迁移设计。
 
+## 0. 当前工程与平台验证现状（R47 更新，2026-12-29；优先于下文各阶段历史快照）
+
+> 下文第 1–11 节为第 35–40 阶段（2026-12-25 至 2026-12-26）逐阶段追加的历史快照，其中“无 `client/ios` 工程 / 未配置 iOS 构建任务 / iOS 工程缺失”等陈述**仅反映当时历史状态**（第 42 阶段 `0f659bb` 起 `client/ios` 工程与 `ios-cookie-webview-acceptance` CI Job 已入库）。为保留历史记录，下文各阶段原文不删除；所有过时目录与能力陈述均以下表为准。最新完整证据与 CI Run 记录见 `docs/security/FINAL_RELEASE_SECURITY_AUDIT_R47.md`（历史 R42–R46 报告完整保留于 `docs/security/`）。
+
+| 项目 | R47 核实的当前状态（严格区分已验证与未验证） |
+|---|---|
+| 项目目录与移动壳工程 | 仓库同时存在 `client/android`（Capacitor Android）与 **`client/ios`（Capacitor iOS 工程，含 `App.xcodeproj`、`CapApp-SPM`、验收专用 Swift Cookie 桥源码）**。生产 `client/capacitor.config.ts` 加载远程 HTTPS `https://familyvault.app.workbuddy.host/?sharecode=E62LSHXLJY`（`cleartext: false`、`androidScheme: 'https'`；未设置 `CAPACITOR_SERVER_URL` 时不写 `ios` 自定义 scheme 覆盖） |
+| iOS 16 验证状态 | **未做运行时验证**。`client/ios/App/App.xcodeproj/project.pbxproj` 的 `IPHONEOS_DEPLOYMENT_TARGET = 16.0` 保持不变（`deploymentTargetRaised: false`）；GitHub `macos-latest` runner 仅安装 iOS 26.5 模拟器运行时，`xcrun simctl list runtimes` 无 iOS 16 → 证据字段 `ios16RuntimeAvailable: false`、`ios16Attempted: false`、`ios16Verified: false`、`ios16Status: 'runtime-unavailable-on-runner'`。**不得以 deploymentTarget=16.0 或 iOS 26.5 模拟器结果声称 iOS 16 已验证** |
+| 真实 iPhone 验证状态 | **未验证**（`physicalDevice.verified: false`）。CI 与开发环境均使用 iOS Simulator（iPhone 17 / iOS 26.5），没有真实 iPhone 设备参与验收；模拟器结果绝不冒充真机结果 |
+| WKWebView 验证状态 | **在 iOS 26.5 模拟器（iPhone 17）上已验证“远程 HTTPS `server.url` 来源形态”下的 Cookie 生命周期**：页面 Origin 为隔离 HTTPS 源 `https://localhost:3101`（与生产远程 HTTPS `server.url` 同属 HTTPS 来源形态），`AUTH_TRANSPORT=cookie`、`NODE_ENV=production`、`Secure` 开启。已验证项包括真实 UI 登录进入首页、`/api/auth/me` 200、`WKWebsiteDataStore.default()` 持久化默认存储（非 nonPersistent）、会话 Cookie `__Host-fv_session` 为 HttpOnly/Secure/`SameSite=Lax`/`Path=/`/无 Domain 且 `document.cookie` 不可读、CSRF Cookie 非 HttpOnly 可读、`localStorage` 不存 JWT、无 Bearer 头、强杀进程两次重启自动恢复会话、退出清除 Cookie 且重启不复活、旧 Cookie 重放返回 401 且 `auth_sessions` 撤销、验收桥仅在 `FV_ACCEPTANCE_COOKIE_BRIDGE` 验收构建安装（对照 Debug/Release 产物无桥标记）。真实运行证据：R46 CI Run 196 / 198 / 200 / 201 `ios-cookie-webview-acceptance` 全部通过；R47 运行记录见 R47 报告 |
+| `capacitor://localhost`（`bundledLocalMode` 本地打包来源）验证状态 | **未在 WKWebView 模拟器或真机验证**（证据 `sourceModes.bundledLocalMode.tested: false, verified: false`）。目前仅有服务端 Origin/CSRF 合同测试覆盖 `Origin: capacitor://localhost`（`server/tests/auth-cookie-security-r40.test.mjs`、`auth-source-modes-r43.test.mjs`、`cors-policy.test.mjs`）；`__Host-` Secure Cookie 在自定义 scheme Origin 下能否由 `WKHTTPCookieStore` 正常写入与回传**仍未实测**。生产配置当前使用远程 HTTPS `server.url` 而非本地打包模式 |
+| 生产认证传输模式 | 服务端默认 `AUTH_TRANSPORT=bearer`（兼容别名 `header`）；生产启用 `cookie`/`both` 必须显式配置 `AUTH_TRANSPORT` 并设置 `AUTH_COOKIE_ROLLOUT_ACCEPTED=true`（`assertSecurityConfig()` fail-closed），R47 **未**把生产默认改为 Cookie-only |
+| Android API 24 状态 | **仅完成构建可行性验证，未做任何运行时验证**。Capacitor 9 官方支持 API 26+（WebView Chrome 60+），API 24 低于官方下限（`officialSupported: false`）；`scripts/android-api24-feasibility.mjs` 在独立工作树临时改 `minSdkVersion=24` 做 `assembleDebug`，结果显式分离 `buildVerification` 与恒为未通过的 `runtimeVerification`（`attempted:false, passed:false, verified:false, status:'not-run'`）。CI `android-api24-emulator` 因 `feasible=false` **按设计条件跳过（skipped）**，该跳过绝不解释为 API 24 模拟器运行通过；实际模拟器运行验收覆盖 **API 26 / 34 / 36** |
+| Android SystemUI 策略 | 验收脚本不启停、不禁用、不 `force-stop` `com.android.systemui`（R47 已删除遗留 `disableSystemUi()` 与包启停恢复代码）；仅保留 `SystemUIService` 与 `KeyguardService` 绑定状态检查（`dumpsys activity services com.android.systemui`） |
+| `plist` 工具链 7 项 High | **正式接受风险（accepted）**：`plist@3.1.1`、`simple-plist@1.3.1`、`xcode@4.0.0`、`native-run@2.1.0`、`@capacitor/cli@9.2.0`、`@capacitor/assets@4.0.0`、`@trapezedev/project@7.1.13`（`GHSA-rwwr-mcmf-whxp` 递归解析 DoS）。接受依据：全部位于构建/CLI/开发机工具链，**不进入** server 生产依赖闭包与 Android/iOS 运行时产物；上游 `@capacitor/cli`/`xcode`/`native-run`/`@trapezedev/project` 均声明 `plist ^3.x`，修复版 `plist 5.x` 为 ESM 主版本与现有 CommonJS 构建链不兼容，不强行 override；服务端 `npm audit` 全量与生产依赖闭包 `total=0`。后续跟踪上游兼容版本再升级关闭 |
+
 ## 1. 当前实现事实（基线）
 
 | 项目 | 当前实现 |
@@ -16,7 +32,7 @@
 | 路由准入 | `router.beforeEach` → `evaluateRouteAccess`：每次进入需认证页面调用 `authAPI.checkAuth()`（`GET /api/auth/me`）→ 安全持久化会话用户（含账号切换归档）→ `storage.hydrate()` 拉取服务端家庭数据；失败/隔离阻断均转 `/isolation-failure` 或登录页 |
 | 多标签页 | 未注册 `window.addEventListener('storage', ...)`；但每次请求/路由读取共享 `localStorage` 中的当前令牌 |
 | 页面框架 | Vue 3 单页应用 + Vite 构建 + PWA（Workbox）；`client/index.html` 未设置 CSP meta；服务端仅媒体响设置 `X-Content-Type-Options: nosniff`，未统一下发 CSP/HSTS 等响应头 |
-| 移动壳 | Capacitor Android 工程存在（`client/android`）；`capacitor.config.ts` 生产加载远程 `https://familyvault.app.workbuddy.host/?sharecode=...`，`androidScheme: 'https'`、`cleartext: false`；仓库当前无 `client/ios` 工程，也未配置 iOS 构建任务 |
+| 移动壳 | 【已按 R47 现状修正，历史原句见文首第 0 节说明】仓库现有 Capacitor Android 工程（`client/android`）与 **Capacitor iOS 工程（`client/ios`，第 42 阶段入库，CI 含 `ios-cookie-webview-acceptance` Job）**；`capacitor.config.ts` 生产加载远程 `https://familyvault.app.workbuddy.host/?sharecode=...`，`androidScheme: 'https'`、`cleartext: false` |
 
 ## 2. 资产与信任边界
 
@@ -103,7 +119,7 @@
 | Web 浏览器/PWA（同源 HTTPS） | Vite/PWA，同源 `/api` | 标准 Cookie 可用；Service Worker 同源请求自动携带 Cookie；需处理 CSRF 令牌与离线队列重放 | 高（标准行为） |
 | Web 本地开发（Vite 代理） | 开发服务器代理 `/api` | `localhost` 下 `Secure` Cookie 需例外或使用 HTTPS 开发；可通过环境开关处理 | 高 |
 | Capacitor Android | `capacitor.config.ts` 加载远程 HTTPS 站点，`androidScheme:'https'`；CI 有 API 26/34/36 模拟器验收 | WebView 使用系统 CookieManager，远程 HTTPS 同源 Cookie（含 HttpOnly/Secure）预期可用，但 `SameSite` 行为、WebView 重启持久化、`CookieManager` 配置需在模拟器/真机实测；不配置 `SameSite=None` 风险更低 | 中（需实测） |
-| Capacitor iOS | 仓库当前无 `ios/` 工程、无 iOS 构建；`capacitor.config.ts` 若添加 iOS 同样加载远程 HTTPS | WKWebView Cookie 与 ITP 对第三方/自定义 scheme 有差异；远程 HTTPS 同源预期可用但未验证；`capacitor://localhost` 场景可能需要 `server.url`/Cookie 转发调整 | 低（未构建，需立项验证） |
+| Capacitor iOS | 【历史陈述修正】`client/ios` 工程自第 42 阶段已存在并接入 CI；`capacitor.config.ts` 加载远程 HTTPS（原历史陈述“仓库当前无 `ios/` 工程”作废，详见第 0 节） | WKWebView Cookie 与 ITP 对第三方/自定义 scheme 有差异：远程 HTTPS 同源（`server.url`）形态已在 iOS 26.5 模拟器实测通过；iOS 16、真机、`capacitor://localhost` 仍未验证（见第 0 节） | 中（模拟器远程 HTTPS 已验证；真机/iOS 16/本地打包源未验证） |
 | Capacitor 远程加载+离线缓存 | 当前依赖远程站点 | Cookie 与 Service Worker 缓存不冲突；离线时无新请求，恢复联网后按 Cookie 鉴权 | 中 |
 | 微信/第三方 WebView | 非当前交付范围 | 需按宿主 Cookie 策略单独评估 | 低 |
 
@@ -130,7 +146,7 @@
 - **R35-T2（多标签页同步）已处理**：`storage` 事件单实例监听 + `sessionEpoch` 上传中止 + `App.vue` 强制重挂载旧页面；真实浏览器双页面 E2E 验证退出与账号切换同步。T6（已渲染 DOM 残余）由强制重挂载与 `clearMediaCache()` 缓解。
 - **R35-T1（CSP 缺失缓解）已处理**：服务端 HTTP 响应头下发严格 CSP（`script-src` 无 `unsafe-eval`/`unsafe-inline`，内联 polyfill 用精确 SHA-256 hash；`style-src` 保留最小 `unsafe-inline`）；同源 XSS 仍需依赖代码审计与框架转义，CSP 降低内联脚本执行面但不消除 localStorage 同源读取能力。
 - **退出异常分支已加固**：`onSessionCleared` 抛异常、配额耗尽、Token/用户清理失败、未完成上传均返回结构化错误并清除旧 Token、保留旧家庭数据与隔离阻断标记。
-- **Cookie 迁移兼容性保留**：CSP 来源白名单与双模 `AUTH_TRANSPORT` 设计兼容；Android WebView/iOS 真机验证仍是方案 B 的迁移前置条件，仓库暂无 `client/ios`。
+- **Cookie 迁移兼容性保留**：CSP 来源白名单与双模 `AUTH_TRANSPORT` 设计兼容；Android WebView/iOS 真机验证仍是方案 B 的迁移前置条件（历史原句“仓库暂无 `client/ios`”已过时：`client/ios` 现已存在，Android API 26/34/36 模拟器与 iOS 26.5 模拟器远程 HTTPS 形态已验证，真机仍未验证，见第 0 节）。
 
 ## 9. 第三十七阶段状态更新（2026-12-26）
 
@@ -205,7 +221,7 @@ Cookie 会随同源及部分跨站请求自动携带，必须引入完整 CSRF �
 
 ### 10.7 iOS 未来工程要求
 
-- 仓库当前**无 `client/ios` 工程**，本阶段及此前均不声称 iOS 验收；若未来新增 iOS 工程：
+- 【历史陈述修正】仓库自第 42 阶段起已有 `client/ios` 工程（本节标题“iOS 未来工程要求”及以下清单为第 35 阶段当时的前瞻要求；当前验证进度见文首第 0 节）。按该清单的核对结果：WKWebView 持久化 Cookie、重启恢复、退出清除已在 iOS 26.5 模拟器远程 HTTPS 形态验证；真机、iOS 16、`capacitor://localhost` 自定义 scheme 仍未验证。原前瞻要求保留如下：
   - WKWebView 使用 `WKWebsiteDataStore` 持久化 Cookie，需验证应用重启/升级后登录态、退出清除与 ITP 对第三方 Cookie 的限制；
   - 远程 HTTPS 同源加载时 Cookie 预期可用，但 `Secure`/`__Host-`/`SameSite` 行为与 `capacitor://localhost` 自定义 scheme 场景必须单独验证；若使用自定义 scheme 需评估代理/域名映射方案；
   - 必须补充真机/模拟器 Cookie 持久化、退出清除、媒体签名 URL 与深链回调测试，并在迁移方案阶段 3 中作为放行门槛。
@@ -240,7 +256,7 @@ Cookie 会随同源及部分跨站请求自动携带，必须引入完整 CSRF �
 | `localStorage` Token 同源 XSS 可读 | 中（接受/待迁移） | 维持 R35-T1；CSP 严格化降低执行面但不消除，需按 10.8 迁移 Cookie |
 | 双模迁移与 CSRF/Cookie 实现 | 中（计划） | 本阶段仅威胁模型与方案，未写代码；阶段 1 起需专项测试（CSRF/Origin/回滚/WebView） |
 | Android WebView Cookie 持久化 | 中（待实测） | 远程 HTTPS 同源预期可用，但必须 API 26/34/36 实测；当前仍 Header 模式无此依赖 |
-| iOS 工程缺失 | 中（范围外） | 无 `client/ios`，不声称验收；新增前必须完成 10.7 清单 |
+| iOS 工程与运行时覆盖（原“iOS 工程缺失”） | 中（部分未验证） | 【已更新】`client/ios` 工程自第 42 阶段存在；iOS 26.5 模拟器远程 HTTPS 形态已验收，但 iOS 16、真机、`capacitor://localhost` 未验证（详见第 0 节） |
 | 跨标签页极端故障 | 低（已加固） | 第三十八阶段补齐 BroadcastChannel 通知、恢复复核、服务端撤销兜底与真实浏览器回归 |
 
 ## 11. 第四十阶段实施状态：双轨认证原型落地（2026-12-26）

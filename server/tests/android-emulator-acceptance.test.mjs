@@ -26,7 +26,6 @@ import {
   DeviceStateGuard,
   isEmulatorSerial,
   parseLockDisabled,
-  parseSystemUiDisabled,
   findChooserFileNode,
   findChooserNavNode,
   findChooserConfirmNode,
@@ -985,13 +984,9 @@ function fakeDevice(initial = {}, failOn = () => false) {
         state['locksettings get-disabled'] = command.endsWith('true') ? 'true' : 'false'
         return { status: 0, stdout: 'ok', stderr: '' }
       }
-      if (command.startsWith('pm disable-user --user 0 com.android.systemui')) {
-        state['pm list packages -d com.android.systemui'] = 'package:com.android.systemui'
-        return { status: 0, stdout: 'Package com.android.systemui disabled', stderr: '' }
-      }
-      if (command === 'pm enable com.android.systemui') {
-        state['pm list packages -d com.android.systemui'] = ''
-        return { status: 0, stdout: 'Package com.android.systemui enabled', stderr: '' }
+      // 第四十七阶段：模拟器系统包启停命令已彻底移除；若被意外调用立即失败（fail-closed）
+      if (/\bpm\s+(disable|disable-user|enable)\b/.test(command) || /force-stop\s+com\.android\.systemui/.test(command)) {
+        return { status: 1, stdout: '', stderr: `forbidden SystemUI toggle/stop command in test: ${command}` }
       }
       return { status: 0, stdout: '', stderr: '' }
     }
@@ -1004,23 +999,49 @@ test('设备设置保护：仅模拟器允许修改；原始值解析与真机�
   assert.equal(parseLockDisabled('true'), true)
   assert.equal(parseLockDisabled('false'), false)
   assert.equal(parseLockDisabled('not supported'), null)
-  assert.equal(parseSystemUiDisabled('package:com.android.systemui'), true)
-  assert.equal(parseSystemUiDisabled(''), false)
-  assert.equal(parseSystemUiDisabled('enabled=0'), true)
 
   const device = fakeDevice()
   const guard = new DeviceStateGuard(device, '0123456789ABCDEF')
   assert.throws(() => guard.capture(), /拒绝在非 Android Emulator/)
-  assert.equal(device.calls.some(c => c.startsWith('settings put') || c.startsWith('locksettings set-disabled') || c.startsWith('pm disable-user')), false)
+  assert.equal(device.calls.some(c => c.startsWith('settings put') || c.startsWith('locksettings set-disabled') || c.startsWith('pm disable')), false)
+})
+
+test('R47 SystemUI 遗留清理：disableSystemUi 方法、停用/启用恢复与脚本命令全部移除，服务绑定检查保留', () => {
+  assert.equal(DeviceStateGuard.prototype.disableSystemUi, undefined, 'DeviceStateGuard 不得再提供 disableSystemUi()')
+  const source = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+  assert.equal(source.includes('disableSystemUi'), false, '脚本源码不得残留 disableSystemUi')
+  assert.equal(/\bpm\s+disable-user\b/.test(source), false, '脚本源码不得残留 pm disable-user 命令')
+  assert.equal(/\bpm\s+enable\b/.test(source), false, '脚本源码不得残留 pm enable 恢复命令')
+  // SystemUIService / KeyguardService 绑定检查必须完整保留
+  assert.equal(typeof probeSystemUiState, 'function')
+  assert.equal(typeof parseSystemUiServiceDump, 'function')
+  assert.equal(typeof classifySystemUiProbe, 'function')
+  assert.equal(typeof restoreSystemUiAfterPermissionStep, 'function')
+  assert.equal(typeof resolveSystemUiRecovery, 'function')
+  assert.match(source, /SystemUIService/)
+  assert.match(source, /KeyguardService/)
+  assert.match(source, /dumpsys activity services com\.android\.systemui/)
+
+  // 完整捕获→修改隐藏崩溃弹窗/锁屏→恢复链路绝不触碰 SystemUI 包状态，恢复快照也不含 SystemUI 字段
+  const device = fakeDevice({ 'settings get global hide_error_dialogs': 'null', 'locksettings get-disabled': 'false' })
+  const guard = new DeviceStateGuard(device, 'emulator-5554')
+  const snap = guard.capture()
+  assert.deepEqual(Object.keys(snap).sort(), ['captured', 'emulator', 'hideErrorDialogs', 'lockDisabled', 'serial'])
+  assert.ok(!('systemUiDisabled' in snap))
+  guard.setHideErrorDialogs()
+  guard.disableLock()
+  const report = guard.restoreAll()
+  assert.equal(report.ok, true)
+  assert.equal(guard.changes.every(c => c.id !== 'systemui' && !/\bpm\b/.test(c.restore)), true)
+  assert.equal(device.calls.some(c => /\bpm\b|force-stop/.test(c)), false, `验收设置修改/恢复不得执行任何 pm 包启停命令，实际：${device.calls.join(' | ')}`)
 })
 
 test('设备设置故障注入：成功/断言失败/超时/异常出口都恢复全部原始值，恢复失败使门禁失败', () => {
   const initial = {
     'settings get global hide_error_dialogs': '2',
-    'locksettings get-disabled': 'false',
-    'pm list packages -d com.android.systemui': ''
+    'locksettings get-disabled': 'false'
   }
-  const restoreCommands = ['settings put global hide_error_dialogs 2', 'locksettings set-disabled false', 'pm enable com.android.systemui']
+  const restoreCommands = ['settings put global hide_error_dialogs 2', 'locksettings set-disabled false']
 
   for (const exit of ['success', 'assertion-fail', 'timeout', 'exception']) {
     const device = fakeDevice(initial)
@@ -1028,7 +1049,6 @@ test('设备设置故障注入：成功/断言失败/超时/异常出口都恢�
     guard.capture()
     guard.setHideErrorDialogs()
     guard.disableLock()
-    guard.disableSystemUi()
     let report
     try {
       if (exit === 'assertion-fail') throw new Error('业务断言失败')
@@ -1042,7 +1062,7 @@ test('设备设置故障注入：成功/断言失败/超时/异常出口都恢�
     for (const cmd of restoreCommands) assert.ok(device.calls.includes(cmd), `${exit}：未执行恢复命令 ${cmd}`)
     assert.equal(device.state['settings get global hide_error_dialogs'], '2')
     assert.equal(device.state['locksettings get-disabled'], 'false')
-    assert.equal(device.state['pm list packages -d com.android.systemui'], '')
+    assert.equal(device.calls.some(c => /\bpm\b|force-stop/.test(c)), false)
     assert.equal(evaluateAcceptanceGate(CHECKS.map(c => ({ id: c[0], status: 'pass' })), { restoreOk: report.ok }).ok, true)
   }
 
@@ -1053,7 +1073,6 @@ test('设备设置故障注入：成功/断言失败/超时/异常出口都恢�
     guard.capture()
     guard.setHideErrorDialogs()
     guard.disableLock()
-    guard.disableSystemUi()
     const report = guard.restoreAll()
     assert.equal(report.ok, false, `${failing} 注入失败时恢复结果必须为失败`)
     assert.ok(report.errors.some(e => e.includes(failing)), `恢复错误应明确记录 ${failing}`)

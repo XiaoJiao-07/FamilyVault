@@ -503,7 +503,17 @@ export function assertBackupRealPaths(dataDir, backupDir, fsImpl = fs, { require
   if (realData === realBackup) throw new Error('数据目录与备份目录解析为同一真实路径')
   if (isInside(realBackup, realData)) throw new Error('备份目录真实路径位于数据目录内部')
   if (isInside(realData, realBackup)) throw new Error('数据目录真实路径位于备份目录内部')
-  if (dataStat.dev === backupStat.dev && dataStat.ino === backupStat.ino) {
+  // 第四十七阶段：64 位文件索引（Windows ReFS/NTFS 等场景 lstat().ino 常 > 2^53）转为 JS Number 时会发生
+  // IEEE-754 低比特舍入，两个不同目录的 Number(ino) 可能因精度损失相等（本机全量并行测试实测误报一次，
+  // 隔离连跑 15 次均正常）。当且仅当 ino 为非安全整数且 Number 值相同时，追加 bigint 精确比对复核：
+  // 既不因浮点精度损失误拒两个独立目录，也绝不放行真实同一文件系统对象。
+  let sameFsObject = dataStat.dev === backupStat.dev && dataStat.ino === backupStat.ino
+  if (sameFsObject && (!Number.isSafeInteger(dataStat.ino) || !Number.isSafeInteger(backupStat.ino))) {
+    const bigData = fsImpl.lstatSync(dataDir, { bigint: true })
+    const bigBackup = fsImpl.lstatSync(backupDir, { bigint: true })
+    sameFsObject = bigData.dev === bigBackup.dev && bigData.ino === bigBackup.ino
+  }
+  if (sameFsObject) {
     throw new Error('备份目录与数据目录指向同一文件系统对象')
   }
 

@@ -389,7 +389,7 @@ jobs:
           retention-days: 14
 
   android-api24-emulator:
-    name: android-api24-emulator（仅可行性验证通过时执行）
+    name: android-api24-emulator（仅可行性通过时执行；当前官方下限 API 26 故按设计跳过=未做运行时验证）
     needs: android-api24-feasibility
     if: needs.android-api24-feasibility.outputs.feasible == 'true'
     runs-on: ubuntu-latest

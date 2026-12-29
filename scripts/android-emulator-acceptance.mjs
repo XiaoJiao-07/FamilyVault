@@ -42,7 +42,7 @@
  *     此外 API 34 google_apis 模拟器首次启动后 GMS 模块配置更新会自重启，系统可能连带回收依赖其 provider 的
  *     应用进程（非应用自身崩溃、无 FATAL）；仅该情形下，media-upload-image 重启应用后完整重跑本项（重新真实
  *     选择并上传），应用自身崩溃或业务断言失败仍直接失败，不重试、不伪造回调。
- *   - 设备设置修改（hide_error_dialogs/锁屏/SystemUI）仅允许 Android Emulator，原始状态在验收前保存，
+ *   - 设备设置修改（仅 hide_error_dialogs 与锁屏，绝不启停/禁用/force-stop SystemUI）仅允许 Android Emulator，原始状态在验收前保存，
  *     并在 finally 中恢复；恢复或回读失败即整体验收失败。
  *   - 未在实体 Android 真机上执行（CI 仅提供模拟器）；真机结果需发布前人工补验，不在本矩阵中伪造通过。
  */
@@ -865,14 +865,6 @@ export function parseLockDisabled(output) {
   return null
 }
 
-export function parseSystemUiDisabled(output) {
-  const text = String(output || '')
-  if (/\bcom\.android\.systemui\b/.test(text)) return true
-  const m = text.match(/\benabled\s*=\s*(\d)/i)
-  if (m) return m[1] === '0'
-  return false // pm list packages -d 无输出表示未被停用（原始状态为 enabled）
-}
-
 /**
  * 保存并恢复验收期间修改的设备设置。
  * 只允许 Android Emulator（serial 形如 emulator-N 或 ro.kernel.qemu/ro.boot.qemu=1）修改系统设置；
@@ -945,13 +937,8 @@ export class DeviceStateGuard {
     const lockOriginal = parseLockDisabled(lock.stdout)
     this.snapshots.lockDisabled = lockOriginal // null 表示命令不可用，跳过修改而非猜测默认值
 
-    const su = this.sh('pm list packages -d com.android.systemui')
-    let suOriginal = su.status === 0 ? parseSystemUiDisabled(su.stdout) : null
-    if (suOriginal === null) {
-      const dump = this.sh('pm dump com.android.systemui | grep -m1 enabled=')
-      suOriginal = dump.status === 0 ? parseSystemUiDisabled(dump.stdout) : null
-    }
-    this.snapshots.systemUiDisabled = suOriginal // null 表示无法可靠读取，跳过修改
+    // 第四十七阶段：不再读取或保存 SystemUI 包启停状态——脚本从不禁用/启用/强制停止 SystemUI，
+    // 仅通过 probeSystemUiState 观察 SystemUIService 与 KeyguardService 绑定状态并在需要时确认恢复。
     this.captured = true
     return this.snapshotReport()
   }
@@ -962,8 +949,7 @@ export class DeviceStateGuard {
       emulator: isEmulatorSerial(this.serial),
       serial: this.serial,
       hideErrorDialogs: this.snapshots.hideErrorDialogs,
-      lockDisabled: this.snapshots.lockDisabled,
-      systemUiDisabled: this.snapshots.systemUiDisabled
+      lockDisabled: this.snapshots.lockDisabled
     }
   }
 
@@ -1001,21 +987,6 @@ export class DeviceStateGuard {
     return true
   }
 
-  disableSystemUi() {
-    this.requireCaptured()
-    if (this.snapshots.systemUiDisabled === true) return false // 原本已停用，无需变更
-    if (this.snapshots.systemUiDisabled === null) return false // 无法读取原始值时不修改
-    const r = this.sh('pm disable-user --user 0 com.android.systemui')
-    if (r.status !== 0 || !/disabled/i.test(`${r.stdout}\n${r.stderr}`)) return false // 回退到崩溃弹窗处理逻辑
-    this.changes.push({
-      id: 'systemui',
-      restore: 'pm enable com.android.systemui',
-      verify: 'pm list packages -d com.android.systemui',
-      expected: ''
-    })
-    return true
-  }
-
   restoreAll() {
     const report = { captured: this.captured, snapshot: this.snapshotReport(), restored: [], errors: [], ok: false }
     for (const change of this.changes) {
@@ -1024,7 +995,7 @@ export class DeviceStateGuard {
         if (r.status !== 0) throw new Error(`exit=${r.status} ${r.stdout || r.stderr}`.trim())
         const check = this.sh(change.verify)
         const value = check.stdout.trim()
-        const verified = change.expected === '' ? !/\bcom\.android\.systemui\b/.test(value) : value === change.expected
+        const verified = value === change.expected
         if (!verified) throw new Error(`回读不符：期望 ${JSON.stringify(change.expected)}，实际 ${JSON.stringify(value)}`)
         report.restored.push({ id: change.id, command: change.restore, verified: true })
         this.logger.log(`[android-emulator] 已恢复设备设置 ${change.id}：${change.restore}`)
@@ -1920,7 +1891,7 @@ function describeSystemUiRecoveryFailure(reason, observations, lastProbe, pidReu
 }
 
 // 权限弹窗验证结束后确认 SystemUI 恢复（仅 API 26 调用）：
-// 1. 不修改 SystemUI 的启用状态（第四十六阶段起不再 pm disable/enable；真实日志已证明 disable 不能阻止
+// 1. 不修改 SystemUI 的启用状态（第四十六阶段起不再做任何包级启停，第四十七阶段已彻底删除相关死代码与恢复路径；真实日志已证明停用包状态不能阻止
 //    AMS 重启 SystemUI，只会制造“停用后无法重新拉起”的恢复风险）；
 // 2. 等待 SystemUIService 与 KeyguardService 稳定绑定到同一存活 SystemUI 进程（跨 settleMs 复核），
 //    判定依据完全来自 `dumpsys activity services` 的实际服务/绑定状态，不只看 pidof；
@@ -3063,7 +3034,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   // 16. 录音权限申请弹窗 + 拒绝处理
   await step(checks, 'record-permission-request', async () => {
     // 第四十六阶段：API 26 权限弹窗验证期间不再停用/强制停止 SystemUI。
-    // 真实日志证明 pm disable-user 既不会终止运行中的 SystemUI，也无法阻止 AMS 反复重启它（21 次启动/21 次 FATAL），
+    // 真实日志证明停用 SystemUI 包既不会终止运行中的 SystemUI，也无法阻止 AMS 反复重启它（21 次启动/21 次 FATAL），
     // 反而制造了“恢复时无进程/服务绑定缺失”的风险；崩溃弹窗改由下方状态机只点击 Close app（由系统结束崩溃进程
     // 并调度重启），脚本对 SystemUI 不再执行任何 force-stop。
     if (Number(apiLevel) === 26) {
@@ -3173,7 +3144,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     `)
     if (!after.alive) throw new Error('拒绝录音权限后页面崩溃')
     if (!after.recordBtnVisible) throw new Error('拒绝录音权限后录音按钮未恢复（可能卡在录音态）')
-    let systemUiNote = 'SystemUI 原始状态由 finally 恢复'
+    let systemUiNote = 'SystemUI 启用状态未修改（脚本不启停/禁用 SystemUI）'
     if (Number(apiLevel) === 26) {
       // 权限弹窗期间 API 26 SystemUI 可能经历多轮崩溃/重启：必须核实 SystemUIService 与 KeyguardService
       // 已稳定绑定到同一存活 SystemUI 进程后才算恢复；无法确认恢复即明确判本项失败（不伪造通过）。

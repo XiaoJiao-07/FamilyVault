@@ -162,6 +162,25 @@ test('第三十二阶段：Linux 挂载表同设备嵌套/相同挂载根拒绝�
     const parsed = parseMountInfo(`${base}91 25 0:60 /volumes/data/_data /app/data rw,relatime\n`)
     assert.equal(parsed[1].dev, '0:60')
     assert.equal(parsed[1].root, '/volumes/data/_data')
+
+    // 第四十七阶段回归：64 位文件索引转 Number 精度舍入碰撞不得误拒独立目录，真实同 bigint inode 仍必须拒绝
+    for (const [exactA, exactB, shouldReject] of [
+      [9007199254740992001n, 9007199254740992003n, false], // 不同 64 位 inode 舍入成同一 Number → 不得误拒
+      [9007199254740992001n, 9007199254740992001n, true]  // 精确 bigint 相同 → 必须拒绝
+    ]) {
+      const io = makeIo(`${base}91 25 0:60 /volumes/data /app/data rw,relatime\n92 25 0:61 /volumes/backup /backup rw,relatime\n`)
+      const baseLstat = fs.lstatSync
+      io.lstatSync = (p, opts) => {
+        const st = baseLstat(p)
+        st.ino = (opts && opts.bigint)
+          ? (path.resolve(String(p)) === path.resolve(dataDir) ? exactA : exactB)
+          : Number(exactA) // 模拟 Number 精度损失：两个不同 bigint 的 ino 在 Number 下相等且为非安全整数
+        return st
+      }
+      const run = () => assertBackupRealPaths(dataDir, backupDir, io, { requireIndependentMounts: true })
+      if (shouldReject) assert.throws(run, /指向同一文件系统对象/)
+      else assert.doesNotThrow(run)
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }

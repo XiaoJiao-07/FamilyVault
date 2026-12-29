@@ -1,21 +1,27 @@
-// 国内镜像加速：优先阿里云，解决 google()/mavenCentral() 直连慢或 SSL 失败问题
+// 仓库优先级与信任边界（第四十七阶段 P3-10 整改）：
+// 1. 官方可信仓库一律排在最前：Gradle 按声明顺序解析，同一 group:name 一旦在官方仓库命中即停止查找，
+//    第三方镜像不会覆盖/劫持官方依赖（包括 Google Maven、Maven Central 与 Gradle Plugin Portal 插件）。
+// 2. 阿里云镜像仅作为官方仓库网络不可达时的兜底代理保留在末尾；信任边界为“第三方只读代理缓存”：
+//    仅在官方源无法提供响应的兜底场景下使用，不拥有更高优先级，也不替代官方源作为首选信任锚。
 pluginManagement {
     repositories {
-        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
-        maven { url 'https://maven.aliyun.com/repository/google' }
-        maven { url 'https://maven.aliyun.com/repository/central' }
         google()
         mavenCentral()
         gradlePluginPortal()
+        // 兜底镜像（仅官方源不可达时按序尝试）：第三方被动缓存代理，非首选信任源
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/central' }
+        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
     }
 }
 
 dependencyResolutionManagement {
     repositories {
-        maven { url 'https://maven.aliyun.com/repository/google' }
-        maven { url 'https://maven.aliyun.com/repository/central' }
         google()
         mavenCentral()
+        // 兜底镜像（仅官方源不可达时按序尝试）：第三方被动缓存代理，不覆盖官方依赖
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/central' }
     }
 }
 
