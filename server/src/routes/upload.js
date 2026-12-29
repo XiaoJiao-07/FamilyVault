@@ -191,6 +191,9 @@ export function createUploadRouter(deps = {}) {
   const upload = multer({
     storage,
     limits: { ...UPLOAD_LIMITS, fileSize: maxFileSize },
+    // 第五十阶段：multipart 文件名按 UTF-8 解码，避免中文文件名（如「年夜饭.png」）被按 latin1 解析成乱码；
+    // 仅影响 originalname 的解码字符集，不改变服务端随机命名与类型/魔数校验逻辑。
+    defParamCharset: 'utf8',
     fileFilter: (req, file, cb) => {
       if (resolveType(file)) return cb(null, true)
       cb(unsupportedMediaTypeError())
