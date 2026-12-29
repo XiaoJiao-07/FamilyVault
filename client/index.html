@@ -13,6 +13,25 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="家史馆" />
     <title>FamilyVault · 家史馆</title>
+    <script>
+      // Android 8.0 WebView（Chromium 69）运行时补齐：globalThis（Chrome 71+）与 Object.fromEntries（Chrome 73+）
+      // 需保持 ES5 语法并在所有模块脚本之前执行（构建目标 chrome69 仅转译语法，不注入运行时 API polyfill）
+      (function () {
+        if (typeof globalThis === 'undefined') {
+          window.globalThis = window;
+        }
+        if (typeof Object.fromEntries !== 'function') {
+          Object.fromEntries = function (entries) {
+            var obj = {};
+            var list = entries && typeof entries[Symbol.iterator] === 'function' ? Array.from(entries) : [];
+            for (var i = 0; i < list.length; i += 1) {
+              obj[list[i][0]] = list[i][1];
+            }
+            return obj;
+          };
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

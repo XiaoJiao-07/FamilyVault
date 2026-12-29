@@ -68,16 +68,16 @@
         :loading="saving"
         @click="download"
       >
-        <van-icon name="down" size="16" style="margin-right: 6px" />
+        <van-icon name="down" size="16" class="fv-icon-gap" />
         下载档案（HTML）
       </van-button>
       <div class="act-row">
         <van-button class="act-sub" plain round block @click="printArchive">
-          <van-icon name="printer" size="15" style="margin-right: 5px" />
+          <van-icon name="printer" size="15" class="fv-icon-gap-sm" />
           打印 / 存 PDF
         </van-button>
         <van-button class="act-sub" plain round block @click="copyHint">
-          <van-icon name="description" size="15" style="margin-right: 5px" />
+          <van-icon name="description" size="15" class="fv-icon-gap-sm" />
           怎么用
         </van-button>
       </div>
@@ -89,7 +89,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onActivated } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast, showDialog } from 'vant'
 import storage, { STORAGE_KEYS } from '@/utils/storage'
@@ -197,10 +197,6 @@ onMounted(() => {
   rebuild()
 })
 
-// keep-alive 缓存：从别处补了内容再回来，重新生成一次
-onActivated(() => {
-  rebuild()
-})
 </script>
 
 <style scoped>

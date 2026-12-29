@@ -317,6 +317,14 @@ const onLogin = async () => {
       await router.replace('/')
       return
     }
+    if (result.isolationBlocked) {
+      showToast(result.message || '旧账号缓存尚未安全归档，已暂停进入')
+      await router.replace({
+        path: '/isolation-failure',
+        query: { reason: result.reason || 'login-isolation-failed' }
+      })
+      return
+    }
     errorMsg.value = result.message || '登录失败，请稍后重试'
   } catch (err) {
     errorMsg.value = err?.message || '网络异常，请确认服务已启动'
@@ -339,6 +347,14 @@ const onRegister = async () => {
     if (result.success) {
       showToast('注册成功，欢迎加入')
       await router.replace('/')
+      return
+    }
+    if (result.isolationBlocked) {
+      showToast(result.message || '旧账号缓存尚未安全归档，已暂停进入')
+      await router.replace({
+        path: '/isolation-failure',
+        query: { reason: result.reason || 'login-isolation-failed' }
+      })
       return
     }
     errorMsg.value = result.message || '注册失败，请稍后重试'

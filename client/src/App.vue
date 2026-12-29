@@ -1,13 +1,13 @@
 <template>
   <div class="app-container" :class="{ 'no-tabbar': hideTabbar }">
     <!-- 标签页之间直接切换，不做淡入淡出：
-         原来 out-in 模式会先让旧页淡出 250ms、再让新页淡入 250ms，
-         中间有半秒整屏空白，手机上就像点一下就白了一下。
-         页面本身用 keep-alive 缓存，切回来是瞬间的。 -->
+         不再用 keep-alive 缓存页面实例。账号退出/切换或家庭切换后，
+         若复用旧实例，页面 setup/onMounted 中读取的上一账号数据不会刷新，
+         会在新账号界面短暂或持续显示旧家庭内容；改为每次路由进入都重新挂载，
+         以 localStorage 当前作用域重新读取，彻底避免跨账号/跨家庭缓存泄漏。 -->
     <router-view v-slot="{ Component, route }">
-      <keep-alive>
-        <component :is="Component" :key="route.path" />
-      </keep-alive>
+      <!-- 会话失效代数变化时强制重挂载：立即清除已渲染的旧家庭页面 DOM 与内存状态 -->
+      <component :is="Component" :key="`${route.fullPath}::${sessionEpoch}`" />
     </router-view>
 
     <!-- 底部导航栏：登录/欢迎等独立页面不显示 -->
@@ -25,8 +25,10 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import storage from '@/utils/storage'
+import { clearMediaCache } from '@/utils/media'
 
 const tabs = [
   { path: '/', icon: 'home-o', label: '首页' },
@@ -38,6 +40,23 @@ const tabs = [
 
 const route = useRoute()
 const router = useRouter()
+// 会话代数：退出/账号切换/跨标签页会话变化时递增，用于强制重挂载旧家庭页面
+const sessionEpoch = ref(storage.sessionEpoch)
+let unsubscribeSession = null
+
+onMounted(() => {
+  unsubscribeSession = storage.onSessionInvalidated((event) => {
+    sessionEpoch.value = event.epoch
+    // 清理旧页面可访问的敏感内存态与媒体签名链接缓存
+    clearMediaCache()
+    try { sessionStorage.removeItem('fv_cloud_connected') } catch { /* ignore */ }
+  })
+})
+
+onUnmounted(() => {
+  if (unsubscribeSession) unsubscribeSession()
+  unsubscribeSession = null
+})
 
 const activeTab = computed(() => {
   // 故事记录、记忆地点、家族档案这些不在底部导航里：
@@ -83,6 +102,43 @@ body {
 .app-container.no-tabbar {
   padding-bottom: 0;
 }
+
+/* 第三十八阶段：CSP 样式收尾——用预定义类替代模板中的静态内联 style，
+   避免 style-src 去掉 unsafe-inline 后出现布局/图标间距丢失或 CSP 违规。 */
+.fv-icon-gap {
+  margin-right: 6px;
+}
+
+.fv-icon-gap-sm {
+  margin-right: 5px;
+}
+
+.fv-btn-gap-left {
+  margin-left: 8px;
+}
+
+.fv-btn-gap-top {
+  margin-top: 8px;
+}
+
+.fv-form-actions {
+  margin: 16px;
+}
+
+.fv-file-input-hidden {
+  display: none;
+}
+
+.fv-popup-h40 { height: 40%; }
+.fv-popup-h48 { height: 48%; }
+.fv-popup-h62 { height: 62%; }
+.fv-popup-h65 { height: 65%; }
+.fv-popup-h72 { height: 72%; }
+.fv-popup-h75 { height: 75%; }
+.fv-popup-h76 { height: 76%; }
+.fv-popup-h85 { height: 85%; }
+.fv-popup-h88 { height: 88%; }
+.fv-popup-maxh82 { max-height: 82%; }
 
 /* 底部导航：图标放大一点，手机上一眼能认出来。
    Vant 自己的 .van-tabbar-item__icon 会覆盖同名类名，这里用变量 + 更高权重双保险 */

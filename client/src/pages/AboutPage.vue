@@ -165,7 +165,7 @@
           如果您有任何问题或建议，欢迎通过 GitHub Issues 反馈。
         </p>
         <van-button type="primary" plain block round @click="openGitHub">
-          <van-icon name="github" style="margin-right: 6px" />
+          <van-icon name="github" class="fv-icon-gap" />
           前往 GitHub
         </van-button>
       </div>
@@ -182,7 +182,7 @@
           ref="fileInput"
           type="file"
           accept=".json"
-          style="display: none"
+          class="fv-file-input-hidden"
           @change="handleFileSelect"
         />
       </div>
@@ -246,7 +246,8 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import exportUtils from '@/utils/export'
 import storage from '@/utils/storage'
-import { authAPI, familyAPI } from '@/utils/api'
+import { authAPI, dataAPI, familyAPI } from '@/utils/api'
+import { joinFamilySafely, joinFailureMessage } from '@/utils/familySwitch'
 import { getCloudSession, saveCloudBackup, loadCloudBackup, startWorkBuddyLogin } from '@/services/cloud'
 
 const router = useRouter()
@@ -391,18 +392,37 @@ const joinFamily = async () => {
     showToast('请输入邀请码')
     return
   }
+
+  // 用户已属于某个家庭时，先取得明确确认。服务端同样强制要求 confirmArchive，
+  // 防止误点邀请码就把当前家庭上下文切走。
+  let confirmArchive = false
+  if (family.value) {
+    try {
+      await showConfirmDialog({
+        title: '加入新家庭',
+        message: '你会离开当前家庭，但旧家庭的家史数据会完整保留在服务端，并生成可恢复归档。确定继续吗？',
+        confirmButtonText: '确认加入',
+        cancelButtonText: '取消'
+      })
+      confirmArchive = true
+    } catch {
+      return
+    }
+  }
+
   joining.value = true
   try {
-    const result = await familyAPI.join(code)
-    if (!result.success) {
-      showToast(result.message)
+    // 严格顺序：冲刷旧家庭未完成上传 → 本地归档成功 → 服务端加入 → 切换作用域。
+    // 任一步失败由 joinFamilySafely 返回结构化错误，此处停止 join 并提示用户。
+    const result = await joinFamilySafely({ code, storage, familyAPI, confirmArchive })
+    if (!result.ok) {
+      showToast(joinFailureMessage(result))
       return
     }
     family.value = result.family
-    role.value = 'member'
+    role.value = result.role || 'member'
     joinCode.value = ''
     showToast('已加入家庭，正在同步家史…')
-    await storage.syncNow()
     window.location.reload()
   } finally {
     joining.value = false
@@ -419,19 +439,17 @@ const openGitHub = () => {
 }
 
 // 汇总一份完整备份数据：以云端为准，补上本机独有键
+// 第三十九阶段：改走统一会话保护的 dataAPI，旧账号/旧作用域的迟到响应会被丢弃
 const collectBackupData = async () => {
-  const res = await fetch('/api/data', {
-    headers: {
-      'X-Auth-Token': localStorage.getItem('familyvault_auth_token') || '',
-      Authorization: `Bearer ${localStorage.getItem('familyvault_auth_token') || ''}`
-    }
-  })
+  const result = await dataAPI.getAll()
   let remote = {}
-  if (res.ok) {
-    const payload = await res.json()
-    for (const [key, entry] of Object.entries(payload.data || {})) {
+  if (result.success) {
+    for (const [key, entry] of Object.entries(result.data || {})) {
       remote[key] = entry?.value ?? null
     }
+  } else if (result.reason === 'session-invalidated' || result.reason === 'unauthorized' || result.reason === 'isolation-blocked') {
+    // 会话已切换/失效：不得把本机新账号数据与旧账号/未授权数据混合导出
+    throw new Error(result.message || '会话已变更，已停止导出')
   }
   // 合并本机（云端没有的键，如未上云的本地数据）
   const merged = { ...storage.getAll(), ...remote }

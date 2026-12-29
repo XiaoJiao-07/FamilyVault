@@ -7,6 +7,76 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+// 第四十一阶段补修 / 收尾补强：验收专用 Cookie 桥（AcceptanceCookieBridge）构建隔离。
+// 1) 仅接受显式 Gradle 项目属性 -PfvAcceptanceCookieBridge=true；不再读取环境变量 FV_ACCEPTANCE_COOKIE_BRIDGE 启用，
+//    并显式拒绝环境变量 / Gradle 环境变量投影 / -D 系统属性等隐式启用通道，避免无意继承环境变量。
+// 2) 验收桥仅允许 Debug 验收构建使用：任何 Release 构建任务（assembleRelease、bundleRelease 及聚合任务
+//    隐含的 Release 变体）在配置期（taskNames）与任务图期（taskGraph.whenReady）双重失败，失败发生在
+//    任何 Release 任务执行之前，不会产出 Release APK/AAB。
+// 3) 正式 Debug/Release 构建只加入 src/standardBridge，不包含测试桥接类与 JS 接口。
+def fvBridgeGuardMarker = 'FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED'
+def fvBridgeProp = findProperty('fvAcceptanceCookieBridge')
+def fvBridgeRaw = fvBridgeProp == null ? '' : fvBridgeProp.toString().trim().toLowerCase()
+def fvBridgeEnvRaw = (System.getenv('FV_ACCEPTANCE_COOKIE_BRIDGE') ?: '').trim().toLowerCase()
+def fvBridgeOrgEnvRaw = (System.getenv('ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge') ?: '').trim().toLowerCase()
+def fvBridgeSysRaw = (System.getProperty('fvAcceptanceCookieBridge') ?: '').trim().toLowerCase()
+def fvBridgeDisabled = { String v -> v == '' || v == 'false' || v == '0' }
+if (!fvBridgeDisabled(fvBridgeEnvRaw)) {
+    throw new GradleException("${fvBridgeGuardMarker}: 不支持通过环境变量 FV_ACCEPTANCE_COOKIE_BRIDGE 启用验收 Cookie 测试桥（仅允许显式 -PfvAcceptanceCookieBridge=true 的 Debug 验收构建；Release 构建永远禁止）")
+}
+if (!fvBridgeDisabled(fvBridgeOrgEnvRaw)) {
+    throw new GradleException("${fvBridgeGuardMarker}: 不支持通过 Gradle 环境变量投影 ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge 启用验收 Cookie 测试桥（仅允许显式 -PfvAcceptanceCookieBridge=true 的 Debug 验收构建；Release 构建永远禁止）")
+}
+if (!fvBridgeDisabled(fvBridgeSysRaw)) {
+    throw new GradleException("${fvBridgeGuardMarker}: 不支持通过 -DfvAcceptanceCookieBridge 启用验收 Cookie 测试桥（仅允许显式 -PfvAcceptanceCookieBridge=true 的 Debug 验收构建；Release 构建永远禁止）")
+}
+if (fvBridgeProp != null && !(fvBridgeRaw in ['true', 'false'])) {
+    throw new GradleException("${fvBridgeGuardMarker}: 非法 fvAcceptanceCookieBridge 值 '${fvBridgeProp}'（仅允许 true/false）")
+}
+def fvAcceptanceCookieBridge = fvBridgeRaw == 'true'
+if (fvAcceptanceCookieBridge) {
+    def fvRequestedTasks = gradle.startParameter.taskNames ?: []
+    def fvDebugHelperTasks = ['clean', 'help', 'tasks', 'projects', 'properties', 'dependencies']
+    def fvIllegalTasks = fvRequestedTasks.findAll { String taskName ->
+        def base = taskName.tokenize(':').last()
+        def lower = base.toLowerCase()
+        if (lower.contains('release')) return true
+        if (lower.contains('debug')) return false
+        return !(base in fvDebugHelperTasks)
+    }
+    if (fvRequestedTasks.isEmpty() || !fvIllegalTasks.isEmpty()) {
+        throw new GradleException("${fvBridgeGuardMarker}: 验收 Cookie 测试桥仅允许显式 Debug 构建任务（如 assembleDebug），禁止用于 Release 构建或聚合任务（requested=${fvRequestedTasks}，illegal=${fvIllegalTasks}）")
+    }
+    gradle.taskGraph.whenReady { graph ->
+        def fvReleaseTasks = graph.allTasks.findAll { it.name.toLowerCase().contains('release') }
+        if (!fvReleaseTasks.isEmpty()) {
+            def fvNames = fvReleaseTasks.collect { it.path }.take(10).join(', ')
+            throw new GradleException("${fvBridgeGuardMarker}: Release 构建禁止启用验收 Cookie 测试桥（检测到 Release 任务：${fvNames}）")
+        }
+    }
+}
+
+// 第四十五阶段：Release 签名门禁。缺少 client/android/keystore.properties 时，任何 Release 任务在任务图
+// 就绪后、执行前直接失败，禁止静默回退到 debug 签名产出可分发 APK/AAB（正式发布必须使用生产签名；
+// CI 仅由 android-build-acceptance.mjs 生成临时测试签名并清理）。失败标记供测试/流水线识别。
+def fvReleaseSigningGuardMarker = 'FV_RELEASE_SIGNING_REQUIRED'
+gradle.taskGraph.whenReady { graph ->
+    if (!keystorePropertiesFile.exists()) {
+        def fvReleaseTasks = graph.allTasks.findAll { it.name.toLowerCase().contains('release') }
+        if (!fvReleaseTasks.isEmpty()) {
+            def fvNames = fvReleaseTasks.collect { it.path }.take(10).join(', ')
+            throw new GradleException("${fvReleaseSigningGuardMarker}: 缺少 client/android/keystore.properties，禁止 Release 构建回退 debug 签名（检测到 Release 任务：${fvNames}）")
+        }
+    }
+}
+
 android {
     namespace = "com.familyvault.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -23,10 +93,16 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    sourceSets {
+        main {
+            java.srcDir(fvAcceptanceCookieBridge ? 'src/acceptanceBridge/java' : 'src/standardBridge/java')
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // 任务图期门禁已阻止缺签名构建；保留配置期 fallback 以兼容 Gradle 配置模型，但不会产出 Release 产物
             signingConfig keystorePropertiesFile.exists() ? signingConfigs.create('release') {
                 storeFile rootProject.file(keystoreProperties['storeFile'])
                 storePassword keystoreProperties['storePassword']
@@ -34,12 +110,6 @@ android {
                 keyPassword keystoreProperties['keyPassword']
             } : signingConfigs.debug
         }
-    }
-}
-
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
     }
 }
 
@@ -52,7 +122,6 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
-    implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'

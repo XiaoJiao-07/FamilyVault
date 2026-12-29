@@ -65,17 +65,17 @@
         </div>
         <div class="pd-actions">
           <van-button round block type="primary" @click="viewOnMap">
-            <van-icon name="location-o" size="16" style="margin-right: 6px" />在地图上看
+            <van-icon name="location-o" size="16" class="fv-icon-gap" />在地图上看
           </van-button>
           <van-button round block plain class="pd-danger" @click="confirmDelete">
-            <van-icon name="delete-o" size="16" style="margin-right: 6px" />删掉这个地点
+            <van-icon name="delete-o" size="16" class="fv-icon-gap" />删掉这个地点
           </van-button>
         </div>
       </div>
     </van-popup>
 
     <!-- 重复地点处理 -->
-    <van-popup v-model:show="showDupes" position="bottom" round :style="{ maxHeight: '82%' }">
+    <van-popup v-model:show="showDupes" position="bottom" round class="fv-popup-maxh82">
       <div class="dupe-sheet">
         <div class="ds-head">
           <h3>重复地点</h3>

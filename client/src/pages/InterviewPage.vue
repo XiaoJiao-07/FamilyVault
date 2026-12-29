@@ -26,7 +26,7 @@
 
       <div class="finish-card">
         <div class="finish-who">
-          <div class="finish-avatar" :style="{ background: finishedInfo.color }">
+          <div class="finish-avatar" :style="{ '--fv-avatar-bg': finishedInfo.color }">
             {{ finishedInfo.initial }}
           </div>
           <div class="finish-who-text">
@@ -70,7 +70,7 @@
           :class="{ active: selectedInterviewee?.id === person.id }"
           @click="selectInterviewee(person)"
         >
-          <div class="avatar" :style="{ background: person.color }">
+          <div class="avatar" :style="{ '--fv-avatar-bg': person.color }">
             <span class="avatar-text">{{ person.name.charAt(0) }}</span>
           </div>
           <div class="info">
@@ -133,7 +133,7 @@
               placeholder="例如：父亲、母亲"
             />
           </van-cell-group>
-          <div style="margin: 16px">
+          <div class="fv-form-actions">
             <van-button round block type="primary" native-type="submit">
               添加
             </van-button>
@@ -160,7 +160,7 @@
     <template v-else>
       <!-- 采访对象信息 -->
       <div class="interviewee-info">
-        <div class="avatar" :style="{ background: selectedInterviewee.color }">
+        <div class="avatar" :style="{ '--fv-avatar-bg': selectedInterviewee.color }">
           <span class="avatar-text">{{ selectedInterviewee.name.charAt(0) }}</span>
         </div>
         <div class="info-content">
@@ -255,7 +255,7 @@
             size="small"
             :disabled="!manualInputText.trim()"
             @click="sendManualInput"
-            style="margin-top: 8px"
+            class="fv-btn-gap-top"
           >
             发送
           </van-button>
@@ -270,7 +270,7 @@
           class="record-btn"
           @click="startRecording"
         >
-          <van-icon name="audio" size="18" style="margin-right: 6px" />
+          <van-icon name="audio" size="18" class="fv-icon-gap" />
           点击录音
         </van-button>
 
@@ -282,7 +282,7 @@
           size="large"
           @click="stopRecording"
         >
-          <van-icon name="stop-circle-o" size="18" style="margin-right: 6px" /> 停止录音
+          <van-icon name="stop-circle-o" size="18" class="fv-icon-gap" /> 停止录音
         </van-button>
 
         <van-button
@@ -298,7 +298,7 @@
     </template>
 
     <!-- 采访历史弹窗 -->
-    <van-popup v-model:show="showHistory" position="bottom" round :style="{ height: '75%' }">
+    <van-popup v-model:show="showHistory" position="bottom" round class="fv-popup-h75">
       <div class="history-panel">
         <div class="history-header">
           <h3>采访记录</h3>
@@ -315,7 +315,7 @@
             class="history-card"
             @click="viewSession(session)"
           >
-            <div class="history-avatar" :style="{ background: session.interviewee.color }">
+            <div class="history-avatar" :style="{ '--fv-avatar-bg': session.interviewee.color }">
               <span class="avatar-text">{{ session.interviewee.name.charAt(0) }}</span>
             </div>
             <div class="history-info">
@@ -332,7 +332,7 @@
     </van-popup>
 
     <!-- 查看历史详情弹窗 -->
-    <van-popup v-model:show="showSessionDetail" position="bottom" round :style="{ height: '85%' }">
+    <van-popup v-model:show="showSessionDetail" position="bottom" round class="fv-popup-h85">
       <div class="session-detail" v-if="currentSession">
         <div class="detail-header">
           <van-icon name="arrow-left" size="20" @click="showSessionDetail = false" />
@@ -350,7 +350,7 @@
             :key="idx"
             :class="['message-item', msg.role]"
           >
-            <div class="message-avatar" :style="{ background: msg.role === 'ai' ? 'var(--fv-primary)' : '#5f7a52' }">
+            <div class="message-avatar" :class="{ 'ai-avatar': msg.role === 'ai' }">
               <span class="avatar-text-small">{{ msg.role === 'ai' ? 'AI' : currentSession.interviewee.name.charAt(0) }}</span>
             </div>
             <div class="message-content">
@@ -361,7 +361,7 @@
         </div>
         <div class="detail-actions">
           <van-button type="primary" round block @click="exportSession">
-            <van-icon name="down" style="margin-right: 6px" /> 导出采访记录
+            <van-icon name="down" class="fv-icon-gap" /> 导出采访记录
           </van-button>
         </div>
       </div>
@@ -1252,6 +1252,7 @@ onUnmounted(() => {
 .avatar {
   width: 44px;
   height: 44px;
+  background: var(--fv-avatar-bg, var(--fv-primary));
   border-radius: 12px;
   display: flex;
   align-items: center;
@@ -1367,6 +1368,7 @@ onUnmounted(() => {
 .message-avatar {
   width: 32px;
   height: 32px;
+  background: #5f7a52;
   border-radius: 10px;
   display: flex;
   align-items: center;
@@ -1670,6 +1672,7 @@ onUnmounted(() => {
 .history-avatar {
   width: 44px;
   height: 44px;
+  background: var(--fv-avatar-bg, var(--fv-primary));
   border-radius: 12px;
   display: flex;
   align-items: center;
@@ -1981,6 +1984,7 @@ onUnmounted(() => {
 .finish-avatar {
   width: 38px;
   height: 38px;
+  background: var(--fv-avatar-bg, var(--fv-primary));
   border-radius: 11px;
   color: #fff;
   font-size: 16px;
