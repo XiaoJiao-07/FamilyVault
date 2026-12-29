@@ -49,7 +49,7 @@
 2. **未验证（高）**：iOS 16 运行时、真实 iPhone、`capacitor://localhost` 模式、Android/iOS 实体真机、Android API 24 运行时。
 3. **观察项（中）**：OBS-46-5（Run 199 iOS 单次登录 POST 请求未完成，R47 多次复跑未复现，30 秒验收门槛保持不变）。
 4. **平台限制（中）**：Android API 26 WebView 69 `getCookie` 排除 SameSite Cookie（已以原生 Cookie 存储+重启恢复+服务端会话证据链确认持久化）；API 26 镜像自身 SystemUI 崩溃弹窗（验收脚本已不禁用/不强停 SystemUI）。
-5. **环境波动（低）**：GitHub 托管 macOS arm64 runner 容量排队导致 Run 203–206/208/209 与 Run 211 首次及重跑的 iOS Job 被系统取消；Run 211 首次另有 Windows NTFS CIM `CreationDate` 缺失与 Android API34 PhotoPicker URI 0 字节两项瞬时失败（同 HEAD 重跑均未复现，如实保留且不标记为通过）；macOS Chromium 已分流至 `macos-15-intel`（测试/超时/断言不变）。
+5. **环境波动（低）**：GitHub 托管 macOS arm64 runner 容量排队导致 Run 203–206/208/209、Run 211 首次及重跑与 Run 212 的 iOS（及部分 WebKit）Job 被系统取消；Run 211 首次另有 Windows NTFS CIM `CreationDate` 缺失与 Android API34 PhotoPicker URI 0 字节两项瞬时失败（同 HEAD 重跑均未复现，如实保留且不标记为通过）；macOS Chromium 已分流至 `macos-15-intel`（测试/超时/断言不变）。
 6. **文案一致性（低）**：`client/src/pages/LoginPage.vue` 仍显示「初始邀请码会打印在服务端启动日志中」，与当前「不写入日志」实现不符；R48 不扩大代码整改范围，列入下一阶段修复。
 
 ## 4. RC 退出条件与禁止事项

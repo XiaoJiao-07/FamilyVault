@@ -290,7 +290,9 @@ RC 命名 `v1.0.0-rc.1`（未打 git tag）；完整功能清单、产品边界�
 - 首次取消的 `browser-cookie-cross-platform (macos-latest/webkit)` 本次 success；`ios-cookie-webview-acceptance` 再次因托管 arm64 runner 排队 15 分钟被取消（Job `created=10:34:09Z`、`completed=10:49:10Z`，`BlobNotFound` 无日志，`run211-rerun-jobs.json`）。
 - 本机 Windows / Node 24.20.0 复测 `node --test server/tests/staging-process-safety.test.mjs`：**8/8 pass**，含「正常 Staging 进程：记录可验证身份，能通过身份核验并正常停止」（`local-staging-process-safety-r48.log`），说明本机 CIM `CreationDate` 可正常读取。
 
-**判定**：Run 211 首次两项失败在同一 HEAD 完整重跑中均未复现，结合 `8d9e070..b184d5a` 仅 3 个 Markdown 差异、本机 8/8 复测，定性为 runner/模拟器外部瞬时状态（Windows CIM 创建时间字段偶发缺失、Android PhotoPicker/MediaStore URI 回调竞态），**非代码回归**；但按实证原则**不撤销、不掩盖首次失败记录**，亦不将 Run 211 首次或重跑标记为全绿。权威完整 CI 证据为 Run 207（`ef409ef`）与 Run 210（`8d9e070`）；iOS 权威证据为 Run 210 产物（37 项 pass、`requestLifecycle` 29/29 finished），iOS arm64 runner 容量波动已登记为环境风险 KI-48-21。
+**补记提交 `8092296` 的 Run 212**：仅更新本段三份文档；[Run 212](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52504826622)（10:51:26Z–11:06:48Z）`completed/failure`，**16 success + 2 cancelled + 1 skipped，0 failure**：取消项为 `ios-cookie-webview-acceptance` 与 `browser-cookie-cross-platform (macos-latest/webkit)`，均因托管 macOS arm64 runner 容量排队 15 分钟；逐 Job 见 `r48-evidence/run212-jobs.json`。
+
+**判定**：Run 211 首次两项失败在同一 HEAD 完整重跑中均未复现，结合 `8d9e070..b184d5a` 仅 3 个 Markdown 差异、本机 8/8 复测，定性为 runner/模拟器外部瞬时状态（Windows CIM 创建时间字段偶发缺失、Android PhotoPicker/MediaStore URI 回调竞态），**非代码回归**；但按实证原则**不撤销、不掩盖首次失败记录**，亦不将 Run 211 首次或重跑标记为全绿。权威完整 CI 证据为 Run 207（`ef409ef`）与 Run 210（`8d9e070`）；iOS 权威证据为 Run 210 产物（37 项 pass、`requestLifecycle` 29/29 finished），iOS arm64 runner 容量波动已登记为环境风险 KI-48-21。此后所有纯文档补记提交均不得替代权威全绿基线。
 
 ---
 
