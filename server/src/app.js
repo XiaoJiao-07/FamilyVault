@@ -15,6 +15,7 @@ import interviewRoutes from './routes/interview.js'
 import graphRoutes from './routes/graph.js'
 import capsuleRoutes from './routes/capsule.js'
 import uploadRoutes from './routes/upload.js'
+import albumRoutes from './routes/albums.js'
 import geoRoutes from './routes/geo.js'
 
 // Import database
@@ -70,6 +71,7 @@ export function createApp(options = {}) {
   app.use('/api/graph', graphRoutes)
   app.use('/api/capsule', capsuleRoutes)
   app.use('/api/upload', uploadRoutes)
+  app.use('/api/albums', albumRoutes)
   app.use('/api/geo', geoRoutes)
 
   // Health check：健康状态必须反映持久化健康与只读降级（第三十五阶段）
