@@ -16,7 +16,8 @@
 | **结论：两者之间是否只有文档变化** | **是，仅 1 个 Markdown 报告文件变化，零运行时代码/CI/脚本差异** | `git diff --stat ef409ef..b3d6733` |
 | 纯文档提交触发的 CI | [Run 208](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52485155752)（`23af108`）、[Run 209](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52487732020)（`b3d6733`）：均 17 success + 1 cancelled（`ios-cookie-webview-acceptance` 托管 arm64 runner 排队 15 分钟未获 runner）+ 1 skipped；无测试失败 | `r47-evidence/run208-jobs-final.json`、`run209-jobs-final.json` |
 | R48 阶段变更性质 | **文档与发布验收证据**；未改认证模式、未改 SQLite/sql.js 架构、未引入 Redis、未改 CI 门禁、未删测试 | `docs/release/` 与本次修改清单 |
-| **R48 最终 HEAD 完整 CI** | **`8d9e070`** → [Run 210](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52495530797) `completed/success`（18 success + 1 按设计 skipped，09:54:29Z–10:12:24Z）；与 `ef409ef` 之间仅文档变化 | `r48-evidence/run210-jobs-final.json`、`art-ios-210/ios-acceptance-result.json` |
+| **R48 主体 HEAD 完整 CI** | **`8d9e070`** → [Run 210](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52495530797) `completed/success`（18 success + 1 按设计 skipped，09:54:29Z–10:12:24Z）；与 `ef409ef` 之间仅文档变化 | `r48-evidence/run210-jobs-final.json`、`art-ios-210/ios-acceptance-result.json` |
+| **R48 最终 HEAD 与 CI** | **`b184d5a`**（仅补记 Run 210 证据的 3 个 Markdown，与 `ef409ef` 之间零运行时代码/CI/脚本差异）；[Run 211](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52498762656) 首次 `completed/failure`（14 success + 2 failure + 2 cancelled + 1 skipped），同 HEAD 原运行重跑 `completed/failure`（17 success + 1 cancelled iOS arm64 容量 + 1 skipped，两项失败未复现）；**不作为全绿基线，权威全绿为 Run 207/Run 210** | `r48-evidence/run211-jobs-final.json`、`run211-win-ntfs.log`、`run211-api34.log`、`run211-rerun-jobs.json`、`run211-rerun-api34.log`；详见 `RELEASE_READINESS_R48.md` §7.4 |
 
 ## 2. RC 功能清单（与当前真实代码一致）
 
@@ -48,7 +49,7 @@
 2. **未验证（高）**：iOS 16 运行时、真实 iPhone、`capacitor://localhost` 模式、Android/iOS 实体真机、Android API 24 运行时。
 3. **观察项（中）**：OBS-46-5（Run 199 iOS 单次登录 POST 请求未完成，R47 多次复跑未复现，30 秒验收门槛保持不变）。
 4. **平台限制（中）**：Android API 26 WebView 69 `getCookie` 排除 SameSite Cookie（已以原生 Cookie 存储+重启恢复+服务端会话证据链确认持久化）；API 26 镜像自身 SystemUI 崩溃弹窗（验收脚本已不禁用/不强停 SystemUI）。
-5. **环境波动（低）**：GitHub 托管 macOS arm64 runner 容量排队导致 Run 203–206/208/209 部分必需 Job 被系统取消；非代码或测试失败，macOS Chromium 已分流至 `macos-15-intel`（测试/超时/断言不变）。
+5. **环境波动（低）**：GitHub 托管 macOS arm64 runner 容量排队导致 Run 203–206/208/209 与 Run 211 首次及重跑的 iOS Job 被系统取消；Run 211 首次另有 Windows NTFS CIM `CreationDate` 缺失与 Android API34 PhotoPicker URI 0 字节两项瞬时失败（同 HEAD 重跑均未复现，如实保留且不标记为通过）；macOS Chromium 已分流至 `macos-15-intel`（测试/超时/断言不变）。
 6. **文案一致性（低）**：`client/src/pages/LoginPage.vue` 仍显示「初始邀请码会打印在服务端启动日志中」，与当前「不写入日志」实现不符；R48 不扩大代码整改范围，列入下一阶段修复。
 
 ## 4. RC 退出条件与禁止事项

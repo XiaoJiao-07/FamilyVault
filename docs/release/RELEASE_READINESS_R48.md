@@ -6,7 +6,7 @@
 
 ## 0. 结论摘要与交付索引
 
-**结论：达到「正式发布准备」阶段标准（RC 候选就绪），但尚未达到「可直接上架/部署生产」条件。** 无未解决 P0/P1 安全问题；代码 HEAD `ef409ef` 的完整 CI [Run 207](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52483290111) 与 R48 最终 HEAD `8d9e070` 的完整 CI [Run 210](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52495530797) 均 `completed/success`（18 success + 1 按设计 skipped）；`ef409ef` 与最终 HEAD `8d9e070` 之间**仅有文档变化**。阻塞正式上架的事项为：iOS 隐私权限声明与分发签名/Archive 未配置、Android 生产签名未配置、iOS 16/真实 iPhone/Android 实体真机未验证、线上监控告警未部署。
+**结论：达到「正式发布准备」阶段标准（RC 候选就绪），但尚未达到「可直接上架/部署生产」条件。** 无未解决 P0/P1 安全问题；代码 HEAD `ef409ef` 的完整 CI [Run 207](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52483290111) 与 R48 主体 HEAD `8d9e070` 的完整 CI [Run 210](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52495530797) 均 `completed/success`（18 success + 1 按设计 skipped）；`ef409ef` 与 R48 最终 HEAD `b184d5a` 之间**仅有文档与 `.env.example` 注释变化**。`b184d5a` 的 [Run 211](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52498762656) 首次执行出现 2 failure + 2 cancelled（详见 §7.4），同 HEAD 原运行重跑后为 17 success + 1 cancelled（iOS arm64 runner 容量）+ 1 skipped，两项失败均未复现；因此**权威全绿 CI 证据仍为 Run 207 与 Run 210**，Run 211 首次失败与取消如实保留、不标记为通过。阻塞正式上架的事项为：iOS 隐私权限声明与分发签名/Archive 未配置、Android 生产签名未配置、iOS 16/真实 iPhone/Android 实体真机未验证、线上监控告警未部署。
 
 | 交付要求 | 文件 / 位置 |
 |---|---|
@@ -42,7 +42,8 @@
 - **两者之间是否只有文档变化：是。** `git diff --name-status ef409ef..b3d6733` 仅 1 项：`A docs/security/FINAL_RELEASE_SECURITY_AUDIT_R47.md`（+383 行，纯文档提交 `23af108` 与 `b3d6733`）；运行时代码、脚本、CI 配置、依赖锁文件均零差异。
 - [Run 208](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52485155752)（`23af108`）、[Run 209](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52487732020)（`b3d6733`）均 17 success + 1 cancelled（`ios-cookie-webview-acceptance` 排队 15 分钟未获托管 arm64 runner）+ 1 skipped，无测试失败；故 `ef409ef` 的 Run 207 是权威的完整代码 CI 证据。
 - R48 阶段提交 `8d9e070` 亦**仅修改文档与示例注释（README、docs、server/.env.example）**，未触及任何 `server/src`、`client/src`、`client/android`、`client/ios`、`.github/workflows` 或 `package-lock.json`；`git diff --name-only ef409ef..HEAD -- . ':!docs' ':!README.md' ':!server/.env.example'` 为空。
-- **R48 最终 HEAD `8d9e070` 触发的完整 CI [Run 210](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52495530797) 已 `completed/success`**（18 success + 1 按设计 skipped，09:54:29Z–10:12:24Z；iOS Job 在托管 arm64 runner 排队约 10 分钟后启动并通过，逐 Job 与产物见 §7.3）。
+- **R48 主体 HEAD `8d9e070` 触发的完整 CI [Run 210](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52495530797) 已 `completed/success`**（18 success + 1 按设计 skipped，09:54:29Z–10:12:24Z；iOS Job 在托管 arm64 runner 排队约 10 分钟后启动并通过，逐 Job 与产物见 §7.3）。
+- **R48 最终 HEAD `b184d5a`**（仅补记 Run 210 证据的 3 个 Markdown 文件）与 `8d9e070` 的 `git diff --name-status` 为 `KNOWN_ISSUES_R48.md`、`RC_RELEASE_NOTES_R48.md`、`RELEASE_READINESS_R48.md` 三项；该 HEAD 的 [Run 211](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52498762656) 首次执行失败与同 HEAD 重跑核验见 §7.4。
 
 ### 1.3 RC 版本说明、功能清单与已知问题
 
@@ -261,8 +262,9 @@ RC 命名 `v1.0.0-rc.1`（未打 git tag）；完整功能清单、产品边界�
 | [Run 202](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52470841424) | `49939fe` | `completed/failure`（17 success + 1 failure + 1 skipped） | iOS `xcrun simctl keychain add-root-cert` 安装 localhost 测试 CA 失败（runner 信任库问题）；补强耗时/退出码诊断（`2fa2df1`），未加自动重试、未降门槛 |
 | [Run 203](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52473719640) / [204](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52476069872) / [205](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52478371062) / [206](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52480782629) | `2fa2df1` / `0e84b91` / `25394f9` / `07581c3` | `completed/failure`（macOS arm64 必需 Job 排队 15 分钟被系统 cancelled） | GitHub 托管 macOS arm64 runner 容量不足，非测试失败；将 macOS Chromium 分流至 `macos-15-intel`（测试/超时/断言不变，arm64 形态已在 Run 202 通过） |
 | [Run 208](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52485155752) / [209](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52487732020) | `23af108` / `b3d6733`（纯报告提交） | `completed/failure`（17 success + 1 cancelled + 1 skipped） | 同上，iOS arm64 runner 容量取消；代码与 Run 207 一致，无测试失败 |
+| [Run 211 首次](https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52498762656) | `b184d5a`（仅 3 个 Markdown） | `completed/failure`（14 success + 2 failure + 2 cancelled + 1 skipped） | ① Windows NTFS `staging-process-safety.test.mjs`：`os-probe-unavailable`，CIM `Win32_Process.CreationDate` 缺失导致无法证明未发生 PID 复用，脚本 fail-closed 拒绝发信号；② Android API34 `media-upload-image`：系统 PhotoPicker/MediaStore 回调文件大小 `0 vs 70`，后续 14 项因前置中断未执行；③ iOS arm64 与 macOS WebKit 排队取消。详见 §7.4 |
 
-> CI 配置审计：无 `continue-on-error`、无测试命令 `|| true`、无超时下调、无删除必需 Job；`if: always()` 仅用于产物上传与清理。
+> CI 配置审计：无 `continue-on-error`、无测试命令 `|| true`、无超时下调、无删除必需 Job；`if: always()` 仅用于产物上传与清理；未为 Run 211 修改任何测试、门禁或超时配置。
 
 ### 7.3 R48 最终 HEAD `8d9e070` 完整 CI 复核（Run 210）
 
@@ -271,6 +273,24 @@ RC 命名 `v1.0.0-rc.1`（未打 git tag）；完整功能清单、产品边界�
 - `build-and-smoke`、`windows-ntfs-recovery`、`node-runtime-compat (Node 24/26)`、`android-build-acceptance`、`android-api24-feasibility`、`android-emulator-acceptance (API 26/34/36)`、`docker-deploy-acceptance`、`cookie-e2e-and-migration`、`browser-cookie-cross-platform (windows-latest/chromium, macos-15-intel/chromium, macos-latest/webkit)`、`android-cookie-webview-acceptance (API 26/34/36)`、`ios-cookie-webview-acceptance` **全部 success**；`android-api24-emulator` 按设计 skipped。
 - Run 210 iOS 产物（artifact `18134621965`）：`ios-acceptance-result.json` `ok=true`、37 项全 pass；`requestLifecycle={"total":29,"finished":29,"unfinishedCount":0,"unfinished":[]}`；4 份 `simulator-network-*.log`；`physicalDevice.verified=false`、`ios16Verified=false`、`bundledLocalMode.verified=false` 如实保留。
 - 运行说明：iOS arm64 Job 排队约 10 分钟后于 10:04:32Z 获 runner 并成功完成，说明容量波动为托管 runner 资源侧问题，非代码或测试缺陷。
+
+### 7.4 R48 最终 HEAD `b184d5a` 的 Run 211 首次失败与同 HEAD 重跑核验（未掩盖）
+
+**首次执行**（2026-12-29T10:14:06Z–10:29:09Z，`completed/failure`，14 success + 2 failure + 2 cancelled + 1 skipped；逐 Job 见 `r48-evidence/run211-jobs-final.json`）：
+
+| 非成功 Job | 结论 | 原始失败/取消证据 |
+|---|---|---|
+| `windows-ntfs-recovery (Windows NTFS)` | failure | `server/tests/staging-process-safety.test.mjs:131`「正常 Staging 进程：记录可验证身份，能通过身份核验并正常停止」失败：`Error: staging 启动后进程身份核验失败（os-probe-unavailable: PID 8632 缺少进程创建时间标记，无法证明未发生 PID 复用）；已保留状态用于人工排查，不会自动向无法验证的进程发送信号`（`run211-win-ntfs.log`）。对应 `scripts/staging.mjs:391-414` 的 CIM `Get-CimInstance Win32_Process` 查询中 `$p.CreationDate` 为空导致 `startMarker=null`，按安全设计 fail-closed |
+| `android-emulator-acceptance (API 34)` | failure | `[android-emulator] FAIL media-upload-image - UI 图片上传（真实 PNG 经应用内 file input change） | 原生回调文件大小不符：0 vs 70`；后续 14 项因前置中断标记「前置检查失败，本项未执行」，汇总 `total=22 pass=7 fail=15`，`ACCEPTANCE_GATE_RESULT.ok=false`、`restoreOk=true`（`run211-api34.log`）。证据显示 MediaStore 已索引 70 字节 PNG，但 PhotoPicker 回调的 content URI 读到 0 字节 |
+| `ios-cookie-webview-acceptance` / `browser-cookie-cross-platform (macos-latest/webkit)` | cancelled | 托管 macOS arm64 runner 容量排队取消；iOS 日志接口返回 `BlobNotFound`（`run211-ios.log`，任务未启动故无日志） |
+
+**同 HEAD 原运行完整重跑**（`POST /actions/runs/52498762656/rerun`，2026-12-29T10:34:06Z–10:49:11Z，**未提交任何新代码、未修改任何测试/超时/门禁**）：`completed/failure`，**17 success + 1 cancelled + 1 skipped**（逐 Job 见 `r48-evidence/run211-rerun-jobs.json`）。
+
+- 首次失败的两项均通过：`windows-ntfs-recovery` success；`android-emulator-acceptance (API 34)` success，`汇总：total=22 pass=22 fail=0 notCovered=0`、`ACCEPTANCE_GATE_RESULT.ok=true`、`restoreOk=true`（`run211-rerun-api34.log`）。
+- 首次取消的 `browser-cookie-cross-platform (macos-latest/webkit)` 本次 success；`ios-cookie-webview-acceptance` 再次因托管 arm64 runner 排队 15 分钟被取消（Job `created=10:34:09Z`、`completed=10:49:10Z`，`BlobNotFound` 无日志，`run211-rerun-jobs.json`）。
+- 本机 Windows / Node 24.20.0 复测 `node --test server/tests/staging-process-safety.test.mjs`：**8/8 pass**，含「正常 Staging 进程：记录可验证身份，能通过身份核验并正常停止」（`local-staging-process-safety-r48.log`），说明本机 CIM `CreationDate` 可正常读取。
+
+**判定**：Run 211 首次两项失败在同一 HEAD 完整重跑中均未复现，结合 `8d9e070..b184d5a` 仅 3 个 Markdown 差异、本机 8/8 复测，定性为 runner/模拟器外部瞬时状态（Windows CIM 创建时间字段偶发缺失、Android PhotoPicker/MediaStore URI 回调竞态），**非代码回归**；但按实证原则**不撤销、不掩盖首次失败记录**，亦不将 Run 211 首次或重跑标记为全绿。权威完整 CI 证据为 Run 207（`ef409ef`）与 Run 210（`8d9e070`）；iOS 权威证据为 Run 210 产物（37 项 pass、`requestLifecycle` 29/29 finished），iOS arm64 runner 容量波动已登记为环境风险 KI-48-21。
 
 ---
 
@@ -287,7 +307,7 @@ RC 命名 `v1.0.0-rc.1`（未打 git tag）；完整功能清单、产品边界�
 | 观察项（中） | OBS-46-5（Run 199 iOS 单次登录 POST 无响应）；30 秒门槛保持不变 | 部署 §5.2 的脱敏代理请求时长监控；测试夹具已具备 `[req-diag]` 与 `simulator-network-*.log` 定位能力 |
 | 平台限制（中） | Android API26 WebView 69 `getCookie` 排除 SameSite Cookie（已以组合证据链确认持久化）；API26 镜像自身 SystemUI 崩溃弹窗（脚本不禁用/不强停） | 持续记录；不通过降低验收标准掩盖 |
 | 已接受风险 | 7 项 `plist` 工具链 High（`GHSA-rwwr-mcmf-whxp`，仅构建/开发机，不进入生产闭包）；测试夹具 localhost `rejectUnauthorized:false` | 沿用 R47 接受依据，待上游 plist 5.x 兼容后关闭 |
-| 环境波动（低） | GitHub 托管 macOS arm64 runner 容量排队导致多次必需 Job 自动取消 | 已分流 macOS Chromium 至 `macos-15-intel`；iOS Job 需保持 arm64/Xcode，遇容量波动以最邻近全绿 Run 207 为基线并如实记录 |
+| 环境波动（低） | GitHub 托管 macOS arm64 runner 容量排队导致 Run 203–206、208–209 与 Run 211 首次及重跑的 iOS Job 自动取消；Run 211 首次另有 Windows CIM 创建时间缺失与 Android PhotoPicker URI 0 字节瞬时失败（重跑未复现，见 §7.4） | 已分流 macOS Chromium 至 `macos-15-intel`；iOS Job 需保持 arm64/Xcode；权威全绿证据为 Run 207/Run 210，Run 211 首次失败与重跑结果均如实保留 |
 
 ---
 
@@ -300,7 +320,7 @@ RC 命名 `v1.0.0-rc.1`（未打 git tag）；完整功能清单、产品边界�
 | 1. 没有未解决的 P0/P1 安全问题 | **达到** | R47 最终报告 §10，`GATE_RESULT ok=true`（server 生产依赖 0 critical/high） |
 | 2. 身份认证、家庭数据隔离和媒体访问权限经过验证 | **达到** | §2.2/§2.3/§2.5，真实执行证据覆盖服务端、浏览器、Android/iOS 模拟器、Docker |
 | 3. 数据库单实例锁和持久化机制经过验证 | **达到** | 本机 26/26×3、CI Windows NTFS + Docker 35 类故障注入、Staging/Upgrade 演练 |
-| 4. 所有要求执行的 CI 项目通过 | **达到（最终 HEAD `8d9e070` / Run 210；代码 HEAD `ef409ef` / Run 207）** | 两次均 18 success + 1 按设计 skipped；Run 208/209 纯文档提交的容量取消已如实记录 |
+| 4. 所有要求执行的 CI 项目通过 | **达到（权威全绿基线：代码 HEAD `ef409ef` / Run 207、R48 主体 HEAD `8d9e070` / Run 210；最终 HEAD `b184d5a` 无运行时代码差异）** | Run 207/210 均 18 success + 1 按设计 skipped；Run 208/209 容量取消与 Run 211 首次 2 failure + 2 cancelled、同 HEAD 重跑 17 success + 1 cancelled + 1 skipped（两项失败未复现）均如实记录于 §7.2/§7.4，不标记为通过 |
 | 5. 所有跳过项和无法验证项都有明确说明 | **达到** | API24 按设计跳过且 `runtimeVerification.passed=false`；iOS 16/真机/`capacitor://localhost` 全标注 |
 | 6. 剩余风险有记录、有依据、有后续处理建议 | **达到** | §8 与 `KNOWN_ISSUES_R48.md` |
 | 7. 最终审计报告完整 | **达到** | R47 报告保留；R48 发布准备报告与 7 份配套文档齐全 |
@@ -339,4 +359,4 @@ RC 命名 `v1.0.0-rc.1`（未打 git tag）；完整功能清单、产品边界�
 
 ### 10.2 证据目录
 
-`../r48-evidence/`：`pr2.json`、`runs.json`、`run207-jobs.json`、`run207-artifacts.json`、`run207-*.log`（Android/Docker/iOS/Cookie E2E/Build and Smoke/API24/跨平台浏览器）、`art-*`（Run 207 九个产物解压）、`local-*.log`（Node 24 本机全量、Staging/Upgrade/Drill/E2E/Desktop 核验）。
+`../r48-evidence/`：`pr2.json`、`runs.json`、`run207-jobs.json`、`run207-artifacts.json`、`run207-*.log`（Android/Docker/iOS/Cookie E2E/Build and Smoke/API24/跨平台浏览器）、`run210-jobs-final.json`、`run210.yaml` 对应 `art-ios-210/`、`run211.json`、`run211-jobs-final.json`、`run211-win-ntfs.log`、`run211-api34.log`、`run211-ios.log`、`run211-rerun.json`、`run211-rerun-jobs.json`、`run211-rerun-api34.log`、`run211-rerun-ios.log`、`art-*`（Run 207 九个产物解压）、`local-*.log`（Node 24 本机全量、Staging/Upgrade/Drill/E2E/Desktop 与 staging 进程身份 8/8 复测）。
