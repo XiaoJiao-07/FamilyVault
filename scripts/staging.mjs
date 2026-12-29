@@ -496,7 +496,8 @@ async function fetchStagingIdentity(port, nonce, timeoutMs = 1500) {
     const json = await res.json()
     return { ok: true, json }
   } catch (error) {
-    return { ok: false, reason: error?.message || String(error) }
+    const causeInfo = error?.cause && (error.cause.code || error.cause.message)
+    return { ok: false, reason: `${error?.message || String(error)}${causeInfo ? ` (${causeInfo})` : ''}` }
   } finally {
     clearTimeout(timer)
   }
@@ -512,6 +513,24 @@ async function fetchStagingIdentity(port, nonce, timeoutMs = 1500) {
  * 任一环节不可用或不匹配均返回 verified:false，调用方必须拒绝发送任何信号（fail-closed）。
  */
 export async function verifyStagingProcess(root, options = {}) {
+  // 仅对纯传输层“身份端点不可达”（瞬时 ECONNRESET/超时/连接未就绪）做有界重试：
+  // 默认总窗口 4000ms（可用 options.identityRetryWindowMs 调整，0 表示单次不等待），每次重新执行全部 OS 身份校验并更换 nonce。
+  // token-mismatch / pid-reused / entry-mismatch / identity-invalid 等任何身份不符仍立即返回，绝不重试放行。
+  const windowMs = Number.isFinite(Number(options.identityRetryWindowMs)) ? Math.max(0, Number(options.identityRetryWindowMs)) : 4000
+  const deadline = Date.now() + windowMs
+  for (;;) {
+    const remaining = deadline - Date.now()
+    const attemptOpts = remaining > 0
+      ? { ...options, _attemptTimeoutMs: Math.max(200, Math.min(Number(options.identityTimeoutMs) || 1500, remaining)) }
+      : options
+    const result = await verifyStagingProcessOnce(root, attemptOpts)
+    if (result.status !== 'identity-unreachable' || result.alive !== true) return result
+    if (Date.now() >= deadline) return result
+    await delay(Math.min(150, Math.max(10, deadline - Date.now())))
+  }
+}
+
+async function verifyStagingProcessOnce(root, options = {}) {
   const loaded = loadStagingState(root)
   const { root: canon, state } = loaded
   const pid = state.pid
@@ -581,7 +600,7 @@ export async function verifyStagingProcess(root, options = {}) {
     }
   }
   const nonce = crypto.randomBytes(16).toString('hex')
-  const identityResponse = await fetchStagingIdentity(state.port, nonce, Number(options.identityTimeoutMs) || 1500)
+  const identityResponse = await fetchStagingIdentity(state.port, nonce, Number(options._attemptTimeoutMs) || Number(options.identityTimeoutMs) || 1500)
   if (!identityResponse.ok) {
     return { verified: false, alive: true, status: 'identity-unreachable', reason: `实例身份端点不可用: ${identityResponse.reason}` }
   }

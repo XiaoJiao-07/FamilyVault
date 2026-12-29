@@ -31,7 +31,8 @@ import {
   cleanStaging,
   loadStagingState,
   prepareRelease,
-  isPidAlive
+  isPidAlive,
+  verifyStagingProcess
 } from '../../scripts/staging.mjs'
 
 function delay(ms) {
@@ -354,5 +355,58 @@ test('clean：不删除或影响无关进程；仅清理带标记的本次 stagi
     assert.equal(fs.existsSync(b.root), true, 'clean 被拒绝后不得删除本次 root')
   } finally {
     await cleanupRoot(b.root, decoyB)
+  }
+})
+
+test('第四十六阶段：身份端点纯传输不可达有界重试后仍 fail-closed；token 不匹配立即拒绝零重试', async () => {
+  const { root } = initStaging()
+  try {
+    const info = await startStaging(root)
+    assert.equal(info.alreadyRunning, false)
+    // 健康身份端点：默认重试窗口下快速核验通过
+    const tOk = Date.now()
+    const ok = await verifyStagingProcess(root)
+    assert.equal(ok.verified, true, `真实 staging 进程身份应核验通过：${JSON.stringify(ok)}`)
+    assert.ok(Date.now() - tOk < 3000, '健康身份端点核验不应进入重试等待')
+
+    // 纯传输不可达：把端口指向一个无监听端口，验证有界重试窗口耗尽后仍 verified:false
+    const net = await import('node:net')
+    const closedPort = await new Promise((resolve, reject) => {
+      const srv = net.createServer()
+      srv.once('error', reject)
+      srv.listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => resolve(p)) })
+    })
+    const orig = readState(root)
+    const modified = { ...orig, port: closedPort }
+    writeState(root, modified)
+    const tStart = Date.now()
+    const unreachable = await verifyStagingProcess(root, { identityRetryWindowMs: 900 })
+    const elapsedUnreachable = Date.now() - tStart
+    assert.equal(unreachable.verified, false)
+    assert.equal(unreachable.status, 'identity-unreachable')
+    assert.ok(elapsedUnreachable >= 850 && elapsedUnreachable < 4000, `不可达应在有界窗口内重试后失败（实际 ${elapsedUnreachable}ms）`)
+    assert.match(unreachable.reason, /身份端点不可用/)
+    writeState(root, orig)
+
+    // token 不匹配：即使给 5s 窗口也必须立即拒绝，不得重试等待
+    const badToken = JSON.parse(JSON.stringify(orig))
+    badToken.processIdentity.token = crypto.randomBytes(24).toString('hex')
+    writeState(root, badToken)
+    const tBad = Date.now()
+    const bad = await verifyStagingProcess(root, { identityRetryWindowMs: 5000 })
+    const elapsedBad = Date.now() - tBad
+    assert.equal(bad.verified, false)
+    assert.notEqual(bad.status, 'identity-unreachable')
+    assert.ok(elapsedBad < 2000, `身份不匹配不得重试拖延（实际 ${elapsedBad}ms，status=${bad.status}）`)
+    assertAlive(info.pid, '身份不匹配重试验证过程中进程不得被终止')
+    writeState(root, orig)
+
+    // 恢复正确状态后正常停止
+    const health = await healthStaging(root)
+    assert.equal(health.health.status, 'ok')
+    const stopped = await stopStaging(root)
+    assert.equal(stopped.stopped, true)
+  } finally {
+    await cleanupRoot(root)
   }
 })
