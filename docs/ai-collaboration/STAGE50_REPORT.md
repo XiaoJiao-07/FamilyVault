@@ -265,11 +265,15 @@
 
 ## 13. CI 结果
 
-- 代码提交最新 Run：**Run ID `52533284050`**（head `b2eeeed630ed3f1a5b8f4b66c41e7a285605b8bd`，`pull_request` 触发，共 19 个 Job）
+- **Run `52535600091`**（head `c05b713`，本报告首次提交，`pull_request` 触发，19 个 Job）：**17 success / 1 skipped / 1 failure**
+  - 链接：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52535600091
+  - 失败 Job：`windows-ntfs-recovery (Windows NTFS)` 的「Windows 服务端自动化测试全量回归」步骤（exit code 1）。该提交相对上一提交 `b2eeeed` 仅新增本 Markdown 报告文件，而同一份代码在 Run `52533284050` 中该 Job 为 success；本地 Windows 复跑 `node --test server/tests/*.test.mjs` 为 476 pass / 2 skipped / 0 fail。判定为 CI 环境偶发失败（非本次代码变更导致），已在更新本节的提交中重新触发 CI 复核，最终结果以 PR #6 Checks 与交付说明中的最新 Run 为准。
+  - 其它 Job：`android-api24-emulator` skipped（按设计，官方下限 API 26）；Android API 26/34/36 模拟器与 Cookie WebView、Docker 部署验收、build-and-smoke、cookie-e2e-and-migration、browser-cookie-cross-platform（windows / macOS-intel）、node-runtime-compat（24/26）均为 success。
+- **Run `52533284050`**（head `b2eeeed`，代码提交汇总，19 个 Job）：**16 success / 1 skipped / 2 cancelled**
   - 链接：https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52533284050
-  - 快照（报告编写时）：16 个 success、1 个 skipped、2 个 queued（`browser-cookie-cross-platform (macos-latest / webkit)` 与 `ios-cookie-webview-acceptance (iOS Simulator / WKWebView)`，属托管 macOS Runner 容量排队，R48/R49 已记录同类环境因素）。
-- 上一基线 Run：`52513291787`（head `3d0f77d`）`completed / success`（18 success + 1 skipped）。
-- 本报告所在提交推送后产生的最新 Run 以 PR #6 的 Checks 为准（最终交付说明中同步给出 Run ID 与状态）；如出现 macOS Runner 取消/跳过，按实际情况记录，不视为代码通过。
+  - 取消项：`browser-cookie-cross-platform (macos-latest / webkit)` 与 `ios-cookie-webview-acceptance (iOS Simulator / WKWebView)`，属托管 macOS Runner 容量排队导致的环境取消（R48/R49 已记录同类现象），不视为代码通过；该两项在后续 Run 中已实际执行并通过。
+- **基线 Run `52513291787`**（head `3d0f77d`，R49 收尾）：`completed / success`（18 success + 1 skipped）。
+- 最新一次运行（本报告更新提交 / 文档提交后产生）Run ID、链接与状态以 PR #6 的 Checks 及最终交付说明为准；如出现 macOS Runner 取消/跳过，按实际情况记录，不视为代码通过。
 
 ---
 
