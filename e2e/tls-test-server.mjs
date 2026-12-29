@@ -16,6 +16,21 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+// 同进程内可能并存多个 HTTPS 测试服务共享 database.js 单例（如 cookie-transport E2E）：
+// 仅在最后一个服务关闭时执行 closeDatabase()（先落盘、关闭 DB，再释放实例锁），再清理所有临时目录。
+const openHttpsServers = new Set()
+const deferredTmpDirs = []
+
+// 测试拆除统一入口：先正常关闭数据库并释放实例锁；失败显式抛错，调用方不得继续删除锁目录掩盖。
+export async function closeDatabaseAndReleaseLock(root = ROOT) {
+  const { closeDatabase } = await import(pathToFileURL(path.join(root, 'server/src/models/database.js')).href)
+  const result = closeDatabase()
+  if (!result || result.ok === false) {
+    throw new Error(`测试服务关闭时数据库/实例锁释放失败（拒绝删除锁目录）：${(result && (result.message || result.code)) || 'unknown'}`)
+  }
+  return result
+}
+
 export function generateLocalhostCert(outDir) {
   fs.mkdirSync(outDir, { recursive: true })
   const keyPath = path.join(outDir, 'localhost-key.pem')
@@ -120,7 +135,7 @@ export async function startHttpsTestServer({ root = ROOT, mode = 'cookie', port 
   })
   const actualPort = server.address().port
   const base = `https://localhost:${actualPort}`
-  return {
+  const handle = {
     server,
     base,
     origin: base,
@@ -130,14 +145,29 @@ export async function startHttpsTestServer({ root = ROOT, mode = 'cookie', port 
     certDir: certWorkspace,
     certs,
     env,
+    closed: false,
     async close() {
+      if (handle.closed) return
+      handle.closed = true
       await new Promise(resolve => {
         server.close(resolve)
         server.closeAllConnections?.()
       })
-      try { fs.rmSync(isolated.tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
+      openHttpsServers.delete(handle)
+      if (openHttpsServers.size > 0) {
+        // 同进程其他测试服务仍在运行并共享数据库/实例锁：延后删除临时目录，绝不提前删除活动锁目录
+        deferredTmpDirs.push(isolated.tmp)
+        return
+      }
+      // 先正常关闭数据库并释放实例锁，再删除临时目录；释放失败会抛错并保留锁目录供排查
+      await closeDatabaseAndReleaseLock(root)
+      for (const dir of [...deferredTmpDirs.splice(0), isolated.tmp]) {
+        try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
+      }
     }
   }
+  openHttpsServers.add(handle)
+  return handle
 }
 
 export function parseSetCookies(response) {

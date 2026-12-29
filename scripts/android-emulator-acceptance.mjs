@@ -307,6 +307,7 @@ export function evaluateAcceptanceGate(checks, opts = {}) {
   const required = opts.requiredIds || REQUIRED_CHECK_IDS
   const optional = opts.optionalWhitelist || OPTIONAL_CHECK_IDS
   const restoreOk = opts.restoreOk !== false
+  const teardownOk = opts.teardownOk !== false
   const byId = new Map((checks || []).map(c => [c.id, c]))
   const missingRequired = required.filter(id => !byId.has(id))
   const failedRequired = required.filter(id => byId.get(id) && byId.get(id).status === 'fail')
@@ -314,7 +315,7 @@ export function evaluateAcceptanceGate(checks, opts = {}) {
   const unknownOptional = (checks || []).filter(c => !required.includes(c.id) && !optional.includes(c.id)).map(c => c.id)
   const optionalNotCovered = (checks || []).filter(c => optional.includes(c.id) && c.status === 'not-covered').map(c => c.id)
   return {
-    ok: missingRequired.length === 0 && failedRequired.length === 0 && requiredNotCovered.length === 0 && unknownOptional.length === 0 && restoreOk,
+    ok: missingRequired.length === 0 && failedRequired.length === 0 && requiredNotCovered.length === 0 && unknownOptional.length === 0 && restoreOk && teardownOk,
     requiredCount: required.length,
     optionalWhitelist: [...optional],
     missingRequired,
@@ -3501,6 +3502,9 @@ function assertNativeCookieContract(cookies, stage) {
   return { session, csrf }
 }
 
+// Cookie 验收拆除阶段实例锁释放错误（模块级由 runCookieAcceptance 与入口共享，避免遗漏门禁）
+let cookieLockTeardownFailure = null
+
 async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, server, guard, evidence, certDir: certDirOpt }) {
   const localPort = 9300 + (Number(apiLevel) || 0)
   const certDir = resolveCookieCertDir(certDirOpt)
@@ -4378,7 +4382,18 @@ async function runCookieAcceptance({ device, apiLevel, outDir, checks, shots, se
     closePage()
     try { await closeServer(cookieServer) } catch { /* ignore */ }
     try { device.adb(['reverse', '--remove', `tcp:${COOKIE_TEST_SERVER_PORT}`]) } catch { /* ignore */ }
-    try { fs.rmSync(started.tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
+    // 先正常关闭数据库并释放实例锁再删除数据目录；释放失败保留锁目录并记录失败，由入口门禁判失败
+    try {
+      const { closeDatabaseAndReleaseLock } = await import(pathToFileURL(path.join(DEFAULT_ROOT, 'e2e/tls-test-server.mjs')).href)
+      await closeDatabaseAndReleaseLock(DEFAULT_ROOT)
+      cookieLockTeardownFailure = null
+    } catch (e) {
+      cookieLockTeardownFailure = String(e && e.message ? e.message : e)
+      console.error(`[android-cookie] 实例锁释放失败（保留锁目录）：${cookieLockTeardownFailure}`)
+    }
+    if (!cookieLockTeardownFailure) {
+      try { fs.rmSync(started.tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
+    }
     try { fs.writeFileSync(path.join(outDir, 'cookie-webview-evidence.json'), JSON.stringify(cookieEvidence, null, 2)) } catch { /* ignore */ }
   }
   return { deviceInfo: {} }
@@ -4437,6 +4452,7 @@ async function main() {
   let device = null
   let server = null
   let serverTmp = null
+  let lockTeardownFailure = null
   let guard = null
   let guardCaptured = false
   let guardSnapshot = null
@@ -4560,8 +4576,22 @@ async function main() {
     try { await closeServer(server) } catch { /* ignore */ }
     if (!args.cookieAcceptance) {
       try { if (device) device.adb(['reverse', '--remove', `tcp:${TEST_SERVER_PORT}`]) } catch { /* ignore */ }
+      if (serverTmp) {
+        // 先正常关闭数据库并释放实例锁再删除临时目录；失败保留锁目录并使门禁失败（exit 1）
+        try {
+          const { closeDatabaseAndReleaseLock } = await import(pathToFileURL(path.join(DEFAULT_ROOT, 'e2e/tls-test-server.mjs')).href)
+          await closeDatabaseAndReleaseLock(DEFAULT_ROOT)
+        } catch (e) {
+          lockTeardownFailure = String(e && e.message ? e.message : e)
+          console.error(`[android-emulator] 实例锁释放失败（保留锁目录并判验收失败）：${lockTeardownFailure}`)
+        }
+        if (!lockTeardownFailure) {
+          try { fs.rmSync(serverTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
+        }
+      }
+    } else {
+      lockTeardownFailure = cookieLockTeardownFailure
     }
-    try { if (serverTmp) fs.rmSync(serverTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
   }
 
   // 设备恢复结果作为独立必需验收项：未读取原始设置、恢复命令失败或回读不符都会使整体验收失败
@@ -4578,7 +4608,8 @@ async function main() {
   }
   checks.sort((a, b) => CHECKS.findIndex(c => c[0] === a.id) - CHECKS.findIndex(c => c[0] === b.id))
   const summary = summarizeChecks(checks)
-  const gate = evaluateAcceptanceGate(checks, { restoreOk })
+  const gate = evaluateAcceptanceGate(checks, { restoreOk, teardownOk: !lockTeardownFailure })
+  if (lockTeardownFailure) gate.instanceLockReleaseError = lockTeardownFailure
   const result = {
     ok: gate.ok,
     apiLevel: String(args.apiLevel),

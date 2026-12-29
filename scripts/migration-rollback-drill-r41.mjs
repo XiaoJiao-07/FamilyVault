@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { generateLocalhostCert } from '../e2e/tls-test-server.mjs'
+import { generateLocalhostCert, closeDatabaseAndReleaseLock } from '../e2e/tls-test-server.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -258,6 +258,8 @@ async function main() {
     }
   } finally {
     if (s) await stopMode(s).catch(() => {})
+    // 正常关闭数据库并释放实例锁后再删除临时目录（释放失败抛错进入 main().catch 非零退出，不删除锁目录）
+    await closeDatabaseAndReleaseLock(ROOT)
     try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* ignore */ }
   }
 
