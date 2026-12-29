@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FamilyVault · 相册 API 开发验证入口（R49，非正式 UI）</title>
+<!--
+  第四十九阶段（R49）最小开发验证入口：
+  - 仅用于开发环境手工验证 /api/albums 后端能力，不进入任何路由、导航或生产构建（Vite 构建入口仅 client/index.html）。
+  - 不定义正式视觉/交互方案；正式相册 UI 需在下阶段评审确认后另行设计。
+  - 使用方式：先启动服务端（server: npm run dev）与客户端（client: npm run dev），
+    在同一浏览器（同源 http://localhost:5173）先通过正式登录页 /login 登录，再访问 /dev/albums-dev.html。
+  - 本页只做三件事：调用 client/src/services/albums.js 封装、展示服务端返回 JSON、打印错误体。
+-->
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 16px; line-height: 1.5; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .hint { font-size: 12px; opacity: .75; margin: 0 0 16px; }
+  fieldset { border: 1px solid #8884; border-radius: 8px; margin: 0 0 12px; padding: 10px 12px; }
+  legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+  label { font-size: 12px; display: inline-flex; flex-direction: column; gap: 2px; margin: 0 8px 8px 0; }
+  input, select, textarea { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid #8886; border-radius: 6px; min-width: 120px; }
+  button { font: inherit; font-size: 13px; padding: 5px 10px; margin: 0 6px 6px 0; border: 1px solid #8886; border-radius: 6px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  #log { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; border: 1px solid #8884; border-radius: 8px; padding: 8px; height: 42vh; overflow: auto; }
+  .row { display: flex; flex-wrap: wrap; align-items: flex-end; }
+  .err { color: #c0392b; }
+</style>
+</head>
+<body>
+<h1>相册 API 开发验证入口（R49）</h1>
+<p class="hint">
+  非正式 UI，仅开发自测。请先通过 /login 登录，页面复用 services/albums.js，自动携带当前会话的 Bearer/Cookie 与 CSRF。
+  所有响应原样记录在下方日志中。
+</p>
+
+<fieldset>
+  <legend>会话</legend>
+  <button id="btn-me">检查当前登录态（/auth/me）</button>
+  <span id="session" class="hint">未检查</span>
+</fieldset>
+
+<fieldset>
+  <legend>相册列表 / 创建</legend>
+  <div class="row">
+    <label>page<input id="list-page" type="number" min="1" value="1" /></label>
+    <label>pageSize<input id="list-size" type="number" min="1" max="100" value="20" /></label>
+    <button id="btn-list">GET /api/albums</button>
+  </div>
+  <div class="row">
+    <label>名称<input id="create-name" placeholder="如：2026 春节" /></label>
+    <label>描述<input id="create-desc" placeholder="可选" /></label>
+    <button id="btn-create">POST /api/albums</button>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>当前相册（从列表点击“选中”或手动填 ID）</legend>
+  <div class="row">
+    <label>albumId<input id="album-id" type="number" min="1" /></label>
+    <label>baseVersion<input id="base-version" type="number" min="1" /></label>
+    <button id="btn-detail">GET 详情</button>
+    <button id="btn-patch">PATCH 改名</button>
+    <button id="btn-cover">PATCH 封面</button>
+    <button id="btn-delete">DELETE 相册</button>
+    <button id="btn-restore">POST 恢复相册</button>
+  </div>
+  <div class="row">
+    <label>修改名称<input id="patch-name" placeholder="新名称" /></label>
+    <label>封面 mediaId（留空=清空）<input id="cover-media" type="number" min="1" /></label>
+  </div>
+  <div id="albums" class="row"></div>
+</fieldset>
+
+<fieldset>
+  <legend>照片</legend>
+  <div class="row">
+    <label>选择图片上传（复用 /api/upload/image）<input id="upload-file" type="file" accept="image/*" /></label>
+    <button id="btn-upload">上传并填入 mediaId</button>
+    <label>mediaId<input id="media-id" type="number" min="1" /></label>
+    <label>capturedAt（可选 ISO）<input id="captured-at" placeholder="2025-10-01T08:30:00Z" /></label>
+    <button id="btn-add-photo">POST 添加照片</button>
+  </div>
+  <div class="row">
+    <label>sort<select id="photo-sort">
+      <option value="captured_desc">captured_desc</option>
+      <option value="captured_asc">captured_asc</option>
+      <option value="added_desc">added_desc</option>
+      <option value="added_asc">added_asc</option>
+    </select></label>
+    <label>page<input id="photo-page" type="number" min="1" value="1" /></label>
+    <label>pageSize<input id="photo-size" type="number" min="1" max="100" value="20" /></label>
+    <button id="btn-photos">GET 照片列表</button>
+    <label>itemId<input id="item-id" type="number" min="1" /></label>
+    <button id="btn-remove-photo">DELETE 移除照片</button>
+    <button id="btn-restore-photo">POST 恢复照片</button>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>回收站</legend>
+  <button id="btn-trash">GET /api/albums/trash</button>
+</fieldset>
+
+<div id="log"></div>
+
+<script type="module">
+import { albumsApi } from '/src/services/albums.js'
+import { apiRequest, mediaAPI } from '/src/utils/api.js'
+
+const $ = id => document.getElementById(id)
+const logEl = $('log')
+let albumSeq = 0
+
+function log(label, payload) {
+  const at = new Date().toISOString().slice(11, 19)
+  const text = payload === undefined ? '' : (typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2))
+  logEl.textContent += `[${at}] ${label}\n${text}\n\n`
+  logEl.scrollTop = logEl.scrollHeight
+}
+
+/** 统一执行：成功记录 status+data，失败记录 axios 错误体（含 reason/message），绝不吞错 */
+async function run(label, fn) {
+  try {
+    const res = await fn()
+    log(`${label} → ${res.status}`, res.data)
+    return res.data
+  } catch (error) {
+    const status = error?.response?.status ?? 'NETWORK'
+    log(`${label} → ${status}（失败）`, error?.response?.data ?? String(error?.message || error))
+    return null
+  }
+}
+
+function num(id) {
+  const raw = $(id).value.trim()
+  return raw === '' ? undefined : Number(raw)
+}
+
+$('btn-me').addEventListener('click', async () => {
+  const data = await run('GET /auth/me', () => apiRequest.get('/auth/me'))
+  $('session').textContent = data?.success ? `已登录：${data.user?.username || data.data?.username || '?'}（familyId=${data.user?.familyId ?? data.data?.familyId ?? '?'}）` : '未登录或会话失效'
+})
+
+$('btn-list').addEventListener('click', async () => {
+  const data = await run('GET /api/albums', () => albumsApi.listAlbums({ page: num('list-page'), pageSize: num('list-size') }))
+  const box = $('albums')
+  box.innerHTML = ''
+  for (const album of data?.data || []) {
+    const btn = document.createElement('button')
+    btn.textContent = `选中 #${album.id} ${album.name}（v${album.version}，${album.itemCount} 张）`
+    btn.addEventListener('click', () => {
+      $('album-id').value = album.id
+      $('base-version').value = album.version
+    })
+    box.appendChild(btn)
+  }
+})
+
+$('btn-create').addEventListener('click', async () => {
+  const name = $('create-name').value.trim() || `开发验证相册-${++albumSeq}`
+  const description = $('create-desc').value.trim()
+  const data = await run('POST /api/albums', () => albumsApi.createAlbum({ name, description: description || undefined }))
+  if (data?.success && data.data?.id) {
+    $('album-id').value = data.data.id
+    $('base-version').value = data.data.version
+  }
+})
+
+$('btn-detail').addEventListener('click', async () => {
+  const data = await run('GET /api/albums/:albumId', () => albumsApi.getAlbum(num('album-id')))
+  if (data?.success && data.data?.version) $('base-version').value = data.data.version
+})
+
+$('btn-patch').addEventListener('click', async () => {
+  const data = await run('PATCH /api/albums/:albumId', () => albumsApi.updateAlbum(num('album-id'), {
+    name: $('patch-name').value.trim() || '开发验证改名',
+    baseVersion: num('base-version')
+  }))
+  if (data?.success && data.data?.version) $('base-version').value = data.data.version
+})
+
+$('btn-cover').addEventListener('click', async () => {
+  const mediaId = num('cover-media')
+  const data = await run('PATCH /api/albums/:albumId/cover', () => albumsApi.setAlbumCover(num('album-id'), {
+    mediaId: mediaId === undefined ? null : mediaId,
+    baseVersion: num('base-version')
+  }))
+  if (data?.success && data.data?.version) $('base-version').value = data.data.version
+})
+
+$('btn-delete').addEventListener('click', () => run('DELETE /api/albums/:albumId', () => albumsApi.deleteAlbum(num('album-id'), { baseVersion: num('base-version') })))
+$('btn-restore').addEventListener('click', () => run('POST /api/albums/:albumId/restore', () => albumsApi.restoreAlbum(num('album-id'))))
+
+$('btn-upload').addEventListener('click', async () => {
+  const file = $('upload-file').files?.[0]
+  if (!file) return log('上传失败：未选择文件', '')
+  const result = await mediaAPI.uploadImage(file)
+  log('POST /api/upload/image', result)
+  const mediaId = result?.data?.data?.id ?? result?.data?.id ?? result?.data?.media?.id
+  if (mediaId) $('media-id').value = mediaId
+})
+
+$('btn-add-photo').addEventListener('click', async () => {
+  const capturedAt = $('captured-at').value.trim()
+  const data = await run('POST /api/albums/:albumId/photos', () => albumsApi.addAlbumPhoto(num('album-id'), {
+    mediaId: num('media-id'),
+    capturedAt: capturedAt || undefined
+  }))
+  if (data?.success && data.data?.id) $('item-id').value = data.data.id
+})
+
+$('btn-photos').addEventListener('click', () => run('GET /api/albums/:albumId/photos', () => albumsApi.listAlbumPhotos(num('album-id'), {
+  page: num('photo-page'),
+  pageSize: num('photo-size'),
+  sort: $('photo-sort').value
+})))
+
+$('btn-remove-photo').addEventListener('click', () => run('DELETE /api/albums/:albumId/photos/:itemId', () => albumsApi.removeAlbumPhoto(num('album-id'), num('item-id'), { baseVersion: num('base-version') })))
+$('btn-restore-photo').addEventListener('click', () => run('POST /api/albums/:albumId/photos/:itemId/restore', () => albumsApi.restoreAlbumPhoto(num('album-id'), num('item-id'))))
+$('btn-trash').addEventListener('click', () => run('GET /api/albums/trash', () => albumsApi.getAlbumTrash({ page: 1, pageSize: 20 })))
+
+log('就绪', '请先 /login 登录，然后点击按钮验证接口。')
+</script>
+</body>
+</html>

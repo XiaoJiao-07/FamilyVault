@@ -84,7 +84,7 @@ request.interceptors.request.use((config) => {
   // 【第三十七阶段】隔离阻断期间禁止通过 axios 发起家庭数据读写；
   // 认证/恢复端点（/auth/*、/family/archives 等）不受影响，保证阻断页可完成恢复。
   const url = String(config.url || '')
-  if (storage.isIsolationBlocked() && (url.startsWith('/data') || url.startsWith('/upload'))) {
+  if (storage.isIsolationBlocked() && (url.startsWith('/data') || url.startsWith('/upload') || url.startsWith('/albums'))) {
     const error = new Error('隔离阻断期间禁止家庭数据同步')
     error.code = 'isolation-blocked'
     error.isolationBlocked = true
