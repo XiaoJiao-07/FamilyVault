@@ -1,9 +1,9 @@
 # FamilyVault 第四十五阶段：全量审计补完与发布门禁稳定性整改（R45）
 
-- 审计基准：PR #2 `fix/family-switch-data-leak`，本报告对应分支 HEAD `838d75ce2c45d74feb0edc8b1c8f254fa276cda8`（R45 第二轮修复提交，父 `03c61376a239a4459acd538c0ec27980284ab1ad`；`03c6137` 父 `a162d6dc7a12302ee2af128d42b04dfba1ea5fec` = R44 报告补录提交，代码树与 R44 审计基线 `ceb61bb` 相同）；本报告文档提交为 `838d75c` 之上的下一提交（仅新增本文档，不改代码/测试/配置/依赖）
+- 审计基准：PR #2 `fix/family-switch-data-leak`，**代码 HEAD `838d75ce2c45d74feb0edc8b1c8f254fa276cda8`**（R45 第二轮修复提交，父 `03c61376a239a4459acd538c0ec27980284ab1ad`；`03c6137` 父 `a162d6dc7a12302ee2af128d42b04dfba1ea5fec` = R44 报告补录提交，代码树与 R44 审计基线 `ceb61bb` 相同）；文档提交 `24f0e1a`（本报告初版，仅新增本文档）及本修订提交（`24f0e1a` 之上仅改本文档：补充 Run `52318198890` 的 API 26 再次失败与结论修订）；两次文档提交均不改代码/测试/配置/依赖
 - 对比基线：`main` @ `bee2855532c630ecfc8e071cfac48dffe76e1e4c`（本阶段未修改、未合并 PR #2）
 - 审计执行：WorkBuddy（2026-12-28，第四十五阶段任务书）
-- 证据目录：`../r45-evidence/`（API 26 两次失败现场 artifact 解压件 `api26-attempt8/` 与 `run52307923176/api26-art/`、本地根/服务端/客户端测试日志、CI Run 清单与各 job 日志、54 个服务端测试文件静态扫描清单、通过运行对照日志 `passing-api26/`、脚本行数等）
+- 证据目录：`../r45-evidence/`（API 26 失败现场 artifact 解压件 `api26-attempt8/`、`run52307923176/api26-art/`、`run52318198890/api26-art/`，本地根/服务端/客户端测试日志，各 CI Run 的 `run.json`/`jobs.json`/job 日志，54 个服务端测试文件静态扫描清单，通过运行对照日志 `passing-api26/`，脚本行数等）
 - 严格限制确认：未修改 `main`；未合并 PR #2；未部署生产；未操作真实用户数据与真实备份；未启用生产 Cookie-only；未更换 SQLite；未引入 Redis；未删除任何既有测试；未降低/关闭任何安全门禁或验收断言；未允许验收桥进入正式 Release；所有 CI 首次失败（如有）均保留，不以重跑成功掩盖。
 
 ---
@@ -16,13 +16,13 @@
 | R45 覆盖增量 | 新增实质审计后：**A 档 70（30.6%）、B 档 75（32.8%）、C 档 84（36.7%）、D 档 0**。其中 8 个高风险脚本升为 A 档（7 个全文逐行 + `android-emulator-acceptance.mjs` 核心逻辑/修改区段逐行，按 R44 的 A 档口径「逐行阅读核心逻辑与关键分支」计入，但明确不是全篇逐行）；10 个重点服务端测试升为 A 档（逐行核对断言与验证对象）；其余 44 个服务端测试升为 B 档（静态扫描 + 实际执行，未逐行）。**剩余 84 个 C 档文件仍不表述为「通过」。** |
 | 8 个高风险脚本审计 | 未发现「把失败误判为成功」「跳过失败步骤」「误触真实用户数据/生产数据库/真实备份」「Android/iOS 验收桥绕过 Release 隔离」的代码路径；全部验收均 fail-closed、临时目录前缀 + 标记 token 校验、清理限定于本次资源。发现 7 个 P3 观察项：`docker-acceptance` 汇总为声明式模板（P3-1）、Docker 不可用时兜底清理降级为跳过（P3-2）、`docker-volume-migrate` 路径包含判断误伤 `..foo` 与 `--expected-uid/gid=0` 不阻止（P3-3）、iOS 脚本子进程继承 `process.env` / 仅面向 localhost 测试服务的 `rejectUnauthorized:false` / bundledLocalMode 未测（P3-4）、`staging.mjs` 非 Linux 进程身份证据较弱（P3-5）、`verify-client-build` 静态阈值硬编码（P3-6）、`buildAcceptanceApk` SIGKILL 可能遗留工作区改动（P3-7）。 |
 | 54 个服务端测试断言真实性 | 10 个重点文件全部经真实 Express/HTTP 请求、真实 SQLite（`createMemoryDatabase` 或磁盘库）查询、真实临时文件系统或真实子进程断言**磁盘/库内状态**，不是只看返回值；54 个文件静态计数 23,082 行、383 处 `test(`（运行时 381 tests）、5,177 处 `assert.`、`assert.ok(true)` 类空断言 0 处；6 个文件含平台条件跳过（Windows 本地跳过 2 项，均为 Linux 专属路径，Linux CI 执行）。mock 仅用于故障注入（`save(){throw}`、`writeSync` ENOSPC 等）且随后直接查库/查文件，不掩盖真实故障。 |
-| Android API 26 专项整改 | 根因：R44 Run `52285223778` attempt 8 现场证据显示 `mKeyguardShowing=true` 且 `wm dismiss-keyguard` 因 adb shell（uid 2000）无 `CONTROL_KEYGUARD` 被 SystemUI 拒绝，`am start -W` 每轮挂满 60s，5 轮 `prepareAppInteraction` 耗尽。修复：只读锁屏探测 + 幂等用户输入解锁（KEYCODE_WAKEUP 224 → MENU 82 → 按屏幕尺寸上滑 → MENU 82），删除 `wm dismiss-keyguard`；`prepareAppInteraction` 单轮 `am start` 上限收紧为 20s，保留全部原有断言与必需项门禁（`OPTIONAL_CHECK_IDS=[]`），不延长总超时、不跳过任何步骤、**不降低任何验收检查**。本地单测 22/22（新增锁屏三路径用例与静态断言）。第一轮修复（`03c6137`）后 Run `52307923176` 中 API 26 的 `record-upload` 仍失败（新根因：`restoreSystemUiAfterPermissionStep` 仅凭 `pidof` 非空误把被 force-stop 的残留进程判为已恢复），第二轮修复提交 `838d75c` 改为「清除残留进程并确认稳定的新 SystemUI 进程」后，Run `52312484195` 的 `android-emulator-acceptance (API 26)` 取得真实通过：22/22 检查全部 pass、`result.json` `ok:true`、`restoreOk:true`、无应用 ANR/FATAL（9.2.1）；API 34/36 与 Cookie WebView API 26/34/36 亦全部通过。 |
+| Android API 26 专项整改 | 根因：R44 Run `52285223778` attempt 8 现场证据显示 `mKeyguardShowing=true` 且 `wm dismiss-keyguard` 因 adb shell（uid 2000）无 `CONTROL_KEYGUARD` 被 SystemUI 拒绝，`am start -W` 每轮挂满 60s，5 轮 `prepareAppInteraction` 耗尽。修复：只读锁屏探测 + 幂等用户输入解锁（KEYCODE_WAKEUP 224 → MENU 82 → 按屏幕尺寸上滑 → MENU 82），删除 `wm dismiss-keyguard`；`prepareAppInteraction` 单轮 `am start` 上限收紧为 20s，移除轮询内 force-stop SystemUI；`restoreSystemUiAfterPermissionStep` 改为「清残留进程 + 确认稳定新进程」；保留全部原有断言与必需项门禁（`OPTIONAL_CHECK_IDS=[]`），不延长总超时、不跳过任何步骤、**不降低任何验收检查**。本地单测 22/22。真实运行：第一轮 Run `52307923176`（`03c6137`）API 26 失败（`record-upload`，恢复判据误判残留 pid 6994）；第二轮 Run `52312484195`（`838d75c`）API 26 **22/22 真实通过**（`ok:true`、`restoreOk:true`、无应用 ANR/FATAL，9.2.1）；但第三轮 Run `52318198890`（`24f0e1a`，仅文档提交，代码与 `838d75c` 相同）API 26 **再次失败**（18 pass / 4 fail，`record-upload` 于 14:53:31 FAIL）：权限循环内仍保留的 `am force-stop` 于 14:49:19.996 命中 51ms 前刚 fork 的 SystemUI pid 8041，形成无服务僵尸进程（4.5、9.3）。**结论：同一代码树 1 次通过、1 次失败，API 26 门禁仍为间歇性失败；P2-2 未闭环（部分修复）**，不得重跑至通过或以延长超时/跳过处理；API 34/36 与 Cookie WebView API 26/34/36 各轮均通过。 |
 | Android Release 签名门禁（审计附带修复） | `client/android/app/build.gradle` 新增 `FV_RELEASE_SIGNING_REQUIRED` 任务图期门禁：缺少 `client/android/keystore.properties` 时任何 Release 任务直接失败，阻断「无 keystore 静默回退 debug 签名」。CI `android-build-acceptance` 通过（用临时签名文件，脚本 `finally` 清理）。 |
 | SQLite 单实例防护 | 本阶段**只交付技术设计与故障测试方案，未实施**：比较 4 类机制后建议「数据目录独占锁（原子目录锁 + 持有者令牌 + 心跳/存活探测 + 写前校验）在启动时获取」作为应用层唯一可靠强制，编排层单副本（`deploy.replicas: 1` + `stop-first`）作为外层约束；覆盖陈旧锁、锁被删除/替换、同时启动、Windows/Linux 差异、容器重启与卷迁移、释放失败、锁与库状态不一致 7 类边界，并给出 12 项故障测试用例（第 5 节）。不换 SQLite、不引入 Redis、不改多实例。 |
 | 依赖风险 | `package-lock.json` 随 Capacitor 9.2.0 工具链升级共 56 新增 / 72 删除 / 45 变更；`plist@3.1.1` 未被强制覆盖，7 项 `plist` High 告警维持 `accepted`（未改 `fixed`），`dependency-dispositions.json` 未改动。 |
 | 跨平台未验证项目 | G1–G9 结论与 R44 一致：真机、iOS 16 运行时、实体 Android、原生 Safari、本地打包资源模式、Cookie ≥7 天长期持久化、客户端版本覆盖率、生产灰度监控、生产类环境回滚演练均**未验证**。 |
-| 最新 CI 结果 | 代码 HEAD `838d75c`：Run `52312484195`（attempt 1）**success 16 / skipped 1 / cancelled 2 / failure 0**——Android API 26（22/22）、API 34、API 36、Cookie WebView 26/34/36、android-build-acceptance、build-and-smoke、Node 24/26、Windows NTFS、Docker、cookie E2E+迁移演练、Windows Chromium、macOS WebKit 全部 success；`ios-cookie-webview-acceptance` 与 `macos-latest / chromium` 因托管 macOS runner 排队 15 分钟被取消（0 步），attempt 2 仅重跑这两个被取消的 job，仍于 15 分钟处被取消（9.2.3）。前一轮 Run `52307923176`（HEAD `03c6137`，attempt 1）为真实失败（API 26 `record-upload` + iOS runner 退化），现场完整保留、未以重跑覆盖（9.1）。 |
-| 是否具备进入最终验收条件 | **具备进入最终验收（独立复核）的条件，但尚不具备合并条件**：全量审计已补完、Android API 26 已有 HEAD 上真实通过证据、失败现场完整保留；唯一未闭环项为外部托管 macOS runner 排队导致 HEAD 上 iOS WKWebView 模拟器与 macOS Chromium 未获执行证据（R44 在未触及 iOS/客户端/服务端代码的等价代码树 `a162d6d` 上两次成功）。在补齐该项前不加盖「CI 全绿」，不合并 PR #2、不部署、不启用生产 Cookie-only（第 10 节）。 |
+| 最新 CI 结果 | 代码 HEAD `838d75c`：Run `52312484195`（attempt 1）**success 16 / skipped 1 / cancelled 2 / failure 0**——Android API 26（22/22）、API 34、API 36、Cookie WebView 26/34/36、android-build-acceptance、build-and-smoke、Node 24/26、Windows NTFS、Docker、cookie E2E+迁移演练、Windows Chromium、macOS WebKit 全部 success；`ios-cookie-webview-acceptance` 与 `macos-latest / chromium` 因托管 macOS runner 排队 15 分钟被取消（0 步），attempt 2 仅重跑这两个被取消的 job，仍于 15 分钟处被取消（9.2.3）。**文档提交 `24f0e1a`（仅新增本报告，代码与 `838d75c` 相同）：Run `52318198890`（attempt 1）success 15 / skipped 1 / cancelled 2 / failure 1——`android-emulator-acceptance (API 26)` 再次失败于 `record-upload`（18 pass / 4 fail，同一僵尸进程竞态，9.3），iOS 与 macOS Chromium 再次被取消（macOS WebKit success）**。更早 Run `52307923176`（HEAD `03c6137`，attempt 1）为真实失败（API 26 `record-upload` + iOS runner 退化），现场完整保留、未以重跑覆盖（9.1）。 |
+| 是否具备进入最终验收条件 | **尚不具备进入最终验收条件（两项阻断）**：① Android API 26 门禁仍间歇性失败——同一代码树（`838d75c`）Run `52312484195` 通过、Run `52318198890` 失败，根因是权限步骤循环内 `am force-stop` 与 AMS 重启 fork 的竞态（P2-2 未闭环）；② HEAD 上 iOS WKWebView 模拟器与 macOS Chromium 连续三轮均因外部 macOS runner 排队 15 分钟被取消（0 步），无执行证据。全量审计已补完、首次失败现场完整保留、真实通过证据（9.2.1）有效但不构成稳定性。在两项关闭前不加盖「CI 全绿」，不合并 PR #2、不部署、不启用生产 Cookie-only（第 10 节）。 |
 
 ---
 
@@ -288,7 +288,7 @@ R44 的 146 个 C 档集中在：54 个服务端测试文件、10 个客户端�
 - `server/tests/android-emulator-acceptance.test.mjs`：**22 tests / 22 pass**（两轮修复后；`../r45-evidence/local-root-test-r2.log`（`npm test`）与 `../r45-evidence/local-server-test-r2.log`（381 tests / 379 pass / 2 Windows 平台条件跳过））。第一轮新增唤醒用例覆盖三条路径：① 已解锁：仅 `keyevent(224)`、不注入 MENU、不调用 `wm dismiss-keyguard`；② 锁屏：`224 → 82 → input swipe 360 1050 360 282 200`（基于 Override size 720×1280）→ 再探测；③ 命令失败：不抛出且 `isKeyguardShowing` 返回 `null`。第二轮把 SystemUI 恢复用例改为六类行为断言（残留 pid 清理并更换为新 pid 后才成功、清理只执行一次、清理后必须多次读取 pid、僵死 pid 不退出返回 false、pid 持续变化（重启即崩溃循环）返回 false、无进程超时返回 false）并新增 5 条静态约束（见 4.4）。
 - `server/tests/android-build-acceptance.test.mjs`：11/11 通过（新增 `FV_RELEASE_SIGNING_REQUIRED` 静态断言，见第 6 节）。
 - 本地其余测试：`npm test` 根目录 22/22（exit 0）；服务端 381 tests / 379 pass / 0 fail / 2 skipped（exit 0，2 项为 `skip: !IS_LINUX` 的 Windows 平台条件跳过）；客户端 104/104（exit 0）。日志：`../r45-evidence/local-root-test-r2.log`、`local-server-test-r2.log`、`local-client-test-r2.log`。
-- 真实设备验证：只能由 GitHub Actions Android 模拟器 job 提供。第一轮 Run `52307923176`（HEAD `03c6137`）API 26 失败、API 34/36 通过（9.1.1）；第二轮 Run `52312484195`（HEAD `838d75c`）API 26 / 34 / 36 三档结果见 9.2。任何一次失败日志与 artifact 均保留在 `../r45-evidence/`。
+- 真实设备验证：只能由 GitHub Actions Android 模拟器 job 提供。第一轮 Run `52307923176`（HEAD `03c6137`）API 26 失败、API 34/36 通过（9.1.1）；第二轮 Run `52312484195`（HEAD `838d75c`）API 26 / 34 / 36 三档通过（9.2）；**第三轮 Run `52318198890`（HEAD `24f0e1a`，仅文档提交，代码与 `838d75c` 相同）API 26 再次失败**（同一僵尸进程竞态，见 4.5 与 9.3）。任何一次失败日志与 artifact 均保留在 `../r45-evidence/`。
 
 ### 4.4 R45 第一次真实运行失败分析与第二轮整改（提交 `838d75c`，2 文件 +101 / −17）
 
@@ -320,7 +320,29 @@ R44 的 146 个 C 档集中在：54 个服务端测试文件、10 个客户端�
 | 未改变（守住边界） | — | 全部功能断言与覆盖矩阵（`OPTIONAL_CHECK_IDS=[]`、未执行必需项记 fail）；`mCurrentFocus` 严格前台判定；5 轮 × 20s 的 `prepareAppInteraction` 等待上限（未延长）；`step()` 仅 4 处 `retryOnSystemKill` 且 `record-upload` 无重试；设备设置 `capture`/`restoreAll` 回读校验；失败现场 logcat/截图/系统状态落盘；权限步骤停用 SystemUI 的规避策略（仅 API 26） |
 | 是否属于「延长超时/重试/跳过」 | — | 否。恢复等待上限仅由 12,000ms 增加到「残留等待 ≤4,000ms + 稳定确认 12,000ms」的有限恢复窗口，且超时仍返回 false 并由 `mCurrentFocus` 判失败；未增加任何 `prepareAppInteraction` 轮次或单轮 `am start` 超时，未跳过任何断言，未放宽任何判定 |
 
-**真实设备验证**：见 9.2（Run `52312484195`，HEAD `838d75c`）。
+**真实设备验证**：Run `52312484195`（HEAD `838d75c`）API 26 通过（9.2.1）；但同代码树的 Run `52318198890` API 26 再次失败（4.5 与 9.3），第二轮修复未闭环该竞态。
+
+### 4.5 第三轮真实运行（文档提交 `24f0e1a` 触发的 Run `52318198890`，代码与 `838d75c` 相同）：API 26 再次失败，竞态未闭环
+
+- 背景：`838d75c` 之上仅新增本报告文档的提交 `24f0e1a` 触发了 `pull_request` CI 的 Run `52318198890`（14:44:34Z 创建，attempt 1，代码树与 `838d75c` 完全相同）。
+- 结果：`android-emulator-acceptance (API 26)`（job id `161805864047`，14:44:54–14:53:38Z）**failure**；`result.json` `ok:false`、`summary {"total":22,"pass":18,"fail":4,"notCovered":0}`、`gate.failedRequired = ["record-upload","webview-offline-recovery","pwa-offline-cache","no-app-crash"]`（后三项为「前置检查失败，本项未执行」，属失败传播而非跳过）、`restoreOk:true`；artifact `android-emulator-api26`（id `18059382845`）。同 Run 其余 job：success 15（API 34/36、Cookie WebView 26/34/36、android-build-acceptance、build-and-smoke、Node 24/26、NTFS、Docker、cookie E2E+迁移演练、Windows Chromium、macOS WebKit）、skipped 1、cancelled 2（iOS WKWebView 与 macOS Chromium 再次排队 15 分钟被取消，14:44:35→14:59:36Z）。Run 最终 `completed/failure`（14:59:36Z，`run_attempt=1`，未 rerun）。
+
+现场时间线（`../r45-evidence/run52318198890/api26-art/failure-logcat.txt` 与 `api26-job.log` 第 729–731 行）：
+
+| 时刻（UTC） | 事件 |
+| --- | --- |
+| 14:48:10.751 | job 日志「API 26 临时停用 SystemUI 规避权限弹窗崩溃循环：ok」 |
+| 14:48:21.785 – 14:49:16.792 | SystemUI 在 `StatusBar.onKeyguardOccludedChanged` 反复 NPE（同一崩溃栈，至 pid 7919 共多轮），脚本循环关闭崩溃弹窗并 `am force-stop` |
+| 14:49:19.934 | `Process com.android.systemui (pid 7919) has died: pers PER` → AMS `Scheduling restart of crashed service … KeyguardService/SystemUIService in 0ms` |
+| 14:49:19.945 | `Start proc 8041:com.android.systemui/u0a28 for restart com.android.systemui` |
+| 14:49:19.996 | `Force stopping com.android.systemui … from pid 8040` + `Force stopping service ServiceRecord{… SystemUIService}` / `KeyguardService`；**无** `Process … (pid 8041) has died` → 脚本权限步骤崩溃循环内的 `am force-stop` 命中 fork 后仅 51ms 的 8041，形成「进程存活但服务被剥离」的僵尸进程 |
+| 14:49:22.268 / 14:49:38.891 | 恢复辅助函数两次 `am force-stop com.android.systemui`（from pid 8133 / 8243）对已被标记 stopped 的 8041 无效；`pidof` 恒为 8041，12s 等待均返回 false（权限步骤 PASS 记为「SystemUI 重新启用后未在超时内发现进程，交由 finally 复核」；`recordStepSystemUiDisabled=true` 传入 `record-upload`） |
+| 14:50:01.796、14:50:44.642、14:51:28.209、14:52:11.757、14:52:54.601 | `ANR in com.familyvault.app` ×5，与 `prepareAppInteraction` 5 轮对应（`mCurrentFocus=null`、`KeyguardController: mKeyguardShowing=true`、`mKeyguardOccluded=false`、`SystemUI pid=8041`、`锁屏显示=true`） |
+| 14:53:31.945 | `FAIL record-upload`：无法把应用稳定带到可交互前台（授权后录音前；关闭系统崩溃弹窗 0 次；唤醒/Home 重置尝试 5 次；`SystemUI 再次恢复仍未检测到稳定新进程`；SystemUI pid=8041；锁屏显示=true；`mCurrentFocus=null`；`ResumedActivity: …MainActivity t9`） |
+| 14:53:32 | `webview-offline-recovery` / `pwa-offline-cache` / `no-app-crash` 记「前置检查失败，本项未执行」；`device-settings-restored` PASS（finally `pm enable` 复核 `verified=true`） |
+
+- **根因判定**：与 4.4 第一轮及 R44 attempt 8 **同一竞态类**；第二轮修复只改了 `prepareAppInteraction`（移除轮询内 force-stop）与 `restoreSystemUiAfterPermissionStep`（清理残留并等待稳定新进程），但**尚未消除竞态的产生点**——权限步骤崩溃循环内仍保留的 `am force-stop com.android.systemui`（当前 `scripts/android-emulator-acceptance.mjs` 第 2620–2623 行）。一旦它命中 AMS 刚 fork 尚未 attach 的 SystemUI 进程，即制造僵尸进程；随后 `am force-stop` 对该进程成为空操作、AMS 不再重启它，任何恢复等待都无法生效。Run `52312484195` 的通过（9.2.1）属该次 force-stop 把 SystemUI 干净杀死、进程完全消失后应用得以获焦的时序路径，**不代表竞态已消除**。
+- **结论**：同一份代码（`838d75c` 代码树）在连续两次真实运行中 1 次通过（Run `52312484195`）、1 次失败（Run `52318198890`）——Android API 26 门禁仍为间歇性失败，**P2-2 不能标记为「已修复」**，应记为「部分修复、竞态未闭环」。真实通过证据（9.2.1）有效，但稳定性未达成。R46 修复方向（不在本轮未经评估直接改动）：权限步骤崩溃循环内不再无条件 `am force-stop`（仅关闭弹窗让 AMS 自行重启，或仅在确认进程已稳定驻留/已 attach 时才停止），`restoreSystemUiAfterPermissionStep` 以 SystemUI 服务绑定状态（`dumpsys activity services` 中 `SystemUIService`/`KeyguardService` 已连接且稳定）而非仅 `pidof` 判定恢复，并补充对应单测与真实 API 26 验证。不得以重跑直到通过、延长等待或跳过 `record-upload` 处理。
 
 
 ---
@@ -445,9 +467,9 @@ R44 的 146 个 C 档集中在：54 个服务端测试文件、10 个客户端�
 | 编号 | 问题 | 证据 | 状态 |
 | --- | --- | --- | --- |
 | P2-1（既有） | SQLite 单实例约束无技术层写锁，多进程共享同一数据卷可互相覆盖 | 第 5.1 节（`database.js` 无锁；`app.js:199` 仅日志；`docker-compose.yml` 注释；runbook §14/26.3/27.3） | **未实施（本阶段按任务书只交付技术设计与故障测试方案，见第 5 节）**；待第四十六阶段授权后按 T1–T12 实施与验证 |
-| P2-2（R44 登记，R45 两轮修复） | Android API 26 验收 `record-upload` 前置 `prepareAppInteraction` 反复失败（keyguard 未解除） | 第一轮：第 4.1 节 attempt 8 现场证据（`wm dismiss-keyguard` Permission Denial + `am start -W` 60s 挂起）；第二轮：4.4 节 R45 Run `52307923176` 失败现场（`restoreSystemUiAfterPermissionStep` 仅凭 `pidof` 误把被 force-stop 的残留进程 6994 判为已恢复；R44 attempt 8 的 6484 同根）；修复提交 `03c6137`、`838d75c` | **已修复（两轮代码 + 单测 22/22）**；真实 API 26 通过证据见 9.2 |
+| P2-2（R44 登记，R45 两轮修复后仍未闭环） | Android API 26 验收 `record-upload` 前置 `prepareAppInteraction` 反复失败（keyguard 未解除 / SystemUI 僵尸进程） | 第一轮：第 4.1 节 attempt 8 现场证据（`wm dismiss-keyguard` Permission Denial + `am start -W` 60s 挂起）；第二轮：4.4 节 Run `52307923176` 失败现场（`restoreSystemUiAfterPermissionStep` 仅凭 `pidof` 误判残留进程 6994 已恢复）；第三轮：4.5 / 9.3 Run `52318198890`（代码与 `838d75c` 相同）再次失败——权限循环内 `am force-stop` 于 14:49:19.996 命中 51ms 前刚 fork 的 pid 8041，形成无服务僵尸进程；修复提交 `03c6137`、`838d75c` | **未闭环（部分修复，仍间歇性失败）**：单测 22/22；Run `52312484195`（HEAD `838d75c`）API 26 22/22 真实通过（9.2.1），但同代码树 Run `52318198890`（HEAD `24f0e1a`，仅文档提交）API 26 再次失败（18 pass / 4 fail，`record-upload` 及 3 项前置失败传播）；同一代码树 1 次通过、1 次失败，稳定性未达成；R46 需消除权限循环 force-stop 竞态并改用 SystemUI 服务绑定状态判据（4.5），不得重跑至通过 |
 | P2-4（R45 新发现，已修复） | Android Release 构建在缺少 `keystore.properties` 时静默回退 `signingConfigs.debug`，可能产出 debug 签名却标记为 Release 的产物 | `client/android/app/build.gradle` 原 `keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug`；CI `android-build-acceptance` 以临时 keystore 构建 Release | **已修复**：新增 `FV_RELEASE_SIGNING_REQUIRED` 任务图期门禁（无 keystore 且有 release 任务即抛 `GradleException`）；`server/tests/android-build-acceptance.test.mjs` 11/11 通过；CI Run `52307923176` `android-build-acceptance` 通过（13:49:34 UTC） |
-| P2-3（既有，外部） | GitHub 托管 macOS runner 排队/配额不足导致 macOS/iOS job 排队约 15 分钟后被取消（0 步）；本轮另观察到 iOS 获配的 runner 性能严重退化（9.1.2） | R44 附录 B；Run `52307923176` 中两个 macOS 浏览器 job 仍排队 15 分钟后取消（0 步），iOS job 排队 5 分钟后获配但 runner 极慢；R45 各轮 iOS 结果见 9.1.2 / 9.2 | **未修复（外部基础设施）**；须在最终运行中确认 macOS/iOS job 实际执行并留存证据 |
+| P2-3（既有，外部） | GitHub 托管 macOS runner 排队/配额不足导致 macOS/iOS job 排队约 15 分钟后被取消（0 步）；R45 第一轮另观察到 iOS 获配的 runner 性能严重退化（9.1.2） | R44 附录 B；Run `52307923176` 两个 macOS 浏览器 job 排队 15 分钟取消；Run `52312484195` iOS 与 macOS Chromium attempt 1/attempt 2 均排队 15 分钟取消（macOS WebKit 获配成功）；Run `52318198890` iOS 与 macOS Chromium 再次排队 15 分钟取消（macOS WebKit 成功） | **未修复（外部基础设施）**；须在最终验收前于 HEAD 上取得 iOS WKWebView 与 macOS Chromium 实际成功运行证据 |
 
 ### 7.3 P3（新增，均为观察项/纵深建议，不阻断）
 
@@ -465,7 +487,7 @@ R44 的 146 个 C 档集中在：54 个服务端测试文件、10 个客户端�
 | P3-10 | `settings.gradle` 第三方镜像优先于官方仓库 | `client/android/settings.gradle` | 评估官方仓库优先或镜像固定策略 |
 | P3-11 | Android `release` 未启用 `minifyEnabled`/`shrinkResources`，`versionCode`/`versionName` 静态（1 / "1.0"） | `client/android/app/build.gradle:87-88,103` | 发布前确定版本策略与是否启用混淆 |
 | P3-12 | R45 Run `52307923176` 的 iOS WKWebView job 在 `login` 阶段超时失败：获配 macOS runner 严重退化（对 `127.0.0.1` 静态页面 `firstMeaningfulPaint=44.35s`、`loadEvent=53.73s`），`POST /api/auth/login` 在服务端无 finish 记录、客户端于 ~14.5s 取消，原生驱动 30s 页面等待失败。同脚本在 R44 两次成功、本轮提交未触及 iOS/客户端/服务端代码；未修改脚本超时或断言掩盖，由后续 Run 验证可重复性（9.1.2 / 9.2） | `../r45-evidence/run52307923176/ios-job.log`、`ios-art/` | 属外部 CI 性能抖动；建议关注 macOS runner 性能基线（如页面加载耗时写入诊断/基线告警），不得以延长超时或跳过阶段替代失败分析 |
-| P3-13 | `prepareAppInteraction` 的 SystemUI 恢复（`restoreSystemUiAfterPermissionStep`）仍依赖 `pidof` 文本输出与 `am force-stop` 触发 AMS 持久进程重启的时序：Run `52312484195` 的 API 26 真实通过运行中（9.2.1），该函数在 12s 内未观察到稳定的新 SystemUI 进程并如实返回 false（detail 记录「SystemUI 重新启用后未在超时内发现进程，交由 finally 复核」），而该时刻 SystemUI 进程已彻底死亡、应用不再被 keyguard 阻挡，`record-upload` 的真实录音/上传/完整性断言与 `device-settings-restored` 的 `pm enable` 复核共同决定通过；`pidof=残留但服务被剥离` 的僵尸态（R45 第一轮失败与 R44 attempt 8）仍会失败。该函数只作为诊断提示，不是通过判据；若后续出现「force-stop 后无新 pid 且应用仍无法获焦」的失败，属 fail-closed，应记录现场 logcat 并改为受控拉起方式，不得降低 `mCurrentFocus` 判定 | 4.4 节、9.2.1；`scripts/android-emulator-acceptance.mjs` |
+| P3-13 | `prepareAppInteraction` 的 SystemUI 恢复（`restoreSystemUiAfterPermissionStep`）仍依赖 `pidof` 文本输出与 `am force-stop` 触发 AMS 持久进程重启的时序：Run `52312484195` 的 API 26 真实通过运行中（9.2.1），该函数在 12s 内未观察到稳定的新 SystemUI 进程并如实返回 false（detail 记录「SystemUI 重新启用后未在超时内发现进程，交由 finally 复核」），而该时刻 SystemUI 进程已彻底死亡、应用不再被 keyguard 阻挡，`record-upload` 的真实录音/上传/完整性断言与 `device-settings-restored` 的 `pm enable` 复核共同决定通过；`pidof=残留但服务被剥离` 的僵尸态（R45 第一轮 pid 6994、第二轮后 Run `52318198890` pid 8041、R44 attempt 8 pid 6484）仍会失败；Run `52318198890` 表明该竞态来源（权限循环内 `am force-stop`）仍在，已并入 P2-2「未闭环」跟踪。该函数只作为诊断提示，不是通过判据；若后续出现「force-stop 后无新 pid 且应用仍无法获焦」的失败，属 fail-closed，应记录现场 logcat 并改为受控拉起方式，不得降低 `mCurrentFocus` 判定 | 4.4 节、4.5 节、9.2.1、9.3；`scripts/android-emulator-acceptance.mjs` |
 
 > R44 既有 P3-1…P3-5（归档恢复双 owner 为预期设计、媒体恢复在 DB 事务外的幂等设计、公开地理接口无认证限流、CSP 硬编码生产域名、平台条件跳过测试）全部维持原结论，状态未变。
 
@@ -602,7 +624,43 @@ R44 的 146 个 C 档集中在：54 个服务端测试文件、10 个客户端�
 - Run 最终状态（`run.json`）：`status=completed`、`conclusion=failure`、`run_attempt=2`、`updated_at=14:43:39Z`；19 个 job 最终统计：**success 16、skipped 1、cancelled 2、failure 0**。
 - Run 最终结论：代码 HEAD `838d75c` 上，**所有获配 runner 并实际启动的 job 全部成功**（含 Android API 26 的 22/22 真实通过）；`ios-cookie-webview-acceptance` 与 `macos-latest / chromium` 在两次排队中均于 15 分钟处被外部取消（0 步），**未在 HEAD 上取得执行证据**，属 P2-3 外部 macOS runner 排队阻塞，不是代码、测试或断言失败。未通过缩短等待、跳过 job 或替换浏览器等方式伪造通过。
 
-> 说明：本报告文档提交（`838d75c` 之上的下一个仅文档提交）会再触发一次 `pull_request` CI；其代码内容与 `838d75c` 完全相同，结果以 PR #2 的 checks 为准，不改变本节对代码 HEAD `838d75c` 的结论。
+> 说明：本报告首次提交的文档提交 `24f0e1a`（`838d75c` 之上仅新增文档）触发了 Run `52318198890`，其代码与 `838d75c` 完全相同。该 Run 的 API 26 再次失败（见 9.3），因此 9.2 的通过证据有效但不能视为稳定修复；对代码 HEAD `838d75c` 的最终稳定性结论以 4.5、9.3 与第 10 节为准。
+
+### 9.3 Run `52318198890`（HEAD `24f0e1a`，仅文档提交；代码与 `838d75c` 相同，attempt 1，completed / failure）
+
+- 元数据：workflow `CI`，事件 `pull_request`，分支 `fix/family-switch-data-leak`，创建 `2026-12-28T14:44:34Z`，完成 `14:59:36Z`，`run_attempt = 1`（未 rerun）；`run.json`：`status=completed`、`conclusion=failure`。该提交 `24f0e1a` 相对 `838d75c` 仅新增 `docs/security/FINAL_RELEASE_SECURITY_AUDIT_R45.md`，代码树完全相同。
+- 汇总（`jobs.json`，19 个 job）：**success 15、skipped 1、cancelled 2、failure 1**。
+
+| Job | 结果 | 开始–结束（UTC） | 说明 |
+| --- | --- | --- | --- |
+| build-and-smoke | success | 14:44:40–14:48:07 | 依赖安全门禁、服务端/客户端/根目录测试、专项持久化与迁移演练 |
+| node-runtime-compat (Node 24) | success | 14:44:40–14:45:25 | |
+| node-runtime-compat (Node 26) | success | 14:44:42–14:45:48 | |
+| windows-ntfs-recovery (Windows NTFS) | success | 14:44:37–14:46:41 | |
+| docker-deploy-acceptance | success | 14:44:41–14:46:46 | |
+| cookie-e2e-and-migration | success | 14:44:42–14:47:23 | both/cookie E2E + multipart + SW + CSRF + 迁移回滚演练 |
+| android-build-acceptance | success | 14:44:40–14:47:57 | `FV_RELEASE_SIGNING_REQUIRED` + 验收桥扫描 + 反向用例 |
+| android-api24-feasibility | success | 14:44:41–14:45:40 | |
+| android-api24-emulator | skipped | 14:45:41 | 门禁判定不执行（预期） |
+| android-cookie-webview-acceptance (API 26) | success | 14:44:40–14:48:04 | |
+| android-cookie-webview-acceptance (API 34) | success | 14:44:40–14:48:13 | |
+| android-cookie-webview-acceptance (API 36) | success | 14:44:40–14:49:04 | |
+| **android-emulator-acceptance (API 26)** | **failure** | **14:44:54–14:53:38** | **18 pass / 4 fail**（`record-upload` 失败，`webview-offline-recovery`/`pwa-offline-cache`/`no-app-crash` 因前置失败未执行）；artifact `android-emulator-api26`（id `18059382845`） |
+| android-emulator-acceptance (API 34) | success | 14:44:40–14:49:05 | |
+| android-emulator-acceptance (API 36) | success | 14:44:41–14:50:26 | |
+| browser-cookie-cross-platform (windows-latest / chromium) | success | 14:44:36–14:46:01 | |
+| browser-cookie-cross-platform (macos-latest / webkit) | success | 14:49:38–14:50:44 | 排队约 5 分钟后获配 runner |
+| ios-cookie-webview-acceptance (iOS Simulator / WKWebView) | **cancelled** | 14:44:35–14:59:36 | 排队 15 分钟未获 runner（0 步）被取消 |
+| browser-cookie-cross-platform (macos-latest / chromium) | **cancelled** | 14:44:35–14:59:36 | 同上（0 步） |
+
+证据目录 `../r45-evidence/run52318198890/`：`run.json`、`jobs.json`、`artifacts.json`、`api26-job.log`（838 行）、`api26-keylines.txt`、`api26-art.zip` 与解压件 `api26-art/`（`result.json`、`failure-logcat.txt`、`failure-focus.txt`、`failure-system-state.json`、`failure-mediastore.json`、`failure-mediastore.txt`、`failure-screen.png`、`05-record-permission-denied.png` 等）。
+
+#### 9.3.1 API 26 失败要点（详细时间线与根因见 4.5）
+
+- `result.json`：`ok:false`、`summary {"total":22,"pass":18,"fail":4,"notCovered":0}`、`gate {"ok":false,"failedRequired":["record-upload","webview-offline-recovery","pwa-offline-cache","no-app-crash"],"restoreOk":true}`；`device-settings-restored` 仍 PASS（finally `pm enable` 复核 `verified=true`）。
+- `record-upload` 失败原文（`api26-job.log` 第 731 行）：`无法把应用稳定带到可交互前台（授权后录音前；关闭系统崩溃弹窗 0 次；唤醒/Home 重置尝试 5 次；SystemUI 再次恢复仍未检测到稳定新进程；SystemUI pid=8041；锁屏显示=true；电源：mWakefulness=Awake …；窗口策略：… mKeyguardOccluded=false …；Activity：… ResumedActivity: …MainActivity t9 … KeyguardController: mKeyguardShowing=true …；焦点：mCurrentFocus=null …）`。
+- 竞态现场：`failure-logcat.txt` 中 `14:49:19.945 Start proc 8041:com.android.systemui for restart` → `14:49:19.996 Force stopping com.android.systemui … from pid 8040`（脚本权限循环内的 `am force-stop`，命中 fork 后 51ms 的新进程）→ 无 `Process … (pid 8041) has died`；此后 `pidof` 恒为 8041，`restoreSystemUiAfterPermissionStep` 两次返回 false（权限步骤 PASS 与 `record-upload` 诊断均如实记录），14:50:01–14:52:54 应用 5 次 `ANR in com.familyvault.app`，`record-upload` 于 14:53:31 FAIL。
+- 判定：与 4.4（R45 第一轮）及 R44 attempt 8 同一僵尸进程竞态；第二轮修复未移除权限循环内的 force-stop，竞态产生点仍在。Run `52312484195` 的 API 26 通过属同一竞态下的通过侧时序，**同一代码树 1 次通过、1 次失败**，稳定性未达成（4.5、10.2）。
 
 ---
 
@@ -612,25 +670,28 @@ R44 的 146 个 C 档集中在：54 个服务端测试文件、10 个客户端�
 
 按任务书第七项「完整 CI 验收」与第八项严格限制，进入最终验收须同时满足：① 全量审计补完且结论如实（不把 C 档写成 A 档）；② Android API 26 在 HEAD 上取得真实通过证据且不得以延长超时/重试/跳过伪造；③ 本轮所有 CI 失败保留现场并定位到根因、不以重跑覆盖；④ 完整 CI 各项门禁在 HEAD 上全部有真实成功运行；⑤ 无未修复的 P0/P1，P2 项有明确处置或经批准的计划。
 
-### 10.2 逐项核对（HEAD `838d75c`）
+### 10.2 逐项核对（代码 HEAD `838d75c`；文档提交 `24f0e1a` 及本修订提交代码树相同）
 
 | 条件 | 状态 | 依据 |
 | --- | --- | --- |
 | 8 个高风险脚本 + 54 个服务端测试审计补完 | **满足** | 第 2、3 节（A 档 70 / B 档 75 / C 档 84；剩余 C 档不表述为通过） |
-| Android API 26 真实通过 | **满足** | 9.2.1：`android-emulator-acceptance (API 26)` success，22/22 pass、`ok:true`、`restoreOk:true`、无应用 ANR/FATAL；API 34/36 与 Cookie WebView API 26/34/36 均 success |
-| 本轮 CI 失败保留与根因定位 | **满足** | 9.1：Run `52307923176` attempt 1 完整保留（未 rerun）；API 26 定位为脚本 `restoreSystemUiAfterPermissionStep` 判据缺陷并两轮修复（`03c6137`、`838d75c`）；iOS 定位为外部 runner 性能极端退化，未改超时/断言 |
-| Release 签名门禁与验收桥隔离 | **满足** | Run `52312484195` `android-build-acceptance` success（14:17:06Z）；R45 新增 `FV_RELEASE_SIGNING_REQUIRED` 门禁生效 |
-| 根目录/服务端/客户端/Node 24/26/Windows NTFS/Docker/cookie E2E+迁移演练/Service Worker+CSRF/Windows Chromium/macOS WebKit | **满足** | Run `52312484195` attempt 1 全部 success（16 个 success job，见 9.2 表） |
-| iOS WKWebView 模拟器在 HEAD 上的成功运行 | **未满足（外部阻塞）** | 9.2.2 / 9.2.3：attempt 1 排队 15 分钟被取消（0 步）；attempt 2 仅重跑被取消的该 job，仍于 15 分钟处被取消（0 步）；R44 在代码树等价的 `a162d6d` 上两次成功（`52271733135`、`52285223778`）；本轮三次提交仅改 `client/android/app/build.gradle`、`scripts/android-emulator-acceptance.mjs` 与两个 Android 测试文件，未触及 iOS 工程、Swift 桥、客户端与服务端代码 |
-| macOS Chromium 在 HEAD 上的成功运行 | **未满足（外部阻塞）** | 同上被取消（0 步）；macOS WebKit 已于 14:23:23 success |
-| 无未修复 P0/P1；P2/P3 有处置 | **基本满足** | P0/P1 无新增；P2-2、P2-4 已修复并验证；P2-1（SQLite 单实例）按任务书本阶段只交付技术设计与测试方案（第 5 节），未实施；P2-3 为外部 runner 排队问题（未闭环，见上两行）；P3-1…P3-13 登记在案 |
+| Android API 26 真实通过证据 | **满足（单次）** | 9.2.1：Run `52312484195`（HEAD `838d75c`）`android-emulator-acceptance (API 26)` success，22/22 pass、`ok:true`、`restoreOk:true`、无应用 ANR/FATAL；API 34/36 与 Cookie WebView API 26/34/36 各轮均 success |
+| Android API 26 门禁稳定性 | **未满足（阻断）** | 4.5 / 9.3：同一代码树的 Run `52318198890`（HEAD `24f0e1a`，仅文档提交）API 26 再次失败于 `record-upload`（18 pass / 4 fail；`failedRequired` 含 `record-upload` 及 3 项前置失败传播）——权限步骤循环内 `am force-stop` 于 14:49:19.996 命中 51ms 前刚 fork 的 SystemUI pid 8041 形成无服务僵尸进程；同一代码树 1 次通过、1 次失败；P2-2 未闭环 |
+| 本轮 CI 失败保留与根因定位 | **满足** | 9.1：Run `52307923176` attempt 1 完整保留（未 rerun）；9.2.3：Run `52312484195` attempt 2 仅重跑被取消的 2 个 job 且被取消 job 未重跑已通过项；9.3：Run `52318198890` 失败完整保留（未 rerun），现场日志/artifact 已归档并定位到同一竞态 |
+| Release 签名门禁与验收桥隔离 | **满足** | Run `52312484195` 与 `52318198890` 的 `android-build-acceptance` 均 success；`FV_RELEASE_SIGNING_REQUIRED` 门禁生效 |
+| 根目录/服务端/客户端/Node 24/26/Windows NTFS/Docker/cookie E2E+迁移演练/Service Worker+CSRF/Windows Chromium/macOS WebKit | **满足** | Run `52312484195` attempt 1 与 Run `52318198890` 中对应 job 全部 success（16 / 15 个 success job） |
+| iOS WKWebView 模拟器在 HEAD 上的成功运行 | **未满足（外部阻塞）** | 9.2.2 / 9.2.3 / 9.3：Run `52312484195` attempt 1 与 attempt 2、Run `52318198890` 均排队 15 分钟被取消（0 步）；R44 在代码树等价的 `a162d6d` 上两次成功（`52271733135`、`52285223778`）；R45 三次提交仅改 `client/android/app/build.gradle`、`scripts/android-emulator-acceptance.mjs` 与两个 Android 测试文件，未触及 iOS 工程、Swift 桥、客户端与服务端代码 |
+| macOS Chromium 在 HEAD 上的成功运行 | **未满足（外部阻塞）** | 同上三次均被取消（0 步）；macOS WebKit 在 Run `52312484195`（48s）与 Run `52318198890`（66s）均 success |
+| 无未修复 P0/P1；P2/P3 有处置 | **不满足（P2 未闭环）** | P0/P1 无新增；P2-4 已修复并验证；**P2-2 未闭环（仍间歇性失败）**；P2-1（SQLite 单实例）按任务书本阶段只交付技术设计与测试方案（第 5 节），未实施；P2-3 为外部 runner 排队问题（未闭环）；P3-1…P3-13 登记在案 |
 
 ### 10.3 结论
 
-- **发布门禁稳定性（Android API 26）已闭环**：两轮修复后用真实 API 26 模拟器运行取得 22/22 全部通过的真实证据，且未降低任何断言、未跳过任何步骤、未延长超时；第一轮失败现场完整保留并已定位。
-- **全量审计补完已完成**：8 个脚本与 54 个测试文件的审查等级、范围、断言真实性结论见第 2–3 节；报告未把任何 C 档写成 A 档。
-- **PR #2 尚不具备直接合并条件，但具备进入最终验收（独立复核）的条件**，前提是最终验收入口将以下两项作为**待关闭的外部阻塞项**明确列示，并在关闭前不加盖「CI 全绿」：① 在 HEAD 上取得 `ios-cookie-webview-acceptance (iOS Simulator / WKWebView)` 的真实成功运行（或由独立复核方书面认可 R44 `a162d6d` 同代码树两次成功运行的可迁移性）；② 在 HEAD 上取得 `browser-cookie-cross-platform (macos-latest / chromium)` 的真实成功运行。两项均非代码/测试/断言问题，而是托管 macOS runner 排队 15 分钟被取消所致；本轮未以缩短等待、跳过 job、改用其他浏览器替代等方式伪造通过。
-- **建议**：不合并 PR #2、不部署生产、不启用生产 Cookie-only；先由 ChatGPT 独立复核本报告与证据；R46 再实施 SQLite 单实例防护（第 5 节 T1–T12）并补齐上述 macOS/iOS 证据与 P3 观察项。
+- **发布门禁稳定性（Android API 26）未闭环**：两轮修复后取得过一次真实 22/22 通过（Run `52312484195`，9.2.1），但同一代码树在后续 Run `52318198890`（文档提交触发）再次于 `record-upload` 失败（4.5、9.3），两次的差异仅在于权限步骤循环内 `am force-stop com.android.systemui` 是否恰好命中 AMS 刚 fork 的进程。这证明当前修复只是把误判改为如实暴露失败（未伪造通过、未跳过断言、未延长等待），但**竞态产生点（权限循环内无条件 force-stop）仍在**，不能宣称稳定性已达成。R46 必须消除该竞态并以 SystemUI 服务绑定状态判定恢复，再取得连续真实通过证据（不得重跑至通过）。
+- **全量审计补完已完成**：8 个脚本与 54 个测试文件的审查等级、范围、断言真实性结论见第 2–3 节；报告未把任何 C 档写成 A 档；首次与后续失败现场均完整保留。
+- **PR #2 尚不具备进入最终验收条件（以及合并条件）**，存在两项阻断：
+  1. **Android API 26 间歇性失败未闭环**（P2-2）：同一代码树 1 次通过、1 次失败（`record-upload`，僵尸 SystemUI 竞态）。
+  2. **HEAD 上 iOS WKWebView 模拟器与 macOS Chromium 无成功执行证据**（P2-3，外部托管 macOS runner 排队 15 分钟被取消，连续三轮 0 步）：Run `52312484195` attempt 1/2 与 Run `52318198890` 均被取消；前序通过仅在 R44 等价代码树 `a162d6d` 上取得。本轮未以缩短等待、跳过 job、改用其他浏览器替代等方式伪造通过。
+- **建议**：不合并 PR #2、不部署生产、不启用生产 Cookie-only；先由 ChatGPT 独立复核本报告、失败现场与结论修订；R46 优先：① 修复 API 26 权限循环 force-stop 竞态与恢复判据并取得连续真实通过；② 在 macOS runner 可用窗口补齐 iOS WKWebView 与 macOS Chromium 在 HEAD 上的成功运行；③ 实施 SQLite 单实例防护（第 5 节 T1–T12）；④ 处理 P3 观察项与剩余 84 个 C 档。
 
 ---
 
@@ -652,15 +713,17 @@ R44 的 146 个 C 档集中在：54 个服务端测试文件、10 个客户端�
 | --- | --- |
 | `run52307923176/` | 第一轮 Run（HEAD `03c6137`，attempt 1，completed/failure）：`run.json`、`jobs.json`、`artifacts.json`、`api26-job.log`（第 743 行失败原文）、`ios-job.log`、`api26-art/`（`result.json`、`failure-logcat.txt`、`failure-system-state.json`、`failure-screen.png` 等）、`ios-art/`（`ios-webview-evidence.json`、`ios-bridge-build-evidence.json`、`phases/login.json`、`logs/simulator-login.log`） |
 | `run52312484195/` | 第二轮 Run（HEAD `838d75c`）：`run.json`、`jobs.json`、`jobs-attempt2.json`、`artifacts.json`、`api26-job.log`（848 行）、`api26-art/`（`result.json` 22/22 pass、`logcat.txt` 12,684 行、10 张截图、`fv-chooser-e2e.png`）、`api26-art.zip`、`rerun-response.txt` |
-| `api26-attempt8/` | R44 Run `52285223778` attempt 8 失败现场解压件（与第一轮失败同根证据） |
+| `run52318198890/` | 第三轮 Run（HEAD `24f0e1a`，仅文档提交，代码与 `838d75c` 相同；completed/failure）：`run.json`、`jobs.json`、`artifacts.json`、`api26-job.log`（838 行，第 731 行 `FAIL record-upload`）、`api26-keylines.txt`、`api26-art.zip` 与 `api26-art/`（`result.json` 18 pass / 4 fail、`failure-logcat.txt`、`failure-focus.txt`、`failure-system-state.json`、`failure-screen.png` 等） |
+| `api26-attempt8/` | R44 Run `52285223778` attempt 8 失败现场解压件（与第一轮、第三轮失败同根证据） |
 | `passing-api26/` | R44 两次 API 26 通过的 job 日志（`job-161631135327.log`、`job-161682245408.log`） |
 | `server-tests-inventory.txt`、`server-tests-table.md`、`scan-tests.mjs`、`gen-tests-table.mjs` | 54 个服务端测试文件静态扫描清单与生成脚本（23,082 行、383 处 `test(`、5,177 处 `assert.`、空断言 0 处） |
 
 ### 附录 C 第四十六阶段（R46）建议
 
-1. **SQLite 单实例防护实施**（P2-1）：按第 5 节方案实施数据目录独占锁（原子创建 + 持有者令牌 + 心跳/存活探测 + 写前校验）与 `docker-compose.yml` 单副本 `stop-first` 编排约束，并落地 T1–T12 全部故障测试（陈旧锁、锁被删除/替换、双进程同时启动、Windows/Linux 差异、容器重启与卷迁移、释放失败、锁与库状态不一致）；不得以更换数据库或引入 Redis 替代。
-2. **macOS/iOS 证据闭环**（P2-3 / P3-12）：在托管 runner 可用窗口完成 HEAD 上 `ios-cookie-webview-acceptance` 与 `macos-latest / chromium` 的真实成功运行并留存 artifact；评估把 iOS 页面加载耗时（`firstMeaningfulPaint`/`loadEvent`）与排队时长纳入 job 诊断输出；不得以延长脚本超时或跳过阶段处理性能退化。
-3. **P3 观察项排期**：P3-1/P3-2（`docker-acceptance` 动态汇总与清理状态保留）、P3-3（`docker-volume-migrate` 路径与 uid/gid 校验）、P3-4（iOS 子进程环境剔除 `CAPACITOR_SERVER_URL`、测试 CA、bundledLocalMode）、P3-7（构建临时副本）、P3-9（Gradle wrapper SHA-256）、P3-10（仓库镜像策略）、P3-11（Release 混淆与版本号策略）。
-4. **剩余 84 个 C 档文件**：对其中安全敏感项（原生资源、e2e、部署/迁移脚本等）继续按 A/B 档口径补审，直至 C 档清零或逐项说明不可审计原因。
-5. **跨平台未验证项 G1–G9**：优先补齐 G5（本地打包资源模式）、G2（iOS 16 运行时）与 G3（Android 实体设备）的可复现证据；在 G1–G9 取得证据前维持生产 `AUTH_TRANSPORT=bearer` 默认，不启用生产 `cookie`/`both`。
-6. **门禁观测**：对「macOS runner 排队 15 分钟被取消」建立告警与失败归类（基础设施 vs 代码），避免外部排队被误读为代码失败或被忽略为通过；保持首次失败必留档、不以重跑覆盖。
+1. **Android API 26 竞态根因修复**（P2-2，最高优先）：消除权限步骤崩溃循环内对 SystemUI 的无条件 `am force-stop`（4.5 第 2620–2623 行；改为仅关闭崩溃弹窗让 AMS 自行重启，或仅在确认进程已稳定 attach 后才停止），`restoreSystemUiAfterPermissionStep` 改为检查 `dumpsys activity services` 中 `SystemUIService`/`KeyguardService` 已连接且稳定（而非仅 `pidof` + 稳定），并补充单测；随后在真实 API 26 上取得连续多次通过证据（不得重跑至通过、不得延长等待或跳过 `record-upload`）。
+2. **SQLite 单实例防护实施**（P2-1）：按第 5 节方案实施数据目录独占锁（原子创建 + 持有者令牌 + 心跳/存活探测 + 写前校验）与 `docker-compose.yml` 单副本 `stop-first` 编排约束，并落地 T1–T12 全部故障测试（陈旧锁、锁被删除/替换、双进程同时启动、Windows/Linux 差异、容器重启与卷迁移、释放失败、锁与库状态不一致）；不得以更换数据库或引入 Redis 替代。
+3. **macOS/iOS 证据闭环**（P2-3 / P3-12）：在托管 runner 可用窗口完成 HEAD 上 `ios-cookie-webview-acceptance` 与 `macos-latest / chromium` 的真实成功运行并留存 artifact；评估把 iOS 页面加载耗时（`firstMeaningfulPaint`/`loadEvent`）与排队时长纳入 job 诊断输出（本轮三次均排队 15 分钟被取消，macOS WebKit 三次获配成功）；不得以延长脚本超时或跳过阶段处理性能退化。
+4. **P3 观察项排期**：P3-1/P3-2（`docker-acceptance` 动态汇总与清理状态保留）、P3-3（`docker-volume-migrate` 路径与 uid/gid 校验）、P3-4（iOS 子进程环境剔除 `CAPACITOR_SERVER_URL`、测试 CA、bundledLocalMode）、P3-7（构建临时副本）、P3-9（Gradle wrapper SHA-256）、P3-10（仓库镜像策略）、P3-11（Release 混淆与版本号策略）。
+5. **剩余 84 个 C 档文件**：对其中安全敏感项（原生资源、e2e、部署/迁移脚本等）继续按 A/B 档口径补审，直至 C 档清零或逐项说明不可审计原因。
+6. **跨平台未验证项 G1–G9**：优先补齐 G5（本地打包资源模式）、G2（iOS 16 运行时）与 G3（Android 实体设备）的可复现证据；在 G1–G9 取得证据前维持生产 `AUTH_TRANSPORT=bearer` 默认，不启用生产 `cookie`/`both`。
+7. **门禁观测**：对「macOS runner 排队 15 分钟被取消」与「API 26 SystemUI 僵尸进程竞态」建立告警与失败归类（基础设施 vs 代码缺陷），避免外部排队被误读为代码失败或被忽略为通过；保持每次失败必留档、不以重跑覆盖。
