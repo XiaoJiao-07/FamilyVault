@@ -769,29 +769,48 @@ export async function acquireInstanceLock({
       )
     }
 
-    // 已证明旧属主死亡：仍等待心跳超过 staleGraceMs（避免误接管仍可能在刷新的锁），再原子隔离接管
-    const age = now() - Number(existing.heartbeatAtMs || 0)
-    if (age < graceMs) {
-      const waitMs = Math.min(graceMs - age, maxWait)
-      if (waitMs > 0) await sleep(waitMs)
+    // 已证明旧属主死亡：仍等待心跳超过 staleGraceMs（避免误接管仍可能在刷新的锁），再原子隔离接管。
+    // 使用有界循环而非单次 sleep：setTimeout 可能提前 1~2ms 唤醒（Linux CI 实际复现：sleep(250) 后 age=249ms），
+    // 提前唤醒时只要心跳没有被刷新就继续等到真正超过宽限期；若期间心跳前进（锁被续期）则按仍被占用拒绝，
+    // 若期间锁被释放/替换则重新进入外层获取流程；总等待不超过 maxWait。
+    const waitStartedAt = now()
+    let observedHeartbeat = Number(existing.heartbeatAtMs || 0)
+    let lockReplacedDuringWait = false
+    while (now() - observedHeartbeat < graceMs) {
+      const elapsed = now() - waitStartedAt
+      const remaining = graceMs - (now() - observedHeartbeat)
+      if (elapsed >= maxWait) {
+        throw new InstanceLockError(
+          LOCK_ERROR_CODES.LOCK_HELD,
+          `实例锁 ${lockDir} 在等待陈旧确认期间心跳仍在有效期内（age=${Math.max(0, Math.round(now() - observedHeartbeat))}ms < ${graceMs}ms，已等待 ${Math.round(elapsed)}ms，上限 ${maxWait}ms），按仍被占用处理，拒绝启动`,
+          { lockDir, owner: { pid: existing.pid, hostname: existing.hostname, nonce: existing.nonce } }
+        )
+      }
+      // 多睡 5ms 抵消定时器提前唤醒/毫秒取整；受 maxWait 约束
+      const waitMs = Math.max(5, Math.min(remaining + 5, maxWait - elapsed))
+      await sleep(waitMs)
       const recheck = inspectExistingLock(lockDir, { fsImpl })
-      if (recheck.kind === 'missing') continue
+      if (recheck.kind === 'missing') { lockReplacedDuringWait = true; break }
       if (recheck.kind === 'invalid') {
         throw new InstanceLockError(recheck.code, recheck.message, recheck.details || { lockDir })
       }
       const current = recheck.record
-      // 期间锁被替换/续期为另一把锁或心跳恢复新鲜：重新评估（不基于过期观察接管）
-      if (current.nonce !== existing.nonce || current.acquiredAtMs !== existing.acquiredAtMs) continue
-      const ageAfter = now() - Number(current.heartbeatAtMs || 0)
-      if (ageAfter < graceMs) {
+      // 期间锁被替换/续期为另一把锁：不基于过期观察接管，重新进入外层获取流程
+      if (current.nonce !== existing.nonce || current.acquiredAtMs !== existing.acquiredAtMs) {
+        lockReplacedDuringWait = true
+        break
+      }
+      const currentHeartbeat = Number(current.heartbeatAtMs || 0)
+      if (currentHeartbeat > observedHeartbeat) {
         throw new InstanceLockError(
           LOCK_ERROR_CODES.LOCK_HELD,
-          `实例锁 ${lockDir} 在等待陈旧确认期间心跳被刷新（age=${Math.max(0, Math.round(ageAfter))}ms < ${graceMs}ms），按仍被占用处理，拒绝启动`,
+          `实例锁 ${lockDir} 在等待陈旧确认期间心跳被刷新（age=${Math.max(0, Math.round(now() - currentHeartbeat))}ms < ${graceMs}ms），按仍被占用处理，拒绝启动`,
           { lockDir, owner: { pid: current.pid, hostname: current.hostname, nonce: current.nonce } }
         )
       }
-      if (current.pid !== existing.pid || current.nonce !== existing.nonce) continue
+      // 心跳未前进：仅定时器提前唤醒，继续等待直至超过宽限期
     }
+    if (lockReplacedDuringWait) continue
 
     const tombstone = `${lockDir}.stale-${process.pid}-${crypto.randomBytes(6).toString('hex')}`
     try {
