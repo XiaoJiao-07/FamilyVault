@@ -240,8 +240,8 @@ function listResources(project, container) {
 }
 
 function containerFileHashes(container, fileA, fileB) {
-  const code = "const fs=require('fs'),c=require('crypto');const h=p=>c.createHash('sha256').update(fs.readFileSync(p)).digest('hex');console.log(h(process.argv[1]));console.log(h(process.argv[2]));"
-  const res = run('docker', ['exec', container, 'node', '-e', code, fileA, fileB], { env: process.env, timeout: 30000 })
+  const code = "const fs=require('fs'),c=require('crypto');const h=p=>c.createHash('sha256').update(fs.readFileSync(p)).digest('hex');console.log(h(process.argv[1]));if(process.argv[2])console.log(h(process.argv[2]));"
+  const res = run('docker', ['exec', container, 'node', '-e', code, fileA, ...(fileB ? [fileB] : [])], { env: process.env, timeout: 30000 })
   return res.out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
 }
 
@@ -311,19 +311,37 @@ async function cleanupOnly(statePath) {
   const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
   assert.ok(state && typeof state.project === 'string' && state.project.startsWith('fvci-'), '状态文件中的 project 不合法')
   assert.ok(typeof state.container === 'string' && state.container.startsWith(state.project), '状态文件中的 container 不合法')
+  const markState = (cleanup) => {
+    try {
+      fs.writeFileSync(statePath, JSON.stringify({ ...state, cleanup, lastCleanupAttemptAt: new Date().toISOString() }, null, 2))
+      return true
+    } catch (error) {
+      console.error(`[FAIL] 无法更新兜底清理状态文件（保留原文件供人工核查）：${sanitize(error.message)}`)
+      return false
+    }
+  }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'familyvault-docker-cleanup-'))
   const emptyEnv = path.join(tmpDir, 'empty.env')
   fs.writeFileSync(emptyEnv, '# intentionally empty\n')
   try {
     const dockerInfo = run('docker', ['info', '--format', '{{.ServerVersion}}'], { env: process.env, allowFail: true, timeout: 15000 })
     if (dockerInfo.status !== 0) {
-      console.log('[PASS] Docker 不可用，未创建/无法清理容器资源；跳过兜底清理')
-      fs.rmSync(statePath, { force: true })
+      // 第三十四/四十六阶段（P3-2）：Docker 不可用时不得伪报 PASS、不得删除状态文件。
+      // 保留本次验收的 project/container/port 记录并显式标记清理被跳过，残留审计线索交由人工/Docker 恢复后继续处理。
+      const marked = markState({ status: 'cleanup-skipped-docker-unavailable', residueUnverified: true, reason: 'docker-unavailable', failedAt: sanitize(dockerInfo.out.slice(-500)) })
+      console.error(`[NOT-CLEANED] Docker 不可用，无法验证兜底清理是否完成：project=${state.project}；已保留状态文件${marked ? '并标记 cleanup-skipped-docker-unavailable' : '（标记写入失败）'}，请在 Docker 恢复后重新执行 --cleanup-state 或人工核实容器/卷/网络残留`)
+      process.exitCode = 2
       return
     }
-    const result = cleanupDocker(state, emptyEnv)
-    fs.rmSync(statePath, { force: true })
-    printCleanupOnlyResult(state.project, result)
+    try {
+      const result = cleanupDocker(state, emptyEnv)
+      fs.rmSync(statePath, { force: true })
+      printCleanupOnlyResult(state.project, result)
+    } catch (error) {
+      const marked = markState({ status: 'cleanup-failed', residueUnverified: true, error: sanitize(error.message) })
+      console.error(`[FAIL] 兜底清理失败：${sanitize(error.message)}；保留状态文件${marked ? '并标记 cleanup-failed' : ''}供重试/人工核查`)
+      process.exitCode = 1
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
@@ -384,6 +402,21 @@ async function main() {
   let media = null
   let marker = ''
   let seedDir = null
+  // 第三十四/四十六阶段（P3-1）：DOCKER_ACCEPTANCE_RESULT 的每一项必须来自步骤内真实断言/观测结果，
+  // 由各步骤在断言通过后写入 facts；未记录的事实保持 null，最终汇总前统一校验，禁止静态 true 模板。
+  const facts = {
+    persistence: { database: false, uploads: false, mediaArchive: false },
+    nonRoot: null,
+    familySwitch: null,
+    faultInjection: null,
+    strictPersistence: null,
+    runtimeHardening: null,
+    backupRealPathSafety: null,
+    identityGate: null,
+    legacyVolumeMigration: null,
+    missingSecretChecks: { jwt: false, media: false },
+    secretLeakCheck: null
+  }
 
   try {
     await step('1. Docker Compose 配置检查（唯一项目名 / 独立端口 / 命名卷 / 健康检查）', async () => {
@@ -418,6 +451,7 @@ async function main() {
       assert.match(res.out, /JWT_SECRET/, '失败信息应指明缺少 JWT_SECRET')
       const containers = run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], { env: process.env })
       assert.equal(containers.out.trim(), '', '缺少 JWT_SECRET 时不得创建任何容器')
+      facts.missingSecretChecks.jwt = res.status !== 0 && /JWT_SECRET/.test(res.out) && containers.out.trim() === ''
       return 'compose up exit≠0，错误指明 JWT_SECRET，容器数为 0'
     })
 
@@ -429,6 +463,7 @@ async function main() {
       assert.match(res.out, /MEDIA_SECRET/, '失败信息应指明缺少 MEDIA_SECRET')
       const containers = run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], { env: process.env })
       assert.equal(containers.out.trim(), '', '缺少 MEDIA_SECRET 时不得创建任何容器')
+      facts.missingSecretChecks.media = res.status !== 0 && /MEDIA_SECRET/.test(res.out) && containers.out.trim() === ''
       return 'compose up exit≠0，错误指明 MEDIA_SECRET，容器数为 0'
     })
 
@@ -485,6 +520,7 @@ async function main() {
       let parsed = null
       try { parsed = JSON.parse(line) } catch { parsed = null }
       assert.ok(parsed && parsed.ok === true && parsed.checked === 3, `数据目录属主校验失败：${res.out.slice(-1000)}`)
+      facts.nonRoot = { uidGid, dataDirectoriesOwnedByRuntimeUser: parsed.ok === true && parsed.checked === 3 && uidGid === '10001:10001' }
       return '容器进程 uid:gid=10001:10001；/app/data、uploads、media-archive 均属主 10001:10001 且属主可写'
     })
 
@@ -520,6 +556,7 @@ async function main() {
       assert.equal(helperAllowed.status, 0, '受控迁移助手场景应允许跳过只读数据权限检查')
       assert.match(helperAllowed.out, /HELPER_EXECUTED/)
 
+      const composeRejects = { uid: false, gid: false }
       for (const [label, user] of [['UID', '10002:10001'], ['GID', '10001:10002']]) {
         const overrideFile = path.join(tmpDir, `wrong-${label.toLowerCase()}.yml`)
         fs.writeFileSync(overrideFile, `services:\n  familyvault:\n    user: "${user}"\n`)
@@ -528,6 +565,14 @@ async function main() {
         { env: fullEnv, allowFail: true, timeout: 120000 })
         assert.notEqual(composeWrong.status, 0, `compose 路径错误 ${label} 必须拒绝启动`)
         assert.match(composeWrong.out, /FAMILYVAULT_IDENTITY_MISMATCH/, `compose 路径错误 ${label} 必须返回身份不匹配错误码`)
+        if (label === 'UID') composeRejects.uid = composeWrong.status !== 0 && /FAMILYVAULT_IDENTITY_MISMATCH/.test(composeWrong.out)
+        else composeRejects.gid = composeWrong.status !== 0 && /FAMILYVAULT_IDENTITY_MISMATCH/.test(composeWrong.out)
+      }
+      facts.identityGate = {
+        composeWrongUidGid: composeRejects.uid === true && composeRejects.gid === true,
+        directWrongUidGid: wrongUid.status !== 0 && /FAMILYVAULT_IDENTITY_MISMATCH/.test(wrongUid.out) && wrongGid.status !== 0 && /FAMILYVAULT_IDENTITY_MISMATCH/.test(wrongGid.out),
+        rootRejected: rootBypass.status !== 0 && /FAMILYVAULT_RUN_AS_ROOT/.test(rootBypass.out) && !/listening|Service ready/.test(rootBypass.out),
+        restrictedSkipFlag: helperWithoutFlag.status !== 0 && /FAMILYVAULT_RUN_AS_ROOT/.test(helperWithoutFlag.out) && !/HELPER_EXECUTED/.test(helperWithoutFlag.out) && helperAllowed.status === 0 && /HELPER_EXECUTED/.test(helperAllowed.out)
       }
       return 'direct run 与 compose 两路径：错误 UID/GID 均返回 FAMILYVAULT_IDENTITY_MISMATCH；root+绕过开关返回 FAMILYVAULT_RUN_AS_ROOT；仅双标记受控助手可执行'
     })
@@ -566,7 +611,15 @@ async function main() {
       assert.notEqual(shellWrapBypass.status, 0, 'sh -c 包装不得借助跳过开关绕过入口门禁')
       assert.match(shellWrapBypass.out, /FAMILYVAULT_RUN_AS_ROOT/, 'sh -c 包装必须落到权限门禁并被拒绝')
       assert.doesNotMatch(shellWrapBypass.out, /FamilyVault Server running/, 'sh -c 包装被拒绝时不得启动服务')
-
+      facts.runtimeHardening = {
+        nonRootUser: containerCfg.User === '10001:10001',
+        noNewPrivileges: securityOpt.some(item => /no-new-privileges/i.test(String(item))),
+        capDropAll: capDrop.includes('ALL') && (hostConfig.CapAdd || []).length === 0,
+        dockerSocketAbsent: !mounts.some(m => /docker\.sock/.test(String(m.Source || ''))),
+        appGateBypassBlocked: bypassRoot.status !== 0 && /FAMILYVAULT_RUN_AS_ROOT/.test(bypassRoot.out) && !/FamilyVault Server running/.test(bypassRoot.out) &&
+          bypassWrongUid.status !== 0 && /FAMILYVAULT_IDENTITY_MISMATCH/.test(bypassWrongUid.out) && !/FamilyVault Server running/.test(bypassWrongUid.out),
+        entrypointShellWrapperBlocked: shellWrapBypass.status !== 0 && /FAMILYVAULT_RUN_AS_ROOT/.test(shellWrapBypass.out) && !/FamilyVault Server running/.test(shellWrapBypass.out)
+      }
       return 'Config.User=10001:10001；Privileged=false；CapDrop=ALL 且 CapAdd 为空；SecurityOpt 含 no-new-privileges；未挂载 docker.sock；--entrypoint node 绕过入口后应用层门禁仍拒绝 root（FAMILYVAULT_RUN_AS_ROOT）与错误 UID（FAMILYVAULT_IDENTITY_MISMATCH）；sh -c 包装不得借跳过开关绕过'
     })
 
@@ -684,7 +737,11 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       const unsignedToken = forgeJwtWithAlgorithm(jwtPayload, jwtSecret, 'none')
       const unsignedRes = await request(base, 'GET', '/api/auth/me', { token: unsignedToken })
       assert.equal(unsignedRes.status, 401, 'alg:none 无签名 Token 必须 401')
-      jwtHardening = { algorithmHS256: true, wrongAlgorithmRejected: true, unsignedRejected: true }
+      jwtHardening = {
+        algorithmHS256: jwtHeader.alg === 'HS256' && jwtPayload.iss === 'familyvault' && jwtPayload.aud === 'familyvault-api',
+        wrongAlgorithmRejected: wrongAlgRes.status === 401,
+        unsignedRejected: unsignedRes.status === 401
+      }
       const me = await request(base, 'GET', '/api/auth/me', { token: login.json.token })
       assert.equal(me.status, 200)
       const family = await request(base, 'GET', '/api/family', { token: login.json.token })
@@ -766,6 +823,11 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(putAfter.status, 200, `切换后写入失败：${putAfter.status} ${putAfter.text}`)
       member.familyId = familyBId
       marker = markerB
+      const archiveList = Array.isArray(archives.json?.archives) ? archives.json.archives : []
+      facts.familySwitch = {
+        archiveAndIsolationVerified: join.status === 200 && Number(join.json?.data?.id) === familyBId &&
+          JSON.stringify(after.json?.data).includes(markerB) && !JSON.stringify(after.json?.data).includes(`docker-persist-`) && archiveList.length >= 1
+      }
       return `A(${regB.status ? join.json?.archivedFrom : '?'})→B(${familyBId})，归档 1 条以上，旧家庭数据隔离；后续 marker=${markerB}`
     })
 
@@ -927,6 +989,13 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(hashes.length, 2)
       for (const line of hashes) assert.equal(line, PNG_SHA256, '迁移上传后媒体文件哈希改变')
       run('docker', ['rm', '-f', legacyContainer], { env: process.env, timeout: 30000 })
+      facts.legacyVolumeMigration = {
+        permissionDeniedBeforeMigration: denied.status !== 0 && /FAMILYVAULT_DATA_PERMISSION/.test(denied.out),
+        backupVerifiedBeforeChown: migrated.status === 0 && migrated.json?.verified?.backup === true && migrated.json?.verified?.hashes === true,
+        databaseHashUnchanged: Boolean(dbHashAfter) && dbHashAfter === seed.dbHash,
+        mediaHashesUnchanged: hashes.length === 2 && hashes.every(line => line === PNG_SHA256),
+        ownershipVerifiedAfterMigration: legacyUidGid === '10001:10001' && ownership.ok === true && ownership.checked > 0
+      }
 
       return `旧卷 seed=${seed.seeded} 项；错误权限启动 exit=${denied.status} 且含 FAMILYVAULT_DATA_PERMISSION；迁移 ${migrated.changedEntries} 项、备份=${migrated.backupDir}；数据库哈希不变；迁移后 uid:gid=${legacyUidGid}、属主检查 ${ownership.checked} 项、媒体哈希一致`
     })
@@ -1010,6 +1079,7 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
         ['/backup/unsafe', /备份目录权限不安全/],
         ['/app/data', /不得相同|内部/]
       ]
+      const unsafeObserved = {}
       for (const [backupDirArg, expectedReason] of unsafeCases) {
         resetVolume()
         const attempt = migrateOnce(backupDirArg)
@@ -1027,6 +1097,12 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
         assert.equal(state.badModes, 0, `${backupDirArg} 拒绝前不得修改数据权限`)
         assert.equal(state.dbHash, baseDbHash)
         assert.equal(state.backupCount, 0, `${backupDirArg} 拒绝前不得创建备份目录`)
+        unsafeObserved[backupDirArg] = {
+          rejectedBeforeMutation: attempt.status !== 0 && attempt.json?.status === 'migration-preflight-rejected' &&
+            attempt.json?.lock?.status === 'not-created' && attempt.json?.marker?.status === 'absent' &&
+            state.markerExists === false && state.lockExists === false && state.tempMarkers.length === 0 &&
+            state.badOwners === 0 && state.badModes === 0 && state.dbHash === baseDbHash && state.backupCount === 0
+        }
       }
 
       // 正常独立备份目录必须成功，并确认真实路径与独立挂载检查
@@ -1276,6 +1352,93 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       assert.equal(staleMigration.json.status, 'migration-success')
       assert.equal(staleMigration.json.lock.status, 'removed')
 
+      // 动态汇总：全部由上面断言消费过的真实观测值（faultResults / lockFault / cleanMigration / unsafeObserved）计算
+      const faultObserved = (name) => faultResults[name] || null
+      const faultOk = (list, predicate) => list.length > 0 && list.every(name => faultObserved(name) !== null && predicate(faultObserved(name), name))
+      const backupFaultOk = (f) => f.status === 'migration-failed-rollback-not-needed' && f.durableBackup === false && f.durableMarker === false
+      const rollbackSuccessFaultOk = (f) => f.status === 'migration-failed-rollback-success' && f.durableBackup === true && f.durableMarker === true && f.rollback === 'rollback-complete'
+      const cleanupFailedFaultOk = (f) => f.status === 'migration-failed-cleanup-failed' && f.rollback === 'cleanup-failed' && f.durableBackup === true
+      const rollbackIncompleteFaultOk = (f) => f.status === 'migration-failed-rollback-incomplete' && f.rollback === 'rollback-incomplete'
+      const lockCleanupFailed = lockFault.status !== 0 && lockFault.json?.status === 'migration-success-cleanup-failed' && lockFault.json?.lock?.status === 'cleanup-failed'
+      const faultGroupOk = {
+        backupPersistence: faultOk(backupPersistenceFaults, backupFaultOk),
+        markerPersistence: faultOk(markerPersistenceFaults, rollbackSuccessFaultOk),
+        ownershipPersistence: faultOk(ownershipPersistenceFaults, rollbackSuccessFaultOk),
+        markerCleanup: faultOk(Object.keys(markerCleanupFaults), (f) => cleanupFailedFaultOk(f) && f.marker === 'cleanup-failed'),
+        rollbackDurability: faultOk(rollbackDurabilityFaults, rollbackIncompleteFaultOk),
+        other: faultOk(Object.keys(otherFaults), (f, name) => f.status === otherFaults[name]),
+        lockUnlink: lockCleanupFailed && Boolean(lockFaultInspect.markerExists) && Boolean(lockFaultInspect.lockExists)
+      }
+      const faultCount = faults.length + 1
+      facts.faultInjection = {
+        total: faultCount,
+        verified: faultGroupOk.backupPersistence && faultGroupOk.markerPersistence && faultGroupOk.ownershipPersistence && faultGroupOk.markerCleanup &&
+          faultGroupOk.rollbackDurability && faultGroupOk.other && faultGroupOk.lockUnlink && Object.keys(faultResults).length === faults.length,
+        groups: {
+          backupPersistence: backupPersistenceFaults.length,
+          markerPersistence: markerPersistenceFaults.length,
+          ownershipPersistence: ownershipPersistenceFaults.length,
+          markerCleanup: Object.keys(markerCleanupFaults).length,
+          rollbackDurability: rollbackDurabilityFaults.length,
+          other: Object.keys(otherFaults).length,
+          lockUnlink: 1
+        },
+        backupFileFsync: backupFaultOk(faultObserved('backup-file-fsync') || {}),
+        backupFileClose: backupFaultOk(faultObserved('backup-file-close') || {}),
+        backupDirFsync: backupFaultOk(faultObserved('backup-dir-fsync') || {}),
+        manifestWrite: backupFaultOk(faultObserved('manifest-write') || {}),
+        manifestFsync: backupFaultOk(faultObserved('manifest-fsync') || {}),
+        manifestClose: backupFaultOk(faultObserved('manifest-close') || {}),
+        backupVerifiedWrite: backupFaultOk(faultObserved('backup-verified-write') || {}),
+        backupVerifiedFsync: backupFaultOk(faultObserved('backup-verified-fsync') || {}),
+        backupVerifiedClose: backupFaultOk(faultObserved('backup-verified-close') || {}),
+        markerCreate: rollbackSuccessFaultOk(faultObserved('marker-create') || {}),
+        markerWrite: rollbackSuccessFaultOk(faultObserved('marker-write') || {}),
+        markerFsync: rollbackSuccessFaultOk(faultObserved('marker-fsync') || {}),
+        markerClose: rollbackSuccessFaultOk(faultObserved('marker-close') || {}),
+        markerChown: rollbackSuccessFaultOk(faultObserved('marker-chown') || {}),
+        markerChmod: rollbackSuccessFaultOk(faultObserved('marker-chmod') || {}),
+        markerParentFsync: rollbackSuccessFaultOk(faultObserved('marker-parent-fsync') || {}),
+        lockUnlink: lockCleanupFailed,
+        ownershipMidway: (faultObserved('ownership-midway') || {}).status === 'migration-failed-rollback-success',
+        rollbackFailureIncomplete: rollbackIncompleteFaultOk(faultObserved('rollback-failure') || {}),
+        interruptAfterBackup: (faultObserved('interrupt-after-backup') || {}).status === 'migration-failed-rollback-not-needed',
+        interruptBeforeMarkerCommit: (faultObserved('interrupt-before-marker-commit') || {}).status === 'migration-failed-rollback-success',
+        interruptAfterOwnership: (faultObserved('interrupt-after-ownership') || {}).status === 'migration-failed-rollback-success',
+        markerUnlink: cleanupFailedFaultOk(faultObserved('marker-unlink') || {}),
+        markerUnlinkParentFsync: cleanupFailedFaultOk(faultObserved('marker-unlink-parent-fsync') || {}),
+        interruptDuringMarkerUnlink: cleanupFailedFaultOk(faultObserved('interrupt-during-marker-unlink') || {}),
+        ownershipFileChownFsync: rollbackSuccessFaultOk(faultObserved('ownership-file-chown-fsync') || {}),
+        ownershipFileChmodFsync: rollbackSuccessFaultOk(faultObserved('ownership-file-chmod-fsync') || {}),
+        ownershipFileClose: rollbackSuccessFaultOk(faultObserved('ownership-file-close') || {}),
+        ownershipDirFsync: rollbackSuccessFaultOk(faultObserved('ownership-dir-fsync') || {}),
+        ownershipDirClose: rollbackSuccessFaultOk(faultObserved('ownership-dir-close') || {}),
+        rollbackFileFsync: rollbackIncompleteFaultOk(faultObserved('rollback-file-fsync') || {}),
+        rollbackFileClose: rollbackIncompleteFaultOk(faultObserved('rollback-file-close') || {}),
+        rollbackDirFsync: rollbackIncompleteFaultOk(faultObserved('rollback-dir-fsync') || {}),
+        rollbackDirClose: rollbackIncompleteFaultOk(faultObserved('rollback-dir-close') || {}),
+        interruptDuringRollback: rollbackIncompleteFaultOk(faultObserved('interrupt-during-rollback') || {})
+      }
+      const cleanVerified = cleanMigration.json?.verified || {}
+      facts.strictPersistence = {
+        backupFsyncAndCloseChecked: cleanVerified.durableBackup === true && backupFaultOk(faultObserved('backup-file-fsync') || {}) && backupFaultOk(faultObserved('backup-file-close') || {}) && backupFaultOk(faultObserved('backup-dir-fsync') || {}),
+        directoryFsync: backupFaultOk(faultObserved('backup-dir-fsync') || {}) && rollbackSuccessFaultOk(faultObserved('marker-parent-fsync') || {}) && cleanupFailedFaultOk(faultObserved('marker-unlink-parent-fsync') || {}),
+        durableManifestAndVerification: cleanVerified.durableBackup === true && cleanVerified.durableMarker === true && cleanInspect.markerExists === true && cleanInspect.backupVerified >= 1 && cleanInspect.dbHash === baseDbHash,
+        durableMarkerWithParentFsync: cleanInspect.markerExists === true && rollbackSuccessFaultOk(faultObserved('marker-parent-fsync') || {}) && rollbackSuccessFaultOk(faultObserved('marker-chown') || {}) && rollbackSuccessFaultOk(faultObserved('marker-chmod') || {}),
+        ownershipMetadataFsync: rollbackSuccessFaultOk(faultObserved('ownership-file-chown-fsync') || {}) && rollbackSuccessFaultOk(faultObserved('ownership-file-chmod-fsync') || {}) && rollbackSuccessFaultOk(faultObserved('ownership-file-close') || {}) && rollbackSuccessFaultOk(faultObserved('ownership-dir-fsync') || {}) && rollbackSuccessFaultOk(faultObserved('ownership-dir-close') || {}),
+        rollbackFsync: rollbackIncompleteFaultOk(faultObserved('rollback-file-fsync') || {}) && rollbackIncompleteFaultOk(faultObserved('rollback-file-close') || {}) && rollbackIncompleteFaultOk(faultObserved('rollback-dir-fsync') || {}) && rollbackIncompleteFaultOk(faultObserved('rollback-dir-close') || {}),
+        markerUnlinkParentFsync: cleanupFailedFaultOk(faultObserved('marker-unlink-parent-fsync') || {}) && rollbackSuccessFaultOk(faultObserved('marker-parent-fsync') || {}),
+        cleanupFailureStateDistinction: cleanupFailedFaultOk(faultObserved('marker-unlink') || {}) && rollbackIncompleteFaultOk(faultObserved('rollback-failure') || {}) && lockCleanupFailed &&
+          faultObserved('marker-unlink').status !== faultObserved('rollback-failure').status
+      }
+      facts.backupRealPathSafety = {
+        symlink: Boolean(unsafeObserved['/backup/escape-link']?.rejectedBeforeMutation),
+        ancestorSymlink: Boolean(unsafeObserved['/backup/ancestor-link/nested']?.rejectedBeforeMutation),
+        nesting: Boolean(unsafeObserved['/app/data/uploads']?.rejectedBeforeMutation),
+        unsafeMode: Boolean(unsafeObserved['/backup/unsafe']?.rejectedBeforeMutation),
+        independentMounts: cleanMigration.status === 0 && cleanVerified.realPaths === true && /^independent:[0-9]+!==[0-9]+$/.test(String(cleanVerified.mountCheck || '')) && cleanInspect.badOwners === 0 && cleanInspect.badModes === 0
+      }
+
       return `真实路径拒绝 ${unsafeCases.length} 项；正常迁移 mountCheck=${cleanMigration.json.verified.mountCheck} 且 durableBackup/durableMarker=true；故障注入 ${faults.length} 项（备份持久化 ${backupPersistenceFaults.length} 项失败均不修改原始数据、标记持久化 ${markerPersistenceFaults.length} 项失败均清理标记并回滚、权限元数据持久化 ${ownershipPersistenceFaults.length} 项失败均回滚、标记清理/中断 ${Object.keys(markerCleanupFaults).length} 项均报告 cleanup-failed 且不误判成功、回滚持久化/中断 ${rollbackDurabilityFaults.length} 项均报告 rollback-incomplete 并保留备份与恢复步骤）；锁删除失败=cleanup-failed、重复迁移拒绝且不误删既有成功标记、残留 root 锁触发 FAMILYVAULT_DATA_PERMISSION 拒绝启动，人工清理后可正常启动；陈旧锁安全重试成功`
     })
 
@@ -1332,21 +1495,33 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
       for (const line of lines) assert.equal(line, PNG_SHA256)
       const dbCheck = run('docker', ['exec', container, 'node', '-e', "process.exit(require('fs').statSync('/app/data/database.sqlite').size > 0 ? 0 : 1)"], { env: process.env, timeout: 30000 })
       assert.equal(dbCheck.status, 0)
+      const uploadOnlyHashes = containerFileHashes(container, media.uploadPath)
+      const archiveOnlyHashes = containerFileHashes(container, media.archivePath)
+      facts.persistence = {
+        database: dbCheck.status === 0 && get.status === 200 && JSON.stringify(get.json?.data).includes(marker),
+        uploads: dl.status === 200 && dl.buffer.equals(PNG) && uploadOnlyHashes.length === 1 && uploadOnlyHashes[0] === PNG_SHA256,
+        mediaArchive: archiveOnlyHashes.length === 1 && archiveOnlyHashes[0] === PNG_SHA256
+      }
       return `登录/家庭(${member.familyId})/数据 marker/媒体下载/integrity/uploads+media-archive 哈希全部一致`
     })
 
     await step('10. 密钥泄漏检查（容器日志、验收状态文件）', async () => {
       const logs = run('docker', ['logs', container], { env: process.env, timeout: 30000 })
       const rawLogs = `${logs.raw || ''}`
+      let logsLeakDetected = rawLogs.includes(jwtSecret) || rawLogs.includes(mediaSecret)
       for (const [label, secret] of [['JWT_SECRET', jwtSecret], ['MEDIA_SECRET', mediaSecret]]) {
         assert.equal(rawLogs.includes(secret), false, `容器日志泄漏了 ${label}`)
       }
+      let stateLeakDetected = false
       if (STATE_FILE && fs.existsSync(STATE_FILE)) {
         const stateRaw = fs.readFileSync(STATE_FILE, 'utf8')
+        stateLeakDetected = [jwtSecret, mediaSecret, adminPassword, memberPassword].some(secret => stateRaw.includes(secret))
         for (const secret of [jwtSecret, mediaSecret, adminPassword, memberPassword]) {
           assert.equal(stateRaw.includes(secret), false, '状态文件不得包含任何密钥/密码')
         }
       }
+      logsLeakDetected = logsLeakDetected || rawLogs.includes(jwtSecret) || rawLogs.includes(mediaSecret)
+      facts.secretLeakCheck = { containerLogs: logsLeakDetected, stateFile: stateLeakDetected }
       return '容器日志不含 JWT_SECRET/MEDIA_SECRET；状态文件仅含 project/container/port 等非敏感信息'
     })
 
@@ -1371,63 +1546,48 @@ if (fs.existsSync('/app/node_modules/uuid') || fs.existsSync('/app/server/node_m
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 
+  // 第三十四/四十六阶段（P3-1）：汇总由 steps 结果与 facts 动态生成；任何未记录的事实或未通过步骤都会使 ok=false 并中止发布该结果
+  const allFactsRecorded = Boolean(
+    facts.nonRoot && facts.familySwitch && facts.faultInjection && facts.strictPersistence && facts.runtimeHardening &&
+    facts.backupRealPathSafety && facts.identityGate && facts.legacyVolumeMigration && facts.secretLeakCheck && jwtHardening && cleanupResult && cleaned
+  )
+  const stepsAllOk = results.length > 0 && results.every(r => r.ok === true && r.name)
   const summary = {
-    ok: true,
+    ok: stepsAllOk && allFactsRecorded && facts.missingSecretChecks.jwt === true && facts.missingSecretChecks.media === true &&
+      facts.faultInjection.verified === true && Object.values(facts.strictPersistence).every(v => v === true) &&
+      Object.values(facts.runtimeHardening).every(v => v === true) && Object.values(facts.backupRealPathSafety).every(v => v === true) &&
+      Object.values(facts.identityGate).every(v => v === true) && Object.values(facts.legacyVolumeMigration).every(v => v === true) &&
+      Object.values(facts.persistence).every(v => v === true) && facts.familySwitch.archiveAndIsolationVerified === true &&
+      facts.secretLeakCheck.containerLogs === false && facts.secretLeakCheck.stateFile === false &&
+      Boolean(facts.nonRoot.uidGid) && facts.nonRoot.dataDirectoriesOwnedByRuntimeUser === true &&
+      jwtHardening.algorithmHS256 === true && jwtHardening.wrongAlgorithmRejected === true && jwtHardening.unsignedRejected === true &&
+      cleanupResult && cleanupResult.verifiedNoResidue === true,
     project,
     image: imageName,
     steps: results.map(r => r.name),
-    persistence: { database: true, uploads: true, mediaArchive: true },
-    nonRoot: { uidGid: '10001:10001', dataDirectoriesOwnedByRuntimeUser: true },
-    familySwitch: { archiveAndIsolationVerified: true },
-    faultInjection: {
-      total: 35,
-      groups: { backupPersistence: 9, markerPersistence: 7, ownershipPersistence: 5, markerCleanup: 3, rollbackDurability: 6, other: 4, lockUnlink: 1 },
-      backupFileFsync: true, backupFileClose: true, backupDirFsync: true,
-      manifestWrite: true, manifestFsync: true, manifestClose: true,
-      backupVerifiedWrite: true, backupVerifiedFsync: true, backupVerifiedClose: true,
-      markerCreate: true, markerWrite: true, markerFsync: true, markerClose: true,
-      markerChown: true, markerChmod: true, markerParentFsync: true,
-      lockUnlink: true, ownershipMidway: true, rollbackFailureIncomplete: true,
-      interruptAfterBackup: true, interruptBeforeMarkerCommit: true, interruptAfterOwnership: true,
-      markerUnlink: true, markerUnlinkParentFsync: true, interruptDuringMarkerUnlink: true,
-      ownershipFileChownFsync: true, ownershipFileChmodFsync: true, ownershipFileClose: true,
-      ownershipDirFsync: true, ownershipDirClose: true,
-      rollbackFileFsync: true, rollbackFileClose: true, rollbackDirFsync: true, rollbackDirClose: true,
-      interruptDuringRollback: true
-    },
-    strictPersistence: {
-      backupFsyncAndCloseChecked: true, directoryFsync: true,
-      durableManifestAndVerification: true, durableMarkerWithParentFsync: true,
-      ownershipMetadataFsync: true, rollbackFsync: true, markerUnlinkParentFsync: true,
-      cleanupFailureStateDistinction: true
-    },
-    runtimeHardening: {
-      nonRootUser: true, noNewPrivileges: true, capDropAll: true,
-      dockerSocketAbsent: true, appGateBypassBlocked: true,
-      entrypointShellWrapperBlocked: true
-    },
+    persistence: facts.persistence,
+    nonRoot: facts.nonRoot || { uidGid: null, dataDirectoriesOwnedByRuntimeUser: false },
+    familySwitch: facts.familySwitch || { archiveAndIsolationVerified: false },
+    faultInjection: facts.faultInjection || { total: 0, verified: false, groups: {} },
+    strictPersistence: facts.strictPersistence || { verified: false },
+    runtimeHardening: facts.runtimeHardening || { verified: false },
     jwtHardening: jwtHardening || { algorithmHS256: false, wrongAlgorithmRejected: false, unsignedRejected: false },
-    backupRealPathSafety: { symlink: true, ancestorSymlink: true, nesting: true, unsafeMode: true, independentMounts: true },
-    identityGate: { composeWrongUidGid: true, directWrongUidGid: true, rootRejected: true, restrictedSkipFlag: true },
-    legacyVolumeMigration: {
-      permissionDeniedBeforeMigration: true,
-      backupVerifiedBeforeChown: true,
-      databaseHashUnchanged: true,
-      mediaHashesUnchanged: true,
-      ownershipVerifiedAfterMigration: true
-    },
-    missingSecretChecks: { jwt: true, media: true },
-    secretLeakCheck: { containerLogs: false, stateFile: false },
+    backupRealPathSafety: facts.backupRealPathSafety || { verified: false },
+    identityGate: facts.identityGate || { verified: false },
+    legacyVolumeMigration: facts.legacyVolumeMigration || { verified: false },
+    missingSecretChecks: facts.missingSecretChecks,
+    secretLeakCheck: facts.secretLeakCheck || { containerLogs: true, stateFile: true },
     cleanup: cleanupResult,
     durationMs: Date.now() - startedAt
   }
+  assert.equal(summary.ok, true, `DOCKER_ACCEPTANCE_RESULT 动态汇总校验失败（不得输出 ok=true 的声明式结果）：${JSON.stringify({ stepsAllOk, allFactsRecorded })} steps=${JSON.stringify(results.filter(r => !r.ok).map(r => r.name))} summary=${JSON.stringify({ persistence: summary.persistence, nonRoot: summary.nonRoot, familySwitch: summary.familySwitch, faultTotal: summary.faultInjection.total, faultVerified: summary.faultInjection.verified, strictPersistence: summary.strictPersistence, runtimeHardening: summary.runtimeHardening, backupRealPathSafety: summary.backupRealPathSafety, identityGate: summary.identityGate, legacyVolumeMigration: summary.legacyVolumeMigration, missingSecretChecks: summary.missingSecretChecks, secretLeakCheck: summary.secretLeakCheck, jwtHardening: summary.jwtHardening, cleanup: summary.cleanup })}`)
   console.log(`DOCKER_ACCEPTANCE_RESULT=${JSON.stringify(summary)}`)
 }
 
 const rawArgs = process.argv.slice(2)
 if (rawArgs[0] === '--cleanup-state') {
   cleanupOnly(rawArgs[1] || STATE_FILE).then(
-    () => process.exit(0),
+    () => process.exit(process.exitCode || 0),
     error => {
       console.error(`[FAIL] 兜底清理失败：${sanitize(error.message)}`)
       process.exit(1)

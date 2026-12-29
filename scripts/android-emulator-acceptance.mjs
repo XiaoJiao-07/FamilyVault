@@ -548,6 +548,102 @@ export function resolveCookieCertDir(explicit) {
   return path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'fv-r41-android-tls')
 }
 
+// ---------------------------- 验收构建覆盖文件日志（P3-7） ----------------------------
+// buildAcceptanceApk 会临时改写 AndroidManifest.xml 并生成 network_security_config.xml / r41_test_ca.pem。
+// 正常/异常退出由 finally 恢复；若进程被 SIGKILL 强制终止（finally 不执行），则在工作区外保留覆盖日志
+// （os.tmpdir()，按 root 路径哈希区分工作区），下一次验收构建开始前先按日志自动恢复并清除残留。
+
+export function androidBuildOverlayJournalPath(root = DEFAULT_ROOT) {
+  const key = createHash('sha1').update(path.resolve(root)).digest('hex').slice(0, 16)
+  return path.join(os.tmpdir(), `fv-android-build-overlay-${key}.json`)
+}
+
+export function writeAndroidBuildOverlayJournal(root, journal) {
+  const journalPath = androidBuildOverlayJournalPath(root)
+  const tmpPath = `${journalPath}.tmp-${process.pid}-${Date.now()}`
+  fs.writeFileSync(tmpPath, JSON.stringify(journal), { encoding: 'utf8', mode: 0o600 })
+  fs.renameSync(tmpPath, journalPath)
+  return journalPath
+}
+
+export function readAndroidBuildOverlayJournal(root) {
+  const journalPath = androidBuildOverlayJournalPath(root)
+  if (!fs.existsSync(journalPath)) return null
+  let parsed
+  try {
+    parsed = JSON.parse(fs.readFileSync(journalPath, 'utf8'))
+  } catch (error) {
+    throw new Error(`验收构建覆盖日志损坏（${journalPath}）：${error.message}；请人工核对 client/android/app/src/main/AndroidManifest.xml 与 res/xml、res/raw 后再构建`)
+  }
+  if (!parsed || typeof parsed !== 'object' || parsed.root !== path.resolve(root) || typeof parsed.manifestBase64 !== 'string' || !Array.isArray(parsed.createdFiles)) {
+    throw new Error(`验收构建覆盖日志字段不完整（${journalPath}），拒绝自动处理，请人工核对工作区`)
+  }
+  return parsed
+}
+
+export function clearAndroidBuildOverlayJournal(root) {
+  try { fs.rmSync(androidBuildOverlayJournalPath(root), { force: true }) } catch { /* ignore */ }
+}
+
+/** 按覆盖日志恢复上一次被强杀遗留的工作区改动；返回 { recovered, restoredManifest, removedFiles, removedDirs } */
+export function recoverAndroidBuildOverlay(root = DEFAULT_ROOT) {
+  const journal = readAndroidBuildOverlayJournal(root)
+  if (!journal) return { recovered: false, restoredManifest: false, removedFiles: [], removedDirs: [] }
+  const androidDir = path.join(path.resolve(root), 'client', 'android')
+  if (journal.androidDir !== androidDir) {
+    throw new Error(`验收构建覆盖日志的 androidDir（${journal.androidDir}）与当前工作区（${androidDir}）不一致，拒绝自动恢复`)
+  }
+  const manifestPath = path.join(androidDir, 'app/src/main/AndroidManifest.xml')
+  if (journal.manifestPath !== manifestPath) {
+    throw new Error('验收构建覆盖日志的清单路径不在预期位置，拒绝自动恢复')
+  }
+  const allowedPrefix = androidDir + path.sep
+  for (const file of journal.createdFiles) {
+    if (typeof file !== 'string' || !path.resolve(file).startsWith(allowedPrefix)) {
+      throw new Error(`验收构建覆盖日志包含越界路径（${String(file)}），拒绝自动恢复`)
+    }
+  }
+  const removedFiles = []
+  const removedDirs = []
+  fs.mkdirSync(path.dirname(manifestPath), { recursive: true })
+  const original = Buffer.from(journal.manifestBase64, 'base64')
+  const current = fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath) : null
+  const restoredManifest = !current || !current.equals(original)
+  if (restoredManifest) fs.writeFileSync(manifestPath, original)
+  for (const file of journal.createdFiles) {
+    if (fs.existsSync(file)) {
+      fs.rmSync(file, { force: true })
+      removedFiles.push(file)
+    }
+  }
+  for (const dir of (journal.createdDirs || [])) {
+    if (typeof dir !== 'string' || !path.resolve(dir).startsWith(allowedPrefix)) continue
+    try {
+      if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {
+        fs.rmdirSync(dir)
+        removedDirs.push(dir)
+      }
+    } catch { /* ignore */ }
+  }
+  clearAndroidBuildOverlayJournal(root)
+  console.log(`[android-emulator] 检测到上次验收构建被异常中断遗留的覆盖文件，已按日志恢复：manifest=${restoredManifest ? '已还原' : '无需改动'} removedFiles=${removedFiles.length} removedDirs=${removedDirs.length}`)
+  return { recovered: true, restoredManifest, removedFiles, removedDirs }
+}
+
+function snapshotAndroidOverlayGitStatus(root) {
+  try {
+    const res = spawnSync('git', ['-C', root, 'status', '--porcelain', '--', 'client/android/app/src/main/AndroidManifest.xml', 'client/android/app/src/main/res/xml', 'client/android/app/src/main/res/raw'], {
+      encoding: 'utf8',
+      timeout: 15000,
+      windowsHide: true
+    })
+    if (res.error || res.status !== 0) return null
+    return String(res.stdout || '').replace(/\r\n/g, '\n').trim()
+  } catch {
+    return null
+  }
+}
+
 export function buildAcceptanceApk(root = DEFAULT_ROOT, { cookieMode = false, certDir = null } = {}) {
   const clientDir = path.join(root, 'client')
   const androidDir = path.join(clientDir, 'android')
@@ -555,9 +651,14 @@ export function buildAcceptanceApk(root = DEFAULT_ROOT, { cookieMode = false, ce
   const resXmlDir = path.join(androidDir, 'app/src/main/res/xml')
   const rawDir = path.join(androidDir, 'app/src/main/res/raw')
   const cookieCaRawPath = path.join(rawDir, 'r41_test_ca.pem')
+  // P3-7：若上次构建被 SIGKILL 强杀导致 finally 未执行，先按覆盖日志恢复工作区再记录本次基线
+  recoverAndroidBuildOverlay(root)
+  const gitStatusBefore = snapshotAndroidOverlayGitStatus(root)
   const manifestBefore = fs.readFileSync(manifestPath)
   const resBefore = fs.existsSync(resXmlDir) ? fs.readdirSync(resXmlDir).sort() : []
   const rawBefore = fs.existsSync(rawDir) ? fs.readdirSync(rawDir).sort() : []
+  const resXmlDirExisted = fs.existsSync(resXmlDir)
+  const rawDirExisted = fs.existsSync(rawDir)
   const serverUrl = cookieMode ? COOKIE_TEST_SERVER_URL : TEST_SERVER_URL
   if (!fs.existsSync(path.join(root, 'client/dist/index.html'))) {
     console.log('[android-emulator] 1/4 构建 Web 产物（npm run build）')
@@ -567,6 +668,9 @@ export function buildAcceptanceApk(root = DEFAULT_ROOT, { cookieMode = false, ce
   }
 
   let ok = false
+  let workspaceDirty = false
+  let sigintHandler = null
+  let sigtermHandler = null
   try {
     console.log(`[android-emulator] 2/4 cap sync android（CAPACITOR_SERVER_URL=${serverUrl}，仅验收构建覆盖）`)
     const capBin = resolveCapacitorBin(root)
@@ -577,6 +681,40 @@ export function buildAcceptanceApk(root = DEFAULT_ROOT, { cookieMode = false, ce
     })
     const cfgPath = path.join(androidDir, 'app/src/main/assets/capacitor.config.json')
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+    // P3-7：在修改任何工作区文件之前先落盘覆盖日志；SIGKILL 导致 finally 无法执行时，
+    // 下一次构建启动会按日志自动恢复 manifest/临时资源，git 基线校验兜底发现任何残留。
+    const overlayCreatedFiles = []
+    const overlayCreatedDirs = []
+    if (cookieMode) {
+      if (!resBefore.includes('network_security_config.xml')) overlayCreatedFiles.push(path.join(resXmlDir, 'network_security_config.xml'))
+      if (!rawBefore.includes('r41_test_ca.pem')) overlayCreatedFiles.push(cookieCaRawPath)
+      if (!resXmlDirExisted) overlayCreatedDirs.push(resXmlDir)
+      if (!rawDirExisted) overlayCreatedDirs.push(rawDir)
+    }
+    writeAndroidBuildOverlayJournal(root, {
+      version: 1,
+      root: path.resolve(root),
+      androidDir,
+      manifestPath,
+      createdAt: new Date().toISOString(),
+      pid: process.pid,
+      cookieMode: cookieMode === true,
+      manifestBase64: manifestBefore.toString('base64'),
+      createdFiles: overlayCreatedFiles,
+      createdDirs: overlayCreatedDirs
+    })
+    const onOverlaySignal = (signal) => {
+      try {
+        recoverAndroidBuildOverlay(root)
+      } catch (error) {
+        console.error(`[android-emulator] 收到 ${signal} 后按覆盖日志恢复失败：${error.message}`)
+      }
+      process.exit(signal === 'SIGINT' ? 130 : 143)
+    }
+    sigintHandler = () => onOverlaySignal('SIGINT')
+    sigtermHandler = () => onOverlaySignal('SIGTERM')
+    process.once('SIGINT', sigintHandler)
+    process.once('SIGTERM', sigtermHandler)
     if (cookieMode) {
       if (cfg.server?.url !== COOKIE_TEST_SERVER_URL || cfg.server?.cleartext === true) {
         throw new Error(`Cookie 验收构建必须使用 HTTPS 且不得开启 cleartext：${JSON.stringify(cfg.server)}`)
@@ -681,8 +819,20 @@ export function buildAcceptanceApk(root = DEFAULT_ROOT, { cookieMode = false, ce
       console.error(`[android-emulator] 恢复测试覆盖文件失败：${e.message}`)
       ok = false
     }
+    if (sigintHandler) process.removeListener('SIGINT', sigintHandler)
+    if (sigtermHandler) process.removeListener('SIGTERM', sigtermHandler)
+    clearAndroidBuildOverlayJournal(root)
+    if (gitStatusBefore !== null) {
+      const gitStatusAfter = snapshotAndroidOverlayGitStatus(root)
+      if (gitStatusAfter !== null && gitStatusAfter !== gitStatusBefore) {
+        console.error(`[android-emulator] 验收构建后覆盖文件工作区状态与构建前不一致：before=${JSON.stringify(gitStatusBefore)} after=${JSON.stringify(gitStatusAfter)}`)
+        workspaceDirty = true
+        ok = false
+      }
+    }
     if (restored) console.log('[android-emulator] 已恢复 AndroidManifest.xml 并删除临时 network_security_config.xml / 测试 CA 资源（验收覆盖不外泄）')
   }
+  if (workspaceDirty) throw new Error('验收构建覆盖文件清理后工作区仍有残留改动（P3-7 校验失败）')
   if (!ok) throw new Error('验收 APK 构建失败')
   return path.join(root, APK_REL)
 }
@@ -1420,21 +1570,16 @@ export function isAppInForeground(device) {
   return /^Window\{[^}]*com\.familyvault\.app\/com\.familyvault\.app\.MainActivity/.test(cur)
 }
 
-// 关闭系统崩溃/无响应弹窗（API 26 旧模拟器 SystemUI 崩溃弹窗会遮挡并抢占前台焦点）
+// 关闭系统崩溃/无响应弹窗（API 26 旧模拟器 SystemUI 崩溃弹窗会遮挡并抢占前台焦点）。
+// 第四十六阶段起统一委托 dismissSystemUiCrashDialogOnce：只点击 Close app/OK（或返回键 +
+// CLOSE_SYSTEM_DIALOGS），不再提供 Wait（保留崩溃进程）且绝不 force-stop SystemUI。
 async function dismissSystemCrashDialogs(device, maxRounds = 2) {
   let dismissed = 0
   for (let i = 0; i < maxRounds; i += 1) {
-    const nodes = device.uiDump()
-    const texts = nodes.map(n => String(n.text || n.desc || ''))
-    const crash = texts.some(t => /System UI has stopped|System UI isn't responding|System UI keeps stopping|isn't responding|Application Error/i.test(t))
-    if (!crash) break
-    const closeBtn = nodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
-    if (closeBtn && closeBtn.center) {
-      device.tap(closeBtn.center[0], closeBtn.center[1])
-    } else {
-      device.keyevent(4)
-      device.shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
-    }
+    let nodes = []
+    try { nodes = device.uiDump() } catch { break }
+    const result = dismissSystemUiCrashDialogOnce(device, nodes)
+    if (!result.acted) break
     dismissed += 1
     await sleep(450)
   }
@@ -1489,50 +1634,420 @@ export function wakeDeviceForInteraction(device) {
   try { device.keyevent(82) } catch { /* 仍由最终焦点校验判定 */ }
 }
 
-// 权限弹窗验证结束后恢复 SystemUI（API 26 上本脚本曾临时停用并强制停止 SystemUI）：
-// 若 SystemUI 在权限弹窗关闭时仍处于停用/被杀状态，系统会进入“应用恢复后立即再次暂停”的窗口失焦态
-// （mCurrentFocus=null、App resumed → App paused → App stopped、截图全黑），此时仅反复 am start 无法恢复；
-// 先恢复 SystemUI 并等待其进程重新拉起，再由 prepareAppInteraction 唤醒并带回前台。
-// 该恢复是幂等的：finally 中的 guard.restoreAll() 仍会再次执行 pm enable 并回读校验，恢复失败依然判失败。
-// 第四十五阶段补修（R45 真实 API 26 失败现场）：权限步骤循环中的 `am force-stop` 可能恰好命中
-// AMS 刚重新拉起的 SystemUI 进程，留下“进程仍存活（pidof 有值）但 SystemUIService/KeyguardService
-// 已被强制停止”的残留实例。旧实现仅凭 pidof 即判定恢复成功（restored=true），实际系统没有
-// StatusBar/KeyguardService：锁屏永久停留在 mKeyguardShowing=true、mCurrentFocus=null，应用反复 ANR，
-// 后续任何唤醒/解锁输入都无人处理。这里改为：pm enable 后若仍存在 SystemUI 进程，先 force-stop
-// 清掉该残留实例并等待其退出，再等待一个与残留 pid 不同的新进程且稳定存在（间隔 settleMs 连续两次
-// 读到同一 pid）才判定恢复成功；超时或进程持续变化（崩溃循环）一律返回 false，仍由 finally 中
-// guard.restoreAll() 回读校验，并且后续 prepareAppInteraction 仍以 mCurrentFocus 严格判定。
-export async function restoreSystemUiAfterPermissionStep(device, { maxWaitMs = 12000, intervalMs = 500, settleMs = 1200 } = {}) {
-  try { device.shell('pm enable com.android.systemui') } catch { /* 仍由 finally 的 guard.restoreAll() 兜底并校验 */ }
-  const readPid = () => {
-    try { return String(device.shell('pidof com.android.systemui').stdout || '').trim().split(/\s+/)[0] || '' } catch { return '' }
-  }
-  const stalePid = readPid()
-  if (stalePid) {
-    // 残留实例不会再提供 StatusBar/KeyguardService，也不会自行退出：显式 force-stop 后由 AMS 重新拉起持久进程
-    try { device.shell('am force-stop com.android.systemui') } catch { /* 失败由后续等待判定 */ }
-    const goneDeadline = Date.now() + Math.min(maxWaitMs, 4000)
-    while (Date.now() < goneDeadline && readPid() === stalePid) {
-      await sleep(200)
+// ================= 第四十六阶段：API 26 SystemUI 崩溃循环状态机 =================
+// 真实运行证据（R44 attempt 8 / R45 Run 52307923176、52312484195、52318198890）：
+// - API 26 模拟器在权限弹窗触发 keyguard occluded 变化时，SystemUI 必现 NPE
+//   （NavigationBarFragment.onKeyguardOccludedChanged 空引用）；权限弹窗存在期间 AMS 会每 ~1s
+//   重启 SystemUI 并再次崩溃，弹出 "System UI has stopped" 遮挡权限弹窗。
+// - R45 的修复在权限循环内每次关闭崩溃弹窗后对 SystemUI 执行 force-stop；当该命令
+//   恰好命中 AMS 刚 fork、尚未把服务挂到 ProcessRecord 上的新 SystemUI 进程时，会留下
+//   「进程存活（pidof 有值）但 SystemUIService/KeyguardService 已被剥离」的僵尸进程：
+//   状态栏/KeyguardService 永久缺失、mKeyguardShowing 卡在 true、mCurrentFocus=null，应用随后反复 ANR。
+// - 第四十六阶段：脚本对 SystemUI 不再执行任何 force-stop。崩溃弹窗只点击 Close app（由系统结束
+//   崩溃进程并调度重启）；恢复判定改为读取 `dumpsys activity services com.android.systemui`，
+//   只有在同一 SystemUI 进程（pid + ProcessRecord 哈希）上同时观察到 SystemUIService 运行、
+//   KeyguardService 的 bind 已 received（实际连接）且跨 settle 窗口稳定时，才判定恢复成功。
+//   进程重启（starting/restarting）、PID 复用（同 pid 不同 ProcessRecord 哈希）、进程存活但
+//   服务未绑定（process-only）、服务记录存在但 Keyguard 未连接（service-unbound）、崩溃循环
+//   （多次出现不同 pid/ProcessRecord）分别被识别为不同状态，恢复失败一律如实返回 false。
+export const SYSTEM_UI_PROBE_CMD = 'pidof com.android.systemui; echo __FV_SYSTEMUI_SERVICES__; dumpsys activity services com.android.systemui'
+
+// 解析 `dumpsys activity services com.android.systemui`：提取 SystemUIService 与 KeyguardService
+// 两条 ServiceRecord 的 app 进程（ProcessRecord 哈希 + pid）及绑定状态。
+// 字段缺失返回 null（不猜测为 true）；输出为空/无记录时两个服务均为 null。
+// 进程字段兼容不同 Android 版本的 ProcessRecord 打印格式：
+//   app=ProcessRecord{<hash> <pid>:com.android.systemui/u0a28}
+//   app=ProcessRecord{<hash> com.android.systemui/10028 pid=<pid>}
+export function parseSystemUiServiceDump(text) {
+  const result = { systemUi: null, keyguard: null }
+  const blocks = String(text || '').split(/\r?\n(?=\s*\* ServiceRecord\{)/)
+  for (const block of blocks) {
+    const head = block.match(/\* ServiceRecord\{[^}]*?\s(com\.android\.systemui\/[^\s}]+)\}/)
+    if (!head) continue
+    const component = head[1]
+    const kind = /KeyguardService$/.test(component)
+      ? 'keyguard'
+      : (/SystemUIService$/.test(component) ? 'systemUi' : null)
+    if (!kind) continue
+    const appBlock = block.match(/app=ProcessRecord\{([0-9a-fA-F]+)\s+([^}]*)\}/)
+    let appPid = ''
+    let processRecordHash = ''
+    if (appBlock && /com\.android\.systemui\//.test(appBlock[2])) {
+      const inner = appBlock[2]
+      const pidPrefix = inner.match(/^(\d+):com\.android\.systemui\//)
+      const pidField = inner.match(/\bpid=(\d+)\b/)
+      processRecordHash = appBlock[1].toLowerCase()
+      appPid = pidPrefix ? pidPrefix[1] : (pidField ? pidField[1] : '')
+    }
+    const boolFlag = (re) => {
+      const m = block.match(re)
+      return m ? m[1] === 'true' : null
+    }
+    result[kind] = {
+      component,
+      appPid,
+      processRecordHash,
+      restarting: boolFlag(/\brestarting=(true|false)\b/),
+      requested: boolFlag(/\brequested=(true|false)\b/),
+      received: boolFlag(/\breceived=(true|false)\b/),
+      hasBound: boolFlag(/\bhasBound=(true|false)\b/)
     }
   }
-  const deadline = Date.now() + maxWaitMs
-  let candidate = ''
-  for (;;) {
-    const pid = readPid()
-    if (pid && pid !== stalePid) {
-      if (candidate && pid === candidate) {
-        await sleep(settleMs)
-        if (readPid() === candidate) return true
-        candidate = ''
-        continue
+  return result
+}
+
+// 由 pidof 与 ServiceRecord 解析结果归类 SystemUI 状态（导出供单测与竞态回归）：
+// - bound：SystemUIService 与 KeyguardService 均已挂到当前 pid，且 KeyguardService 绑定已 received；
+// - service-unbound：至少一个服务挂在当前 pid，但 KeyguardService 尚未完成绑定（requested/received 未齐）；
+// - starting / restarting：有新 pid 但服务记录尚未挂到它，或进程不在而服务记录仍待 AMS 重启；
+// - process-only：pid 存活但两个服务均无记录（R45 僵尸/服务被剥离态，绝不算恢复）；
+// - unverified：dumpsys 无法读取（无法核实服务绑定，fail-closed，不算恢复）；
+// - dead：无进程也无服务记录。
+export function classifySystemUiProbe({ pids = [], services = {}, dumpReadable = true } = {}) {
+  const list = pids.map(p => String(p)).filter(Boolean)
+  const pid = list.length ? list[0] : ''
+  const sys = services.systemUi || null
+  const kg = services.keyguard || null
+  const hashFor = svc => (svc && svc.appPid === pid && svc.processRecordHash) ? svc.processRecordHash : ''
+  const base = {
+    pid,
+    pids: list,
+    systemUiService: sys,
+    keyguardService: kg,
+    processRecordHash: hashFor(kg) || hashFor(sys) || '',
+    dumpReadable: dumpReadable === true,
+    state: 'dead',
+    detail: ''
+  }
+  const sysApp = Boolean(sys && sys.appPid && sys.appPid === pid && sys.restarting !== true)
+  const kgApp = Boolean(kg && kg.appPid && kg.appPid === pid && kg.restarting !== true)
+  // 绑定已实际建立：start 路径的 received=true 或 bind 路径的 hasBound=true；两者皆 false/缺失一律视为未绑定。
+  const kgConnected = kg ? (kg.received === true || kg.hasBound === true) : false
+  const kgBound = Boolean(kgApp && kgConnected)
+  const servicesAny = Boolean(sys || kg)
+  if (!base.dumpReadable) {
+    return { ...base, state: pid ? 'unverified' : 'dead', detail: pid ? 'dumpsys 服务状态无法读取（fail-closed）' : '无 SystemUI 进程' }
+  }
+  if (list.length > 1) {
+    return { ...base, state: 'starting', detail: `pidof 返回多个 SystemUI 进程（${list.join(',')}），进程处于重启重叠` }
+  }
+  if (!pid) {
+    if (servicesAny) return { ...base, state: 'restarting', detail: 'SystemUI 进程不在，但服务记录仍存在（AMS 已调度重启）' }
+    return { ...base, state: 'dead', detail: '无 SystemUI 进程，也无服务记录' }
+  }
+  if (sysApp && kgBound) {
+    return { ...base, state: 'bound', detail: `SystemUIService 与 KeyguardService 已绑定到 pid=${pid}` }
+  }
+  if (sysApp || kgApp) {
+    const detail = sysApp
+      ? `KeyguardService 尚未完成绑定（pid=${pid}，requested=${kg ? kg.requested : 'missing'}，received=${kg ? kg.received : 'missing'}，hasBound=${kg ? kg.hasBound : 'missing'}）`
+      : `SystemUIService 未挂到当前进程（pid=${pid}），KeyguardService appPid=${kg ? (kg.appPid || 'none') : 'none'}`
+    return { ...base, state: 'service-unbound', detail }
+  }
+  if (servicesAny) {
+    return {
+      ...base,
+      state: 'starting',
+      detail: `服务记录存在但未挂到当前进程（pid=${pid}，SystemUIService appPid=${sys ? (sys.appPid || 'none') : 'none'}，KeyguardService appPid=${kg ? (kg.appPid || 'none') : 'none'}）`
+    }
+  }
+  return { ...base, state: 'process-only', detail: `pid=${pid} 存活，但 SystemUIService/KeyguardService 均无服务记录（进程存在但服务不存在）` }
+}
+
+// 单次探测 SystemUI：一次 adb shell 同时取 pidof 与 dumpsys activity services（减少往返）；
+// 任何 adb 失败/输出不可用均归类为 unverified/dead，绝不把未知当已恢复。
+export function probeSystemUiState(device) {
+  let out = ''
+  let status = 0
+  try {
+    const r = device.shell(SYSTEM_UI_PROBE_CMD)
+    out = String(r && r.stdout || '')
+    status = r && typeof r.status === 'number' ? r.status : 0
+  } catch {
+    return classifySystemUiProbe({ pids: [], services: {}, dumpReadable: false })
+  }
+  const marker = '__FV_SYSTEMUI_SERVICES__'
+  const idx = out.indexOf(marker)
+  if (idx < 0) {
+    const pids = out.trim().split(/\s+/).filter(p => /^\d+$/.test(p))
+    return classifySystemUiProbe({ pids, services: {}, dumpReadable: false })
+  }
+  const pids = out.slice(0, idx).trim().split(/\s+/).filter(p => /^\d+$/.test(p))
+  const dumpText = out.slice(idx + marker.length)
+  const dumpReadable = status === 0
+  const services = dumpReadable ? parseSystemUiServiceDump(dumpText) : { systemUi: null, keyguard: null }
+  return classifySystemUiProbe({ pids, services, dumpReadable })
+}
+
+export function detectCrashDialogNodes(nodes) {
+  const texts = (Array.isArray(nodes) ? nodes : []).map(n => String(n.text || n.desc || ''))
+  return texts.some(t => /System UI has stopped|System UI isn't responding|System UI keeps stopping|isn't responding|Application Error/i.test(t))
+}
+
+// 关闭一次系统崩溃/ANR 弹窗（仅点击 Close app/OK 或发送返回键 + CLOSE_SYSTEM_DIALOGS）。
+// 绝不 force-stop SystemUI：点击 Close app 由系统结束「已崩溃的旧进程」并让 AMS 调度重启，
+// 不会波及 AMS 刚 fork 的新进程；「Wait/等待」被排除（保留崩溃进程会阻止重启与恢复）。
+export function dismissSystemUiCrashDialogOnce(device, nodes) {
+  const list = Array.isArray(nodes) ? nodes : []
+  if (!detectCrashDialogNodes(list)) return { acted: false, reason: 'no-crash-dialog' }
+  const closeBtn = list.find(n => /^(Close app|关闭应用|OK|确定|关闭)$/i.test(String(n.text || n.desc || '').trim()))
+  if (closeBtn && closeBtn.center) {
+    try {
+      device.tap(closeBtn.center[0], closeBtn.center[1])
+    } catch {
+      return { acted: false, reason: 'tap-failed' }
+    }
+    return { acted: true, action: `tap(${closeBtn.center[0]},${closeBtn.center[1]})`, button: String(closeBtn.text || closeBtn.desc || '') }
+  }
+  try { device.keyevent(4) } catch { /* ignore */ }
+  try { device.shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS') } catch { /* ignore */ }
+  return { acted: true, action: 'keyevent4+broadcast' }
+}
+
+// 仅在焦点提示可能是系统异常弹窗（或焦点缺失）时才做较慢的 uiautomator dump；
+// 应用窗口/权限弹窗在前台时不做无谓 dump，避免拖慢恢复等待。
+export function dismissSystemUiCrashDialogIfPresent(device) {
+  let focus = ''
+  try { focus = String(typeof device.focusInfo === 'function' ? device.focusInfo() : '') } catch { focus = '' }
+  const likelyCrash = /Application Error|System UI|systemui|isn't responding|not responding/i.test(focus)
+  if (!likelyCrash && /mCurrentFocus=Window\{/.test(focus)) return { acted: false, reason: 'focus-not-crash-dialog' }
+  let nodes = []
+  try { nodes = device.uiDump() } catch { return { acted: false, reason: 'dump-failed' } }
+  return dismissSystemUiCrashDialogOnce(device, nodes)
+}
+
+// 点击录音后等待系统权限申请弹窗的状态机（API 26 上同时处理 "System UI has stopped" 崩溃弹窗）：
+// - 只在窗口焦点指向权限控制器/系统异常弹窗（或每 5 轮）时做 uiautomator dump，避免高频 dump 干扰；
+// - 遇到崩溃弹窗时只点击 Close app（或返回键 + CLOSE_SYSTEM_DIALOGS），绝不 force-stop SystemUI
+//   （force-stop 可能命中 AMS 刚 fork 的新进程，留下无服务僵尸进程——R45 三次真实失败根因）；
+// - 每次崩溃弹窗事件记录一次 SystemUI 服务绑定状态（pidof + dumpsys activity services），用于
+//   区分进程重启 / 崩溃循环 / 僵尸态，并作为失败诊断输出；
+// - 关闭崩溃弹窗后立即 dump 一次以抓住下方权限弹窗可见窗口；若权限控制器已不在前台则重新点击录音。
+export async function waitForPermissionDialog(device, { maxRounds = 50, pollMs = 350, reclick = null } = {}) {
+  const stats = {
+    crashDialogEvents: 0,
+    crashDialogsDismissed: 0,
+    reclickCount: 0,
+    lastDismiss: 'none',
+    systemUiStates: [],
+    crashLoop: false,
+    processWithoutServicesSeen: false
+  }
+  let dialogNodes = []
+  let dialogDetected = false
+  for (let i = 0; i < maxRounds; i += 1) {
+    await sleep(pollMs)
+    const focus = device.focusInfo()
+    const interesting = /GrantPermissionsActivity|permissioncontroller|packageinstaller|Application Error|systemui|not responding/i.test(focus)
+    if (!interesting && i % 5 !== 0) continue
+    dialogNodes = device.uiDump()
+    if (detectCrashDialogNodes(dialogNodes)) {
+      stats.crashDialogEvents += 1
+      if (stats.systemUiStates.length < 40) {
+        try {
+          const probe = probeSystemUiState(device)
+          stats.systemUiStates.push({ round: i + 1, state: probe.state, pid: probe.pid, processRecordHash: probe.processRecordHash })
+          const pids = new Set(stats.systemUiStates.map(s => s.pid).filter(Boolean))
+          if (pids.size >= 3) stats.crashLoop = true
+          if (probe.state === 'process-only') stats.processWithoutServicesSeen = true
+        } catch { /* 诊断探测失败不影响弹窗处理流程 */ }
       }
-      candidate = pid
-    } else {
-      candidate = ''
+      const dismissed = dismissSystemUiCrashDialogOnce(device, dialogNodes)
+      if (dismissed.acted) {
+        stats.crashDialogsDismissed += 1
+        stats.lastDismiss = dismissed.action
+      }
+      // 关闭后尽快 dump：API 26 上 SystemUI 约每 1s 重启并崩溃，需抓住崩溃弹窗关闭后权限弹窗可见的窗口。
+      await sleep(500)
+      const after = device.uiDump()
+      if (findDialogAction(after, 'allow') || findDialogAction(after, 'deny')) {
+        dialogNodes = after
+        dialogDetected = true
+        break
+      }
+      // 仅当权限控制器已不在前台时才重新点击录音，避免重复触发权限请求
+      if (!/packageinstaller|permissioncontroller/i.test(device.focusInfo())) {
+        try {
+          if (typeof reclick === 'function' && (await reclick()) !== false) stats.reclickCount += 1
+        } catch { /* ignore */ }
+      }
+      continue
     }
-    if (Date.now() >= deadline) return false
+    if (findDialogAction(dialogNodes, 'allow') || findDialogAction(dialogNodes, 'deny')) {
+      dialogDetected = true
+      break
+    }
+  }
+  return { dialogDetected, dialogNodes, stats }
+}
+
+// 恢复失败归类（导出供单测）：区分 PID 复用、崩溃循环、进程存活但服务不存在、服务未绑定、
+// 无进程、服务状态不可读与一般超时；绝不把任何非 bound 状态当作恢复成功。
+export function classifySystemUiRecoveryFailure(observations, { pidReuseDetected = false } = {}) {
+  const list = Array.isArray(observations) ? observations : []
+  const states = list.map(o => o.state)
+  const pids = new Set(list.map(o => o.pid).filter(Boolean))
+  const generations = new Set(list.filter(o => o.pid).map(o => `${o.pid}|${o.processRecordHash || ''}`))
+  if (pidReuseDetected) return 'pid-reuse'
+  // 崩溃循环：等待窗口内观测到多个不同的 SystemUI 进程代际（同一 pid 的重启由 pidReuseDetected 单独归类）。
+  // 不要求必须观测到 3 代及以上：重负载下窗口内可能只完成 2 次探测，2 个不同 (pid, ProcessRecord) 已足以证明
+  // SystemUI 在等待期间被反复重建，不应退化为较弱的 service-unbound。
+  if (generations.size >= 3 || (generations.size >= 2 && pids.size >= 2) || (states.some(s => s === 'bound') && pids.size >= 2)) return 'crash-loop'
+  if (states.some(s => s === 'process-only')) return 'process-without-services'
+  if (states.some(s => s === 'service-unbound')) return 'service-unbound'
+  if (pids.size === 0) return states.some(s => s === 'restarting') ? 'restarting' : 'no-process'
+  if (states.some(s => s === 'unverified')) return 'unverified'
+  if (states.some(s => s === 'starting' || s === 'restarting')) return 'restarting'
+  return 'timeout'
+}
+
+function describeSystemUiRecoveryFailure(reason, observations, lastProbe, pidReuseDetected) {
+  const list = Array.isArray(observations) ? observations : []
+  const pids = [...new Set(list.map(o => o.pid).filter(Boolean))]
+  const tail = list.slice(-4).map(o => `${o.state}:${o.pid || '-'}`).join(' → ')
+  const label = {
+    'pid-reuse': '检测到 PID 复用（同一 pid 对应不同 SystemUI ProcessRecord）',
+    'crash-loop': '检测到 SystemUI 崩溃循环（等待期间多次出现新的进程/绑定后再次崩溃）',
+    'process-without-services': 'SystemUI 进程存活但 SystemUIService/KeyguardService 不存在（服务被剥离的僵尸态）',
+    'service-unbound': 'SystemUIService/KeyguardService 未完成绑定到当前 SystemUI 进程',
+    'no-process': '等待期间始终没有 SystemUI 进程',
+    unverified: '无法读取 SystemUI 服务绑定状态（dumpsys 不可用）',
+    restarting: 'SystemUI 处于重启/启动中，服务未挂接完成',
+    timeout: '等待超时'
+  }[reason] || reason
+  return `${label}（最近状态：${tail || '无'}；观测到 pid：${pids.join(',') || '无'}${pidReuseDetected ? '；PID 复用' : ''}${lastProbe && lastProbe.detail ? `；最后诊断：${lastProbe.detail}` : ''}）`
+}
+
+// 权限弹窗验证结束后确认 SystemUI 恢复（仅 API 26 调用）：
+// 1. 不修改 SystemUI 的启用状态（第四十六阶段起不再 pm disable/enable；真实日志已证明 disable 不能阻止
+//    AMS 重启 SystemUI，只会制造“停用后无法重新拉起”的恢复风险）；
+// 2. 等待 SystemUIService 与 KeyguardService 稳定绑定到同一存活 SystemUI 进程（跨 settleMs 复核），
+//    判定依据完全来自 `dumpsys activity services` 的实际服务/绑定状态，不只看 pidof；
+// 3. 进程未绑定时只关闭系统崩溃弹窗（Close app，由 AMS 重启已崩溃的进程），绝不 force-stop SystemUI；
+// 4. 超时/崩溃循环/僵尸/未绑定/无法核实一律返回 { ok:false, reason, message }，由调用方明确判失败。
+export async function restoreSystemUiAfterPermissionStep(device, {
+  maxWaitMs = 12000,
+  intervalMs = 400,
+  settleMs = 1200,
+  dismissDialogs = true
+} = {}) {
+  const startedAt = Date.now()
+  const observations = []
+  const pidHashes = new Map()
+  let pidReuseDetected = false
+  let crashDialogsDismissed = 0
+  const deadline = startedAt + maxWaitMs
+  let boundSignature = ''
+  let boundSince = 0
+  let lastProbe = null
+  for (;;) {
+    const probe = probeSystemUiState(device)
+    lastProbe = probe
+    if (probe.pid && probe.processRecordHash) {
+      const prev = pidHashes.get(probe.pid)
+      if (prev && prev !== probe.processRecordHash) { probe.pidReused = true; pidReuseDetected = true }
+      if (!prev) pidHashes.set(probe.pid, probe.processRecordHash)
+    }
+    observations.push({
+      at: Date.now() - startedAt,
+      state: probe.state,
+      pid: probe.pid,
+      processRecordHash: probe.processRecordHash,
+      pidReused: probe.pidReused === true,
+      detail: probe.detail
+    })
+    if (probe.state === 'bound') {
+      const signature = `${probe.pid}:${probe.processRecordHash}`
+      if (boundSignature !== signature) {
+        boundSignature = signature
+        boundSince = Date.now()
+      } else if (Date.now() - boundSince >= settleMs) {
+        const confirm = probeSystemUiState(device)
+        if (confirm.state === 'bound' && confirm.pid === probe.pid && confirm.processRecordHash === probe.processRecordHash) {
+          return {
+            ok: true,
+            reason: 'bound',
+            pid: confirm.pid,
+            observations,
+            pidReuseDetected,
+            crashDialogsDismissed,
+            message: `SystemUIService 与 KeyguardService 已稳定绑定到 pid=${confirm.pid}`
+          }
+        }
+        boundSignature = ''
+        boundSince = 0
+      }
+    } else {
+      boundSignature = ''
+      boundSince = 0
+      if (dismissDialogs) {
+        const dismissed = dismissSystemUiCrashDialogIfPresent(device)
+        if (dismissed.acted) crashDialogsDismissed += 1
+      }
+    }
+    if (Date.now() >= deadline) break
     await sleep(intervalMs)
+  }
+  const reason = classifySystemUiRecoveryFailure(observations, { pidReuseDetected })
+  return {
+    ok: false,
+    reason,
+    pid: lastProbe ? lastProbe.pid : '',
+    observations,
+    pidReuseDetected,
+    crashDialogsDismissed,
+    message: describeSystemUiRecoveryFailure(reason, observations, lastProbe, pidReuseDetected)
+  }
+}
+
+// 有限次 SystemUI 恢复确认：每次都是独立的完整观测窗口（等待服务绑定/关闭崩溃弹窗），最多 maxAttempts 次，
+// 全部失败时返回最后一次失败及每次尝试摘要；任一时刻确认 bound 立即成功。不做无限重试、不延长单次超时。
+export async function resolveSystemUiRecovery(device, {
+  maxAttempts = 2,
+  retryGapMs = 1500,
+  maxWaitMs = 12000,
+  intervalMs = 400,
+  settleMs = 1200,
+  dismissDialogs = true
+} = {}) {
+  const attempts = []
+  let last = null
+  let totalDismissed = 0
+  for (let i = 0; i < maxAttempts; i += 1) {
+    const r = await restoreSystemUiAfterPermissionStep(device, { maxWaitMs, intervalMs, settleMs, dismissDialogs })
+    last = r
+    totalDismissed += Number(r.crashDialogsDismissed) || 0
+    const obs = Array.isArray(r.observations) ? r.observations : []
+    attempts.push({
+      attempt: i + 1,
+      ok: r.ok === true,
+      reason: r.reason,
+      pid: r.pid || '',
+      pidReuseDetected: r.pidReuseDetected === true,
+      crashDialogsDismissed: Number(r.crashDialogsDismissed) || 0,
+      lastStates: obs.slice(-6).map(o => `${o.state}:${o.pid || '-'}`).join(' → ')
+    })
+    if (r.ok) {
+      return {
+        ok: true,
+        reason: r.reason,
+        pid: r.pid,
+        message: r.message,
+        observations: r.observations,
+        pidReuseDetected: r.pidReuseDetected,
+        crashDialogsDismissed: totalDismissed,
+        attempts
+      }
+    }
+    if (i + 1 < maxAttempts) await sleep(retryGapMs)
+  }
+  const base = last || { reason: 'timeout', pid: '', observations: [], pidReuseDetected: false, message: '未执行 SystemUI 恢复确认' }
+  return {
+    ...base,
+    ok: false,
+    crashDialogsDismissed: totalDismissed,
+    attempts,
+    message: `${base.message}（共尝试 ${attempts.length} 次）`
   }
 }
 
@@ -1557,19 +2072,23 @@ export function collectInteractionDiagnostics(device) {
 // 唤醒屏幕/收起锁屏 → 关闭系统崩溃弹窗 → am start 把既有任务带回前台
 // （相当于用户切回应用，不重启进程、不重建页面、不修改应用行为）→ 以系统窗口焦点确认真正可交互，
 // 并观察短暂稳定窗口。
-// 第四十五阶段补修：不再在轮询中反复 force-stop com.android.systemui —— 残留/重启中的 SystemUI 被再次
-// 强制停止后只会留下无 StatusBar/KeyguardService 的僵尸进程，锁屏与状态栏永远无法恢复；若上一步
-// restoreSystemUiAfterPermissionStep 未确认稳定新进程（systemUiDisabled=true），此处只做一次幂等恢复尝试，
-// 且恢复本身不作为通过依据，最终仍以 mCurrentFocus 严格判定。
-async function prepareAppInteraction(device, { systemUiDisabled = false, label = '应用可交互前台' } = {}) {
+// 第四十六阶段：脚本对 SystemUI 不再执行任何 force-stop。verifySystemUi=true（API 26）时，进入前台前
+// 先经有限次服务绑定确认（SystemUIService 与 KeyguardService 挂到同一存活 SystemUI 进程且跨 settle 稳定），
+// 未确认恢复直接明确失败，不以“交由 finally 复核”的注释放行；最终前台判定仍以 mCurrentFocus 严格证明。
+export async function prepareAppInteraction(device, { verifySystemUi = false, label = '应用可交互前台', maxRounds = 5, settleDelayMs = 800, recoveryOptions = {} } = {}) {
   let dismissed = 0
   let woke = 0
   let systemUiNote = ''
-  if (systemUiDisabled) {
-    const recovered = await restoreSystemUiAfterPermissionStep(device)
-    systemUiNote = recovered ? 'SystemUI 已再次恢复；' : 'SystemUI 再次恢复仍未检测到稳定新进程；'
+  if (verifySystemUi) {
+    const recovered = await resolveSystemUiRecovery(device, { maxAttempts: 2, retryGapMs: 1500, ...recoveryOptions })
+    if (!recovered.ok) {
+      const probe = probeSystemUiState(device)
+      const keyguardShowing = isKeyguardShowing(device)
+      throw new Error(`SystemUI 恢复失败（${recovered.reason}），无法确认可交互前台（${label}）：${recovered.message}；尝试=${recovered.attempts.map(a => `#${a.attempt}:${a.reason}@${a.lastStates}`).join(' / ')}；SystemUI state=${probe.state} pid=${probe.pid || 'none'}；锁屏显示=${keyguardShowing === null ? 'unknown' : keyguardShowing}`)
+    }
+    systemUiNote = `SystemUI 已确认恢复：${recovered.message}；`
   }
-  for (let round = 0; round < 5; round += 1) {
+  for (let round = 0; round < maxRounds; round += 1) {
     if (isAppInForeground(device)) {
       const n = await dismissSystemCrashDialogs(device, 1)
       dismissed += n
@@ -1580,22 +2099,22 @@ async function prepareAppInteraction(device, { systemUiDisabled = false, label =
     if (round === 2 || round === 3) {
       // 切到桌面再切回（等价用户按 Home 后回到应用），尝试重置卡住的 Activity 栈/焦点状态
       try { device.keyevent(3) } catch { /* ignore */ }
-      await sleep(600)
+      await sleep(Math.min(600, settleDelayMs))
     }
     wakeDeviceForInteraction(device)
     woke += 1
     try { device.startApp(20000) } catch { /* 交下一轮重试并给出最终状态诊断（单轮 20s 上限，避免 am start -W 在锁屏态长时间挂起） */ }
-    await sleep(800)
+    await sleep(settleDelayMs)
     if (isAppInForeground(device)) {
       // 短暂观察窗口：确认没有新的系统崩溃弹窗在 am start 后立即重新抢占焦点
-      await sleep(800)
+      await sleep(settleDelayMs)
       if (isAppInForeground(device)) return { dismissed, rounds: round + 1 }
     }
   }
-  const sysUiPid = String(device.shell('pidof com.android.systemui').stdout || '').trim()
+  const sysUiProbe = probeSystemUiState(device)
   const diag = collectInteractionDiagnostics(device)
   const keyguardShowing = isKeyguardShowing(device)
-  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒/Home 重置尝试 ${woke} 次；${systemUiNote}SystemUI pid=${sysUiPid || 'none'}；锁屏显示=${keyguardShowing === null ? 'unknown' : keyguardShowing}；电源：${diag.power || 'n/a'}；窗口策略：${diag.policy || 'n/a'}；Activity：${diag.activity || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
+  throw new Error(`无法把应用稳定带到可交互前台（${label}；关闭系统崩溃弹窗 ${dismissed} 次；唤醒/Home 重置尝试 ${woke} 次；${systemUiNote}SystemUI state=${sysUiProbe.state} pid=${sysUiProbe.pid || 'none'}；锁屏显示=${keyguardShowing === null ? 'unknown' : keyguardShowing}；电源：${diag.power || 'n/a'}；窗口策略：${diag.policy || 'n/a'}；Activity：${diag.activity || 'n/a'}；焦点：${device.focusInfo().replace(/\s+/g, ' ').slice(0, 240)}）`)
 }
 
 async function launchFresh(device, localPort, mountTimeout = 30000) {
@@ -2541,33 +3060,13 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   })
 
   // 16. 录音权限申请弹窗 + 拒绝处理
-  // 记录本步骤是否临时停用了 SystemUI（仅 API 26），供后续录音上传步骤在必要时清理被系统重新拉起的 SystemUI 实例
-  let recordStepSystemUiDisabled = false
   await step(checks, 'record-permission-request', async () => {
-    // API 26 旧模拟器 SystemUI 在权限弹窗触发 keyguard occluded 时反复 NPE 崩溃并弹出
-    // "System UI has stopped" 长期遮挡权限弹窗；若允许（google_apis 模拟器 shell 具备组件启用状态权限），
-    // 在权限弹窗验证期间临时停用 SystemUI，验证结束后恢复；停用失败则回退到下方崩溃弹窗恢复逻辑。
-    let systemUiDisabled = false
-    if (Number(apiLevel) === 26 && guard) {
-      // 原始启用状态在验收前已由 DeviceStateGuard 保存；此处只做临时修改，恢复统一在 finally 中执行
-      systemUiDisabled = guard.disableSystemUi()
-      recordStepSystemUiDisabled = systemUiDisabled
-      console.log(`[android-emulator] API 26 临时停用 SystemUI 规避权限弹窗崩溃循环：${systemUiDisabled ? 'ok（原始状态已在 finally 恢复）' : 'skipped（无法读取原始状态或停用失败，回退崩溃弹窗处理）'}`)
-      if (systemUiDisabled) {
-        // 部分 API 26 镜像上 pm disable-user 不会终止已运行的 SystemUI，系统仍会按持久进程策略重启它；
-        // 重启后的 SystemUI 在权限弹窗触发 keyguard occluded 时立即 NPE 崩溃，形成约 3~4s 的崩溃弹窗循环。
-        // 强制停止已停用的 SystemUI，确保后续不再被拉起遮挡权限弹窗（恢复流程统一在 finally 中 pm enable）。
-        device.shell('am force-stop com.android.systemui')
-        for (let k = 0; k < 15; k += 1) {
-          if (!String(device.shell('pidof com.android.systemui').stdout || '').trim()) break
-          await sleep(200)
-        }
-        await sleep(1200)
-        const nodes = device.uiDump()
-        const closeBtn = nodes.find(n => /^(Close app|OK|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
-        if (closeBtn && closeBtn.center) device.tap(closeBtn.center[0], closeBtn.center[1])
-        await sleep(500)
-      }
+    // 第四十六阶段：API 26 权限弹窗验证期间不再停用/强制停止 SystemUI。
+    // 真实日志证明 pm disable-user 既不会终止运行中的 SystemUI，也无法阻止 AMS 反复重启它（21 次启动/21 次 FATAL），
+    // 反而制造了“恢复时无进程/服务绑定缺失”的风险；崩溃弹窗改由下方状态机只点击 Close app（由系统结束崩溃进程
+    // 并调度重启），脚本对 SystemUI 不再执行任何 force-stop。
+    if (Number(apiLevel) === 26) {
+      console.log('[android-emulator] API 26 权限弹窗验证：不修改 SystemUI 启用状态；崩溃弹窗仅点击 Close app（不 force-stop SystemUI）')
     }
     device.shell(`pm revoke ${PKG} android.permission.RECORD_AUDIO`)
     await sleep(600)
@@ -2589,68 +3088,34 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await pageEval(page, `__click('.start-btn'); return true;`)
     await waitPage(page, `return Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null;`, { timeoutMs: 20000, label: '录音按钮' })
     await pageEval(page, `__watchToasts(); window.__fvToasts = []; __click('.record-btn'); return true;`)
-    // 等待系统运行时权限弹窗出现：
-    // - 先轮询窗口焦点，只有焦点指向权限控制器（或系统异常弹窗）时才做 uiautomator dump，
-    //   避免在 API 26 旧模拟器上高频 dump 干扰 SystemUI；
-    // - Android 8.0 模拟器偶发弹出 "System UI has stopped" 遮挡权限弹窗：关闭后重新点击录音继续等待。
-    let dialogNodes = []
-    let dialogDetected = false
-    let systemDialogDismissed = 0
-    let recordRetries = 0
-    let lastDismiss = 'none'
-    for (let i = 0; i < 50; i += 1) {
-      await sleep(350)
-      const focus = device.focusInfo()
-      const interesting = /GrantPermissionsActivity|permissioncontroller|packageinstaller|Application Error|systemui|not responding/i.test(focus)
-      if (!interesting && i % 5 !== 0) continue
-      dialogNodes = device.uiDump()
-      const crashTexts = dialogNodes.map(n => String(n.text || n.desc || ''))
-      const crashDialog = crashTexts.some(t => /System UI has stopped|System UI isn't responding|keeps stopping|isn't responding/i.test(t))
-      if (crashDialog) {
-        const closeBtn = dialogNodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
-        if (closeBtn && closeBtn.center) {
-          device.tap(closeBtn.center[0], closeBtn.center[1])
-          lastDismiss = `tap(${closeBtn.center[0]},${closeBtn.center[1]})`
-        } else {
-          device.keyevent(4)
-          device.shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
-          lastDismiss = 'keyevent4+broadcast'
-        }
-        systemDialogDismissed += 1
-        if (systemUiDisabled) {
-          // 关闭崩溃弹窗后立即强制停止任何被系统重新拉起的 SystemUI，避免其再次崩溃遮挡权限弹窗
-          device.shell('am force-stop com.android.systemui')
-        }
-        // 关闭后尽快 dump：API 26 系统 SystemUI 异常弹窗约每 3s 复现，需抓住其下方的权限弹窗可见窗口
-        await sleep(500)
-        const after = device.uiDump()
-        if (findDialogAction(after, 'allow') || findDialogAction(after, 'deny')) {
-          dialogNodes = after
-          dialogDetected = true
-          break
-        }
-        // 仅当权限控制器已不在前台时才重新点击录音，避免重复触发权限请求
-        if (!/packageinstaller|permissioncontroller/i.test(device.focusInfo())) {
-          try {
-            await pageEval(page, `
-              const b = document.querySelector('.record-btn');
-              if (b && b.offsetParent !== null) b.click();
-              return true;
-            `)
-            recordRetries += 1
-          } catch { /* ignore */ }
-        }
-        continue
+    // 等待系统运行时权限弹窗出现（第四十六阶段状态机 waitForPermissionDialog）：
+    // - 只在焦点指向权限控制器/系统异常弹窗（或每 5 轮）时做 uiautomator dump，避免高频 dump 干扰 SystemUI；
+    // - 遇到 "System UI has stopped" 崩溃弹窗只点击 Close app（由系统结束已崩溃进程并重启），绝不 force-stop；
+    // - 每次崩溃弹窗记录 SystemUI 服务绑定状态（区分进程重启 / 崩溃循环 / 无服务僵尸），失败诊断如实输出；
+    // - 权限控制器已不在前台时才重新点击录音，避免重复触发权限请求。
+    const dialogWait = await waitForPermissionDialog(device, {
+      reclick: async () => {
+        try {
+          await pageEval(page, `
+            const b = document.querySelector('.record-btn');
+            if (b && b.offsetParent !== null) b.click();
+            return true;
+          `)
+          return true
+        } catch { return false }
       }
-      if (findDialogAction(dialogNodes, 'allow') || findDialogAction(dialogNodes, 'deny')) {
-        dialogDetected = true
-        break
-      }
-    }
+    })
+    let dialogNodes = dialogWait.dialogNodes
+    const dialogDetected = dialogWait.dialogDetected
+    const waitStats = dialogWait.stats
+    const systemDialogDismissed = waitStats.crashDialogsDismissed
+    const recordRetries = waitStats.reclickCount
+    const lastDismiss = waitStats.lastDismiss
     if (!dialogDetected) {
       const texts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 20)
       const focus = device.focusInfo().replace(/\s+/g, ' ').slice(0, 220)
-      throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}，最近关闭动作 ${lastDismiss}，重新点击录音 ${recordRetries} 次；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
+      const sysUiProbe = probeSystemUiState(device)
+      throw new Error(`点击录音后未检测到系统权限申请弹窗（SystemUI 异常弹窗关闭次数 ${systemDialogDismissed}，最近关闭动作 ${lastDismiss}，重新点击录音 ${recordRetries} 次，崩溃弹窗事件 ${waitStats.crashDialogEvents}，判定崩溃循环=${waitStats.crashLoop}，出现无服务进程=${waitStats.processWithoutServicesSeen}，SystemUI 观测=${JSON.stringify(waitStats.systemUiStates.slice(-6))}，当前 SystemUI state=${sysUiProbe.state}/pid=${sysUiProbe.pid || 'none'}；当前焦点：${focus}；当前 UI 文本：${JSON.stringify(texts)}）`)
     }
     const dialogTexts = dialogNodes.map(n => n.text || n.desc).filter(Boolean).slice(0, 12)
     // 直接点击拒绝按钮（检测到弹窗后不插入截图等慢操作，避免 SystemUI 崩溃弹窗重新遮挡导致点击落空）；
@@ -2667,19 +3132,16 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
       denyRounds += 1
       if (round > 0) {
         const nodes = device.uiDump()
-        const texts = nodes.map(n => String(n.text || n.desc || ''))
-        const crash = texts.some(t => /System UI has stopped|System UI isn't responding/i.test(t))
         const denyNow = findDialogAction(nodes, 'deny')
-        if (crash) {
-          const closeBtn = nodes.find(n => /^(Close app|OK|Wait|关闭应用|关闭|等待)$/i.test(String(n.text || '').trim()))
-          if (closeBtn && closeBtn.center) {
-            device.tap(closeBtn.center[0], closeBtn.center[1])
-            await sleep(300)
-          } else {
-            device.keyevent(4)
+        if (detectCrashDialogNodes(nodes)) {
+          // 仅点击 Close app（由系统结束崩溃进程并重启），绝不 force-stop；关闭后权限弹窗回到最上层，
+          // 按缓存的拒绝按钮坐标在当前窗口立即点击。
+          const dismissed = dismissSystemUiCrashDialogOnce(device, nodes)
+          if (!dismissed.acted) {
             await sleep(250)
             continue
           }
+          await sleep(300)
         } else if (denyNow && denyNow.center) {
           denyTarget = denyNow.center
         } else {
@@ -2711,14 +3173,16 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     if (!after.alive) throw new Error('拒绝录音权限后页面崩溃')
     if (!after.recordBtnVisible) throw new Error('拒绝录音权限后录音按钮未恢复（可能卡在录音态）')
     let systemUiNote = 'SystemUI 原始状态由 finally 恢复'
-    if (systemUiDisabled) {
-      const restored = await restoreSystemUiAfterPermissionStep(device)
-      recordStepSystemUiDisabled = !restored
-      systemUiNote = restored
-        ? 'SystemUI 已在权限弹窗验证后重新启用并由 finally 再次校验恢复'
-        : 'SystemUI 重新启用后未在超时内发现进程，交由 finally 复核'
+    if (Number(apiLevel) === 26) {
+      // 权限弹窗期间 API 26 SystemUI 可能经历多轮崩溃/重启：必须核实 SystemUIService 与 KeyguardService
+      // 已稳定绑定到同一存活 SystemUI 进程后才算恢复；无法确认恢复即明确判本项失败（不伪造通过）。
+      const recovered = await resolveSystemUiRecovery(device, { maxAttempts: 2, retryGapMs: 1500 })
+      if (!recovered.ok) {
+        throw new Error(`权限弹窗验证后 SystemUI 恢复失败（${recovered.reason}）：${recovered.message}；尝试=${recovered.attempts.map(a => `#${a.attempt}:${a.reason}@${a.lastStates}`).join(' / ')}；崩溃弹窗关闭 ${recovered.crashDialogsDismissed} 次；SystemUI 服务未确认恢复，本项判失败`)
+      }
+      systemUiNote = `SystemUI 已确认恢复：${recovered.message}（崩溃弹窗关闭 ${recovered.crashDialogsDismissed} 次，尝试 ${recovered.attempts.length} 次）`
     }
-    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮）→ 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃（${systemUiNote}）`
+    return `系统权限弹窗出现（${JSON.stringify(dialogTexts)}）→ 点击拒绝（拒绝点击 ${denyTaps} 次/尝试 ${denyRounds} 轮；崩溃弹窗关闭 ${systemDialogDismissed} 次/事件 ${waitStats.crashDialogEvents}，重试点击录音 ${recordRetries} 次）→ 提示 ${JSON.stringify(after.toasts.filter(t => /权限/.test(t)))}，应用未崩溃（${systemUiNote}）`
   }, { retryOnSystemKill: true, device })
 
   // 17. 授权后录音 → 上传 → 音频下载与完整性
@@ -2726,7 +3190,8 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     // 上一步的权限拒绝与系统弹窗（API 26 上 SystemUI 崩溃/恢复）可能把应用留在后台或失焦：
     // 先把应用稳定带到可交互前台（系统窗口焦点指向本应用 MainActivity），再授予权限、点击录音，
     // 避免 Capacitor 的 WebView 权限结果在 Activity 非前台/失焦时被延迟，导致 getUserMedia 挂起
-    await prepareAppInteraction(device, { systemUiDisabled: recordStepSystemUiDisabled, label: '授权后录音前' })
+    // API 26 进入前台前再次核实 SystemUI 服务稳定绑定（不只看 pidof）；确认失败会明确抛错，不放行录音步骤
+    await prepareAppInteraction(device, { verifySystemUi: Number(apiLevel) === 26, label: '授权后录音前' })
     await waitPage(page, `return document.visibilityState === 'visible' && Boolean(document.querySelector('.record-btn')) && document.querySelector('.record-btn').offsetParent !== null;`, { timeoutMs: 12000, label: '应用可交互前台且录音按钮可见' })
     device.shell(`pm grant ${PKG} android.permission.RECORD_AUDIO`)
     await sleep(400)

@@ -38,6 +38,8 @@ RUN addgroup -g 10001 familyvault \
  && adduser -u 10001 -G familyvault -s /bin/sh -D familyvault
 
 # 持久化目录：/app/data 下同时包含 database.sqlite、uploads/、media-archive/。
+# 第四十六阶段：运行时还会由应用（UID 10001）在 /app/data 下创建 .familyvault-instance.lock/（0700）
+# 与 owner.json（0600）作为单实例进程互斥锁；不接受多容器/共享卷并发写者。
 # 此处仅在镜像构建阶段设置空目录属主；新建卷会继承该属主。已有卷启动时不会被 chown，
 # 而是由只读权限门禁检查；旧 root-owned 卷必须按 RUNBOOK 显式迁移。
 RUN mkdir -p /app/data/uploads /app/data/media-archive \
@@ -50,6 +52,8 @@ RUN chmod 0755 ./scripts/docker-entrypoint.sh
 
 VOLUME ["/app/data"]
 EXPOSE 3000
+# 容器默认停止信号为 SIGTERM；应用主进程注册 SIGTERM/SIGINT 处理器，按
+# 停止接收请求 → 落盘 → db.close() → 释放单实例锁 的顺序优雅退出，退出码非 0 表示锁释放失败。
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=6 \
   CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-3000}/api/health" || exit 1

@@ -361,7 +361,7 @@ function basenameLower(p) {
 /**
  * 读取 PID 的操作系统级进程信息（best-effort，仅只读）：
  * - Linux：/proc/<pid>/exe、cmdline、stat（启动时间字段）、可由调用方读取 environ；
- * - Windows：tasklist 查询镜像名（仅用于辅助确认是 Node 进程，入口与实例身份由 HMAC 身份端点证明）；
+ * - Windows：PowerShell CIM（Win32_Process）查询可执行文件路径、完整命令行与创建时间（启动标记）；
  * - macOS：ps 查询可执行文件路径、参数与启动时间。
  * 无法获取时返回 available:false，由调用方 fail-closed 拒绝发送信号。
  */
@@ -386,20 +386,44 @@ function readOsProcessInfo(pid) {
     }
   }
   if (process.platform === 'win32') {
+    // 第三十四/四十六阶段（P3-5）：优先使用 CIM（Win32_Process）读取可执行文件路径、完整命令行与创建时间，
+    // 使 Windows 也具备与 Linux/macOS 对等的“入口参数 + 启动时刻”进程身份证据；CIM 不可用时 fail-closed。
+    const psScript = [
+      `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}'`,
+      'if ($null -eq $p) { Write-Output "null" } else {',
+      '  $c = ""',
+      '  if ($p.CreationDate) { $c = ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds().ToString() }',
+      '  [pscustomobject]@{ ProcessId = [int]$p.ProcessId; ExecutablePath = [string]$p.ExecutablePath; CommandLine = [string]$p.CommandLine; CreationDateMs = $c } | ConvertTo-Json -Compress',
+      '}'
+    ].join('\n')
     try {
-      const result = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
+      const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
         encoding: 'utf8',
-        timeout: 4000,
+        timeout: 12000,
         windowsHide: true
       })
-      if (result.error) return { available: false, reason: `tasklist 不可用: ${result.error.message}` }
-      const line = String(result.stdout || '').split(/\r?\n/).map(s => s.trim()).find(Boolean) || ''
-      const match = /^"([^"]+)","(\d+)"/.exec(line)
-      if (!match) return { available: true, exists: false, platform: 'win32' }
-      if (Number(match[2]) !== pid) return { available: true, exists: false, platform: 'win32' }
-      return { available: true, exists: true, platform: 'win32', executableName: match[1], argv: null, startMarker: null }
+      if (result.error) return { available: false, reason: `PowerShell CIM 查询不可用: ${result.error.message}` }
+      const raw = String(result.stdout || '').trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean).pop() || ''
+      if (result.status !== 0 || !raw) {
+        return { available: false, reason: `PowerShell CIM 查询失败（exit=${result.status}）: ${String(result.stderr || '').slice(0, 300)}` }
+      }
+      if (raw === 'null') return { available: true, exists: false, platform: 'win32' }
+      const info = JSON.parse(raw)
+      if (!info || Number(info.ProcessId) !== Number(pid)) return { available: true, exists: false, platform: 'win32' }
+      const executablePath = String(info.ExecutablePath || '')
+      const startMarker = /^\d+$/.test(String(info.CreationDateMs || '')) ? String(info.CreationDateMs) : null
+      return {
+        available: true,
+        exists: true,
+        platform: 'win32',
+        executableName: basenameLower(executablePath),
+        executablePath: executablePath || null,
+        argv: null,
+        argvText: String(info.CommandLine || ''),
+        startMarker
+      }
     } catch (error) {
-      return { available: false, reason: `tasklist 查询失败: ${error?.message || error}` }
+      return { available: false, reason: `Windows 进程身份探测失败: ${error?.message || error}` }
     }
   }
   if (process.platform === 'darwin') {
@@ -424,13 +448,39 @@ function readOsProcessInfo(pid) {
 
 function probeIsNode(probe, identity) {
   const expected = canonicalizePath(identity.nodeExecutable)
+  const expectedBase = basenameLower(expected)
+  if (!/^node(\.exe)?$/i.test(expectedBase)) return false
   if (probe.platform === 'win32') {
-    return basenameLower(probe.executableName) === basenameLower(expected) && /^node(\.exe)?$/i.test(basenameLower(expected))
+    const actualPath = probe.executablePath ? canonicalizePath(probe.executablePath) : null
+    if (actualPath) return normalizeForCompare(actualPath) === normalizeForCompare(expected)
+    return basenameLower(probe.executableName) === expectedBase
   }
   if (!probe.executablePath) return false
   const actual = canonicalizePath(probe.executablePath)
   if (normalizeForCompare(actual) === normalizeForCompare(expected)) return true
-  return /^node(\.exe)?$/i.test(basenameLower(actual)) && basenameLower(actual) === basenameLower(expected)
+  return /^node(\.exe)?$/i.test(basenameLower(actual)) && basenameLower(actual) === expectedBase
+}
+
+function normalizePathTextForMatch(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+/g, '/').toLowerCase()
+}
+
+/** 命令行文本中是否以独立参数（引号/空白边界）出现指定路径（大小写不敏感、统一分隔符）；避免子串误匹配 */
+function commandLineMentionsPath(commandLine, expectedPath) {
+  const text = normalizePathTextForMatch(commandLine)
+  const target = normalizePathTextForMatch(expectedPath)
+  if (!target) return false
+  let from = 0
+  while (from <= text.length) {
+    const idx = text.indexOf(target, from)
+    if (idx < 0) return false
+    const before = idx === 0 ? '' : text[idx - 1]
+    const after = text[idx + target.length]
+    const boundary = c => c === undefined || c === '' || c === ' ' || c === '"' || c === "'" || c === '\t'
+    if (boundary(before) && boundary(after)) return true
+    from = idx + 1
+  }
+  return false
 }
 
 async function fetchStagingIdentity(port, nonce, timeoutMs = 1500) {
@@ -516,8 +566,18 @@ export async function verifyStagingProcess(root, options = {}) {
       return { verified: false, alive: true, status: 'os-probe-unavailable', reason: `无法读取 PID ${pid} 环境变量: ${error?.message || error}` }
     }
   } else if (probe.platform === 'darwin') {
-    if (!probe.argvText || !probe.argvText.includes(expectedEntry)) {
+    if (!probe.argvText || !commandLineMentionsPath(probe.argvText, expectedEntry)) {
       return { verified: false, alive: true, status: 'entry-mismatch', reason: `PID ${pid} 参数未指向当前 staging release` }
+    }
+  } else if (probe.platform === 'win32') {
+    if (!probe.argvText || !commandLineMentionsPath(probe.argvText, expectedEntry)) {
+      return { verified: false, alive: true, status: 'entry-mismatch', reason: `PID ${pid} 命令行未指向当前 staging release` }
+    }
+    if (!identity.osStartMarker || !probe.startMarker) {
+      return { verified: false, alive: true, status: 'os-probe-unavailable', reason: `PID ${pid} 缺少进程创建时间标记，无法证明未发生 PID 复用` }
+    }
+    if (String(identity.osStartMarker) !== String(probe.startMarker)) {
+      return { verified: false, alive: true, status: 'pid-reused', reason: `PID ${pid} 创建时间与记录不一致（疑似 PID 被复用）` }
     }
   }
   const nonce = crypto.randomBytes(16).toString('hex')

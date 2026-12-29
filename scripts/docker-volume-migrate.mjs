@@ -383,7 +383,13 @@ function instrumentFs(fsImpl, faults, state) {
 
 export function isInside(child, parent) {
   const rel = path.relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+  // 仅当相对路径不是父级本身、且不以 ".." 段开头时视为位于内部；
+  // 合法名称以 ".." 开头的子项（如 "..foo"）不得被误判为越界（P3-3）。
+  if (rel === '') return true
+  if (rel === '..') return false
+  if (rel.startsWith(`..${path.sep}`)) return false
+  if (path.isAbsolute(rel)) return false
+  return true
 }
 
 export function assertBackupLocation(dataDir, backupDir) {
@@ -1084,6 +1090,7 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
     changedEntries: 0,
     realPaths: null,
     staleLockRecovered: false,
+    warnings: [],
     rollback: { status: ROLLBACK_STATUS.NOT_NEEDED, restored: 0, total: 0, errors: [], interrupted: false },
     manualRecovery: []
   }
@@ -1111,6 +1118,12 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
   try {
     if (processUid !== 0) {
       throw new Error('旧卷迁移必须以 root 显式执行（--user root），服务运行时不得使用 root')
+    }
+    if (options.expectedUid === 0 || options.expectedGid === 0) {
+      // P3-3：允许显式回迁 root 的排障场景，但必须留下可见警告；非 root 服务入口随后会以 FAMILYVAULT_IDENTITY_MISMATCH 拒绝启动
+      const warning = `--expected-uid/--expected-gid 含 0（root）：迁移后数据卷属主将为 root，非 root 服务启动会被权限门禁拒绝；仅限显式回迁排障场景使用`
+      state.warnings.push(warning)
+      console.error(`[WARN] ${warning}`)
     }
     state.realPaths = assertBackupRealPaths(options.dataDir, options.backupDir, io)
     await checkpoint('preflight-realpaths', state, faults, () => aborted)
@@ -1383,6 +1396,7 @@ export async function runMigration(options, { fsImpl = fs, faults = {}, processU
       errors: state.cleanupErrors
     },
     cleanupErrors: state.cleanupErrors,
+    warnings: state.warnings,
     manualRecovery: state.manualRecovery
   }
 }

@@ -256,10 +256,20 @@ export function scanArtifactTree(dir, secrets = []) {
 // 进程 / Xcode / 模拟器辅助
 // ---------------------------------------------------------------------------
 
+// 第三十四/四十六阶段（P3-4）：子进程默认不继承宿主环境中的验收覆盖变量（CAPACITOR_SERVER_URL 会把 cap sync
+// 生成物指向验收测试服务端）；只有调用点显式传入 env 时才生效，避免宿主环境污染构建/验收产物。
+const IOS_CHILD_ENV_STRIPPED = ['CAPACITOR_SERVER_URL']
+function childEnvWith(overrides) {
+  const base = { ...process.env }
+  for (const key of IOS_CHILD_ENV_STRIPPED) delete base[key]
+  // 仅在调用点显式传入时（如验收 cap sync 传 IOS_ACCEPTANCE_BASE_URL、生产还原传 ''）才重新写入
+  return { ...base, ...(overrides || {}) }
+}
+
 function runCmd(cmd, cmdArgs, { cwd, env, timeout = 900000, allowFailure = false } = {}) {
   const res = spawnSync(cmd, cmdArgs, {
     cwd,
-    env: { ...process.env, ...(env || {}) },
+    env: childEnvWith(env),
     encoding: 'utf8',
     timeout,
     maxBuffer: 128 * 1024 * 1024

@@ -18,11 +18,11 @@ import uploadRoutes from './routes/upload.js'
 import geoRoutes from './routes/geo.js'
 
 // Import database
-import { initDatabase, getPersistenceState } from './models/database.js'
+import { initDatabase, getPersistenceState, closeDatabase } from './models/database.js'
 import { assertSecurityConfig } from './config/env.js'
 import { resolveAuthTransportConfig } from './config/authTransport.js'
 import { resolveTrustProxy, buildCorsOptions } from './config/httpPolicy.js'
-import { enforceRuntimeDataGate } from './utils/runtimeDataGate.js'
+import { enforceRuntimeDataGate, preflightSingleInstanceEnvironment } from './utils/runtimeDataGate.js'
 import { MAX_JSON_BODY_BYTES, MAX_URLENCODED_BODY_BYTES, BODY_LIMIT_MESSAGES } from './config/limits.js'
 import { buildContentSecurityPolicy, CSP_HEADER } from './config/csp.js'
 
@@ -194,9 +194,36 @@ export async function startServer(port = process.env.PORT || 3000) {
   }
   // 启动门禁：生产环境缺失/弱 JWT_SECRET 或 MEDIA_SECRET 时拒绝启动
   assertSecurityConfig()
-  // Initialize database
+  // 第四十六阶段：数据库初始化前的单实例互斥预检（共享文件系统/被篡改锁路径在此处 fail-fast）
+  try {
+    preflightSingleInstanceEnvironment()
+  } catch (error) {
+    console.error(JSON.stringify({
+      level: 'error',
+      scope: 'single-instance-lock',
+      event: 'startup_preflight_refused',
+      code: error?.code || null,
+      message: error?.message || String(error),
+      details: error?.details || null
+    }))
+    throw error
+  }
+  // Initialize database（内部先原子获取数据目录独占锁，无法获得锁直接抛错拒绝启动）
   await initDatabase()
   console.log('ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节')
+  const lockState = getPersistenceState().singleInstanceLock
+  if (lockState && lockState.held) {
+    console.log(JSON.stringify({
+      level: 'info',
+      scope: 'single-instance-lock',
+      event: 'instance_lock_held',
+      lockDir: lockState.lockDir,
+      pid: lockState.pid,
+      noncePrefix: lockState.noncePrefix,
+      acquiredAt: lockState.acquiredAt,
+      recoveredStale: lockState.recoveredStale === true
+    }))
+  }
   return new Promise((resolve, reject) => {
     const server = app.listen(port, () => {
       console.log(`🚀 FamilyVault Server running on http://localhost:${port}`)
@@ -207,10 +234,102 @@ export async function startServer(port = process.env.PORT || 3000) {
   })
 }
 
+/**
+ * 第四十六阶段：主模块进程的优雅关闭处理器（Docker / staging / systemd 发送 SIGTERM/SIGINT）。
+ * 顺序：停止接收新请求 → 等待/收敛在途连接 → closeDatabase()（落盘 → db.close → 释放实例锁）。
+ * 数据库未正常关闭（落盘或关闭失败）时不释放实例锁；锁释放失败明确记录并以非零退出码退出。
+ */
+export function installGracefulShutdownHandlers(getServer, { hardTimeoutMs = 5000, drainTimeoutMs = 1500 } = {}) {
+  let shuttingDown = false
+  const shutdown = async (signal, exitCode = 0) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    console.log(JSON.stringify({ level: 'info', scope: 'lifecycle', event: 'shutdown_begin', signal, pid: process.pid }))
+    const hardTimer = setTimeout(() => {
+      console.error(JSON.stringify({
+        level: 'error',
+        scope: 'lifecycle',
+        event: 'shutdown_timeout',
+        message: '优雅关闭超时，强制退出；数据库可能未正常关闭，实例锁保留供下次启动安全接管'
+      }))
+      process.exit(1)
+    }, hardTimeoutMs)
+    if (typeof hardTimer.unref === 'function') hardTimer.unref()
+    let finalCode = exitCode
+    try {
+      const server = typeof getServer === 'function' ? getServer() : null
+      if (server && server.listening) {
+        await new Promise((resolve) => {
+          let settled = false
+          const done = () => {
+            if (settled) return
+            settled = true
+            resolve()
+          }
+          server.close(done)
+          server.closeIdleConnections?.()
+          const forceTimer = setTimeout(() => {
+            server.closeAllConnections?.()
+            done()
+          }, drainTimeoutMs)
+          if (typeof forceTimer.unref === 'function') forceTimer.unref()
+        })
+      }
+      const release = closeDatabase()
+      if (release && release.ok === false) {
+        finalCode = 1
+        console.error(JSON.stringify({
+          level: 'error',
+          scope: 'single-instance-lock',
+          event: 'lock_release_failed_on_shutdown',
+          code: release.code,
+          message: release.message,
+          lockDir: release.lockDir || null
+        }))
+      } else {
+        console.log(JSON.stringify({ level: 'info', scope: 'lifecycle', event: 'shutdown_complete', signal, lockReleased: release ? release.ok !== false : true }))
+      }
+    } catch (error) {
+      finalCode = 1
+      console.error(JSON.stringify({
+        level: 'error',
+        scope: 'lifecycle',
+        event: 'shutdown_failed',
+        message: error?.message || String(error),
+        code: error?.code || null
+      }))
+    } finally {
+      clearTimeout(hardTimer)
+      process.exit(finalCode)
+    }
+  }
+  const onSigterm = () => { shutdown('SIGTERM', 0) }
+  const onSigint = () => { shutdown('SIGINT', 0) }
+  process.on('SIGTERM', onSigterm)
+  process.on('SIGINT', onSigint)
+  return { shutdown, uninstall() { process.off('SIGTERM', onSigterm); process.off('SIGINT', onSigint) } }
+}
+
 const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === __filename
 if (isMainModule) {
-  startServer().catch((error) => {
+  let mainServer = null
+  installGracefulShutdownHandlers(() => mainServer)
+  startServer().then((server) => {
+    mainServer = server
+  }).catch((error) => {
     console.error('❌ FamilyVault 启动失败:', error.message || error)
+    if (error && (error.code || error.details)) {
+      try {
+        console.error(JSON.stringify({
+          level: 'error',
+          scope: 'startup',
+          event: 'startup_refused',
+          code: error.code || null,
+          message: error.message || String(error),
+          details: error.details || null
+        }))
+      } catch { /* ignore */ }
+    }
     process.exit(1)
   })
 }

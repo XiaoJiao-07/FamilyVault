@@ -9,6 +9,13 @@ import { revokeAllActiveAuthSessions } from '../services/authSessions.js'
 import { getDatabasePath } from '../config/paths.js'
 import { isWeakSecret } from '../config/env.js'
 import { syncDirectoryStrict } from '../utils/durableDirectorySync.js'
+import {
+  acquireInstanceLock,
+  releaseInstanceLock,
+  verifyInstanceLockHeld,
+  preflightInstanceLockEnvironment,
+  LOCK_ERROR_CODES
+} from '../utils/singleInstanceLock.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -16,6 +23,12 @@ const __dirname = path.dirname(__filename)
 let db = null
 let SQL = null
 let saveSequence = 0
+// 第四十六阶段：数据目录单实例互斥锁（由 database 托管：仅在数据库正常关闭后释放）
+let instanceLockHandle = null
+let dbInitialized = false
+let dbInitPromise = null
+let lastLockRelease = null
+let closeDatabaseHookForTests = null
 
 /**
  * 持久化健康状态：
@@ -31,7 +44,11 @@ const persistenceState = {
   lastFailureAt: null,
   lastSuccessAt: null,
   failureCount: 0,
-  lastRestoreError: null
+  lastRestoreError: null,
+  // 第四十六阶段：只读降级原因与单实例锁丢失标记
+  degradedReason: null,
+  lockLost: false,
+  lockLostAt: null
 }
 
 /**
@@ -647,26 +664,134 @@ export function openDatabaseForPath(SQLImpl, dbPath, options = {}) {
   return { raw: new SQLImpl.Database(bakBuffer), recovery: { ...recoveryState } }
 }
 
+// ---------------------------- 第四十六阶段：单实例互斥锁接线 ----------------------------
+
+function logLockError(event, extra = {}) {
+  try {
+    console.error(JSON.stringify({
+      level: 'error',
+      scope: 'single-instance-lock',
+      event,
+      ...extra
+    }))
+  } catch { /* ignore */ }
+}
+
+function logLockInfo(event, extra = {}) {
+  try {
+    console.log(JSON.stringify({
+      level: 'info',
+      scope: 'single-instance-lock',
+      event,
+      ...extra
+    }))
+  } catch { /* ignore */ }
+}
+
+/** 获取数据库托管的数据目录独占锁（同一进程内幂等复用）；任何失败直接抛出拒绝启动。 */
+async function acquireDatabaseInstanceLock() {
+  if (instanceLockHandle && instanceLockHandle.released !== true) return instanceLockHandle
+  const databasePath = getDatabasePath()
+  // 预检（不创建锁）：拒绝不支持的共享文件系统、拒绝已被篡改/损坏的锁路径
+  preflightInstanceLockEnvironment({ databasePath })
+  const handle = await acquireInstanceLock({ databasePath, appVersion: '1.0.0', logger: console })
+  handle.managedByDatabase = true
+  instanceLockHandle = handle
+  lastLockRelease = null
+  logLockInfo('lock_acquired', {
+    lockDir: handle.lockDir,
+    pid: handle.record.pid,
+    noncePrefix: handle.record.nonce.slice(0, 8),
+    recoveredStale: handle.recoveredStale === true,
+    previousOwner: handle.previousOwner ? { pid: handle.previousOwner.pid, hostname: handle.previousOwner.hostname, acquiredAt: handle.previousOwner.acquiredAt } : null,
+    staleReason: handle.staleReason || null,
+    filesystem: handle.record.filesystem,
+    directorySyncOk: handle.directorySync ? handle.directorySync.ok !== false : true
+  })
+  return handle
+}
+
+/** 初始化/打开失败路径：若锁属于当前进程且数据库句柄未建立，释放锁（失败也不伪报成功） */
+function releaseDatabaseLockAfterFailedOpen({ phase }) {
+  if (!instanceLockHandle) return
+  const result = releaseInstanceLock(instanceLockHandle, { logger: console })
+  if (result.ok) {
+    instanceLockHandle = null
+    lastLockRelease = { ok: true, code: null, phase, at: new Date().toISOString() }
+  } else {
+    lastLockRelease = { ok: false, code: result.code, message: result.message, phase, at: new Date().toISOString() }
+    logLockError('lock_release_failed', { phase, code: result.code, message: result.message, lockDir: result.lockDir || null })
+  }
+}
+
+function isInstanceLockFailure(error) {
+  if (!error || !error.code) return false
+  return error.code === LOCK_ERROR_CODES.LOCK_MISSING ||
+    error.code === LOCK_ERROR_CODES.LOCK_NOT_OWNED ||
+    error.code === LOCK_ERROR_CODES.LOCK_ALREADY_RELEASED ||
+    error.code === LOCK_ERROR_CODES.LOCK_VERIFY_FAILED ||
+    error.code === LOCK_ERROR_CODES.LOCK_RELEASE_FAILED
+}
+
+function recordInstanceLockLoss(error) {
+  persistenceState.degraded = true
+  persistenceState.degradedReason = 'instance-lock-lost'
+  persistenceState.lockLost = true
+  if (!persistenceState.lockLostAt) persistenceState.lockLostAt = new Date().toISOString()
+  persistenceState.healthy = false
+  persistenceState.lastError = error?.message || String(error)
+  persistenceState.lastFailureAt = new Date().toISOString()
+}
+
+/** 每次写盘前必须复核锁仍归当前进程所有（锁被删除/替换/释放后拒绝写盘，避免双写者覆盖） */
+function assertInstanceLockHeldForWrite() {
+  if (!instanceLockHandle) {
+    // 生产持久化句柄必须由锁保护；内存数据库/未托管句柄不经过此路径
+    if (db && db.isProduction === true) {
+      const error = new Error('单实例锁句柄缺失：拒绝在未持有数据目录独占锁的情况下写盘')
+      error.code = LOCK_ERROR_CODES.LOCK_NOT_OWNED
+      throw error
+    }
+    return
+  }
+  const verify = verifyInstanceLockHeld(instanceLockHandle)
+  if (!verify.ok) {
+    const error = new Error(`单实例锁校验失败，拒绝写盘（${verify.code}）：${verify.message}`)
+    error.code = verify.code || LOCK_ERROR_CODES.LOCK_NOT_OWNED
+    error.lockVerify = verify
+    throw error
+  }
+}
+
 export async function getDatabase() {
   if (!db) {
-    if (!SQL) {
-      SQL = await initSqlJs()
-    }
-    const dbPath = getDatabasePath()
-    const opened = openDatabaseForPath(SQL, dbPath)
-    openedFromBackupRecovery = opened.recovery?.recovered === true
-    db = new DatabaseHandle(opened.raw, { isProduction: true })
+    const lockWasHeldBeforeOpen = Boolean(instanceLockHandle && instanceLockHandle.released !== true)
+    // 打开/创建数据库文件前必须先持有独占锁（初始化前互斥）
+    await acquireDatabaseInstanceLock()
+    try {
+      if (!SQL) {
+        SQL = await initSqlJs()
+      }
+      const dbPath = getDatabasePath()
+      const opened = openDatabaseForPath(SQL, dbPath)
+      openedFromBackupRecovery = opened.recovery?.recovered === true
+      db = new DatabaseHandle(opened.raw, { isProduction: true })
 
-    // 【第二阶段修复】显式启用外键约束。
-    // sql.js 默认 PRAGMA foreign_keys = OFF，导致所有 FOREIGN KEY 声明形同虚设：
-    // 删除 family 时不会级联/阻断孤儿数据，引用完整性无法保证。
-    // 外键必须在每次打开连接后设置（PRAGMA 不随库文件持久化）。
-    db.run('PRAGMA foreign_keys = ON')
+      // 【第二阶段修复】显式启用外键约束。
+      // sql.js 默认 PRAGMA foreign_keys = OFF，导致所有 FOREIGN KEY 声明形同虚设：
+      // 删除 family 时不会级联/阻断孤儿数据，引用完整性无法保证。
+      // 外键必须在每次打开连接后设置（PRAGMA 不随库文件持久化）。
+      db.run('PRAGMA foreign_keys = ON')
 
-    // 确保 data 目录存在
-    const dataDir = path.dirname(dbPath)
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true })
+      // 确保 data 目录存在
+      const dataDir = path.dirname(dbPath)
+      if (!fs.existsSync(dataDir)) {
+        fs.mkdirSync(dataDir, { recursive: true })
+      }
+    } catch (error) {
+      // 打开/恢复失败（如主库与备份均损坏）：数据库句柄未建立，释放本次获取的锁后拒绝启动
+      if (!lockWasHeldBeforeOpen) releaseDatabaseLockAfterFailedOpen({ phase: 'database-open-failed' })
+      throw error
     }
   }
   return db
@@ -758,6 +883,8 @@ export function saveSnapshotToFile(snapshot, targetPath = getDatabasePath(), opt
 // 保存数据库到文件（调用方负责在成功/失败时维护 persistenceState）
 function saveDatabase(options = {}) {
   if (!db) return
+  // 第四十六阶段：写盘前复核单实例锁仍归当前进程所有（锁丢失/被替换时拒绝写入）
+  assertInstanceLockHeldForWrite()
   const dbPath = getDatabasePath()
   const snapshot = db.captureSnapshot()
   saveSnapshotToFile(snapshot, dbPath, options)
@@ -781,7 +908,19 @@ function markPersistFailure(error, { restored = false } = {}) {
 }
 
 export function getPersistenceState() {
-  return { ...persistenceState }
+  const lock = instanceLockHandle
+    ? {
+        held: instanceLockHandle.released !== true,
+        lockDir: instanceLockHandle.lockDir,
+        pid: instanceLockHandle.record.pid,
+        noncePrefix: instanceLockHandle.record.nonce.slice(0, 8),
+        acquiredAt: instanceLockHandle.record.acquiredAt,
+        heartbeatSeq: instanceLockHandle.record.heartbeatSeq,
+        recoveredStale: instanceLockHandle.recoveredStale === true,
+        lastRelease: lastLockRelease
+      }
+    : { held: false, lockDir: null, lastRelease: lastLockRelease }
+  return { ...persistenceState, singleInstanceLock: lock }
 }
 
 /** 仅测试使用：重置注入/状态，避免用例间互相污染 */
@@ -793,6 +932,9 @@ export function resetPersistenceStateForTests() {
   persistenceState.lastSuccessAt = null
   persistenceState.failureCount = 0
   persistenceState.lastRestoreError = null
+  persistenceState.degradedReason = null
+  persistenceState.lockLost = false
+  persistenceState.lockLostAt = null
 }
 
 function defaultPersistenceFailureResult(error, info) {
@@ -836,6 +978,19 @@ export function runPersistedMutation(database, mutate, options = {}) {
     return failureResult(error, { restored: false, degraded: true, stage: 'precheck' })
   }
 
+  // 第四十六阶段：写前复核单实例锁（数据库托管的生产句柄），锁丢失立即只读降级并拒绝修改
+  if (database === db && instanceLockHandle) {
+    const verify = verifyInstanceLockHeld(instanceLockHandle)
+    if (!verify.ok) {
+      const error = new Error(`单实例锁校验失败，拒绝写操作（${verify.code}）：${verify.message}`)
+      error.code = verify.code || LOCK_ERROR_CODES.LOCK_NOT_OWNED
+      error.lockVerify = verify
+      recordInstanceLockLoss(error)
+      logLockError('lock_lost_write_refused', { code: error.code, message: error.message, stage: 'precheck' })
+      return failureResult(error, { restored: false, degraded: true, stage: 'precheck' })
+    }
+  }
+
   const before = database.captureSnapshot()
   let result
   try {
@@ -856,6 +1011,8 @@ export function runPersistedMutation(database, mutate, options = {}) {
   try {
     saveFn(database)
   } catch (error) {
+    const lockFailure = database === db && isInstanceLockFailure(error)
+    if (lockFailure) recordInstanceLockLoss(error)
     let restored = false
     let restoreError = null
     try {
@@ -864,10 +1021,16 @@ export function runPersistedMutation(database, mutate, options = {}) {
     } catch (err) {
       restoreError = err
       persistenceState.degraded = true
+      persistenceState.degradedReason = persistenceState.degradedReason || 'rollback-failed'
       persistenceState.lastRestoreError = err?.message || String(err)
       console.error('[persistence] rollback FAILED; entering read-only degraded mode:', err)
     }
     markPersistFailure(error, { restored })
+    if (lockFailure) {
+      // markPersistFailure 不会清除 degraded/lockLost 标记；确保锁丢失标记保留
+      recordInstanceLockLoss(error)
+      logLockError('lock_lost_write_refused', { code: error.code, message: error.message, stage: 'save' })
+    }
     if (!restored) persistenceState.lastRestoreError = restoreError?.message || String(restoreError)
     console.error(JSON.stringify({
       level: 'error',
@@ -997,53 +1160,78 @@ function revokeSessionsAfterBackupRecovery(database, dbPath) {
 }
 
 export async function initDatabase() {
-  const database = await getDatabase()
+  // 同进程幂等：迁移演练/测试可能对同一数据目录多次调用初始化；已初始化完成时直接返回
+  if (dbInitialized && db) return
+  if (dbInitPromise) return dbInitPromise
+  const promise = (async () => {
+    try {
+      // 第四十六阶段：打开数据库前先获得数据目录独占锁；无法获得锁（其他实例/锁损坏/共享文件系统）直接拒绝启动
+      await acquireDatabaseInstanceLock()
+      const database = await getDatabase()
 
-  // 创建表
-  applySchema(database)
+      // 创建表
+      applySchema(database)
 
-  // 第二十一阶段：.bak 恢复后（或存在遗留恢复标记）必须在监听端口前撤销全部历史会话，
-  // 撤销写盘失败直接抛错拒绝启动（此时 startServer 尚未调用 app.listen）。
-  revokeSessionsAfterBackupRecovery(database, getDatabasePath())
+      // 第二十一阶段：.bak 恢复后（或存在遗留恢复标记）必须在监听端口前撤销全部历史会话，
+      // 撤销写盘失败直接抛错拒绝启动（此时 startServer 尚未调用 app.listen）。
+      revokeSessionsAfterBackupRecovery(database, getDatabasePath())
 
-  // 种子数据：保证全新部署也能立即注册/登录，避免「没有邀请码也没有管理员」的死锁
-  await seedInitialData(database)
+      // 种子数据：保证全新部署也能立即注册/登录，避免「没有邀请码也没有管理员」的死锁
+      await seedInitialData(database)
 
-  // 保证每个用户都有归属家庭（兼容早期只有账号、没有家庭的数据）
-  await ensureFamilies(database)
+      // 保证每个用户都有归属家庭（兼容早期只有账号、没有家庭的数据）
+      await ensureFamilies(database)
 
-  // 第八轮：启动时安全回填历史媒体 SHA-256（旧记录 sha256 为 NULL 时识别并校验真实文件）。
-  // 缺失/大小不一致/读取失败的历史文件保持未验证状态，不伪造哈希；失败项不影响启动，
-  // 但后续家庭切换时仍会被备份校验阻断，可按日志或维护脚本重试。
-  try {
-    const { backfillHistoricalMediaHashes } = await import('../services/mediaHashMigration.js')
-    const report = backfillHistoricalMediaHashes(database, {
-      save: () => saveDatabase()
-    })
-    if (report.summary && (report.summary.updated > 0 || report.summary.failed > 0)) {
-      if (report.ok) {
-        console.log(`✅ 历史媒体 SHA-256 回填完成：更新 ${report.summary.updated} 条`)
-      } else {
-        console.warn(
-          `⚠️ 历史媒体 SHA-256 回填未全部完成：更新 ${report.summary.updated} 条，失败 ${report.summary.failed} 条` +
-          '（失败记录保持未验证，不会伪造哈希，可在文件修复后重试）'
-        )
+      // 第八轮：启动时安全回填历史媒体 SHA-256（旧记录 sha256 为 NULL 时识别并校验真实文件）。
+      // 缺失/大小不一致/读取失败的历史文件保持未验证状态，不伪造哈希；失败项不影响启动，
+      // 但后续家庭切换时仍会被备份校验阻断，可按日志或维护脚本重试。
+      try {
+        const { backfillHistoricalMediaHashes } = await import('../services/mediaHashMigration.js')
+        const report = backfillHistoricalMediaHashes(database, {
+          save: () => saveDatabase()
+        })
+        if (report.summary && (report.summary.updated > 0 || report.summary.failed > 0)) {
+          if (report.ok) {
+            console.log(`✅ 历史媒体 SHA-256 回填完成：更新 ${report.summary.updated} 条`)
+          } else {
+            console.warn(
+              `⚠️ 历史媒体 SHA-256 回填未全部完成：更新 ${report.summary.updated} 条，失败 ${report.summary.failed} 条` +
+              '（失败记录保持未验证，不会伪造哈希，可在文件修复后重试）'
+            )
+          }
+        }
+      } catch (error) {
+        console.error('历史媒体 SHA-256 启动回填异常（不影响启动，可稍后重试/执行维护任务）:', error?.message || error)
       }
+
+      // 保存数据库；启动阶段落盘失败直接向上抛出，不带着未持久化状态假装启动成功
+      try {
+        saveDatabase()
+        markPersistSuccess()
+      } catch (error) {
+        markPersistFailure(error, { restored: false })
+        throw error
+      }
+
+      dbInitialized = true
+      console.log('✅ Database initialized successfully')
+    } catch (error) {
+      // 初始化失败：先关闭可能已打开的数据库句柄（未完成初始化，不写盘），再释放实例锁
+      dbInitialized = false
+      if (db) {
+        try { db.close() } catch { /* 关闭失败不覆盖原始初始化错误 */ }
+        db = null
+      }
+      releaseDatabaseLockAfterFailedOpen({ phase: 'init-failed' })
+      throw error
     }
-  } catch (error) {
-    console.error('历史媒体 SHA-256 启动回填异常（不影响启动，可稍后重试/执行维护任务）:', error?.message || error)
-  }
-
-  // 保存数据库；启动阶段落盘失败直接向上抛出，不带着未持久化状态假装启动成功
+  })()
+  dbInitPromise = promise
   try {
-    saveDatabase()
-    markPersistSuccess()
-  } catch (error) {
-    markPersistFailure(error, { restored: false })
-    throw error
+    await promise
+  } finally {
+    if (dbInitPromise === promise) dbInitPromise = null
   }
-
-  console.log('✅ Database initialized successfully')
 }
 
 function countRows(database, sql) {
@@ -1235,12 +1423,56 @@ async function ensureFamilies(database) {
   saveDatabase()
 }
 
+/**
+ * 关闭数据库并在数据库确实正常关闭后才释放单实例锁。
+ * - 落盘或 db.close() 抛错：数据库未正常关闭，实例锁保留（不释放），错误向上抛出；
+ * - 释放锁失败：不伪报成功，返回 { ok:false, code, message } 并记录错误日志，锁句柄保留供重试/人工处理；
+ * - 正常：返回释放结果 { ok:true, ... }。
+ */
 export function closeDatabase() {
   if (db) {
+    // 先落盘再关闭；任一步失败都会抛错，此时不执行后续释放锁逻辑
     saveDatabase()
     db.close()
     db = null
+    dbInitialized = false
   }
+  if (db) {
+    return { ok: false, code: LOCK_ERROR_CODES.LOCK_RELEASE_FAILED, message: '数据库未正常关闭，拒绝释放实例锁', released: false }
+  }
+  dbInitialized = false
+  if (!instanceLockHandle) {
+    return { ok: true, alreadyReleased: true, code: null, released: false }
+  }
+  const handle = instanceLockHandle
+  const result = releaseInstanceLock(handle, { logger: console })
+  if (result.ok) {
+    instanceLockHandle = null
+    lastLockRelease = {
+      ok: true,
+      code: null,
+      phase: 'close-database',
+      at: new Date().toISOString(),
+      lockDir: handle.lockDir,
+      recoveredStale: result.recoveredStale === true
+    }
+    return { ...result, released: true }
+  }
+  lastLockRelease = {
+    ok: false,
+    code: result.code,
+    message: result.message,
+    phase: 'close-database',
+    at: new Date().toISOString(),
+    lockDir: handle.lockDir
+  }
+  logLockError('lock_release_failed', {
+    phase: 'close-database',
+    code: result.code,
+    message: result.message,
+    lockDir: handle.lockDir
+  })
+  return { ...result, released: false }
 }
 
 // 自动保存（兼容尚未迁移到 runPersistedMutation 的写路径）。
@@ -1250,14 +1482,17 @@ export function autoSave() {
     saveDatabase()
     markPersistSuccess()
   } catch (error) {
+    const lockFailure = isInstanceLockFailure(error)
     markPersistFailure(error, { restored: false })
+    if (lockFailure) recordInstanceLockLoss(error)
     console.error(JSON.stringify({
       level: 'error',
       scope: 'persistence',
       event: 'autosave_failed',
       message: error?.message || String(error),
       restored: false,
-      degraded: persistenceState.degraded
+      degraded: persistenceState.degraded,
+      code: error?.code || null
     }))
     throw error
   }

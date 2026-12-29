@@ -13,7 +13,9 @@ import {
   ROLLBACK_STATUS,
   FAULT_NAMES,
   assertBackupRealPaths,
+  assertBackupLocation,
   inspectPathChain,
+  isInside,
   parseMountInfo,
   parseArgs,
   runMigration,
@@ -168,6 +170,17 @@ function baseOptions(dataDir, backupDir, extra = {}) {
     ...extra
   }
 }
+
+test('第三十四/四十六阶段（P3-3）：isInside 不误伤以 ".." 开头的合法子项，且正确识别父级/越界/绝对路径', () => {
+  const parent = path.resolve('/srv/data')
+  assert.equal(isInside(path.join(parent, '..foo'), parent), true, '以 .. 开头的合法子目录必须视为内部')
+  assert.equal(isInside(path.join(parent, '..foo', 'bar'), parent), true)
+  assert.equal(isInside(parent, parent), true, '路径与父级相同视为内部')
+  assert.equal(isInside(path.dirname(parent), parent), false, '父级本身不得视为内部')
+  assert.equal(isInside(path.join(path.dirname(parent), 'other'), parent), false, '兄弟目录不得视为内部')
+  assert.equal(isInside(path.resolve('/etc/passwd'), parent), false, '任意外部路径不得视为内部')
+  assert.throws(() => assertBackupLocation(parent, path.join(parent, '..foo')), /备份目录不得位于数据目录内部/, '..foo 真正位于数据目录内时必须拒绝')
+})
 
 test('故障注入点清单与参数门禁', () => {
   assert.deepEqual([...FAULT_NAMES].sort(), [

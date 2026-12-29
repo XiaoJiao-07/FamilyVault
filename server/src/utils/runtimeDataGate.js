@@ -13,6 +13,9 @@
 export const RUNTIME_DATA_GATE_ENV = 'FAMILYVAULT_ENFORCE_DATA_GATE'
 const PERMISSION_MODULE = '../../../scripts/docker-permission-check.mjs'
 
+import { getDatabasePath } from '../config/paths.js'
+import { preflightInstanceLockEnvironment } from './singleInstanceLock.js'
+
 function envInt(env, name, fallback) {
   const raw = String(env[name] || '').trim()
   if (!raw) return fallback
@@ -51,4 +54,28 @@ export async function enforceRuntimeDataGate({
     ...(fsImpl ? { fsImpl } : {})
   })
   return { ...result, skipped: false }
+}
+
+/**
+ * 第四十六阶段：数据库初始化前的单实例互斥预检（不创建锁）。
+ * - 校验数据目录文件系统：Linux 上 /proc/mounts 显示 NFS/SMB/CIFS/Ceph/FUSE 等共享/网络文件系统时明确拒绝启动；
+ * - 校验现有锁路径安全性：锁路径被替换为文件/符号链接、owner.json 缺失/损坏/权限异常时拒绝启动；
+ * - 拒绝不存在的关闭开关 FAMILYVAULT_DISABLE_INSTANCE_LOCK=1。
+ * 真正的原子加锁在 models/database.js → acquireInstanceLock() 中完成（初始化前）。
+ */
+export function preflightSingleInstanceEnvironment({
+  env = process.env,
+  fsImpl,
+  platform,
+  filesystemProbe,
+  databasePath
+} = {}) {
+  const dbPath = databasePath || getDatabasePath()
+  return preflightInstanceLockEnvironment({
+    databasePath: dbPath,
+    env,
+    ...(fsImpl ? { fsImpl } : {}),
+    ...(platform ? { platform } : {}),
+    ...(filesystemProbe ? { filesystemProbe } : {})
+  })
 }

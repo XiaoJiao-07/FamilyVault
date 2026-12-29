@@ -1,6 +1,10 @@
-# 单实例部署限制（第二十一阶段）：当前 SQLite/sql.js 数据库仅支持单进程/单容器读写同一数据卷。
-# 禁止水平扩展：不要使用 `docker compose up --scale familyvault=N`（N>1）、Kubernetes replicas>1，
-# 也不要让多个容器/主机共享同一 familyvault-data 卷；服务端不提供可靠的重复写入自动检测（见运行手册第 14 节）。
+# 单实例部署限制（第二十一阶段，第四十六阶段加固）：
+# 当前 SQLite/sql.js 数据库仅支持单进程/单容器读写同一数据卷，禁止水平扩展：
+# 不要使用 `docker compose up --scale familyvault=N`（N>1）、Kubernetes replicas>1，
+# 也不要让多个容器/主机共享同一 familyvault-data 卷。
+# 第四十六阶段起应用层在数据库初始化前获取数据目录独占锁（/app/data/.familyvault-instance.lock），
+# 写盘前复核锁归属，数据库正常关闭后才释放；第二个并发实例会拒绝启动，锁丢失进入只读降级。
+# 该锁是单实例门禁而非多实例支持，部署仍需保证单写者（见运行手册第 14、26.3、34 节）。
 services:
   familyvault:
     build: .
@@ -53,6 +57,9 @@ services:
       timeout: 3s
       retries: 12
       start_period: 10s
+    # 第四十六阶段：给应用足够时间完成 SIGTERM 优雅关闭（停止接收请求 → 落盘 → db.close → 释放单实例锁）；
+    # 超时后被 Docker SIGKILL 时锁不会释放，下次启动经陈旧锁安全接管恢复（见运行手册第 34 节）。
+    stop_grace_period: 10s
     restart: unless-stopped
 
 volumes:

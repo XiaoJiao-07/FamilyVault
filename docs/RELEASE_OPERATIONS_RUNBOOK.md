@@ -543,7 +543,7 @@ node scripts/android-emulator-acceptance.mjs --run --api-level 36 --out-dir "$PW
 - 每项结果在标准输出与 `result.json` 中区分为 `pass` / `fail` / `not-covered`；任何 `fail` 退出码非 0。不得以“构建成功”替代设备验收。
 - CI `android-emulator-acceptance` Job 以矩阵执行 API 26/34/36，并上传证据 artifact（保留 14 天）。测试项包括：安装/启动、注册、登录、数据读写、家庭切换隔离、媒体上传/下载/完整性、非法上传、系统文件选择器、录音权限弹窗拒绝与授权录音上传、返回键导航与退出、强停状态恢复、断网隔离恢复、PWA Service Worker 缓存、全程无应用崩溃。
 - 已知模拟器环境问题与脚本处理（属于测试环境适配，不改变应用逻辑，不掩盖应用崩溃/业务失败）：
-  - **API 26（Android 8.0，WebView 69）**：`GrantPermissionsActivity` 触发 `KeyguardViewMediator.setOccluded` 导致旧 SystemUI 反复 NPE 并弹出 “System UI has stopped” 遮挡权限弹窗；脚本启动时设置 `hide_error_dialogs=1`、关闭锁屏，并在权限弹窗验证期间尝试 `pm disable-user --user 0 com.android.systemui` 临时停用 SystemUI（验证后 `pm enable` 恢复）；若停用失败则回退为关闭崩溃弹窗后立即点击拒绝、并在弹窗再次遮挡时按缓存拒绝坐标重试。需要真实交互前（授权后录音前）先发送 `KEYCODE_WAKEUP`(224) 并尝试 `wm dismiss-keyguard` 唤醒可能因 SystemUI 被停用且强制停止而进入的休眠/无焦点态，再 `am start` 把既有任务带回前台并以系统窗口焦点（`mCurrentFocus`）确认可交互；权限弹窗验证结束后立即 `pm enable com.android.systemui` 并等待 SystemUI 进程重新拉起（finally 中 guard 仍会再次 `pm enable` 并回读校验），避免权限弹窗在 SystemUI 停用/被杀状态关闭后设备卡在“恢复即暂停”的失焦态（表现为 `App resumed → App paused → App stopped`、`mCurrentFocus=null`、截图全黑、反复 `am start` 无效）。WebView 69 兼容由 `vite build.target=['chrome69']`、内联 `globalThis`/`Object.fromEntries` polyfill 与 `sw-polyfill.js`（`Promise.allSettled`）保证。
+  - **API 26（Android 8.0，WebView 69）**：`GrantPermissionsActivity` 触发 `KeyguardViewMediator.setOccluded` 导致旧 SystemUI 反复 NPE 并弹出 “System UI has stopped” 遮挡权限弹窗；脚本启动时设置 `hide_error_dialogs=1`、关闭锁屏；**第四十六阶段起 API 26 不再停用 SystemUI（不再执行 `pm disable-user`/`pm enable com.android.systemui`），也绝不对 SystemUI 执行 `am force-stop`**：权限验证步骤遇到 “System UI has stopped” 崩溃弹窗只点击 `Close app`（不点 `Wait`、不重启或强停 SystemUI）；SystemUI 恢复不再仅凭 `pidof` 判断，而是通过 `dumpsys activity services com.android.systemui` 解析 `ServiceRecord`（`received/hasBound`、`ProcessRecord` 的 pid 与启动时刻 hash）核实 `SystemUIService`/`KeyguardService` 实际绑定状态并跨 settle 窗口复核 `pid:processRecordHash` 不变。只有 `bound` 才视为恢复成功；`pid` 存在但服务不存在（`process-without-services`）、`service-unbound`、崩溃循环（`crash-loop`）、PID 复用（`pid-reuse`）、`restarting`、`unverified`、`no-process` 均判失败并暴露诊断，由 `resolveSystemUiRecovery` 以最多 2 次有限恢复窗口重试，仍失败则该项直接失败（不再以 `restoreSystemUiAfterPermissionStep` 返回 `false` 继续通过）。需要真实交互前（授权后录音前）先发送 `KEYCODE_WAKEUP`(224)、尝试 `wm dismiss-keyguard`，再 `am start` 把既有任务带回前台，并以系统窗口焦点（`mCurrentFocus`）与 SystemUI `bound` 状态共同确认可交互（`prepareAppInteraction(..., { verifySystemUi: true })`）；权限弹窗验证后同样必须先确认 SystemUI 稳定 `bound` 才允许继续。WebView 69 兼容由 `vite build.target=['chrome69']`、内联 `globalThis`/`Object.fromEntries` polyfill 与 `sw-polyfill.js`（`Promise.allSettled`）保证。
   - **API 34**：GMS 模块配置变更自重启会因 `FontsProvider` provider 进程死亡级联回收应用；仅当错误为进程/CDP 类、`pidof` 为空、logcat 无本应用 `FATAL EXCEPTION` 且存在 `Killing ... depends on provider` 时才重试一次（`state-restore`/`record-permission-request` 重新启动应用后重跑，`back-navigation` 通过 `onRetry` 重新启动应用后重跑）。应用自身崩溃或断言失败不会重试。
   - 模拟器偶发 CDP 调试连接断开由 `CdpConnection` 重建 + `cdpSend` 重连重试处理。
 - 真机未在 CI 覆盖：发布前需在实体设备补验麦克风硬件、音频焦点/打断、厂商 ROM 权限弹窗、弱网切换与真实文件选择器（见验收报告第十七阶段未覆盖项）。
@@ -591,7 +591,7 @@ git diff --ignore-space-at-eol --numstat origin/main...HEAD
 |---|---|---|---|
 | `hide_error_dialogs` | `settings get global hide_error_dialogs` | `settings put global hide_error_dialogs 1` | 原始为 `null` 时 `settings delete global hide_error_dialogs`，否则写回原值 |
 | 锁屏启用状态 | `locksettings get-disabled` | `locksettings set-disabled true` | 按原始值 `locksettings set-disabled true/false`（原始值不可读时跳过修改） |
-| SystemUI 启用状态 | `pm list packages -d com.android.systemui`（回退 `pm dump`） | API 26 权限验证期间 `pm disable-user --user 0 com.android.systemui` | 按原始值 `pm enable` / `disable-user` |
+| SystemUI 启用状态 | `pm list packages -d com.android.systemui`（回退 `pm dump`） | 第四十六阶段起验收主流程不再停用/启用 SystemUI（不执行 `pm disable-user`，不 `force-stop` SystemUI；崩溃弹窗仅点 `Close app`） | guard 若检测到被旧流程停用则按原始值 `pm enable` / `disable-user` 并回读校验 |
 
 - 仅允许在 Android Emulator 上修改：`assertEmulator()` 校验序列号 `emulator-*`、`ro.kernel.qemu=1`、`ro.boot.qemu=1` 或 `ro.hardware` 匹配 `goldfish|ranchu|emu`，真实设备直接拒绝执行。
 - 每条恢复命令都回读校验，任何恢复失败都会记入 `errors` 并使门禁失败（`restoreOk=false` → `ok=false` → 进程退出码 1）；日志输出 `DEVICE_SETTINGS_RESTORE_RESULT`。
@@ -797,9 +797,9 @@ node --test e2e/media-cache-revocation-e2e.test.mjs
   - 禁止滚动更新期间新旧进程同时读写同一数据目录（必须保证旧进程完全退出后再启动新进程）；
   - 禁止把同一 SQLite 数据文件挂载给多个实例/工作进程做水平扩展。登录限流也是进程内存计数，多实例不共享且重启清零；媒体撤销状态同样只在单实例内即时一致。
 - **原因**：当前数据库层为 `sql.js`（WASM SQLite），启动时把整库载入进程内存，每次写操作导出整库快照写临时文件 + fsync + rename 覆盖主文件并把上一版轮换为 `.bak`。多个进程各自持有独立内存副本并发写会出现后写覆盖（丢失其他实例写入、会话撤销被覆盖、家庭/媒体记录丢失），甚至数据库损坏；文件系统层面没有跨实例的写协调。
-- **重复数据库写入进程检测评估**：**未实现可靠的启动时重复写入检测，也不宣称具备该能力。** 评估结论：PID/进程存活探测或锁文件无法在容器 PID 命名空间（各容器进程都可能是 PID 1）、跨主机共享卷、PID 复用、进程崩溃遗留锁、NFS 锁语义差异等场景下可靠区分“合法重启”与“并发重复写者”，错误判定会阻断正常重启或在真正并发时漏报；`sql.js` 也不对数据库文件持有操作系统级排他锁。启动时仅输出单实例部署提示日志（“部署模式：单实例……”），该日志不是检测机制。因此部署者必须通过编排层（Compose 单容器、Deployment 单副本/`Recreate` 策略）保证同一数据目录只有一个写者。
+- **重复数据库写入进程检测与互斥（第四十六阶段更新）**：**已实现应用层数据目录独占锁**（`server/src/utils/singleInstanceLock.js`，见第 34 节）：数据库初始化前以原子 `mkdir(<dataDir>/.familyvault-instance.lock)`（0700）+ 属主文件 `owner.json`（pid、hostname、platform、boot_id、进程启动时刻 / `/proc/<pid>/stat` starttime、随机 nonce、数据目录、心跳时间、文件系统探测结果）获取独占锁；无法获得锁（其他实例存活/跨主机或共享卷/无法核实身份/共享文件系统/锁路径被篡改或损坏）时**拒绝启动**；写盘前复核锁仍归本进程（丢失/被替换则拒绝写入并进入只读降级，`/api/health` 返回 503）；仅在数据库正常落盘并 `db.close()` 后释放锁，数据库未正常关闭不释放锁，锁释放失败返回结构化失败并记录错误（进程以非零退出码退出），绝不伪报成功；异常退出（SIGKILL/断电）留下的陈旧锁只有同时满足「旧进程已证明死亡（Linux `/proc` starttime/boot_id/僵尸态）且心跳超过宽限期」才允许通过原子隔离接管，PID 仍存活/被复用/跨主机一律拒绝。**仍不支持多写者/多副本**：该锁是单实例启动门禁与写前守卫，不是多实例协调机制，也不改变 `sql.js` 整库内存写回架构；部署层仍必须保证单实例单写者（见 26.3）。人工处理与边界见第 34 节。
 - **未来迁移路径（本阶段不仓促实施）**：若需水平扩展，应先将会话/撤销状态与业务数据迁移到共享数据库（如 PostgreSQL/MySQL，`auth_sessions` 表 + 事务/行级撤销），或引入共享会话存储（如 Redis）承载 `sid` 撤销与登录限流计数，同时把媒体文件迁移到共享对象存储并加分布式锁/单写者写入；应用层所有实例每次请求实时查询共享撤销状态，负载均衡无需粘性会话。该迁移涉及数据一致性、故障降级与备份恢复方案重设计，应单独立项，不在本阶段用 Redis 或更换数据库仓促替代。
-- **验收方式**：`node --test server/tests/recovery-session-revocation.test.mjs`；`npm run docker:acceptance` 仍为单容器验证，不覆盖多实例（禁止拓扑）。
+- **验收方式**：`node --test server/tests/recovery-session-revocation.test.mjs`；`node --test server/tests/single-instance-lock.test.mjs`（单实例互斥/故障注入/真实双进程）；`npm run docker:acceptance` 仍为单容器验证，不覆盖多实例（禁止拓扑）。
 
 ### 14.4 第二十一阶段验收命令与发布前检查清单
 
@@ -821,7 +821,7 @@ node --test e2e/pwa-offline-e2e.test.mjs
 - [ ] 恢复后旧 JWT 与旧媒体 URL 均返回 401（`media-session-revoked`），用户重新登录后可正常访问家庭数据与媒体，家庭数据/媒体记录/照片未丢失，`.bak` 与 `.corrupt-*` 证据保留；
 - [ ] 撤销会话写盘失败时服务拒绝启动（非零退出、未监听端口），磁盘不出现“撤销仅改内存未落盘却已提供服务”的状态；故障解除后重启可凭 `.recovery-pending` 标记完成撤销；
 - [ ] 手工用离线快照替换数据库文件时，已在启动前创建 `<DATABASE_PATH>.recovery-pending` 标记触发强制撤销；
-- [ ] 部署保持单实例/单容器（未使用 `--scale`、Kubernetes `replicas>1`、多主机共享卷或重叠滚动更新）；已知服务端不提供重复写者自动检测，由编排保证单写者；
+- [ ] 部署保持单实例/单容器（未使用 `--scale`、Kubernetes `replicas>1`、多主机共享卷或重叠滚动更新）；服务端启动时通过数据目录独占锁拒绝并发写者（见第 34 节），部署仍须保证单写者；
 - [ ] 已完成服务端/客户端全量、会话撤销、媒体授权、数据库备份恢复、浏览器 E2E、Staging 真实进程恢复、Node 24/26、Docker 部署验收、Android API 26/34/36，等待技术负责人独立复核。
 
 ## 15. 第二十二阶段：恢复标记的崩溃持久化加固
@@ -1362,7 +1362,7 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 
 ### 26.3 单实例、共享卷与并发写入的部署要求
 
-应用层为单进程 `sql.js` 内存数据库 + 快照写回，**仅支持单实例单写者，不提供跨进程写锁或重复写者自动检测**；以下为部署方必须保证的宿主级约束（应用无法替代）：
+应用层为单进程 `sql.js` 内存数据库 + 快照写回，**仅支持单实例单写者**。第四十六阶段起应用层已实现进程级数据目录独占锁（初始化前获取、写前复核、正常关闭后释放、异常退出安全接管、共享文件系统拒绝，见第 34 节），但锁只是单实例门禁与误配防护，不能把多副本/共享卷拓扑变为受支持形态；以下为部署方必须保证的宿主级约束（应用锁无法替代）：
 
 1. 每个数据卷只运行一个服务实例；不要使用多副本、多容器或横向扩容共享同一数据卷；若需高可用或多写者，须另行设计协调方案，不得在当前架构上直接叠加副本。
 2. 迁移必须在服务停止后执行（`docker compose down`，保留卷），迁移完成并以成功标记确认后再启动服务；禁止服务运行期间执行迁移或手工改动卷内文件。
@@ -1375,6 +1375,7 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 - **并发迁移进程**：活动锁存在时后续迁移在预检阶段拒绝（`已有活动迁移进程持有锁`），不破坏锁、数据与既有备份；锁持有进程成功完成后正常写入标记并删除锁。
 - **迁移期间文件被并发修改**：所有权修改后重新计算清单哈希，与迁移前基线不一致即报「迁移后文件内容哈希与迁移前不一致」，回滚属主、不提交成功标记并保留备份；若回滚后发现内容仍与基线不一致，`rollback.status=rollback-incomplete` 并记录 `hash-mismatch-after-rollback`，不会将回滚误报为完整成功；被改写内容需从备份恢复。
 - **备份期间源文件被改**：备份复制后逐文件哈希与基线比对，不一致在修改原始数据卷之前即失败退出。
+- **应用层单实例锁（第四十六阶段）**：第二个并发启动的实例在 `initDatabase()` 之前被拒绝（`INSTANCE_LOCK_HELD` / `INSTANCE_LOCK_HELD_OTHER_HOST` / `INSTANCE_LOCK_HELD_UNVERIFIED` 等），不会打开数据库文件；锁丢失或被替换后写盘前复核失败，写操作返回 503 且进入只读降级（原因 `instance-lock-lost`）；锁释放失败返回 `{ ok:false, code, message }` 并记录 `lock_release_failed`，进程以非零码退出。应用层锁不替代 26.3 的独占卷与停服迁移要求。
 - **残余窗口（P3）**：迁移后哈希复核通过至原子提交成功标记之间的短窗口内，同 UID 写者若再次改写内容不会被迁移感知；应用无法阻止同 UID/共享卷写者直接修改文件。按 26.3 独占卷与停服迁移规避。
 
 ### 26.5 依赖告警复核（第三十三阶段）
@@ -1406,8 +1407,8 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
 ### 27.3 SQLite/sql.js 单实例部署边界（复核结论）
 
 - 实际部署配置为单服务、单容器、单进程（`docker-compose.yml` 仅 `familyvault` 一个服务、无 `deploy.replicas`/`--scale`、单一命名卷 `familyvault-data:/app/data`、`user 10001:10001`；`Dockerfile` 运行阶段 `USER familyvault`、`VOLUME /app/data`、单一 `CMD node server/src/app.js`、无 pm2/cluster）。本阶段不更换数据库、不引入 Redis、不实现多实例。
-- 重复写者风险维持第 14 节与 26.3 的结论：应用不提供可靠的启动时重复写入检测；部署方必须保证同一数据卷仅一个写者（禁止副本、禁止多主机共享卷/NFS/SMB、禁止滚动更新期间新旧容器并行写入）。发布/回滚应采用「先停旧、再启新」策略。
-- 若同一数据卷被错误地并发写入，`sql.js` 整库快照写回可能互相覆盖；此类部署不属于受支持形态，健康检查无法识别外部写者，只能通过编排约束与 26.3 检查清单避免。
+- 第四十六阶段已实现应用层数据目录独占锁与写前复核（`server/src/utils/singleInstanceLock.js`，见第 34 节及 `server/tests/single-instance-lock.test.mjs`），对并发启动、陈旧锁恢复、PID 复用、锁被篡改/替换、不支持的共享文件系统均 fail-closed；但该锁仍不是多实例支持：部署方必须保证同一数据卷仅一个写者（禁止副本、禁止多主机共享卷/NFS/SMB、禁止滚动更新期间新旧容器并行写入），发布/回滚继续采用「先停旧、再启新」策略。
+- 若同一数据卷被错误地并发写入（例如绕过应用锁的外部脚本/其他程序直接写文件），`sql.js` 整库快照写回仍可能互相覆盖；应用锁只能覆盖遵守同一锁协议的 FamilyVault 进程，无法约束任意外部写者。此类部署不属于受支持形态，只能通过编排约束、26.3 检查清单与本地块存储保证避免。
 
 ### 27.4 第三十五阶段新增测试
 
@@ -1495,3 +1496,52 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
   流程：真实 UI 注册/登录 → 原生 WebView Cookie 存储校验（`Secure`/`HttpOnly`/`SameSite=Lax`/`Path=/`/无 `Domain`）→ 原生 `CookieManager.getCookie(url)` 确认会话与 CSRF Cookie 存在并核对 SHA-256 摘要 → 专用后台线程 `CookieManager.getInstance().flush()` 同步落盘后复核摘要 → 立即 force-stop 并重启两次（不复制/不注入 Cookie、不重新登录）→ `/api/auth/me` 自动恢复 → UI 退出（服务端 `Max-Age=0` 删除 Cookie）→ 原生 `getCookie` 确认清除 → 再次 `flush()` → 重启确认旧 Cookie 不复活 → 旧 Cookie 重放 401 与 `auth_sessions` 撤销 → logcat 无崩溃。**不得以固定等待时间（如 38000ms）代替 `CookieManager.flush()`**。**WebView < 74 平台缺陷**：API 26 镜像自带 WebView 69（`69.0.3497.100`），其 `CookieManager.getCookie()` 使用默认 `net::CookieOptions`（排除 SameSite Cookie），对 `SameSite=Lax` 的 `__Host-fv_session`/`__Host-fv_csrf` 恒返回空（Chromium M74 起才显式设置 `SAME_SITE_STRICT` 上下文）；验收脚本按 `dumpsys webviewupdate` 探测版本，WebView ≥ 74（API 34/36）严格走 `getCookie` 校验，WebView < 74（API 26）仍调用并记录 `getCookie`，并在证据写入 `platformLimitation`（`code: webview-getcookie-excludes-samesite`），存在性由 `document.cookie`（非 HttpOnly CSRF，摘要比对）+ CDP 原生存储（会话+CSRF）+ `flush` 后 `run-as` 只读扫描 WebView Cookie SQLite 名称标记（证明落盘）+ 强杀重启后 `/api/auth/me` 200 共同确认；不得去掉 `SameSite=Lax` 或改用非官方 WebView APK 绕过。验收构建的原生桥 `__fvNativeCookieBridge` 只暴露 `fvInspectCookies`/`fvFlushCookies`（只返回 Cookie 名称、存在状态、长度与 SHA-256 摘要，不返回原始值，无写入接口），其中 `getCookie` 读取派发到主线程、`flush()` 在专用后台线程 `fv-cookie-io` 执行；`scripts/android-build-acceptance.mjs` 扫描 Debug/Release APK 与 AAB 的 dex 标记，确保正式构建不包含该接口。**验收桥构建隔离（收尾补强）**：`client/android/app/build.gradle` 仅接受显式 `-PfvAcceptanceCookieBridge=true` 的 Debug 任务，不再支持 `FV_ACCEPTANCE_COOKIE_BRIDGE` 环境变量，并显式拒绝 `FV_ACCEPTANCE_COOKIE_BRIDGE`、`ORG_GRADLE_PROJECT_fvAcceptanceCookieBridge`、`-DfvAcceptanceCookieBridge` 等隐式通道；任何 Release 构建（`assembleRelease`、`bundleRelease`、`assemble`/`build` 等聚合任务带出的 Release 变体）在配置期与任务图期双重失败（标记 `FV_ACCEPTANCE_COOKIE_BRIDGE_RELEASE_BLOCKED`），失败发生在任务执行前且不产出 Release APK/AAB。`scripts/android-build-acceptance.mjs --release` 执行真实反向验证（验收 Debug 可启用且有桥标记、无参数重建普通 Debug 无桥、上述各类 Release 请求全部失败且无产物残留），结果写入 `client/android/app/build/bridge-boundary-evidence.json` 并作为 `android-bridge-boundary-evidence` artifact 上传；构建后 dex 扫描保留为第二道防线，不得放宽。证据文件 `cookie-webview-evidence.json`、`cookie-webview-logcat.txt`、截图与 `result.json` 全部脱敏（Set-Cookie/CDP Cookie 值仅保留 SHA-256 摘要与安全属性；日志中 JWT/Cookie 赋值替换为摘要占位；写入后对含截图的输出目录执行敏感信息扫描并记录 `artifactScan`）。API 26/34/36 分别执行，任一 API 失败不得宣称通过；**若测试环境无法满足 Secure Cookie 条件，必须报告并修复环境，禁止关闭 Secure 或放宽生产白名单**。
 - **CSRF 轮换契约**：`POST /api/auth/csrf/rotate` 在 `cookie`/`both` 且 Cookie 认证下签发新 CSRF 令牌（与会话 Cookie 分离、非 HttpOnly），旧令牌立即失效；轮换失败不得撤销或清除有效会话；客户端通过 `refreshCsrfToken()` 刷新。多标签页以服务端会话状态为唯一事实源，旧响应不得覆盖新会话的 CSRF 状态。
 - **未验证项如实标注**：原生 Safari 真机、Android Chrome 设备级、iOS WKWebView 真机（无 `client/ios` 工程）仍为未验证；Playwright WebKit 不得标记为 Safari 真机验收。
+
+
+---
+
+## 34. 第四十六阶段：SQLite/sql.js 单实例进程级互斥锁与 API 26 SystemUI 状态机运维约束
+
+### 34.1 单实例互斥锁协议（`server/src/utils/singleInstanceLock.js`）
+
+- **锁位置与内容**：数据目录下 `.familyvault-instance.lock/`（目录 0700，POSIX 仅当前 UID 可处理）+ `owner.json`（0600；字段：`kind`、`schema:1`、`pid`、`hostname`、`platform`、`dataDir`、`databasePath`、`nonce`(32 hex)、`acquiredAtMs`、`heartbeatAtMs`、`heartbeatSeq`、`processStartTicks`、`bootId`、`identityMethod`、`appVersion`、`uid`、`filesystem{type,mountPoint,supported,verified,reason}`）。文件内容不含任何密钥、用户数据或业务数据。
+- **获取时机**：`getDatabase()`/`initDatabase()` 在打开/创建 `database.sqlite` 之前调用 `acquireInstanceLock()`；`startServer()` 在权限门禁与配置校验后先执行预检（`preflightSingleInstanceEnvironment()`，不创建锁）再初始化数据库。无法获得锁直接抛错拒绝启动，不监听端口。
+- **原子获取**：`mkdir(lockDir, 0700)` 原子性由 POSIX/Windows 内核保证（`EEXIST` 即冲突）；随后以 `O_EXCL` 写 `owner.json.tmp-*` → 逐字节写入 → `fsync` → `rename` → 读回复核 `nonce/pid/acquiredAtMs` → 目录 `fsync`（不支持目录 fsync 的平台记录 `directorySync.ok=false` 并在启动日志留痕，不静默宣称持久）。
+- **失败拒绝类别（`InstanceLockError.code`）**：`INSTANCE_LOCK_HELD`（同机进程存活或身份无法证明死亡）、`INSTANCE_LOCK_HELD_UNVERIFIED`（非 Linux/无法核实启动身份，fail-closed）、`INSTANCE_LOCK_HELD_OTHER_HOST`（hostname 不同且不能证明同一内核启动，拒绝共享卷/其他容器/其他主机）、`INSTANCE_LOCK_PATH_INVALID`（锁路径为文件/符号链接）、`INSTANCE_LOCK_OWNER_MISSING`/`INSTANCE_LOCK_OWNER_CORRUPT`（`owner.json` 缺失/损坏/字段不全/非普通文件）、`INSTANCE_LOCK_INSECURE_PERMISSIONS`（权限位或属主 UID 异常，POSIX）、`INSTANCE_LOCK_FOREIGN_DATA_DIR`（记录的数据目录与当前路径指向同一物理目录但路径写法/挂载不同，无法排除旧实例仍在写入）、`INSTANCE_LOCK_UNSUPPORTED_FILESYSTEM`、`INSTANCE_LOCK_CREATE_FAILED`、`INSTANCE_LOCK_WRITE_FAILED`、`INSTANCE_LOCK_VERIFY_FAILED`、`INSTANCE_LOCK_STALE_TAKEOVER_FAILED`、`INSTANCE_LOCK_TAKEOVER_CONFLICT`、`INSTANCE_LOCK_CONTENDED`、`INSTANCE_LOCK_MISSING`/`INSTANCE_LOCK_NOT_OWNED`/`INSTANCE_LOCK_RELEASE_FAILED`/`INSTANCE_LOCK_ALREADY_RELEASED`。`FAMILYVAULT_DISABLE_INSTANCE_LOCK` 开关不存在，若设置 `=1` 启动预检直接拒绝。
+- **心跳**：持有期间每 `FAMILYVAULT_LOCK_HEARTBEAT_MS`（默认 1000ms，unref 定时器）原子重写 `owner.json` 的 `heartbeatAtMs/heartbeatSeq`；心跳写失败记录 `heartbeat_failed` 错误日志，后续写盘复核/健康检查会暴露锁丢失。
+- **既往属主存活判定（不把“PID 不存在”当作唯一依据）**：同 hostname 时 Linux 读取 `/proc/<pid>/stat` 第 22 字段 starttime 与 boot_id，并结合僵尸态 `Z/X`：只有 `process-not-found`、`zombie-or-dead`、`boot-changed`、`pid-reused`（同 PID 启动时刻不同）才判定死亡；`identity-match` 或无法核实（`identity-unverified`/`liveness-unknown`）一律视为仍占用。非 Linux 平台无跨进程启动身份时 fail-closed（`kill(pid,0)` 仅在确认 `ESRCH` 且心跳过期后才判定陈旧）。
+- **陈旧锁安全接管**：仅在已证明旧属主死亡且 `now - heartbeatAtMs >= FAMILYVAULT_LOCK_STALE_MS`（默认 3000ms）后，先 `rename(lockDir, lockDir.stale-<pid>-<hex>)` 原子隔离 → 复核隔离目录内 `owner.json` 的 `nonce/pid/acquiredAtMs` 与观察值一致（不一致说明并发新锁已建立：恢复原位并抛 `INSTANCE_LOCK_TAKEOVER_CONFLICT`）→ 重新原子 `mkdir` 获取新锁（并发者仅一个成功）→ 清理隔离目录（清理失败保留证据并告警）。绝不直接删除他人锁路径。
+- **容器重建（同机同内核）**：容器 hostname 默认等于容器 ID（重建后变化）；当 hostname 不同但 `boot_id` 相同（同一主机/内核启动，非跨主机共享卷）时，不直接放行，而是按上述存活判定与心跳过期规则处理：存活容器（PID 复用判定 + 心跳持续刷新）会以 `INSTANCE_LOCK_HELD` 拒绝第二个容器，仅当旧容器已死亡且心跳过期才允许安全接管。跨主机（boot_id 不同或无法核实）仍为 `INSTANCE_LOCK_HELD_OTHER_HOST`。
+- **复制/恢复目录带来的外来锁**：`owner.json.dataDir` 与当前数据目录不同的合法锁记录，若两目录非同一物理目录（POSIX `dev:ino`；其他平台 `realpath`），说明锁是随目录复制/恢复带入的残留（不保护当前目录）：隔离到 `.foreign-*`、复核记录一致后清理，并记录 `instance-lock` 告警后重新获取；若两路径指向同一物理目录（路径别名/挂载变化），抛 `INSTANCE_LOCK_FOREIGN_DATA_DIR` 拒绝启动，需人工核实。
+- **写前复核**：`saveDatabase()` 每次写盘前、`runPersistedMutation()` 修改前都调用 `verifyInstanceLockHeld()` 复核锁目录存在、owner.json 的 `nonce/pid/hostname/acquiredAtMs` 与当前句柄一致；失败则拒绝写盘/修改，进入只读降级（`persistenceState.degraded=true, degradedReason='instance-lock-lost', lockLost=true`），`/api/health` 返回 503，后续写入在预检前被拒绝。
+- **正常关闭与释放顺序**：`SIGTERM/SIGINT` → 停止接收新请求 → 等待/收敛连接（最多 1.5s 后关闭空闲与在途连接）→ `closeDatabase()`：先 `saveDatabase()` 落盘 → 再 `db.close()` → 两者都成功后才 `releaseInstanceLock()` 删除锁目录并复核已不存在。落盘或 `db.close()` 失败时**不释放锁**；释放前复核锁仍归本进程（否则拒绝删除他人新锁）；删除失败/复核仍存在时返回 `{ ok:false, code, message }` 并记录 `lock_release_failed`，主进程以退出码 1 退出；标准退出钩子只清理非数据库托管的独立锁，数据库托管锁绝不在 `exit` 时自动释放。
+- **异常退出恢复**：`SIGKILL`/断电不会执行释放，锁目录与最后心跳保留；下次启动经「存活判定 + 心跳过期 + 原子隔离接管」自动恢复，或按错误码人工处理。
+- **共享文件系统**：Linux 读取 `/proc/mounts` 定位数据目录挂载类型，`nfs/nfs4/cifs/smb3/smbfs/ceph/cephfs/glusterfs/afs/9p/v9fs/vboxsf/davfs/fuse.*` 等一律 `INSTANCE_LOCK_UNSUPPORTED_FILESYSTEM` 拒绝启动；非 Linux 或挂载表不可读时在锁记录与启动日志中标记 `verified:false, type:'unverified'`（由部署保证本地块存储），不静默宣称已验证。
+- **可调环境变量**：`FAMILYVAULT_LOCK_HEARTBEAT_MS`（心跳间隔，默认 1000）、`FAMILYVAULT_LOCK_STALE_MS`（陈旧宽限，默认 3000）。不得通过调大宽限或关闭锁来掩盖并发部署问题。
+
+### 34.2 人工处理流程（拒绝启动/锁残留）
+
+1. 先读取错误码与日志 `scope:"single-instance-lock"` 事件（`lock_acquired`、`heartbeat_failed`、`lock_release_failed`、`lock_lost_write_refused`、`instance_lock_held`）与锁目录 `<dataDir>/.familyvault-instance.lock/owner.json`（只读查看 pid/hostname/acquiredAt/heartbeatAtMs/dataDir）。
+2. `INSTANCE_LOCK_HELD*`：确认是否存在仍在运行/心跳仍在刷新的实例（同机核对 pid 对应进程命令行与锁记录 hostname）；**不得在旧实例仍存活时删除锁目录**；先正常停止旧实例（`docker compose stop`/SIGTERM），待其完成优雅关闭并释放锁后再启动新实例。
+3. `INSTANCE_LOCK_OWNER_MISSING/CORRUPT/PATH_INVALID/INSECURE_PERMISSIONS/FOREIGN_DATA_DIR`：视为需要人工核实的异常（可能被篡改、半写入、属主/权限异常或挂载路径变化）。停止服务、隔离备份整个数据目录后，人工确认无活动写者再删除锁目录并启动；不要保留被篡改的锁目录继续运行。
+4. `INSTANCE_LOCK_UNSUPPORTED_FILESYSTEM`：把 SQLite 数据目录迁移到本地块存储/本地命名卷后再启动；不得改用共享卷并绕过锁。
+5. 锁释放失败（`lock_release_failed`）：核对锁目录属主/挂载状态/磁盘只读，修复后重新执行一次正常停服，或按第 2 步确认无活动进程后人工清理；锁未释放期间不得以忽略错误的方式重复启动。
+6. 容器重建场景：`docker compose down`（发送 SIGTERM，应用完成落库、关闭数据库并释放锁）后 `up -d` 为推荐流程；被 `docker kill`/`SIGKILL` 强停的旧容器留下的锁只会在新容器启动时经安全接管恢复（同机同 `boot_id` 且旧容器已死亡、心跳过期）。
+
+### 34.3 API 26 SystemUI 状态机（验收脚本）
+
+- 验收脚本（`scripts/android-emulator-acceptance.mjs`）**全文件对 SystemUI 不再有 `am force-stop` 调用**，也不再在 API 26 权限步骤 `pm disable-user/pm enable com.android.systemui`；崩溃弹窗处理只点击 `Close app`（不点 `Wait`）。
+- 恢复判定以 `dumpsys activity services com.android.systemui` 解析结果为准：`SystemUIService` 必须运行在 `com.android.systemui` 应用进程上且 `KeyguardService` 的 `ServiceRecord` 满足 `received===true || hasBound===true`（且非 `restarting`）；状态分为 `bound`、`service-unbound`、`starting`、`restarting`、`process-only`（仅 pid 存在，视为未恢复）、`unverified`（dumpsys 不可读，fail-closed）、`dead`。
+- `restoreSystemUiAfterPermissionStep` / `resolveSystemUiRecovery` 在每次恢复窗口内跨 settle 间隔复核 `pid + ProcessRecord hash` 保持一致，检测 PID 复用与再次崩溃；失败分类包括 `pid-reuse`、`crash-loop`、`process-without-services`、`service-unbound`、`no-process`、`restarting`、`unverified`、`timeout`。权限弹窗拒绝后与授权后录音前（`prepareAppInteraction({ verifySystemUi: true })`）均以恢复成功作为前置门禁，恢复失败该项判失败，不继续执行后续步骤。
+- 相关回归测试：`node --test server/tests/android-emulator-acceptance.test.mjs`（含旧进程死亡→新 PID 未绑定→检查→绑定成功→再次崩溃→最终稳定绑定且全程不杀新进程的竞态用例、PID 存在但服务不存在、服务已绑定但焦点未恢复等）。
+
+### 34.4 第四十六阶段验收命令
+
+```bash
+node --test server/tests/single-instance-lock.test.mjs
+node --test server/tests/deployment-single-instance-r35.test.mjs
+node --test server/tests/android-emulator-acceptance.test.mjs
+node --test server/tests/recovery-session-revocation.test.mjs
+node --test server/tests/persistence-health-r35.test.mjs
+# 完整 CI 矩阵见 .github/workflows/ci.yml（含真实双进程锁测试、Android API 26/34/36 与各平台 E2E）
+```

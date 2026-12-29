@@ -44,6 +44,16 @@ import {
   isKeyguardShowing,
   wakeDeviceForInteraction,
   restoreSystemUiAfterPermissionStep,
+  resolveSystemUiRecovery,
+  waitForPermissionDialog,
+  SYSTEM_UI_PROBE_CMD,
+  parseSystemUiServiceDump,
+  classifySystemUiProbe,
+  probeSystemUiState,
+  detectCrashDialogNodes,
+  dismissSystemUiCrashDialogOnce,
+  classifySystemUiRecoveryFailure,
+  prepareAppInteraction,
   isTransientAdbFailure,
   NATIVE_COOKIE_BRIDGE,
   NATIVE_BRIDGE_MARKERS,
@@ -57,7 +67,12 @@ import {
   summarizeNativeInspect,
   sanitizeSensitiveText,
   scanSensitiveText,
-  scanArtifactDirectory
+  scanArtifactDirectory,
+  androidBuildOverlayJournalPath,
+  writeAndroidBuildOverlayJournal,
+  readAndroidBuildOverlayJournal,
+  clearAndroidBuildOverlayJournal,
+  recoverAndroidBuildOverlay
 } from '../../scripts/android-emulator-acceptance.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -93,7 +108,9 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
   assert.match(src, /Network\.getAllCookies/, '必须通过 CDP 读取 Android 原生 WebView Cookie 存储')
   assert.match(src, /res\.getHeader\('set-cookie'\)/, 'CDP responseReceived 不含 Set-Cookie，必须记录真实 HTTPS 响应实际写出的 Set-Cookie 头')
-  assert.match(src, /am force-stop com\.android\.systemui/, 'API 26 停用 SystemUI 后必须强制停止已运行进程，避免崩溃弹窗循环遮挡权限弹窗')
+  // 第四十六阶段：彻底移除对 SystemUI 的 force-stop（会命中 AMS 刚 fork 的新进程并留下无服务僵尸）
+  assert.doesNotMatch(src, /am force-stop com\.android\.systemui/, '验收脚本不得对 SystemUI 执行任何 force-stop（包括权限弹窗循环与恢复流程）')
+  assert.doesNotMatch(src, /device\.shell\(`?['"]am force-stop com\.android\.systemui/, '不得通过 adb shell 强停 SystemUI')
   assert.match(src, /__fvRecProbe/, '录音上传前必须通过测试探针确认 MediaRecorder 已启动并产生首个非空分片，避免未就绪即停止')
   // 第四十一阶段补修：持久化必须由原生 CookieManager.flush() 同步，不得以固定等待作为判据
   assert.doesNotMatch(src, /waitCookieStoreDurable/, '不得保留固定等待批量提交窗口的旧实现')
@@ -155,7 +172,7 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(ciYml, /--cookie-acceptance --run --api-level/, 'CI 运行步骤必须使用 --cookie-acceptance --run --api-level')
   assert.doesNotMatch(ciYml, /--cookie-webview\b/, 'CI 不得引用不存在的 --cookie-webview 参数')
   assert.doesNotMatch(src, /AUTH_COOKIE_SECURE.*'false'/, '不得为通过验收关闭 Secure')
-  assert.match(src, /await prepareAppInteraction\(device, \{ systemUiDisabled: recordStepSystemUiDisabled/, '录音上传前必须把应用稳定带到可交互前台，避免失焦/后台 Activity 下 WebView 权限结果被延迟导致 getUserMedia 挂起')
+  assert.match(src, /await prepareAppInteraction\(device, \{ verifySystemUi: Number\(apiLevel\) === 26, label: '授权后录音前' \}\)/, '录音上传前必须把应用稳定带到可交互前台（API 26 先核实 SystemUI 服务绑定），避免失焦/后台 Activity 下 WebView 权限结果被延迟导致 getUserMedia 挂起')
   assert.match(src, /isAppInForeground/, '前台判定必须基于系统窗口焦点（mCurrentFocus），不得凭应用内状态或仅 ResumedActivity 推断')
   assert.match(src, /dismissSystemCrashDialogs/, '交互前必须关闭可能抢占焦点的系统崩溃弹窗')
   assert.match(src, /wakeDeviceForInteraction\(device\)/, '交互前必须先唤醒可能休眠的设备（KEYCODE_WAKEUP），避免恢复后立即被暂停')
@@ -163,12 +180,25 @@ test('第四十一阶段 Cookie WebView 验收：HTTPS localhost 隔离源、原
   assert.match(src, /isKeyguardShowing\(device\)/, '解锁前后必须只读探测锁屏状态，不能用未知状态冒充已解锁')
   assert.match(src, /device\.keyevent\(82\)/, '锁屏态必须使用与用户输入等价的 MENU 键解锁（幂等且无需额外权限）')
   assert.match(src, /startApp\(20000\)/, '交互恢复中的 am start 必须设置单轮超时，避免锁屏态每轮挂起 60s 掩盖失败阶段')
-  assert.match(src, /restoreSystemUiAfterPermissionStep\(device\)/, 'API 26 权限弹窗验证后必须恢复 SystemUI，避免权限弹窗在 SystemUI 停用/被杀状态关闭后陷入恢复即暂停的失焦态')
-  assert.match(src, /const stalePid = readPid\(\)/, 'SystemUI 恢复必须先识别可能残留的旧进程，不能只凭 pidof 有值就判恢复成功')
-  assert.match(src, /pid !== stalePid/, 'SystemUI 恢复必须等到与残留 pid 不同的新进程')
-  assert.match(src, /pid === candidate/, 'SystemUI 恢复必须确认新进程在 settle 间隔内稳定存在（排除重启即崩溃循环）')
-  assert.doesNotMatch(src, /if \(systemUiDisabled && String\(device\.shell\('pidof com\.android\.systemui'\)/, 'prepareAppInteraction 不得在轮询中反复 force-stop SystemUI（会制造无服务的僵尸进程并使锁屏无法恢复）')
-  assert.match(src, /SystemUI 再次恢复仍未检测到稳定新进程/, '交互准备失败诊断必须如实标注 SystemUI 恢复未确认稳定，不得静默放行')
+  // 第四十六阶段：SystemUI 恢复以服务绑定（SystemUIService + KeyguardService）为唯一判据，状态机覆盖
+  // 进程重启 / PID 复用 / 服务未绑定 / 崩溃循环（僵尸态）/ dumpsys 不可读，并且只点击 Close app、零 force-stop。
+  assert.match(src, /resolveSystemUiRecovery\(device, \{ maxAttempts: 2, retryGapMs: 1500 \}\)/, 'API 26 权限弹窗验证后必须经有限次服务绑定确认 SystemUI 恢复，并用同一确认作为录音前的前置门禁')
+  assert.match(src, /export async function restoreSystemUiAfterPermissionStep\(device, \{/, 'SystemUI 恢复判定必须以服务绑定状态机导出供单测/竞态回归验证')
+  assert.match(src, /pidof com\.android\.systemui; echo __FV_SYSTEMUI_SERVICES__; dumpsys activity services com\.android\.systemui/, 'SystemUI 探针必须同时读取 pidof 与 dumpsys activity services（核实服务绑定，不能只看 pid）')
+  assert.match(src, /export function parseSystemUiServiceDump\(/, '必须解析 SystemUIService 与 KeyguardService 的 ServiceRecord')
+  assert.match(src, /export function classifySystemUiProbe\(/, '必须按服务绑定状态区分 bound/starting/restarting/process-only/unverified/dead')
+  assert.match(src, /code === 'bound'|state: 'bound'|state === 'bound'/, '只有服务稳定绑定的状态才可判定恢复成功')
+  assert.match(src, /kgConnected = kg \? \(kg\.received === true \|\| kg\.hasBound === true\)/, 'KeyguardService 必须核验 received 或 hasBound 的实际连接状态')
+  assert.match(src, /pidReuseDetected/, '必须检测同一 pid 对应不同 SystemUI ProcessRecord 的 PID 复用')
+  assert.match(src, /'process-without-services'/, '必须单独识别“进程存在但服务不存在”的僵尸态')
+  assert.match(src, /'crash-loop'/, '必须单独识别 SystemUI 崩溃循环')
+  assert.match(src, /'service-unbound'/, '必须单独识别服务未绑定')
+  assert.match(src, /export async function waitForPermissionDialog\(/, '权限弹窗与 SystemUI 崩溃弹窗必须由独立状态机处理')
+  assert.match(src, /dismissSystemUiCrashDialogOnce\(device, dialogNodes\)/, '崩溃弹窗必须由统一函数处理（只点击 Close app，不得含 Wait，不得 force-stop）')
+  assert.match(src, /detectCrashDialogNodes/, '崩溃弹窗识别必须集中到统一函数')
+  assert.match(src, /SystemUI 恢复失败（\$\{recovered\.reason\}）/, 'SystemUI 恢复失败必须明确失败并携带失败归类，不得伪造成功')
+  assert.match(src, /SystemUI state=\$\{sysUiProbe\.state\} pid=\$\{sysUiProbe\.pid \|\| 'none'\}/, '交互准备失败诊断必须输出服务绑定状态（state/pid）而非仅 pidof')
+  assert.match(src, /'SystemUI 已确认恢复：'|\`SystemUI 已确认恢复：\$\{recovered\.message\}；\`/, '恢复成功必须记录服务绑定确认信息')
   assert.match(src, /mWakefulness=/, '前台准备失败诊断必须包含电源/唤醒状态，便于区分休眠与窗口失焦')
   assert.match(src, /collectInteractionDiagnostics\(device\)/, '前台准备失败必须采集电源/窗口策略/Activity 栈诊断，区分休眠、锁屏遮挡与栈状态卡死')
   assert.match(src, /failure-system-state\.json/, 'Bearer 验收失败现场必须落盘完整系统状态（电源/窗口策略/Activity 栈）供复核')
@@ -375,75 +405,367 @@ test('交互前唤醒解锁（API 26 修复）：锁屏显示时用幂等用户�
   assert.equal(isKeyguardShowing(failing), null, '读取失败必须返回未知，不得猜测为已解锁')
 })
 
-test('权限弹窗验证后恢复 SystemUI（API 26 失焦态修复）：必须清掉残留僵尸进程并确认稳定的新进程，失败交由 finally 复核', async () => {
-  // 常规：无残留进程，先 pm enable，再等待新进程连续两次稳定读数
+// ===== 第四十六阶段：SystemUI 服务绑定状态机 / 竞态回归 / 崩溃弹窗状态机测试 =====
+const SYSTEM_UI_MARK = '__FV_SYSTEMUI_SERVICES__'
+
+function svcRecord(component, { hash = 'aaaa111', pid = '', restarting = false, requested = true, received = true, hasBound = false } = {}) {
+  const lines = [
+    `  * ServiceRecord{${hash} u0 com.android.systemui/${component}}`,
+    '    intent={act=android.intent.action.MAIN}',
+    '    packageName=com.android.systemui',
+    '    processName=com.android.systemui'
+  ]
+  if (pid) lines.push(`    app=ProcessRecord{${hash} ${pid}:com.android.systemui/u0a28}`)
+  lines.push(`    restarting=${restarting} requested=${requested} received=${received} hasBound=${hasBound}`)
+  return lines.join('\n')
+}
+
+function systemUiProbeOutput(pid, records = []) {
+  return {
+    status: 0,
+    stdout: `${pid ? `${pid}\n` : ''}${SYSTEM_UI_MARK}\nACTIVITY MANAGER SERVICES (dumpsys activity services)\n  User 0 active services:\n${records.join('\n')}\n`,
+    stderr: ''
+  }
+}
+
+const systemUiBoundProbe = (pid, hash = 'a1b2c3', kg = {}) => systemUiProbeOutput(pid, [
+  svcRecord('.SystemUIService', { hash, pid }),
+  svcRecord('.keyguard.KeyguardService', { hash, pid, ...kg })
+])
+
+const systemUiUnboundProbe = (pid, hash = 'a1b2c3') => systemUiProbeOutput(pid, [
+  svcRecord('.SystemUIService', { hash, pid }),
+  svcRecord('.keyguard.KeyguardService', { hash, pid, requested: true, received: false, hasBound: false })
+])
+
+// 可编排的假设备：SYSTEM_UI_PROBE_CMD 返回脚本化探针结果，其余 shell 返回空成功；
+// 记录全部 shell 调用 / 点击 / 按键，用于证明流程从未 force-stop 或启停 SystemUI。
+function makeSystemUiDevice({ probes, uiDumps = () => [], focus = () => '' } = {}) {
   const calls = []
-  let pidChecks = 0
-  const dev = {
-    shell: cmd => {
+  const taps = []
+  const keys = []
+  let probeIndex = 0
+  let dumpIndex = 0
+  return {
+    calls,
+    taps,
+    keys,
+    shell(cmd) {
       calls.push(cmd)
-      if (cmd === 'pidof com.android.systemui') {
-        pidChecks += 1
-        return { status: 0, stdout: pidChecks >= 2 ? '1234\n' : '', stderr: '' }
+      if (cmd === SYSTEM_UI_PROBE_CMD) {
+        const r = typeof probes === 'function' ? probes(probeIndex) : probes[Math.min(probeIndex, probes.length - 1)]
+        probeIndex += 1
+        return r
       }
       return { status: 0, stdout: '', stderr: '' }
+    },
+    focusInfo() { return typeof focus === 'function' ? focus() : focus },
+    uiDump() {
+      const nodes = typeof uiDumps === 'function' ? uiDumps(dumpIndex) : (uiDumps[dumpIndex] || [])
+      dumpIndex += 1
+      return nodes
+    },
+    tap(x, y) { taps.push([x, y]) },
+    keyevent(k) { keys.push(k) }
+  }
+}
+
+test('SystemUI 服务探针解析与状态归类（R46）：以 SystemUIService/KeyguardService 实际绑定为准，不把 pidof 当作恢复', () => {
+  const dump = [
+    'ACTIVITY MANAGER SERVICES (dumpsys activity services)',
+    '  User 0 active services:',
+    svcRecord('.SystemUIService', { hash: '5f3a2c1', pid: '8041' }),
+    svcRecord('.keyguard.KeyguardService', { hash: '5f3a2c1', pid: '8041', requested: true, received: true, hasBound: true })
+  ].join('\n')
+  const parsed = parseSystemUiServiceDump(dump)
+  assert.equal(parsed.systemUi.component, 'com.android.systemui/.SystemUIService')
+  assert.equal(parsed.systemUi.appPid, '8041')
+  assert.equal(parsed.systemUi.processRecordHash, '5f3a2c1')
+  assert.equal(parsed.keyguard.component, 'com.android.systemui/.keyguard.KeyguardService')
+  assert.equal(parsed.keyguard.received, true)
+  assert.equal(parsed.keyguard.hasBound, true)
+  // 已绑定：两个服务挂在当前 pid 且 Keyguard 绑定已建立
+  const bound = classifySystemUiProbe({ pids: ['8041'], services: parsed })
+  assert.equal(bound.state, 'bound')
+  assert.equal(bound.processRecordHash, '5f3a2c1')
+  // 兼容 ProcessRecord 的另一种打印格式（包名/uid pid=）
+  const alt = parseSystemUiServiceDump('  * ServiceRecord{abc123 u0 com.android.systemui/.keyguard.KeyguardService}\n    app=ProcessRecord{ff00aa com.android.systemui/10028 pid=9001}\n    restarting=false requested=true received=false hasBound=true')
+  assert.equal(alt.keyguard.appPid, '9001')
+  assert.equal(alt.keyguard.processRecordHash, 'ff00aa')
+  // hasBound=true（bind 路径）即视为实际连接
+  const bindOnly = classifySystemUiProbe({
+    pids: ['9001'],
+    services: {
+      systemUi: { component: 'com.android.systemui/.SystemUIService', appPid: '9001', processRecordHash: 'ff00aa', restarting: false, requested: false, received: false, hasBound: true },
+      keyguard: alt.keyguard
     }
-  }
-  const ok = await restoreSystemUiAfterPermissionStep(dev, { maxWaitMs: 2000, intervalMs: 5, settleMs: 1 })
-  assert.equal(ok, true)
-  assert.equal(calls[0], 'pm enable com.android.systemui', '必须先恢复 SystemUI 启用状态')
-  assert.ok(calls.filter(c => c === 'pidof com.android.systemui').length >= 2, '须等待 SystemUI 进程重新拉起')
-  assert.ok(!calls.includes('am force-stop com.android.systemui'), '无残留进程时不得多余 force-stop')
+  })
+  assert.equal(bindOnly.state, 'bound')
+  // Keyguard 未连接（received=false 且 hasBound=false）→ service-unbound
+  const unboundServices = parseSystemUiServiceDump([
+    svcRecord('.SystemUIService', { hash: '5f3a2c1', pid: '8041' }),
+    svcRecord('.keyguard.KeyguardService', { hash: '5f3a2c1', pid: '8041', requested: true, received: false, hasBound: false })
+  ].join('\n'))
+  assert.equal(classifySystemUiProbe({ pids: ['8041'], services: unboundServices }).state, 'service-unbound')
+  // pid 存活但两个服务均无记录 → process-only（R45 僵尸态必须被识别，绝不能算恢复）
+  assert.equal(classifySystemUiProbe({ pids: ['6994'], services: { systemUi: null, keyguard: null } }).state, 'process-only')
+  // 服务记录存在但未挂到当前 pid → starting；无 pid 但服务记录存在 → restarting
+  assert.equal(classifySystemUiProbe({ pids: ['8041'], services: parseSystemUiServiceDump(svcRecord('.SystemUIService', { hash: 'other', pid: '7000' })) }).state, 'starting')
+  assert.equal(classifySystemUiProbe({ pids: [], services: parsed }).state, 'restarting')
+  assert.equal(classifySystemUiProbe({ pids: [], services: { systemUi: null, keyguard: null } }).state, 'dead')
+  // dumpsys 不可读 → unverified（fail-closed，不得猜测已恢复）
+  assert.equal(classifySystemUiProbe({ pids: ['8041'], services: {}, dumpReadable: false }).state, 'unverified')
+  // probeSystemUiState 完整走一次 shell 探针命令
+  const dev = makeSystemUiDevice({ probes: [systemUiBoundProbe('8041', '5f3a2c1')] })
+  const probed = probeSystemUiState(dev)
+  assert.equal(probed.state, 'bound')
+  assert.equal(probed.pid, '8041')
+  assert.equal(dev.calls[0], SYSTEM_UI_PROBE_CMD)
+  // dumpsys 命令失败（status!=0）时输出即使含 pid 也只能是 unverified
+  const badDev = makeSystemUiDevice({ probes: [{ status: 1, stdout: `8041\n${SYSTEM_UI_MARK}\n`, stderr: 'injected' }] })
+  assert.equal(probeSystemUiState(badDev).state, 'unverified')
+})
 
-  // R45 真实失败现场：pidof 持续报告“已 force-stop 但进程仍存活”的残留 pid=6994（无 StatusBar/KeyguardService，
-  // 锁屏停死在 mKeyguardShowing=true）。必须先 force-stop 清掉残留，且只有出现不同于 6994 的新 pid 并稳定存在才判成功。
-  const staleCalls = []
-  let staleReads = 0
-  const staleDev = {
-    shell: cmd => {
-      staleCalls.push(cmd)
-      if (cmd === 'pidof com.android.systemui') {
-        staleReads += 1
-        if (staleCalls.filter(c => c === 'am force-stop com.android.systemui').length === 0) return { status: 0, stdout: '6994\n', stderr: '' }
-        return { status: 0, stdout: staleReads <= 3 ? '' : '7102\n', stderr: '' }
-      }
-      return { status: 0, stdout: '', stderr: '' }
+test('API 26 崩溃弹窗处理（R46）：只点击 Close app（不含 Wait），绝不 force-stop，关闭后抓住权限弹窗', async () => {
+  const waitBtn = { text: 'Wait', desc: '', bounds: [0, 0, 10, 10], center: [1, 1] }
+  const closeApp = { text: 'Close app', desc: '', bounds: [100, 880, 500, 940], center: [300, 910] }
+  // 同时存在 Wait 与 Close app 时，必须点 Close app（Wait 会保留崩溃进程阻止 AMS 重启）
+  const dev = makeSystemUiDevice({ probes: [systemUiProbeOutput('', [])] })
+  const res = dismissSystemUiCrashDialogOnce(dev, [{ text: 'System UI has stopped', desc: '', center: [5, 5] }, waitBtn, closeApp])
+  assert.equal(res.acted, true)
+  assert.deepEqual(dev.taps, [[300, 910]])
+  // 仅有 Wait 时绝不点击 Wait，退化为返回键 + CLOSE_SYSTEM_DIALOGS
+  const onlyWait = makeSystemUiDevice({ probes: [systemUiProbeOutput('', [])] })
+  const res2 = dismissSystemUiCrashDialogOnce(onlyWait, [{ text: 'System UI isn\'t responding', desc: '', center: [5, 5] }, { text: 'Wait', desc: '', center: [2, 2] }])
+  assert.equal(res2.acted, true)
+  assert.equal(onlyWait.taps.length, 0, '不得点击 Wait 保留崩溃进程')
+  assert.ok(onlyWait.keys.includes(4), '无 Close app 时退化为返回键')
+  assert.ok(onlyWait.calls.includes('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS'))
+  // 非崩溃弹窗不做任何动作
+  assert.equal(dismissSystemUiCrashDialogOnce(onlyWait, [{ text: 'Allow', desc: '', center: [1, 1] }]).acted, false)
+  assert.equal(detectCrashDialogNodes([{ text: 'Application Error' }]), true)
+  // 权限弹窗等待状态机：崩溃弹窗 → 点击 Close app → 500ms 后权限弹窗可见
+  const permissionNodes = [
+    { text: 'Allow FamilyVault to record audio?', desc: '', center: [50, 25] },
+    { text: 'DENY', desc: '', center: [50, 125] },
+    { text: 'ALLOW', desc: '', center: [50, 225] }
+  ]
+  let dumpIdx = 0
+  const waitDev = makeSystemUiDevice({
+    probes: [systemUiProbeOutput('', [])],
+    uiDumps: () => (dumpIdx++ === 0
+      ? [{ text: 'System UI has stopped', desc: '', center: [5, 5] }, waitBtn, closeApp]
+      : permissionNodes),
+    focus: () => 'mCurrentFocus=Window{5f7 u0 com.android.systemui/SystemUIErrorDialog}'
+  })
+  const waited = await waitForPermissionDialog(waitDev, { maxRounds: 5, pollMs: 1 })
+  assert.equal(waited.dialogDetected, true)
+  assert.equal(waited.stats.crashDialogEvents, 1)
+  assert.equal(waited.stats.crashDialogsDismissed, 1)
+  assert.ok(waited.stats.lastDismiss.startsWith('tap('))
+  assert.deepEqual(waitDev.taps, [[300, 910]], '只点击 Close app，不点击 Wait')
+  assert.equal(waited.stats.systemUiStates.length, 1)
+  assert.equal(waitDev.calls.some(c => /force-stop/.test(c)), false, '权限弹窗循环绝不能 force-stop SystemUI')
+  assert.equal(findDialogAction(waited.dialogNodes, 'deny').center[0], 50)
+})
+
+test('SystemUI 恢复竞态回归（R46）：旧进程死亡→新 PID 未绑定→进入检查→绑定成功→再次崩溃→最终稳定绑定；全程不杀新进程', async () => {
+  const dev = makeSystemUiDevice({
+    probes: [
+      systemUiProbeOutput('', []),                                  // 1 旧进程已死亡
+      systemUiUnboundProbe('8200', 'c1c1c1'),                        // 2 AMS 创建新 PID，服务尚未绑定
+      systemUiBoundProbe('8200', 'c1c1c1'),                          // 3 系统服务绑定成功
+      systemUiProbeOutput('8300', [                                  // 4 SystemUI 再次崩溃，AMS 创建 8300（Keyguard 尚未绑定）
+        svcRecord('.SystemUIService', { hash: 'd2d2d2', pid: '8300' }),
+        svcRecord('.keyguard.KeyguardService', { hash: 'c1c1c1', pid: '8200', requested: true, received: false, hasBound: false })
+      ]),
+      systemUiBoundProbe('8300', 'd2d2d2'),                          // 5 服务绑定到新进程
+      systemUiBoundProbe('8300', 'd2d2d2'),                          // 6 settle 稳定复核
+      systemUiBoundProbe('8300', 'd2d2d2')                           // 7 确认探针
+    ]
+  })
+  const r = await restoreSystemUiAfterPermissionStep(dev, { maxWaitMs: 2000, intervalMs: 2, settleMs: 1 })
+  assert.equal(r.ok, true)
+  assert.equal(r.reason, 'bound')
+  assert.equal(r.pid, '8300')
+  assert.equal(r.pidReuseDetected, false)
+  assert.deepEqual(r.observations.map(o => o.state), ['dead', 'service-unbound', 'bound', 'service-unbound', 'bound', 'bound'])
+  // 新 PID 尚未完成服务绑定时进入检查：不得判成功，也不得杀掉刚 fork 的新进程
+  assert.equal(r.observations[1].state, 'service-unbound')
+  assert.equal(r.observations[1].pid, '8200')
+  assert.equal(dev.calls.some(c => /force-stop|pm enable|pm disable/.test(c)), false, '恢复流程不得 force-stop/启停 SystemUI')
+  assert.equal(dev.taps.length, 0)
+  assert.ok(dev.calls.every(c => c === SYSTEM_UI_PROBE_CMD), '恢复判定只做只读服务探针')
+})
+
+test('SystemUI 恢复失败归类（R46）：僵尸/PID 复用/崩溃循环/服务未绑定/不可读/无进程均明确失败而非伪造成功', async () => {
+  // 进程存活但服务不存在（R45 僵尸态）：绝不 force-stop，也不判成功
+  const zombie = makeSystemUiDevice({ probes: () => systemUiProbeOutput('6994', []) })
+  const rz = await restoreSystemUiAfterPermissionStep(zombie, { maxWaitMs: 40, intervalMs: 2, settleMs: 1 })
+  assert.equal(rz.ok, false)
+  assert.equal(rz.reason, 'process-without-services')
+  assert.equal(rz.pid, '6994')
+  assert.equal(zombie.calls.some(c => /force-stop|pm enable|pm disable/.test(c)), false)
+  assert.equal(zombie.taps.length, 0)
+  // 同一 pid 对应不同 ProcessRecord（PID 复用）：每次签名都变化，无法稳定 → 明确失败并标记 pid-reuse
+  const reused = makeSystemUiDevice({ probes: i => systemUiBoundProbe('8200', (0xabc000 + i).toString(16)) })
+  const rr = await restoreSystemUiAfterPermissionStep(reused, { maxWaitMs: 120, intervalMs: 2, settleMs: 40 })
+  assert.equal(rr.ok, false)
+  assert.equal(rr.reason, 'pid-reuse')
+  assert.equal(rr.pidReuseDetected, true)
+  // 崩溃循环（多代新进程/服务反复重建）：明确失败为 crash-loop
+  const loop = makeSystemUiDevice({
+    probes: i => systemUiUnboundProbe(['7201', '7202', '7203'][i % 3], (0xa1000 + (i % 3)).toString(16))
+  })
+  const rc = await restoreSystemUiAfterPermissionStep(loop, { maxWaitMs: 80, intervalMs: 2, settleMs: 1 })
+  assert.equal(rc.ok, false)
+  assert.equal(rc.reason, 'crash-loop')
+  // 服务未绑定（pid 存在但 Keyguard 一直未连接）
+  const unbound = makeSystemUiDevice({ probes: () => systemUiUnboundProbe('8200', 'cafe01') })
+  const ru = await restoreSystemUiAfterPermissionStep(unbound, { maxWaitMs: 30, intervalMs: 2, settleMs: 1 })
+  assert.equal(ru.ok, false)
+  assert.equal(ru.reason, 'service-unbound')
+  // 无进程：明确失败为 no-process
+  const dead = makeSystemUiDevice({ probes: () => systemUiProbeOutput('', []) })
+  const rd = await restoreSystemUiAfterPermissionStep(dead, { maxWaitMs: 20, intervalMs: 2, settleMs: 1 })
+  assert.equal(rd.ok, false)
+  assert.equal(rd.reason, 'no-process')
+  // 无 pid 但服务记录仍存在（AMS 已调度重启）：明确失败为 restarting
+  const restarting = makeSystemUiDevice({
+    probes: () => systemUiProbeOutput('', [svcRecord('.SystemUIService', { hash: 'x', pid: '7000' }), svcRecord('.keyguard.KeyguardService', { hash: 'x', pid: '7000' })])
+  })
+  const rst = await restoreSystemUiAfterPermissionStep(restarting, { maxWaitMs: 20, intervalMs: 2, settleMs: 1 })
+  assert.equal(rst.ok, false)
+  assert.equal(rst.reason, 'restarting')
+  // dumpsys 不可读：fail-closed 为 unverified，不得凭 pidof 判恢复
+  const unreadable = makeSystemUiDevice({ probes: () => ({ status: 1, stdout: `8200\n${SYSTEM_UI_MARK}\n`, stderr: 'injected' }) })
+  const rv = await restoreSystemUiAfterPermissionStep(unreadable, { maxWaitMs: 20, intervalMs: 2, settleMs: 1 })
+  assert.equal(rv.ok, false)
+  assert.equal(rv.reason, 'unverified')
+  // 归类函数单测覆盖全部类别
+  const obs = states => states.map((s, i) => ({ state: s, pid: s === 'dead' || s === 'restarting' ? '' : `p${i}`, processRecordHash: `h${i}` }))
+  assert.equal(classifySystemUiRecoveryFailure(obs(['bound'])), 'timeout')
+  assert.equal(classifySystemUiRecoveryFailure(obs(['bound']), { pidReuseDetected: true }), 'pid-reuse')
+  assert.equal(classifySystemUiRecoveryFailure(obs(['bound', 'bound', 'bound'])), 'crash-loop')
+  assert.equal(classifySystemUiRecoveryFailure(obs(['process-only'])), 'process-without-services')
+  assert.equal(classifySystemUiRecoveryFailure(obs(['service-unbound'])), 'service-unbound')
+  assert.equal(classifySystemUiRecoveryFailure(obs(['restarting'])), 'restarting')
+  assert.equal(classifySystemUiRecoveryFailure(obs(['dead'])), 'no-process')
+  assert.equal(classifySystemUiRecoveryFailure(obs(['unverified'])), 'unverified')
+  assert.equal(classifySystemUiRecoveryFailure(obs(['starting'])), 'restarting')
+})
+
+test('SystemUI 恢复期间遇到崩溃弹窗（R46）：只点 Close app 并继续等绑定，不 force-stop', async () => {
+  const crashNodes = [
+    { text: 'System UI has stopped', desc: '', center: [5, 5] },
+    { text: 'Wait', desc: '', center: [2, 2] },
+    { text: 'Close app', desc: '', center: [301, 901] }
+  ]
+  let dumpIdx = 0
+  const dev = makeSystemUiDevice({
+    probes: [
+      systemUiUnboundProbe('8200', 'cafe01'),
+      systemUiBoundProbe('8200', 'cafe01'),
+      systemUiBoundProbe('8200', 'cafe01'),
+      systemUiBoundProbe('8200', 'cafe01')
+    ],
+    uiDumps: () => (dumpIdx++ === 0 ? crashNodes : []),
+    focus: () => 'mCurrentFocus=Window{5f7 u0 com.android.systemui/SystemUIErrorDialog}'
+  })
+  const r = await restoreSystemUiAfterPermissionStep(dev, { maxWaitMs: 2000, intervalMs: 2, settleMs: 1 })
+  assert.equal(r.ok, true)
+  assert.equal(r.crashDialogsDismissed, 1)
+  assert.deepEqual(dev.taps, [[301, 901]], '只点击 Close app，不点击 Wait')
+  assert.equal(dev.calls.some(c => /force-stop/.test(c)), false)
+})
+
+test('SystemUI 恢复确认 resolveSystemUiRecovery（R46）：有限次独立尝试，失败摘要完整，不做无限重试', async (t) => {
+  // 使用虚拟时钟（mock timers）消除真实计时抖动：每次 30ms 等待窗口确定性完成 7 次探测。
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const advance = async (promise, maxVirtualMs) => {
+    let settled = false
+    promise.then(() => { settled = true }, () => { settled = true })
+    for (let elapsed = 0; elapsed < maxVirtualMs && !settled; elapsed += 1) {
+      await new Promise(resolve => setImmediate(resolve))
+      t.mock.timers.tick(1)
     }
+    await new Promise(resolve => setImmediate(resolve))
+    return settled
   }
-  const okStale = await restoreSystemUiAfterPermissionStep(staleDev, { maxWaitMs: 2000, intervalMs: 5, settleMs: 1 })
-  assert.equal(okStale, true, '清理残留进程并等到新进程稳定后应判恢复成功')
-  const stopIdx = staleCalls.indexOf('am force-stop com.android.systemui')
-  assert.ok(stopIdx > 0 && staleCalls[0] === 'pm enable com.android.systemui', '必须先 pm enable 再 force-stop 清理残留')
-  const afterStop = staleCalls.slice(stopIdx + 1)
-  assert.ok(afterStop.filter(c => c === 'pidof com.android.systemui').length >= 2, 'force-stop 后必须重新读取新 pid')
-  assert.ok(!afterStop.some(c => c === 'am force-stop com.android.systemui'), '清理残留只执行一次，不得在等待中反复 force-stop')
+  // 前 9 次探测无进程（第 1 次尝试 7 次探测全部失败），之后出现稳定绑定：第一次尝试失败保留摘要，第 2 次尝试成功
+  const flaky = makeSystemUiDevice({
+    probes: i => (i < 9 ? systemUiProbeOutput('', []) : systemUiBoundProbe('8400', 'e3e3e3'))
+  })
+  const okPromise = resolveSystemUiRecovery(flaky, { maxAttempts: 3, retryGapMs: 1, maxWaitMs: 30, intervalMs: 5, settleMs: 1 })
+  assert.equal(await advance(okPromise, 300), true, '虚拟时间推进后 resolveSystemUiRecovery 必须结束')
+  const ok = await okPromise
+  assert.equal(ok.ok, true)
+  assert.equal(ok.pid, '8400')
+  assert.equal(ok.reason, 'bound')
+  assert.equal(ok.attempts.length, 2, '第 1 次尝试（7 次探测均无进程）失败，第 2 次尝试稳定绑定成功')
+  assert.equal(ok.attempts[0].ok, false, '首次失败尝试必须保留在摘要中')
+  assert.equal(ok.attempts[ok.attempts.length - 1].ok, true)
+  assert.ok(ok.attempts.every((a, i) => i === ok.attempts.length - 1 || a.ok === false))
+  // 全部失败：明确失败并保留每次尝试摘要
+  const dead = makeSystemUiDevice({ probes: () => systemUiProbeOutput('', []) })
+  const failPromise = resolveSystemUiRecovery(dead, { maxAttempts: 3, retryGapMs: 1, maxWaitMs: 6, intervalMs: 1, settleMs: 1 })
+  assert.equal(await advance(failPromise, 200), true, '虚拟时间推进后 resolveSystemUiRecovery（全部失败）必须结束')
+  const fail = await failPromise
+  assert.equal(fail.ok, false)
+  assert.equal(fail.reason, 'no-process')
+  assert.equal(fail.attempts.length, 3)
+  assert.ok(fail.attempts.every(a => a.ok === false && a.reason === 'no-process'))
+  assert.match(fail.message, /共尝试 3 次/)
+  assert.equal(dead.calls.some(c => /force-stop|pm enable|pm disable/.test(c)), false)
+})
 
-  // 残留进程始终不退出：超时如实返回 false，交由 finally 的恢复校验与 mCurrentFocus 前台判定，绝不把残留 pid 当成功
-  const zombieDev = {
-    shell: cmd => cmd === 'pidof com.android.systemui' ? { status: 0, stdout: '6994\n', stderr: '' } : { status: 0, stdout: '', stderr: '' }
-  }
-  const okZombie = await restoreSystemUiAfterPermissionStep(zombieDev, { maxWaitMs: 60, intervalMs: 5, settleMs: 1 })
-  assert.equal(okZombie, false, '残留 pid 未更换为新进程时不得判恢复成功')
-
-  // 新进程 pid 每次读取都在变化（重启即崩溃循环）：无法确认稳定，超时如实返回 false
-  let flips = 0
-  const crashLoopDev = {
-    shell: cmd => {
-      if (cmd === 'pidof com.android.systemui') {
-        flips += 1
-        if (flips === 1) return { status: 0, stdout: '', stderr: '' }
-        return { status: 0, stdout: `${flips % 2 ? '7201' : '7202'}\n`, stderr: '' }
-      }
-      return { status: 0, stdout: '', stderr: '' }
+test('prepareAppInteraction（R46）：SystemUI 服务绑定成功但窗口焦点未恢复必须明确失败；SystemUI 恢复失败直接失败', async () => {
+  // 服务已稳定绑定，但焦点始终停留在系统错误弹窗（mCurrentFocus 非本应用 MainActivity）
+  const boundDev = makeSystemUiDevice({
+    probes: () => systemUiBoundProbe('8041', 'f4f4f4'),
+    focus: () => 'mCurrentFocus=Window{5f7 u0 com.android.systemui/com.android.systemui.SystemUIErrorDialog}'
+  })
+  boundDev.startApp = () => { boundDev.startAppCalls = (boundDev.startAppCalls || 0) + 1; return { status: 0, stdout: '', stderr: '' } }
+  await assert.rejects(
+    prepareAppInteraction(boundDev, {
+      verifySystemUi: true,
+      label: '授权后录音前',
+      maxRounds: 2,
+      settleDelayMs: 1,
+      recoveryOptions: { maxAttempts: 1, maxWaitMs: 500, intervalMs: 2, settleMs: 1, retryGapMs: 1 }
+    }),
+    err => {
+      assert.match(err.message, /无法把应用稳定带到可交互前台/)
+      assert.match(err.message, /SystemUI 已确认恢复/)
+      assert.match(err.message, /SystemUI state=bound pid=8041/)
+      assert.match(err.message, /关闭系统崩溃弹窗 0 次/)
+      assert.match(err.message, /锁屏显示=/)
+      return true
     }
-  }
-  const okCrashLoop = await restoreSystemUiAfterPermissionStep(crashLoopDev, { maxWaitMs: 80, intervalMs: 5, settleMs: 5 })
-  assert.equal(okCrashLoop, false, 'pid 持续变化的崩溃循环不得判恢复成功')
+  )
+  assert.ok(boundDev.startAppCalls >= 2, '焦点未恢复时必须在有限轮次内尝试重新带回前台后如实失败')
+  assert.equal(boundDev.calls.some(c => /force-stop/.test(c)), false, '不得以 force-stop SystemUI 处理焦点未恢复')
 
-  // 无任何进程：超时如实返回 false
-  const noPid = { shell: () => ({ status: 0, stdout: '', stderr: '' }) }
-  const ok2 = await restoreSystemUiAfterPermissionStep(noPid, { maxWaitMs: 20, intervalMs: 5, settleMs: 1 })
-  assert.equal(ok2, false)
+  // SystemUI 服务未绑定：在带回前台之前就明确失败，不再继续录音步骤
+  const unboundDev = makeSystemUiDevice({ probes: () => systemUiUnboundProbe('8042', 'f5f5f5') })
+  unboundDev.startApp = () => { unboundDev.startAppCalls = (unboundDev.startAppCalls || 0) + 1; return { status: 0, stdout: '', stderr: '' } }
+  await assert.rejects(
+    prepareAppInteraction(unboundDev, {
+      verifySystemUi: true,
+      label: '授权后录音前',
+      maxRounds: 2,
+      settleDelayMs: 1,
+      recoveryOptions: { maxAttempts: 2, maxWaitMs: 12, intervalMs: 2, settleMs: 1, retryGapMs: 1 }
+    }),
+    err => {
+      assert.match(err.message, /SystemUI 恢复失败（service-unbound）/)
+      assert.match(err.message, /尝试=#1:service-unbound/)
+      assert.match(err.message, /SystemUI state=service-unbound pid=8042/)
+      return true
+    }
+  )
+  assert.equal(unboundDev.startAppCalls || 0, 0, 'SystemUI 未确认恢复时不得继续后续交互')
+  assert.equal(unboundDev.calls.some(c => /force-stop|pm enable|pm disable/.test(c)), false)
 })
 
 test('adb 瞬时传输错误识别（设备设置恢复重试）：仅对传输层瞬时错误重试，命令失败不重试', () => {
@@ -813,4 +1135,74 @@ test('PhotoPicker 空列表识别与索引等待/重新打开选择器策略：�
   assert.match(src, /mediaStoreEvidence/, '验收报告 result.json 必须包含 MediaStore 索引证据')
   assert.equal(OPTIONAL_CHECK_IDS.length, 0, '不得把任何失败项（含 API 34）改成 optional')
   assert.ok(REQUIRED_CHECK_IDS.includes('media-upload-image') && REQUIRED_CHECK_IDS.includes('file-chooser'))
+})
+
+test('验收构建覆盖日志（R46/P3-7）：强杀遗留的 manifest/临时资源可按日志恢复，损坏或越界日志拒绝自动处理', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-android-overlay-test-'))
+  try {
+    const androidDir = path.join(root, 'client', 'android')
+    const mainDir = path.join(androidDir, 'app', 'src', 'main')
+    const resXmlDir = path.join(mainDir, 'res', 'xml')
+    const rawDir = path.join(mainDir, 'res', 'raw')
+    fs.mkdirSync(resXmlDir, { recursive: true })
+    const manifestPath = path.join(mainDir, 'AndroidManifest.xml')
+    const original = '<manifest package="com.familyvault.app"><application /></manifest>'
+    fs.writeFileSync(manifestPath, original)
+    const nscPath = path.join(resXmlDir, 'network_security_config.xml')
+    const caPath = path.join(rawDir, 'r41_test_ca.pem')
+    // 模拟被 SIGKILL 的验收构建：manifest 已改写、临时文件已生成、finally 未执行，仅覆盖日志留下
+    fs.writeFileSync(manifestPath, '<manifest><application android:networkSecurityConfig="@xml/network_security_config" /></manifest>')
+    fs.writeFileSync(nscPath, '<network-security-config />')
+    fs.mkdirSync(rawDir, { recursive: true })
+    fs.writeFileSync(caPath, 'TEST CA')
+    writeAndroidBuildOverlayJournal(root, {
+      version: 1,
+      root: path.resolve(root),
+      androidDir,
+      manifestPath,
+      createdAt: new Date().toISOString(),
+      pid: 999999,
+      cookieMode: true,
+      manifestBase64: Buffer.from(original, 'utf8').toString('base64'),
+      createdFiles: [nscPath, caPath],
+      createdDirs: [rawDir]
+    })
+    assert.ok(fs.existsSync(androidBuildOverlayJournalPath(root)), '覆盖日志应位于工作区外的临时目录')
+
+    const recovered = recoverAndroidBuildOverlay(root)
+    assert.equal(recovered.recovered, true)
+    assert.equal(recovered.restoredManifest, true)
+    assert.equal(fs.readFileSync(manifestPath, 'utf8'), original, 'manifest 必须还原为日志中的原始内容')
+    assert.equal(fs.existsSync(nscPath), false, '临时 network_security_config.xml 必须删除')
+    assert.equal(fs.existsSync(caPath), false, '临时测试 CA 必须删除')
+    assert.equal(fs.existsSync(rawDir), false, '仅含临时 CA 且为空的新建目录应一并清理')
+    assert.equal(fs.existsSync(androidBuildOverlayJournalPath(root)), false, '恢复后必须清除覆盖日志')
+    assert.equal(recoverAndroidBuildOverlay(root).recovered, false, '无日志时不得做任何恢复动作')
+
+    // 日志损坏：fail-closed，保留原文件供人工核对
+    fs.writeFileSync(androidBuildOverlayJournalPath(root), '{not-json')
+    assert.throws(() => recoverAndroidBuildOverlay(root), /覆盖日志损坏/)
+    // 日志含越界路径：拒绝自动删除
+    writeAndroidBuildOverlayJournal(root, {
+      version: 1,
+      root: path.resolve(root),
+      androidDir,
+      manifestPath,
+      manifestBase64: Buffer.from(original, 'utf8').toString('base64'),
+      createdFiles: [path.join(os.tmpdir(), 'fv-must-not-delete.txt')],
+      createdDirs: []
+    })
+    assert.throws(() => recoverAndroidBuildOverlay(root), /越界路径/)
+    clearAndroidBuildOverlayJournal(root)
+    assert.equal(fs.existsSync(androidBuildOverlayJournalPath(root)), false)
+
+    const src = fs.readFileSync(path.join(ROOT, 'scripts/android-emulator-acceptance.mjs'), 'utf8')
+    assert.match(src, /writeAndroidBuildOverlayJournal\(root,/, '修改工作区前必须先写覆盖日志')
+    assert.match(src, /recoverAndroidBuildOverlay\(root\)/, '构建开始前必须按日志恢复上次异常中断的残留')
+    assert.match(src, /snapshotAndroidOverlayGitStatus/, '构建后必须对比 git 状态确认无覆盖文件残留')
+    assert.match(src, /process\.once\('SIGTERM', sigtermHandler\)/, '构建期间必须注册信号处理器以在 SIGTERM 时恢复覆盖文件')
+  } finally {
+    clearAndroidBuildOverlayJournal(root)
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })
