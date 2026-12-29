@@ -255,56 +255,54 @@ ngrok http 5173
 
 ```
 FamilyVault/
-├── client/                    # 前端 Vue 3 应用
+├── client/                    # 前端 Vue 3 应用（Vite 8 / PWA / Capacitor 9）
 │   ├── src/
 │   │   ├── components/        # 可复用组件
-│   │   ├── pages/             # 页面
-│   │   │   ├── HomePage.vue       # 首页
-│   │   │   ├── InterviewPage.vue  # AI 采访
-│   │   │   ├── GraphPage.vue      # 家族图谱
-│   │   │   ├── MapPage.vue        # 记忆地图
-│   │   │   ├── CapsulePage.vue    # 时光胶囊
-│   │   │   └── HeirloomPage.vue   # 传家宝
-│   │   ├── stores/            # Pinia 状态管理
+│   │   ├── pages/             # 15 个页面（HomePage / InterviewPage / GraphPage / MapPage / CapsulePage / HeirloomPage 等）
 │   │   ├── services/          # API 调用封装
-│   │   ├── utils/             # 工具函数
+│   │   ├── utils/             # 工具函数（认证传输、会话同步、家庭切换、媒体、录制等）
 │   │   ├── router/            # 路由配置
 │   │   ├── App.vue            # 主组件
 │   │   └── main.js            # 入口文件
-│   ├── public/
+│   ├── android/               # Capacitor 9 Android 工程（minSdk 26 / compileSdk 37 / JDK 21 / Gradle 9.8.2）
+│   ├── ios/                   # Capacitor 9 iOS 工程（deploymentTarget 16.0；iOS 16 与真机未验证）
+│   ├── public/                # 静态资源与 manifest / sw-polyfill
+│   ├── capacitor.config.ts    # Capacitor 生产加载远程 HTTPS server.url
 │   ├── index.html
 │   ├── package.json
 │   └── vite.config.js
 │
-├── server/                    # 后端 Node.js 应用
+├── server/                    # 后端 Node.js 应用（Express / sql.js 单实例）
 │   ├── src/
-│   │   ├── routes/            # API 路由
-│   │   │   ├── interview.js       # 采访相关
-│   │   │   ├── graph.js           # 图谱相关
-│   │   │   ├── capsule.js         # 时光胶囊
-│   │   │   └── upload.js          # 文件上传
+│   │   ├── routes/            # API 路由（auth / family / data / upload / interview / graph / capsule / geo）
+│   │   ├── config/            # 配置与门禁（env / authTransport / httpPolicy）
 │   │   ├── services/          # 业务逻辑
-│   │   │   ├── aiService.js       # AI 话题生成
-│   │   │   └── whisperService.js  # 语音转文字
-│   │   ├── models/            # 数据模型
-│   │   │   └── database.js        # SQLite 数据库
+│   │   ├── models/            # 数据模型（database.js / schema.js）
 │   │   ├── middleware/        # 中间件
-│   │   ├── utils/             # 工具函数
+│   │   ├── utils/             # 工具函数（单实例锁、持久化、路径安全）
+│   │   ├── scripts/           # 维护脚本（如历史媒体哈希回填）
 │   │   └── app.js             # Express 入口
+│   ├── tests/                 # 服务端自动化测试
 │   ├── package.json
 │   └── .env.example
+│
+├── e2e/                       # 真实浏览器 / 跨平台 E2E 与 TLS 测试夹具
+├── scripts/                   # 发布、验收、Staging、迁移回滚、依赖门禁脚本
+├── tests/                     # 根目录契约与安全边界测试
+├── docs/                      # 项目文档
+│   ├── QUICKSTART.md          # 快速开始指南
+│   ├── RELEASE_OPERATIONS_RUNBOOK.md  # 发布运行手册
+│   ├── release/               # R48 发布准备、RC 说明与兼容性/已知问题清单
+│   ├── app-store/             # 上架材料、编译环境配置、隐私政策
+│   ├── security/              # 历史与最终安全审计报告
+│   └── ai-collaboration/      # 阶段验收记录
 │
 ├── data/                      # 本地数据存储（gitignore）
 │   ├── database.sqlite
 │   ├── uploads/               # 媒体源文件（上传目录）
 │   └── media-archive/         # 媒体不可变备份（<familyId>/<sha256>/<filename>）
 │
-├── docs/                      # 项目文档
-│   ├── QUICKSTART.md          # 快速开始指南
-│   ├── API.md                 # API 文档
-│   ├── DEPLOY.md              # 部署指南
-│   └── CONTRIBUTING.md        # 贡献指南
-│
+├── Dockerfile / docker-compose.yml  # 非 root 单实例生产容器
 ├── package.json               # 根配置（workspaces）
 ├── .gitignore
 ├── LICENSE

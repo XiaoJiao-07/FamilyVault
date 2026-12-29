@@ -45,6 +45,9 @@ Docker Compose 插值优先级：当前 shell 环境变量 > `--env-file` 指定
 | `INITIAL_INVITATION_CODE` | 首次部署必填 | 无（缺失拒绝启动） | 数据库无用户时必须显式配置 6-64 位 `[A-Z0-9_-]`（自动转大写）；不写入日志，不随机生成打印；已有用户但无可用邀请码且未配置时仅告警并提示管理员登录后生成；已有用户数据库升级/重启可省略 |
 | `TRUST_PROXY` | 否 | `false` | Express `trust proxy` 配置。默认不信任 `X-Forwarded-For`（防伪造 IP 绕过登录限流）；仅当部署在明确反向代理后设置代理跳数（1-10）或逗号分隔 IP/CIDR；`true`/`*`/`on` 等全信任值及非法格式会被拒绝并导致启动失败（fail-closed，不会静默降级为全信任） |
 | `CORS_ALLOWED_ORIGINS` | 否 | 空 | 额外允许的跨域前端来源，逗号分隔完整 origin（如 `https://vault.example.com`）；不支持 `*`/通配主机/带路径或凭据的 URL；默认允许同源与生产最小移动端来源（`https://localhost`、`capacitor://localhost`），明文 `http://localhost` 与 Vite 本地端口仅非生产环境允许；`PUBLIC_BASE_URL` 必须严格合法（生产要求 https），非法配置直接拒绝启动/请求，其 origin 自动加入白名单 |
+| `AUTH_TRANSPORT` | 否 | `bearer` | 认证传输模式：`bearer`（默认，仅 Authorization/X-Auth-Token）、`cookie`（仅 `__Host-` HttpOnly 会话 Cookie + CSRF 双提交）、`both`（双轨过渡，冲突拒绝）。**生产默认保持 `bearer`**；当前 `docker-compose.yml` 未透传该变量，切换模式需同步修改部署清单并完成跨平台验收（见第 32、33 节） |
+| `AUTH_COOKIE_ROLLOUT_ACCEPTED` | 否 | `false` | 生产启用 `cookie`/`both` 的强制显式门禁；未设为 `true` 时 `assertSecurityConfig()` 拒绝启动（fail-closed）。R48 发布准备阶段不启用 Cookie 模式 |
+| `AUTH_COOKIE_SECURE` | 否 | `true` | Cookie 仅 HTTPS 传输；生产禁止设为 `false` 或非法值，否则拒绝启动；仅非生产隔离验收可关闭（此时 Cookie 名去掉 `__Host-` 前缀） |
 | `DOUBAO_API_KEY` / `DOUBAO_MODEL` | 否 | 空 / `doubao-pro-32k` | 豆包 AI 采访（可选） |
 | `QWEN_API_KEY` / `QWEN_MODEL` | 否 | 空 / `qwen-turbo` | 通义千问 AI 采访/ASR 复用（可选） |
 | `DASHSCOPE_API_KEY` | 否 | 空 | 通义 ASR 独立 Key（未填时可复用 `QWEN_API_KEY`） |
@@ -489,7 +492,7 @@ CI 的 `Staging 部署验收（隔离环境）` 步骤会执行 `npm run staging
 - [ ] `main` 未被修改；发布变更在发布分支并通过审查；
 - [ ] `NODE_ENV=production`，`JWT_SECRET`/`MEDIA_SECRET` 为独立强随机值；首次部署已通过受控环境变量/密钥管理显式配置 `ADMIN_PASSWORD`（>=16 位）与 `INITIAL_INVITATION_CODE`，且日志/工单中无密码与邀请码明文；
 - [ ] `npm ci && npm run build` 成功；服务端测试（含 Staging 进程身份安全测试）、客户端测试、浏览器 E2E、`npm run staging:acceptance`、`npm run upgrade:acceptance`、`npm run docker:acceptance`（真实镜像构建 + 容器启动/重启持久化/缺密钥失败/唯一 project 清理）全部通过；
-- [ ] 跨版本升级验收覆盖旧版本 fixture → 当前 Schema 版本（v2）升级、重复启动幂等与迁移失败无半完成库；已确认数据库 `PRAGMA user_version`、`schema_migrations` 与升级前完整快照（database + uploads + media-archive）；不支持直接 Schema 降级，回滚按 3.4 节快照流程执行；
+- [ ] 跨版本升级验收覆盖旧版本 fixture → 当前 Schema 版本（v3）升级、重复启动幂等与迁移失败无半完成库；已确认数据库 `PRAGMA user_version`、`schema_migrations` 与升级前完整快照（database + uploads + media-archive）；不支持直接 Schema 降级，回滚按 3.4 节快照流程执行；
 - [ ] 迁移预检/正式迁移命令只作用于副本或已备份数据；Docker Compose 使用根目录 `.env` 或 `--env-file server/.env` 已确认一致；
 - [ ] 已建立数据库 + `uploads/` + `media-archive/` 的离线备份并验证可读；
 - [ ] `GET /api/upload/integrity` 无未解决失败项；`POST /api/upload/backup` 对活跃家庭返回 `ok:true`；
@@ -1469,7 +1472,7 @@ Linux 与 Windows NTFS 真实文件系统测试覆盖：备份目录符号链接
   1. 将 `AUTH_TRANSPORT` 改回 `bearer`（或删除该变量）并重启；登录/响应/旧客户端立即恢复原状，旧 Bearer token 继续有效，不导致已有用户全部登出。
   2. 需要强制失效已签发 Cookie 时，执行既有全量会话撤销流程（`auth_sessions` 持久化撤销）；否则 `bearer` 模式忽略 Cookie 请求头，残留 Cookie 最迟 7 天自然过期。
   3. 回滚不得删除家庭数据、本地归档或更改 SQLite/sql.js；若客户端处于隔离阻断态，按隔离恢复页流程归档后重新登录。
-- **跨平台验收状态**：`server/tests/auth-cookie-security-r40.test.mjs`（9 项）与 `client/tests/auth-transport-r40.test.mjs`（7 项）仅覆盖真实 HTTP/Axios 协议层与 Android WebView UA 模拟；**Android 设备级 WebView Cookie 验收已在第四十一阶段补齐（见第 33 节，原生 `CookieManager.flush()` 于第四十一阶段补修加入）**，Android Chrome、macOS 实机原生 Safari 与 iOS 仍为未验证（iOS 无工程）。在设备级验收全部通过前，生产保持 `bearer`。完整评估见 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`。
+- **跨平台验收状态**：`server/tests/auth-cookie-security-r40.test.mjs`（9 项）与 `client/tests/auth-transport-r40.test.mjs`（7 项）仅覆盖真实 HTTP/Axios 协议层与 Android WebView UA 模拟；**Android 设备级 WebView Cookie 验收已在第四十一阶段补齐（见第 33 节，原生 `CookieManager.flush()` 于第四十一阶段补修加入）**，Android Chrome、macOS 实机原生 Safari 与 iOS 真机仍为未验证（仓库已有 `client/ios` 工程，但仅完成 iOS 26.5 模拟器远程 HTTPS 来源验收，见第 33 节）。在设备级验收全部通过前，生产保持 `bearer`。完整评估见 `docs/security/AUTH_TRANSPORT_ASSESSMENT_R40.md`。
 
 ---
 
