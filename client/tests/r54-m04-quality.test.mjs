@@ -38,9 +38,11 @@ test('M04-5 分组展平顺序即预览顺序（乱序/未知时间最后）', (
 
 test('M04-1 异步哈希期间切家庭丢弃迟到文件（源码契约）', () => {
   const store = read('lib/store.js')
-  assert.match(store, /const generation = workspaceGeneration\n  const familyId = state\.family\?\.id/)
-  assert.match(store, /const contentHash = await contentHashOf\(file\)\n    if \(stale\(\)\) return/)
-  assert.match(store, /familyId,\n      status: 'queued'/)
+  // M05 起绑定升级为用户+家庭+工作区+任务代际四要素，校验前置于哈希
+  assert.match(store, /const binding = currentUploadBinding\(\)/)
+  assert.match(store, /prepareUploadCandidate\(file, \{ hashFile: contentHashOf/)
+  assert.match(store, /if \(stale\(\)\) return \{ ok: false, reason: 'workspace-changed'/)
+  assert.match(store, /binding,\n      status: 'queued'/)
   assert.match(store, /expectedFamilyId: entry\.familyId/)
 })
 

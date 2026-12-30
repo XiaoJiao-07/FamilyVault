@@ -18,9 +18,9 @@ import { t, errorText, getLocale } from '../i18n/index.js'
 import { toast } from './toast.js'
 import { createRequestQueue } from './requestQueue.js'
 import { classifyUploadCandidate } from './albumView.js'
+import { MAX_UPLOAD_BYTES, createUploadBinding, isBindingCurrent, nextQueuedUpload, prepareUploadCandidate, terminateUploadEntry } from './uploadQueue.js'
 import { dedupeByKey, isAbortError, mergeUniqueByKey, nextPageOf, normalizePagination } from './pagination.js'
 
-const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 const UPLOAD_CONCURRENCY = 2
 /** R51.1：列表分页大小（服务端上限 100；客户端 24 / 48 以降低首屏数据量与渲染量） */
 export const ALBUM_PAGE_SIZE = 24
@@ -825,6 +825,16 @@ let activeUploads = 0
 let uploadGeneration = 0
 const touchedUploadAlbums = new Set()
 
+/** 当前上传绑定（M05-3）：用户+家庭+工作区代际+上传任务代际 */
+function currentUploadBinding() {
+  return createUploadBinding({
+    userId: state.user?.id ?? null,
+    familyId: state.family?.id ?? null,
+    workspaceGeneration,
+    uploadGeneration
+  })
+}
+
 export function openUploadPanel(albumId) {
   if (albumId) state.uploadTargetAlbumId = Number(albumId)
   else if (!state.uploadTargetAlbumId && state.albums.length) state.uploadTargetAlbumId = Number(state.albums[0].id)
@@ -852,11 +862,11 @@ async function contentHashOf(file) {
 }
 
 export async function enqueueUploads(fileList, albumId) {
-  // M04 隔离：入队开始即绑定工作区代际与家庭；异步哈希期间切家庭/退出/会话失效，
-  // 迟到文件一律丢弃，绝不把旧家庭选择的文件上传进新家庭。
-  const generation = workspaceGeneration
-  const familyId = state.family?.id ?? null
-  const stale = () => generation !== workspaceGeneration || Number(state.family?.id ?? NaN) !== Number(familyId ?? NaN)
+  // M04/M05 隔离：入队开始即绑定用户+家庭+工作区代际+上传任务代际；异步哈希期间
+  // 切家庭/退出/会话失效，迟到文件一律丢弃，绝不把旧家庭选择的文件上传进新家庭。
+  const binding = currentUploadBinding()
+  const familyId = binding.familyId
+  const stale = () => !isBindingCurrent(binding, currentUploadBinding())
   const targetId = Number(albumId || state.uploadTargetAlbumId)
   if (!targetId) {
     toast.error(t('upload.needTarget'))
@@ -869,12 +879,31 @@ export async function enqueueUploads(fileList, albumId) {
   let skippedDuplicates = 0
   let retriedLinks = 0
   for (const file of files) {
-    const contentHash = await contentHashOf(file)
+    // M05-1：格式/空文件/大小校验在读取完整文件计算 SHA-256 之前完成
+    const prepared = await prepareUploadCandidate(file, { hashFile: contentHashOf, maxBytes: MAX_UPLOAD_BYTES })
     if (stale()) return { ok: false, reason: 'workspace-changed', added, skippedDuplicates, retriedLinks }
+    if (!prepared.validation.ok) {
+      const name = file.name || 'image'
+      const key = prepared.validation.reason === 'empty' ? 'upload.emptyFile'
+        : prepared.validation.reason === 'not-image' ? 'upload.notImage' : 'upload.tooLarge'
+      state.uploads.push({
+        id: ++uploadSeq, file, name, size: file.size || 0, type: file.type || '',
+        previewUrl: null, albumId: targetId, familyId, binding,
+        status: 'failed', progress: 0, mediaId: null, contentHash: null, itemId: null,
+        error: t(key, { name }), errorStage: 'validate', retryable: false, notified: false
+      })
+      continue
+    }
+    const contentHash = prepared.contentHash
     const verdict = classifyUploadCandidate(state.uploads, { file, contentHash }, targetId)
-    // P1-01：linkFailed 再次选同一文件 → 复用已有 mediaId 只重试关联，绝不重复上传
-    if (verdict.action === 'retry-link' || verdict.action === 'retry-upload') {
+    // P1-01：linkFailed 再次选同一文件 → 复用已有 mediaId 只重试关联，绝不重复上传。
+    // M05-3：重试条目绑定必须仍为当前绑定，否则终止旧条目并按新文件入队。
+    if ((verdict.action === 'retry-link' || verdict.action === 'retry-upload')
+      && verdict.entry.binding && !isBindingCurrent(verdict.entry.binding, binding)) {
+      terminateUploadEntry(verdict.entry, 'family-mismatch')
+    } else if (verdict.action === 'retry-link' || verdict.action === 'retry-upload') {
       const entry = verdict.entry
+      entry.binding = binding
       entry.status = 'queued'
       entry.error = null
       entry.errorStage = null
@@ -891,14 +920,13 @@ export async function enqueueUploads(fileList, albumId) {
       continue
     }
     if (verdict.action === 'enqueue-similar-metadata') {
-      // 元数据相同但内容不同：是不同照片，不误过滤，明确提示
       toast(t('upload.similarMetadataKept', { name: file.name || 'image' }))
     } else if (verdict.action === 'enqueue-unverified-metadata') {
       toast(t('upload.unverifiedMetadataKept', { name: file.name || 'image' }))
     }
     const reuseMediaId = verdict.action === 'enqueue-reuse-media' ? verdict.mediaId : null
     if (reuseMediaId) toast(t('upload.duplicateReuseMedia', { name: file.name || 'image' }))
-    const entry = {
+    state.uploads.push({
       id: ++uploadSeq,
       file,
       name: file.name || 'image',
@@ -907,6 +935,7 @@ export async function enqueueUploads(fileList, albumId) {
       previewUrl: URL.createObjectURL(file),
       albumId: targetId,
       familyId,
+      binding,
       status: 'queued',
       progress: reuseMediaId ? 100 : 0,
       mediaId: reuseMediaId,
@@ -916,26 +945,8 @@ export async function enqueueUploads(fileList, albumId) {
       errorStage: null,
       retryable: true,
       notified: false
-    }
-    if (!entry.size) {
-      entry.status = 'failed'
-      entry.errorStage = 'validate'
-      entry.error = t('upload.emptyFile', { name: entry.name })
-      entry.retryable = false
-    } else if (!/^image\//.test(entry.type)) {
-      entry.status = 'failed'
-      entry.errorStage = 'validate'
-      entry.error = t('upload.notImage', { name: entry.name })
-      entry.retryable = false
-    } else if (entry.size > MAX_UPLOAD_BYTES) {
-      entry.status = 'failed'
-      entry.errorStage = 'validate'
-      entry.error = t('upload.tooLarge', { name: entry.name })
-      entry.retryable = false
-    } else {
-      added += 1
-    }
-    state.uploads.push(entry)
+    })
+    added += 1
   }
   if (stale()) return { ok: false, reason: 'workspace-changed', added, skippedDuplicates, retriedLinks }
   pumpUploads()
@@ -944,7 +955,7 @@ export async function enqueueUploads(fileList, albumId) {
 
 function pumpUploads() {
   while (activeUploads < UPLOAD_CONCURRENCY) {
-    const next = state.uploads.find((u) => u.status === 'queued')
+    const next = nextQueuedUpload(state.uploads, currentUploadBinding())
     if (!next) break
     activeUploads += 1
     runUpload(next)
@@ -959,8 +970,15 @@ function pumpUploads() {
 
 async function runUpload(entry) {
   const gen = uploadGeneration
-  // 条目所属家庭与当前家庭不一致（切家庭后残留/重试）直接作废，不上传不关联
-  if (entry.familyId != null && Number(entry.familyId) !== Number(state.family?.id ?? NaN)) return
+  // M05-2/3：绑定（用户/家庭/工作区/任务代际）不一致进入明确终止状态，不上传不关联、不再被 pump 调度
+  if (entry.binding && !isBindingCurrent(entry.binding, currentUploadBinding())) {
+    terminateUploadEntry(entry, 'family-mismatch')
+    return
+  }
+  if (entry.familyId != null && Number(entry.familyId) !== Number(state.family?.id ?? NaN)) {
+    terminateUploadEntry(entry, 'family-mismatch')
+    return
+  }
   entry.error = null
   entry.errorStage = null
   entry.retryable = true
@@ -1061,6 +1079,12 @@ async function reloadAlbumPhotoCache(albumId) {
 export function retryUpload(id) {
   const entry = state.uploads.find((u) => u.id === id)
   if (!entry || !entry.retryable) return
+  // M05-3：重试绑定校验——旧用户/家庭/工作区条目终止，不带入新工作区
+  if (entry.binding && !isBindingCurrent(entry.binding, currentUploadBinding())) {
+    terminateUploadEntry(entry, 'family-mismatch')
+    return
+  }
+  entry.binding = currentUploadBinding()
   if (entry.status === 'queued' || entry.status === 'uploading' || entry.status === 'linking') return
   if (entry.errorStage === 'validate') return
   entry.status = 'queued'
@@ -1073,6 +1097,11 @@ export function retryUpload(id) {
 export function retryAllFailed() {
   for (const entry of state.uploads) {
     if ((entry.status === 'failed' || entry.status === 'linkFailed') && entry.retryable && entry.errorStage !== 'validate') {
+      if (entry.binding && !isBindingCurrent(entry.binding, currentUploadBinding())) {
+        terminateUploadEntry(entry, 'family-mismatch')
+        continue
+      }
+      entry.binding = currentUploadBinding()
       entry.status = 'queued'
       entry.error = null
       entry.progress = entry.mediaId ? 100 : 0

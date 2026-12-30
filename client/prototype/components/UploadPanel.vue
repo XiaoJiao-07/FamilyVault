@@ -120,6 +120,7 @@
                     <template v-else-if="entry.status === 'queued'">{{ $t('upload.statusQueued') }}</template>
                     <template v-else-if="entry.status === 'done'">{{ $t('upload.statusDone') }}</template>
                     <template v-else-if="entry.status === 'linkFailed'">{{ $t('upload.statusLinkFailed') }}</template>
+                    <template v-else-if="entry.status === 'terminated'">{{ $t('upload.statusTerminated') }}</template>
                     <template v-else>{{ $t('upload.statusFailed') }}</template>
                   </div>
                   <div v-if="entry.status === 'uploading'" class="progress" role="progressbar" :aria-valuenow="entry.progress" aria-valuemin="0" aria-valuemax="100">

@@ -275,6 +275,7 @@ export default {
   'upload.statusLinking': 'Adding to album…',
   'upload.statusDone': 'Added to album',
   'upload.statusFailed': 'Upload failed',
+  'upload.statusTerminated': 'Stopped (family changed); please choose the photo again',
   'upload.statusLinkFailed': 'Uploaded, but could not add to album',
   'upload.retry': 'Retry',
   'upload.retryLink': 'Retry adding',

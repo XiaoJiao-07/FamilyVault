@@ -275,6 +275,7 @@ export default {
   'upload.statusLinking': '正在加入相册…',
   'upload.statusDone': '已加入相册',
   'upload.statusFailed': '上传失败',
+  'upload.statusTerminated': '已终止（家庭已切换），请重新选择照片',
   'upload.statusLinkFailed': '已上传，加入相册失败',
   'upload.retry': '重试',
   'upload.retryLink': '重试加入',
