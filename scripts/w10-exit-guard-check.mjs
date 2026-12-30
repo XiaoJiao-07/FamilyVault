@@ -68,9 +68,10 @@ async function loginUI(page, user) {
   if (await welcomeBtn.count() > 0 && await welcomeBtn.first().isVisible().catch(() => false)) {
     await welcomeBtn.first().click()
   }
-  await page.locator('input[name="username"]').first().waitFor({ state: 'visible', timeout: 15000 })
-  await page.locator('input[name="username"]').first().fill(user.username)
-  await page.locator('input[name="password"]').first().fill('browser-pass-123')
+  const userInput = page.locator('input[autocomplete="username"], input[name="username"]').first()
+  await userInput.waitFor({ state: 'visible', timeout: 15000 })
+  await userInput.fill(user.username)
+  await page.locator('input[autocomplete="current-password"], input[name="password"]').first().fill('browser-pass-123')
   await page.locator('button[type="submit"]').first().click()
   await page.waitForURL((u) => u.pathname === '/', { timeout: 15000 })
 }

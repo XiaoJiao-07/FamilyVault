@@ -1,0 +1,201 @@
+{
+  "stage": "W10.1",
+  "testedBranch": "integration/w10-1-v01-final",
+  "testedHeadSha": "6230ea0c73ac09b5d85f56d27819e73e9a0c486f",
+  "base": "http://127.0.0.1:3290",
+  "port": 3290,
+  "timestamp": "2026-12-30T14:10:25.390Z",
+  "total": 8,
+  "pass": 8,
+  "fail": 0,
+  "serviceRunningAtEnd": true,
+  "screenshots": [
+    {
+      "file": "screens/01-desktop-login.jpg",
+      "label": "电脑端登录页（Muse LoginPage.vue）"
+    },
+    {
+      "file": "screens/04-mobile-login.jpg",
+      "label": "手机端登录页（Muse LoginPage.vue）"
+    },
+    {
+      "file": "screens/02-desktop-home.jpg",
+      "label": "电脑端首页（Muse HomePage + AppShell）"
+    },
+    {
+      "file": "screens/05-mobile-home.jpg",
+      "label": "手机端首页（Muse HomePage）"
+    },
+    {
+      "file": "screens/03-desktop-albums.jpg",
+      "label": "电脑端家庭相册列表（Muse AlbumsPage）"
+    },
+    {
+      "file": "screens/10-desktop-album-detail.jpg",
+      "label": "电脑端相册详情与照片查看"
+    },
+    {
+      "file": "screens/06-mobile-center-ai-entry.jpg",
+      "label": "手机端中央悬浮 AI 入口（原稿五项底栏）"
+    },
+    {
+      "file": "screens/06b-mobile-fab-closeup.jpg",
+      "label": "手机端底栏中央悬浮 AI 特写"
+    },
+    {
+      "file": "screens/10b-mobile-interview-shell.jpg",
+      "label": "手机端从中央悬浮按钮进入 AI 采访"
+    },
+    {
+      "file": "screens/07-mobile-memory.jpg",
+      "label": "手机端记忆中心（Muse MemoryPage.vue）"
+    },
+    {
+      "file": "screens/08-mobile-me.jpg",
+      "label": "手机端个人中心（Muse MePage.vue）"
+    },
+    {
+      "file": "screens/09-ai-interview.jpg",
+      "label": "AI 采访页面（原声保存 + 提纲模式如实标注）"
+    },
+    {
+      "file": "screens/11-after-restart-history-play.jpg",
+      "label": "停止并重启后全新浏览器重登：历史记录与原声回放保留"
+    }
+  ],
+  "results": [
+    {
+      "id": "W101-01-LOGIN-PAGE-AND-LOGIN",
+      "pass": true,
+      "durationMs": 3078,
+      "detail": {
+        "ok": true,
+        "dTitle": "登录 · Yingqin 映亲",
+        "dVant": 0,
+        "mOverflow": false,
+        "desktopHomeUrl": "http://127.0.0.1:3290/"
+      }
+    },
+    {
+      "id": "W101-01B-REGISTER-NEW-USER",
+      "pass": true,
+      "durationMs": 933,
+      "detail": {
+        "ok": true,
+        "landedOnHome": true,
+        "errorAlerts": 0,
+        "inviteCodeWithHyphenUsed": true
+      }
+    },
+    {
+      "id": "W101-02-HOME-AND-ALBUMS",
+      "pass": true,
+      "durationMs": 6233,
+      "detail": {
+        "ok": true,
+        "hasAnni": true,
+        "heroLoaded": {
+          "total": 10,
+          "loaded": 10
+        },
+        "albumCountBefore": 5,
+        "coverImgs": {
+          "total": 5,
+          "loaded": 5
+        },
+        "detailPhotoCountBefore": 6,
+        "viewerVisible": true
+      }
+    },
+    {
+      "id": "W101-03-MOBILE-CENTER-AI-FAB",
+      "pass": true,
+      "durationMs": 876,
+      "detail": {
+        "ok": true,
+        "tabs": 5,
+        "fabBox": {
+          "x": 169,
+          "y": 765.40625,
+          "width": 52,
+          "height": 52
+        },
+        "vantCount": 0,
+        "tabTexts": [
+          "首页",
+          "家庭相册",
+          "AI 采访",
+          "记忆",
+          "我的"
+        ],
+        "shellStillThere": 1,
+        "vanTabbarOnInterview": 0
+      }
+    },
+    {
+      "id": "W101-04-MEMORY-AND-ME",
+      "pass": true,
+      "durationMs": 1715,
+      "detail": {
+        "ok": true,
+        "memCards": 9,
+        "memActive": "记忆",
+        "userText": "当前用户：陈小觉",
+        "meLogoutVisible": true
+      }
+    },
+    {
+      "id": "W101-05-INTERVIEW-RECORD-SAVE-PROTECT",
+      "pass": true,
+      "durationMs": 11140,
+      "detail": {
+        "ok": true,
+        "bannerText": "提纲模式：没连接 AI，按问题一问一答记录就好",
+        "historyCards": 3,
+        "audioPlay": {
+          "audioCount": 2,
+          "fetchStatus": 200,
+          "readyState": 4,
+          "currentTime": 0.661661
+        }
+      }
+    },
+    {
+      "id": "W101-06-LOGOUT-AND-RELOGIN",
+      "pass": true,
+      "durationMs": 4147,
+      "detail": {
+        "ok": true,
+        "meCleared": true,
+        "desktopOldTokenMeAfterLogout": 401,
+        "reloginDesktopUrl": "http://127.0.0.1:3290/",
+        "reloginMobileUrl": "http://127.0.0.1:3290/"
+      }
+    },
+    {
+      "id": "W101-07-RESTART-PERSISTENCE-CMD",
+      "pass": true,
+      "durationMs": 13905,
+      "detail": {
+        "ok": true,
+        "stopExit": 0,
+        "downAfterStop": true,
+        "startExit": 0,
+        "anniStill": true,
+        "albumCountBefore": 5,
+        "albumCountAfter": 5,
+        "photoCountBefore": 6,
+        "photoCountAfter": 6,
+        "historyBeforeRestart": 3,
+        "historyAfterRestart": 3,
+        "audioPlay": {
+          "audioCount": 2,
+          "fetchStatus": 200,
+          "readyState": 4,
+          "currentTime": 0.660063
+        },
+        "freshPageErrors": []
+      }
+    }
+  ]
+}
