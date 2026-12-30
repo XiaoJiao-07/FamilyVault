@@ -1,0 +1,14 @@
+/* Yingqin 基础样式（M05）：全部限定 .yq-scope 内，不写全局元素选择器，
+   不污染 Vant 组件与旧业务页面。页面迁移时根节点加 class="yq-scope"。 */
+.yq-scope {
+  font-family: var(--font-sans);
+  color: var(--c-ink);
+  background: var(--c-warm);
+  font-size: var(--fs-body);
+  line-height: var(--lh-base);
+  -webkit-font-smoothing: antialiased;
+}
+.yq-scope *, .yq-scope *::before, .yq-scope *::after { box-sizing: border-box; }
+.yq-scope button { font: inherit; }
+.yq-scope img { max-width: 100%; }
+.yq-scope :focus-visible { outline: 2px solid var(--c-burgundy-700); outline-offset: 2px; }
