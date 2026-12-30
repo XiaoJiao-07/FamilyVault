@@ -88,6 +88,8 @@ ok 4 - 隔离：切换账号/家庭后，采访记录与草稿不串家庭
 
 主工作区 `feat/yingqin-ui-integration` 的 CI Run 219（id `52681565019`，head `0617796`）：`completed / success`，20 个 job 中 19 success、1 skipped（`android-api24-emulator` 按设计跳过），无真实失败需修复。
 
+修复分支已推送并新建 **PR #8**（`fix/interview-data-reliability` → `feat/yingqin-ui-integration`，状态 open，**未合并**）用于复核与触发 CI。修复提交 `a7d3a52` 的 CI Run **52684298202**：`completed / success`，19 个 job 中 18 success、1 skipped（`android-api24-emulator` 按设计跳过）、0 failure。
+
 ---
 
 ## 5. 边界与未决事项
@@ -97,4 +99,4 @@ ok 4 - 隔离：切换账号/家庭后，采访记录与草稿不串家庭
 3. **AI 转写为 demo 模式**：测试环境未配置 `WHISPER_API_URL`，真实转写质量未在本次验证范围内；上传失败、慢上传、延迟转写的路径已用拦截与延迟模拟覆盖。
 4. **跨标签页并发编辑**：草稿以「最后写入覆盖」方式保存，未实现多标签页冲突合并（当前单页采访场景不受影响）。
 5. **R51.1 相册数据层**：属于上一轮已合并至 `feat/yingqin-ui-integration` 的范围，本轮未改动、未补充专项业务测试。
-6. **CI**：`ci.yml` 仅在 `push main` 与 `pull_request` 触发；如本分支未开 PR，本次修复不会自动触发 CI。是否新建「`fix/interview-data-reliability` → `feat/yingqin-ui-integration`」的 PR 供复核触发 CI 由技术负责人决定（未合并、不改 `main`）。
+6. **PR 与 CI**：`ci.yml` 仅在 `push main` 与 `pull_request` 触发，因此通过新建 PR #8（base `feat/yingqin-ui-integration`）触发 CI；PR 未合并、不改 `main`，是否合并由技术负责人决定。
