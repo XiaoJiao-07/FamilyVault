@@ -132,6 +132,10 @@ export default {
   'albums.tabAlbums': 'Albums',
   'albums.tabAll': 'All photos',
   'albums.tabTrash': 'Trash',
+  'albums.searchPlaceholder': 'Search albums and photos',
+  'albums.searchEmpty': 'No matches in loaded items yet. Load more and search again.',
+  'albums.aiClassify': 'AI Smart Sorting',
+  'albums.aiClassifyPlanned': 'AI people and scene sorting is planned, not yet available',
   'albums.newAlbum': 'New album',
   'albums.uploadPhotos': 'Upload photos',
   'albums.emptyTitle': 'No shared albums yet',
@@ -248,6 +252,8 @@ export default {
   'viewer.noCapturedAt': 'Not recorded',
   'viewer.loadFailed': 'Could not load this image — the signed link may have expired',
   'viewer.retryLoad': 'Fetch image again',
+  'viewer.aiPlanned': 'AI Description',
+  'viewer.aiPlannedDesc': 'Planned: a future release will recognize people and draft photo stories.',
   'viewer.counterAria': 'Photo {current} of {total}',
 
   /* ------------------------------ Upload ------------------------------ */

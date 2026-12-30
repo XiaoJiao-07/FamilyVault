@@ -17,6 +17,7 @@ import { albumsApi } from '@/services/albums.js'
 import { t, errorText, getLocale } from '../i18n/index.js'
 import { toast } from './toast.js'
 import { createRequestQueue } from './requestQueue.js'
+import { isDuplicateUpload } from './albumView.js'
 import { dedupeByKey, isAbortError, mergeUniqueByKey, nextPageOf, normalizePagination } from './pagination.js'
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
@@ -848,7 +849,10 @@ export function enqueueUploads(fileList, albumId) {
   const files = Array.from(fileList || [])
   if (!files.length) return { ok: true, added: 0 }
   let added = 0
+  let skippedDuplicates = 0
   for (const file of files) {
+    // R52：防止重复提交——同一文件已在该相册队列中则跳过，不重复上传
+    if (isDuplicateUpload(state.uploads, file, targetId)) { skippedDuplicates += 1; continue }
     const entry = {
       id: ++uploadSeq,
       file,
@@ -887,7 +891,7 @@ export function enqueueUploads(fileList, albumId) {
     state.uploads.push(entry)
   }
   pumpUploads()
-  return { ok: true, added }
+  return { ok: true, added, skippedDuplicates }
 }
 
 function pumpUploads() {

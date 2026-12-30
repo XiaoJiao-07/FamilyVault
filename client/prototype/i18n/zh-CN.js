@@ -132,6 +132,10 @@ export default {
   'albums.tabAlbums': '共享相册',
   'albums.tabAll': '全部照片',
   'albums.tabTrash': '回收站',
+  'albums.searchPlaceholder': '搜索相册、照片',
+  'albums.searchEmpty': '已加载内容中没有匹配结果，继续加载后可再搜。',
+  'albums.aiClassify': 'AI 智能分类',
+  'albums.aiClassifyPlanned': 'AI 人物与场景分类仍在规划中，暂未开放',
   'albums.newAlbum': '新建相册',
   'albums.uploadPhotos': '上传照片',
   'albums.emptyTitle': '还没有共享相册',
@@ -248,6 +252,8 @@ export default {
   'viewer.noCapturedAt': '未记录',
   'viewer.loadFailed': '图片加载失败，可能是签名链接已过期',
   'viewer.retryLoad': '重新获取图片',
+  'viewer.aiPlanned': 'AI 描述',
+  'viewer.aiPlannedDesc': '规划中：正式版将自动识别人物并生成照片故事。',
   'viewer.counterAria': '第 {current} 张，共 {total} 张',
 
   /* ------------------------------ 上传 ------------------------------ */

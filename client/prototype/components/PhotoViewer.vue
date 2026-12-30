@@ -132,6 +132,10 @@
             </dd>
           </div>
           <div class="viewer-meta__row">
+            <dt>{{ $t('viewer.aiPlanned') }}</dt>
+            <dd>{{ $t('viewer.aiPlannedDesc') }}</dd>
+          </div>
+          <div class="viewer-meta__row">
             <dt>{{ $t('viewer.originalName') }}</dt>
             <dd class="viewer-meta__filename">{{ current.media?.originalName || current.media?.filename || '—' }}</dd>
           </div>

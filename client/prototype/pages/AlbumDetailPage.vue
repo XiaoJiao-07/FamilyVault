@@ -29,6 +29,9 @@
 
     <!-- 相册主体 -->
     <template v-else>
+      <div v-if="coverSrc" class="album-hero">
+        <MediaImage :src="coverSrc" :filename="coverFilename" :alt="album.name" />
+      </div>
       <header class="album-head">
         <div class="album-head__main">
           <h1 class="album-head__title">{{ album.name }}</h1>
@@ -381,6 +384,8 @@ const canManage = computed(() => {
   if (isOwner.value) return true
   return Number(album.value.createdBy?.id) === Number(state.user.id)
 })
+const coverSrc = computed(() => album.value?.cover?.url || photos.value[0]?.media?.url || '')
+const coverFilename = computed(() => album.value?.cover?.filename || photos.value[0]?.media?.filename || '')
 
 const removableIds = computed(() => {
   const set = new Set()
@@ -1354,4 +1359,7 @@ onBeforeUnmount(() => {
     width: 100%;
   }
 }
+.album-hero { border-radius: var(--r-card); overflow: hidden; aspect-ratio: 21 / 8; margin-bottom: 26px; background: var(--c-bg-sunken); }
+.album-hero :deep(.media-img) { width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
+@media (max-width: 1023px) { .album-hero { aspect-ratio: 16 / 9; } }
 </style>
