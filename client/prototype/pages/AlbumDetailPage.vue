@@ -29,6 +29,9 @@
 
     <!-- 相册主体 -->
     <template v-else>
+      <div v-if="coverSrc" class="album-hero">
+        <MediaImage :src="coverSrc" :filename="coverFilename" :alt="album.name" />
+      </div>
       <header class="album-head">
         <div class="album-head__main">
           <h1 class="album-head__title">{{ album.name }}</h1>
@@ -297,7 +300,7 @@
 
     <PhotoViewer
       :open="viewerOpen"
-      :items="photos"
+      :items="viewerItems"
       :index="viewerIndex"
       :album-title="album?.name || ''"
       :can-set-cover="canManage"
@@ -332,6 +335,7 @@ import {
 import { formatDate, formatMonth, initials, monthKey } from '../lib/format.js'
 import { errorText, t } from '../i18n/index.js'
 import { toast } from '../lib/toast.js'
+import { groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
 
 const PAGE_SIZE = 48
 
@@ -350,6 +354,7 @@ const deleteOpen = ref(false)
 const removeConfirmOpen = ref(false)
 const viewerOpen = ref(false)
 const viewerIndex = ref(0)
+const viewerItems = ref([]) // 打开时冻结的当前排序结果集快照
 const busyAction = ref('')
 const sentinelRef = ref(null)
 
@@ -381,6 +386,8 @@ const canManage = computed(() => {
   if (isOwner.value) return true
   return Number(album.value.createdBy?.id) === Number(state.user.id)
 })
+const coverSrc = computed(() => album.value?.cover?.url || photos.value[0]?.media?.url || '')
+const coverFilename = computed(() => album.value?.cover?.filename || photos.value[0]?.media?.filename || '')
 
 const removableIds = computed(() => {
   const set = new Set()
@@ -393,31 +400,13 @@ const removableIds = computed(() => {
 const canRemoveSelected = computed(() => selectedIds.value.every((id) => removableIds.value.has(id)))
 
 const groups = computed(() => {
-  const sorted = photos.value.slice()
-  const buckets = new Map()
-  for (const item of sorted) {
-    const stamp = sort.value.startsWith('added') ? item.addedAt : (item.capturedAt || item.addedAt)
-    const key = monthKey(stamp)
-    if (!buckets.has(key)) buckets.set(key, [])
-    buckets.get(key).push(item)
-  }
-  const keys = Array.from(buckets.keys()).sort((a, b) => {
-    if (a === 'unknown') return 1
-    if (b === 'unknown') return -1
-    return a < b ? -1 : a > b ? 1 : 0
-  })
-  if (sort.value.endsWith('_desc')) keys.reverse()
-  return keys.map((key) => {
-    const items = buckets.get(key)
-    const sample = key === 'unknown'
-      ? null
-      : (items[0].capturedAt || items[0].addedAt)
-    return {
-      key,
-      label: key === 'unknown' ? t('album.groupUnknown') : formatMonthLabel(sample),
-      items
-    }
-  })
+  // 与全部照片共用同一分组规则：月份同向排序、组内同向、未知时间永远最后、去重
+  const stampField = sort.value.startsWith('added') ? 'added' : 'captured'
+  const order = sort.value.endsWith('_asc') ? 'asc' : 'desc'
+  return groupPhotosByMonth(photos.value, { stampField, order }).map((group) => ({
+    ...group,
+    label: group.key === 'unknown' ? t('album.groupUnknown') : formatMonthLabel(group.stamp)
+  }))
 })
 
 function formatMonthLabel(value) {
@@ -497,10 +486,12 @@ async function tryOpenFromQuery() {
   if (autoOpenedPhotoQuery) return
   const targetId = Number(route.query.photo)
   if (!targetId || !photos.value.length) return
-  const index = photos.value.findIndex((item) => Number(item.id) === targetId)
-  if (index < 0) return
+  const target = photos.value.find((item) => Number(item.id) === targetId)
+  const snapshot = target ? openViewerSnapshot(photos.value, target) : null
+  if (!snapshot) return
   autoOpenedPhotoQuery = true
-  viewerIndex.value = index
+  viewerItems.value = snapshot.items
+  viewerIndex.value = snapshot.index
   viewerOpen.value = true
 }
 
@@ -525,9 +516,10 @@ function onTileClick(item) {
     toggleSelect(item)
     return
   }
-  const index = photos.value.findIndex((p) => p.id === item.id)
-  if (index < 0) return
-  viewerIndex.value = index
+  const snapshot = openViewerSnapshot(photos.value, item)
+  if (!snapshot) return
+  viewerItems.value = snapshot.items
+  viewerIndex.value = snapshot.index
   viewerOpen.value = true
 }
 
@@ -1354,4 +1346,7 @@ onBeforeUnmount(() => {
     width: 100%;
   }
 }
+.album-hero { border-radius: var(--r-card); overflow: hidden; aspect-ratio: 21 / 8; margin-bottom: 26px; background: var(--c-bg-sunken); }
+.album-hero :deep(.media-img) { width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
+@media (max-width: 1023px) { .album-hero { aspect-ratio: 16 / 9; } }
 </style>

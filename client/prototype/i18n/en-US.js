@@ -132,6 +132,10 @@ export default {
   'albums.tabAlbums': 'Albums',
   'albums.tabAll': 'All photos',
   'albums.tabTrash': 'Trash',
+  'albums.searchPlaceholder': 'Search albums and photos',
+  'albums.searchEmpty': 'No matches in loaded items yet. Load more and search again.',
+  'albums.aiClassify': 'AI Smart Sorting',
+  'albums.aiClassifyPlanned': 'AI people and scene sorting is planned, not yet available',
   'albums.newAlbum': 'New album',
   'albums.uploadPhotos': 'Upload photos',
   'albums.emptyTitle': 'No shared albums yet',
@@ -248,6 +252,8 @@ export default {
   'viewer.noCapturedAt': 'Not recorded',
   'viewer.loadFailed': 'Could not load this image — the signed link may have expired',
   'viewer.retryLoad': 'Fetch image again',
+  'viewer.aiPlanned': 'AI Description',
+  'viewer.aiPlannedDesc': 'Planned: a future release will recognize people and draft photo stories.',
   'viewer.counterAria': 'Photo {current} of {total}',
 
   /* ------------------------------ Upload ------------------------------ */
@@ -287,6 +293,13 @@ export default {
   'upload.close': 'Close upload panel',
   'upload.linkRetryHint': 'The photo is saved in the family library; retrying only adds it to the album again',
   'upload.emptyState': 'Choose photos and each file’s progress will appear here.',
+  'upload.duplicateRetryLink': '"{name}" was already uploaded; retrying adding it to the album without re-uploading',
+  'upload.duplicateRetryUpload': '"{name}" is already in the failed queue; uploading again',
+  'upload.duplicateActive': '"{name}" has identical content and is already uploading; duplicate skipped',
+  'upload.duplicateDone': '"{name}" has identical content and is already in the album; skipped',
+  'upload.duplicateReuseMedia': '"{name}" is already in the family library and will be added directly',
+  'upload.similarMetadataKept': '"{name}" shares a name but has different content; kept as a new photo',
+  'upload.unverifiedMetadataKept': '"{name}" shares a name with a queued file and content could not be verified; kept for your review',
   'upload.skipRetry': 'Remove failed',
 
   /* ------------------------------ Members ------------------------------ */

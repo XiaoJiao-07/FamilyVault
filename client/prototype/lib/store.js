@@ -17,6 +17,7 @@ import { albumsApi } from '@/services/albums.js'
 import { t, errorText, getLocale } from '../i18n/index.js'
 import { toast } from './toast.js'
 import { createRequestQueue } from './requestQueue.js'
+import { classifyUploadCandidate } from './albumView.js'
 import { dedupeByKey, isAbortError, mergeUniqueByKey, nextPageOf, normalizePagination } from './pagination.js'
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
@@ -838,7 +839,16 @@ export function setUploadTarget(albumId) {
   state.uploadTargetAlbumId = albumId ? Number(albumId) : null
 }
 
-export function enqueueUploads(fileList, albumId) {
+/** 内容哈希：SHA-256。不可用（非安全上下文/旧浏览器）返回 null，判重不凭元数据拦截。 */
+async function contentHashOf(file) {
+  try {
+    if (!globalThis.crypto?.subtle || !file?.arrayBuffer) return null
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('')
+  } catch { return null }
+}
+
+export async function enqueueUploads(fileList, albumId) {
   const targetId = Number(albumId || state.uploadTargetAlbumId)
   if (!targetId) {
     toast.error(t('upload.needTarget'))
@@ -848,7 +858,37 @@ export function enqueueUploads(fileList, albumId) {
   const files = Array.from(fileList || [])
   if (!files.length) return { ok: true, added: 0 }
   let added = 0
+  let skippedDuplicates = 0
+  let retriedLinks = 0
   for (const file of files) {
+    const contentHash = await contentHashOf(file)
+    const verdict = classifyUploadCandidate(state.uploads, { file, contentHash }, targetId)
+    // P1-01：linkFailed 再次选同一文件 → 复用已有 mediaId 只重试关联，绝不重复上传
+    if (verdict.action === 'retry-link' || verdict.action === 'retry-upload') {
+      const entry = verdict.entry
+      entry.status = 'queued'
+      entry.error = null
+      entry.errorStage = null
+      entry.retryable = true
+      entry.notified = false
+      entry.progress = entry.mediaId ? 100 : 0
+      retriedLinks += 1
+      toast(t(verdict.action === 'retry-link' ? 'upload.duplicateRetryLink' : 'upload.duplicateRetryUpload', { name: entry.name }))
+      continue
+    }
+    if (verdict.action === 'skip-active-duplicate' || verdict.action === 'skip-done-duplicate') {
+      skippedDuplicates += 1
+      toast(t(verdict.action === 'skip-done-duplicate' ? 'upload.duplicateDone' : 'upload.duplicateActive', { name: file.name || 'image' }))
+      continue
+    }
+    if (verdict.action === 'enqueue-similar-metadata') {
+      // 元数据相同但内容不同：是不同照片，不误过滤，明确提示
+      toast(t('upload.similarMetadataKept', { name: file.name || 'image' }))
+    } else if (verdict.action === 'enqueue-unverified-metadata') {
+      toast(t('upload.unverifiedMetadataKept', { name: file.name || 'image' }))
+    }
+    const reuseMediaId = verdict.action === 'enqueue-reuse-media' ? verdict.mediaId : null
+    if (reuseMediaId) toast(t('upload.duplicateReuseMedia', { name: file.name || 'image' }))
     const entry = {
       id: ++uploadSeq,
       file,
@@ -858,8 +898,9 @@ export function enqueueUploads(fileList, albumId) {
       previewUrl: URL.createObjectURL(file),
       albumId: targetId,
       status: 'queued',
-      progress: 0,
-      mediaId: null,
+      progress: reuseMediaId ? 100 : 0,
+      mediaId: reuseMediaId,
+      contentHash,
       itemId: null,
       error: null,
       errorStage: null,
@@ -887,7 +928,7 @@ export function enqueueUploads(fileList, albumId) {
     state.uploads.push(entry)
   }
   pumpUploads()
-  return { ok: true, added }
+  return { ok: true, added, skippedDuplicates, retriedLinks }
 }
 
 function pumpUploads() {

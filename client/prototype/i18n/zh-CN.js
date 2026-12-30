@@ -132,6 +132,10 @@ export default {
   'albums.tabAlbums': '共享相册',
   'albums.tabAll': '全部照片',
   'albums.tabTrash': '回收站',
+  'albums.searchPlaceholder': '搜索相册、照片',
+  'albums.searchEmpty': '已加载内容中没有匹配结果，继续加载后可再搜。',
+  'albums.aiClassify': 'AI 智能分类',
+  'albums.aiClassifyPlanned': 'AI 人物与场景分类仍在规划中，暂未开放',
   'albums.newAlbum': '新建相册',
   'albums.uploadPhotos': '上传照片',
   'albums.emptyTitle': '还没有共享相册',
@@ -248,6 +252,8 @@ export default {
   'viewer.noCapturedAt': '未记录',
   'viewer.loadFailed': '图片加载失败，可能是签名链接已过期',
   'viewer.retryLoad': '重新获取图片',
+  'viewer.aiPlanned': 'AI 描述',
+  'viewer.aiPlannedDesc': '规划中：正式版将自动识别人物并生成照片故事。',
   'viewer.counterAria': '第 {current} 张，共 {total} 张',
 
   /* ------------------------------ 上传 ------------------------------ */
@@ -287,6 +293,13 @@ export default {
   'upload.close': '关闭上传面板',
   'upload.linkRetryHint': '照片已保存到家庭媒体库，重试只会重新加入相册',
   'upload.emptyState': '选择照片后，这里会显示每个文件的上传进度。',
+  'upload.duplicateRetryLink': '「{name}」已上传过，正在重试加入相册，不会重复上传',
+  'upload.duplicateRetryUpload': '「{name}」已在失败队列中，正在重新上传',
+  'upload.duplicateActive': '「{name}」内容相同且正在上传，已跳过重复文件',
+  'upload.duplicateDone': '「{name}」内容相同且已在相册中，已跳过',
+  'upload.duplicateReuseMedia': '「{name}」已在家庭媒体库中，将直接加入相册',
+  'upload.similarMetadataKept': '「{name}」名称相同但内容不同，已作为新照片保留',
+  'upload.unverifiedMetadataKept': '「{name}」与队列中文件名称相同，无法核对内容，已保留请自行确认',
   'upload.skipRetry': '移除失败项',
 
   /* ------------------------------ 家庭成员 ------------------------------ */

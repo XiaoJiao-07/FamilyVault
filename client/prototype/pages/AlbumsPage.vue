@@ -36,6 +36,13 @@
           <span v-if="tab.count !== null" class="seg__count">{{ tab.count }}</span>
         </button>
       </div>
+      <label class="albums-search">
+        <Icon name="search" :size="16" />
+        <input v-model="query" type="search" :placeholder="$t('albums.searchPlaceholder')" :aria-label="$t('albums.searchPlaceholder')" />
+      </label>
+      <span class="albums-ai-planned" :title="$t('albums.aiClassifyPlanned')">
+        {{ $t('albums.aiClassify') }}<em>{{ $t('nav.comingSoon') }}</em>
+      </span>
     </div>
 
     <!-- ============================ 共享相册 ============================ -->
@@ -50,9 +57,10 @@
 
       <template v-else-if="state.albums.length">
         <div class="album-grid">
-          <AlbumCard v-for="album in state.albums" :key="album.id" :album="album" />
+          <AlbumCard v-for="album in visibleAlbums" :key="album.id" :album="album" />
         </div>
 
+        <p v-if="query && !visibleAlbums.length" class="pane-note" role="status">{{ $t('albums.searchEmpty') }}</p>
         <!-- R51.1：真实分页：继续加载 / 加载更多失败重试 -->
         <div ref="albumsSentinelRef" class="pane-more">
           <div v-if="state.albumsMoreError" class="pane-error" role="alert">
@@ -121,14 +129,20 @@
       </div>
 
       <template v-else-if="state.allPhotos.length">
+        <p v-if="query && !visiblePhotos.length" class="pane-note" role="status">{{ $t('albums.searchEmpty') }}</p>
+        <section v-for="group in photoGroups" :key="group.key" class="photo-group">
+          <div class="photo-group__head">
+            <h2>{{ group.key === 'unknown' ? $t('album.groupUnknown') : formatMonth(group.stamp) }}</h2>
+            <span>{{ $t('album.metaPhotos', { count: group.items.length }) }}</span>
+          </div>
         <div class="photo-grid">
           <button
-            v-for="(photo, i) in state.allPhotos"
+            v-for="photo in group.items"
             :key="photoKey(photo)"
             type="button"
             class="photo-tile"
             :aria-label="photo.media?.originalName || photo.albumName"
-            @click="openViewer(i)"
+            @click="openViewer(photo)"
           >
             <MediaImage
               :src="photo.media?.url"
@@ -145,6 +159,7 @@
             </span>
           </button>
         </div>
+        </section>
 
         <!-- R51.1：服务端真实分页，继续加载下一页 / 加载失败重试 -->
         <div ref="photosSentinelRef" class="pane-more">
@@ -190,7 +205,7 @@
 
     <PhotoViewer
       :open="viewerOpen"
-      :items="state.allPhotos"
+      :items="viewerItems"
       :index="viewerIndex"
       :album-title="viewerAlbumTitle"
       @update:index="viewerIndex = $event"
@@ -222,14 +237,20 @@ import {
   retryPhotos,
   loadTrash
 } from '../lib/store.js'
-import { formatRelative } from '../lib/format.js'
+import { formatMonth, formatRelative } from '../lib/format.js'
+import { filterAlbums, filterPhotos, groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
 
 const route = useRoute()
 const router = useRouter()
 
 const newAlbumOpen = ref(false)
+const query = ref('')
+const visibleAlbums = computed(() => filterAlbums(state.albums, query.value))
+const visiblePhotos = computed(() => filterPhotos(state.allPhotos, query.value))
+const photoGroups = computed(() => groupPhotosByMonth(visiblePhotos.value))
 const viewerOpen = ref(false)
 const viewerIndex = ref(0)
+const viewerItems = ref([]) // 打开时冻结的可见结果集快照（P2-01）
 const albumsSentinelRef = ref(null)
 const photosSentinelRef = ref(null)
 
@@ -253,7 +274,7 @@ const photoTotal = computed(() => {
 })
 
 const viewerAlbumTitle = computed(() => {
-  const photo = state.allPhotos[viewerIndex.value]
+  const photo = viewerItems.value[viewerIndex.value]
   return photo?.albumName || ''
 })
 
@@ -291,8 +312,12 @@ async function onRetryPhotos() {
   await retryPhotos()
 }
 
-function openViewer(index) {
-  viewerIndex.value = index
+function openViewer(photo) {
+  // 搜索后预览只在当前可见结果集内切换；查询/分页变化不影响已打开的预览
+  const snapshot = openViewerSnapshot(visiblePhotos.value, photo)
+  if (!snapshot) return
+  viewerItems.value = snapshot.items
+  viewerIndex.value = snapshot.index
   viewerOpen.value = true
 }
 
@@ -365,7 +390,29 @@ onBeforeUnmount(() => {
 <style scoped>
 .albums-tabs {
   margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
 }
+.albums-search {
+  display: flex; align-items: center; gap: 8px; margin-left: auto;
+  background: var(--c-field); border-radius: 999px; padding: 9px 16px; color: var(--c-ink-2);
+}
+.albums-search input { border: 0; outline: 0; background: none; font-size: 14px; color: var(--c-ink); min-width: 180px; }
+.albums-ai-planned {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600;
+  color: var(--c-ink-3); border: 1px solid var(--c-line); border-radius: 999px; padding: 8px 14px;
+}
+.albums-ai-planned em {
+  font-style: normal; font-size: 10.5px; padding: 2.5px 9px; border-radius: 999px;
+  background: var(--c-burgundy-100); color: var(--c-burgundy-800); font-weight: 700;
+}
+.photo-group { margin-bottom: 34px; }
+.photo-group__head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+.photo-group__head h2 { font-size: 19px; font-weight: 700; letter-spacing: var(--tracking-tight); }
+.photo-group__head span { font-size: 13px; color: var(--c-ink-2); }
+@media (max-width: 1023px) { .albums-search { margin-left: 0; } .albums-search input { min-width: 140px; } }
 
 .seg__count {
   margin-left: 6px;
