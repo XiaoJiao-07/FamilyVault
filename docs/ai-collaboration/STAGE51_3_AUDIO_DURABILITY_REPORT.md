@@ -150,6 +150,25 @@ Run 221（id `52685567723`，head `08e28db`，pull_request）整体为 Failure�
 - 运行页同时提示 `browser-cookie-cross-platform (macos-latest / webkit)` 与 iOS 作业受 macOS arm64 运行器容量限制。
 - 同代码修复提交 `a7d3a52` 的 Run `52684298202` 为 success（18 success、1 skipped、0 failure）。
 
+### CI Run 222 结论（R51.3 代码 HEAD `53a938f`）
+
+Run 222（id `52690730236`，head `53a938fe1bd0beb7e3da5e51b56c098c99b76451`，pull_request / synchronize）整体结论为 `failure`，但 19 个作业中无任何作业因代码或断言失败：
+
+| 结论 | 数量 | 作业 |
+| --- | --- | --- |
+| success | 16 | `build-and-smoke`、`cookie-e2e-and-migration`、`docker-deploy-acceptance`、`windows-ntfs-recovery`、`android-api24-feasibility`、`android-build-acceptance`、`android-emulator-acceptance (API 26/34/36)`、`android-cookie-webview-acceptance (API 26/34/36)`、`browser-cookie-cross-platform (windows-latest / chromium)`、`browser-cookie-cross-platform (macos-15-intel / chromium)`、`node-runtime-compat (Node 24/26)` |
+| cancelled | 2 | `ios-cookie-webview-acceptance (iOS Simulator / WKWebView)`、`browser-cookie-cross-platform (macos-latest / webkit)` |
+| skipped | 1 | `android-api24-emulator`（当前官方下限 API 26，按设计跳过） |
+
+运行页注记（Annotations：3 errors、2 notices）：
+
+- `ios-cookie-webview-acceptance (iOS Simulator / WKWebView)`：`The job was not acquired by Runner of type hosted even after multiple attempts`；
+- `browser-cookie-cross-platform (macos-latest / webkit)`：`The job was not acquired by Runner of type hosted even after multiple attempts`；
+- 运行级：`CI — Internal server error. Correlation ID: 0d972f1f-9865-4f48-83d5-50c13fa21108`；
+- notice：`Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`（上述两个 cancelled 作业均为 macOS arm64 运行器目标）。
+
+结论：Run 222 的 `failure` 同样来自 GitHub 托管运行器资源/基础设施（macOS arm64 运行器未能分配、运行级 Internal server error），与代码、断言、测试门槛无关；属于代码验证范围的 16 个作业全部 success。本轮未修改 CI 配置、未删除作业、未弱化断言、未调整跳过条件。已尝试通过仓库凭据触发「重跑失败作业」，但当前 token 无 Actions 写权限（HTTP 403 `Resource not accessible by personal access token`），故通过后续文档提交触发新一轮完整 CI 进行补验，结论见交付消息。
+
 本轮未修改 CI 阈值、未删除或跳过任何作业、未弱化断言；修复推送后的完整 CI 结果在交付消息中给出（按最新 HEAD 的实际运行结论如实记录）。
 
 ---
