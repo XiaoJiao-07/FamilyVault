@@ -173,13 +173,16 @@ import { theme } from '../theme.js'
 import { t, intlLocale } from '../i18n/index.js'
 import storage from '@/utils/storage'
 import { familyAPI, dataAPI } from '@/utils/api'
+import { albumsApi } from '@/services/albums.js'
 
 const loading = ref(true)
 const error = ref('')
 const family = ref(null)
 const capsules = ref([])
 const viewer = reactive({ open: false, items: [], index: 0 })
-const coverSearchDone = ref(false)
+const fallbackCovers = reactive({})
+const coverSettled = reactive({})
+let coverGen = 0
 
 const currentUserId = computed(() => storage.currentUser()?.id ?? null)
 const userName = computed(() => {
@@ -238,26 +241,33 @@ function photoInAlbum(photo, albumId) {
 function albumCover(album) {
   if (album?.cover?.url) return { src: album.cover.url, filename: album.cover.filename || '' }
   const photo = albumState.allPhotos.find((p) => photoInAlbum(p, album.id) && p.media?.url)
-  return photo ? { src: photo.media.url, filename: photo.media.filename || '' } : null
+  if (photo) return { src: photo.media.url, filename: photo.media.filename || '' }
+  return fallbackCovers[album.id] || null
 }
 /** 无封面占位区分：相册有照片但已加载页未含其照片=尚未加载；itemCount=0 才是真空相册 */
 function coverState(album) {
   if (Number(album?.itemCount || 0) <= 0) return 'empty'
   // 已实际加载完全部照片仍无可用封面：明确不可用，不永久显示加载中
-  return coverSearchDone.value ? 'unavailable' : 'pending'
+  return coverSettled[album.id] ? 'unavailable' : 'pending'
 }
-/** 有照片但首屏页未含其照片的相册：继续分页实际加载，直到找到封面或照片加载完 */
+/** 封面回退有上限按需查询：仅预览区相册、每册只取第 1 张（pageSize=1），
+ * 非阻塞并行，不遍历全部照片分页、不阻塞首页渲染；迟到结果按代际丢弃。 */
+const COVER_FALLBACK_LIMIT = 4
 async function ensureAlbumCovers() {
-  coverSearchDone.value = false
-  try {
-    while (albumsPreview.value.some((a) => Number(a?.itemCount || 0) > 0 && !albumCover(a)) &&
-           albumState.allPhotos.length < albumState.allPhotosTotal) {
-      const next = albumState.allPhotosPage + 1
-      const items = await loadAllPhotos(next)
-      if (!items || !items.length) break
-    }
-  } catch { /* 分页失败落到 unavailable 明确状态，不假装仍在加载 */ }
-  coverSearchDone.value = true
+  const gen = ++coverGen
+  const missing = albumsPreview.value
+    .filter((a) => Number(a?.itemCount || 0) > 0 && !albumCover(a))
+    .slice(0, COVER_FALLBACK_LIMIT)
+  await Promise.allSettled(missing.map(async (album) => {
+    try {
+      const body = await albumsApi.listAlbumPhotos(album.id, { page: 1, pageSize: 1, sort: 'captured_desc' })
+      if (gen !== coverGen) return
+      const items = body?.data?.items || body?.data || []
+      const photo = Array.isArray(items) ? items.find((p) => p?.media?.url) : null
+      if (photo) fallbackCovers[album.id] = { src: photo.media.url, filename: photo.media.filename || '' }
+    } catch { /* 查询失败落 unavailable 明确状态 */ }
+    if (gen === coverGen) coverSettled[album.id] = true
+  }))
 }
 function formatDate(value) {
   const d = new Date(value)
@@ -277,7 +287,7 @@ async function reload() {
       loadAllPhotos(1)
     ])
     if (fam?.success) family.value = fam.family || null
-    await ensureAlbumCovers()
+    ensureAlbumCovers() // 非阻塞：封面回退不拖慢首页
     // 胶囊为次要信息：失败只隐藏纪念日，不阻断首页
     try {
       const res = await dataAPI.getAll()

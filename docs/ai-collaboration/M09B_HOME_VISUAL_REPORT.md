@@ -71,3 +71,11 @@
 - 封面回退：首屏照片页未含某相册照片时继续分页实际加载（ensureAlbumCovers）直到找到封面或全部照片加载完；仍无可用封面显示「封面暂不可用」，不再永久「封面加载中」；真空相册仍「暂无照片」。
 - 新增 r64 测试 3 项（双端搜索可达、验收定位兼容、封面加载行为契约）。
 - 未验证：真实浏览器截图对比待 WorkBuddy；不改导航架构与 AI 采访逻辑。
+
+## M09-B 首页最终验收准备（WorkBuddy PR #18 报告响应）
+
+- 退出入口：新版 AppShell 恢复真实退出（电脑侧边栏用户行、手机顶栏），方案 B 酒红描边胶囊；直接复用正式 `authAPI.logout()`（服务端会话撤销、本地归档清理、归档失败阻断到 `/isolation-failure`、成功回 `/login`），在途防重复点击（`shell/logout.js`）。
+- 稳定测试定位（交 WorkBuddy）：登录状态 `data-testid="yq-current-user"`（电脑端可见文本「当前用户：{name}」，手机端为头像 aria-label 同文案）；退出入口 `data-testid="yq-logout"`（双端，aria-label「退出登录」/Sign out）。旧 e2e `getByText('当前用户：…')` 在电脑视口可继续命中；手机视口请改用 data-testid。
+- 封面回退优化：不再分页遍历全部照片；仅预览区至多 4 个相册、每册 `listAlbumPhotos(page=1,pageSize=1)` 按需查询，非阻塞并行、代际丢弃迟到结果，失败落「封面暂不可用」。
+- 未改 albumStore 删除逻辑、采访核心测试、导航结构；首页冻结等待真实截图验收。
+- 测试：client 213/213（新增 r65 4 项）、根 37/37、正式构建通过（本机实跑）；浏览器截图未验证。

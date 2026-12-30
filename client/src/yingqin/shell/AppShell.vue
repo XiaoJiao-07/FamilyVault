@@ -29,6 +29,12 @@
           <Icon :name="item.icon" :size="21" /><span>{{ t(item.label) }}</span>
         </RouterLink>
       </nav>
+      <div v-if="userName" class="yq-user">
+        <span class="yq-avatar">{{ initials(userName) }}</span>
+        <span class="yq-user__name" data-testid="yq-current-user">{{ t('nav.currentUser', { name: userName }) }}</span>
+        <button type="button" class="yq-logout" data-testid="yq-logout"
+          :aria-label="t('settings.logout')" @click="handleLogout">{{ t('settings.logout') }}</button>
+      </div>
     </aside>
 
     <div class="yq-main">
@@ -48,7 +54,10 @@
           :aria-label="theme === 'dark' ? t('nav.themeLight') : t('nav.themeDark')" @click="toggleTheme">
           <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="20" />
         </button>
-        <RouterLink to="/about" class="yq-avatar" :aria-label="t('nav.account')">{{ initials(userName) }}</RouterLink>
+        <button v-if="userName" type="button" class="yq-logout yq-logout--top" data-testid="yq-logout"
+          :aria-label="t('settings.logout')" @click="handleLogout">{{ t('settings.logout') }}</button>
+        <RouterLink to="/about" class="yq-avatar" data-testid="yq-current-user"
+          :aria-label="userName ? t('nav.currentUser', { name: userName }) : t('nav.account')">{{ initials(userName) }}</RouterLink>
       </header>
       <main class="yq-content"><slot /></main>
     </div>
@@ -65,7 +74,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import BrandMark from '../components/BrandMark.vue'
 import Icon from '../components/Icon.vue'
 import BRAND from '../brand.js'
@@ -73,10 +82,17 @@ import { theme, toggleTheme } from '../theme.js'
 import { t } from '../i18n/index.js'
 import { PRIMARY_NAV, SECONDARY_NAV, PLANNED_NAV, MOBILE_TABS, isNavActive, initials } from './nav.js'
 import storage from '@/utils/storage'
-import { familyAPI } from '@/utils/api'
+import { authAPI, familyAPI } from '@/utils/api'
+import { createLogoutHandler } from './logout.js'
 import { createShellIdentity } from './shellIdentity.js'
 
 const route = useRoute()
+const router = useRouter()
+const handleLogout = createLogoutHandler({
+  logout: () => authAPI.logout(),
+  replace: (to) => router.replace(to),
+  push: (to) => router.push(to)
+})
 const idState = reactive({ familyName: '', role: '', userName: '' })
 const identity = createShellIdentity({ loadFamily: () => familyAPI.get(), currentUser: () => storage.currentUser(), state: idState })
 const familyName = computed(() => idState.familyName)
@@ -107,6 +123,9 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
 .yq-avatar{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:none;
   border-radius:50%;background:var(--c-burgundy-100);color:var(--c-burgundy-800);
   font-weight:var(--fw-semibold);text-decoration:none}
+.yq-logout{flex:none;border:1px solid var(--c-line);background:transparent;color:var(--c-burgundy-800);
+  border-radius:999px;padding:0 14px;min-height:44px;font-size:13.5px;font-weight:var(--fw-semibold);cursor:pointer}
+.yq-logout:hover{background:var(--c-burgundy-100)}
 .yq-content{flex:1;min-width:0;padding-bottom:calc(var(--tabbar-h) + env(safe-area-inset-bottom))}
 .yq-tabbar{position:fixed;left:0;right:0;bottom:0;z-index:var(--z-dock);display:flex;
   background:var(--c-surface);border-top:1px solid var(--c-line);
@@ -148,6 +167,9 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   .yq-search span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .yq-icon-btn{width:42px;height:42px;border-radius:50%}
   .yq-topbar__brand{display:none}
+  .yq-logout--top{display:none}
+  .yq-user{display:flex;align-items:center;gap:10px;margin-top:16px;padding:12px 6px 0;border-top:1px solid var(--c-line)}
+  .yq-user__name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--c-ink-2);font-size:13.5px}
   .yq-content{padding-bottom:0}
   .yq-tabbar{display:none}
 }

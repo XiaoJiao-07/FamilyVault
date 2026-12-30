@@ -40,6 +40,7 @@ export default {
   'nav.archive': '家庭档案',
   'nav.trash': '回收站',
   'nav.settings': '设置',
+  'nav.currentUser': '当前用户：{name}',
   'nav.account': '个人账户',
   'nav.futureTitle': '即将推出',
   'nav.futureAi': 'Yingqin AI',

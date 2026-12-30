@@ -40,6 +40,7 @@ export default {
   'nav.archive': 'Archives',
   'nav.trash': 'Trash',
   'nav.settings': 'Settings',
+  'nav.currentUser': 'Current user: {name}',
   'nav.account': 'Account',
   'nav.futureTitle': 'Coming later',
   'nav.futureAi': 'Yingqin AI',

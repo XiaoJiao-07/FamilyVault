@@ -17,10 +17,10 @@ test('m07 验收脚本首页定位兼容新旧类名', () => {
   assert.match(home, /class="yq-scope muse-home"/)
   assert.match(home, /home-greet__title/)
 })
-test('封面未取得时实际分页加载，加载完明确不可用不永久 pending', () => {
+test('封面未取得时有上限按需查询，查完明确不可用不永久 pending', () => {
   assert.match(home, /async function ensureAlbumCovers\(\)/)
-  assert.match(home, /loadAllPhotos\(next\)/)
-  assert.match(home, /coverSearchDone\.value = true/)
+  assert.match(home, /pageSize: 1/)
+  assert.match(home, /coverSettled\[album\.id\] = true/)
   assert.match(home, /'unavailable'/)
   assert.match(home, /home\.coverUnavailable/)
 })
