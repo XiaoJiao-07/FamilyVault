@@ -261,16 +261,46 @@ export async function setCover(albumId, mediaId) {
 export async function removePhotos(albumId, items) {
   const { id, gen } = guard()
   const result = { removed: 0, failed: [], stale: false }
+  /* M09-A A1：服务端 baseVersion 校验的是相册 version（不是照片条目 version，
+   * 旧实现误传 item.version 导致相册版本一变就 409）。起始版本取当前详情，
+   * 详情不匹配/缺失时先拉最新相册；每次成功移除后用响应体 album.version
+   * 更新（服务端每次移除都会 bump 相册版本），批量不拿过期版本连打。
+   * 并发冲突（409 且带 currentVersion）时刷新版本后对该项重试一次，
+   * 仍冲突则记失败——乐观锁校验始终保留，不靠去掉校验掩盖问题。 */
+  let albumVersion = Number(albumState.detail?.id) === Number(albumId)
+    ? albumState.detail?.version : null
+  if (albumVersion == null && (items || []).length) {
+    const detail = dataOf(await deps.albumsApi.getAlbum(albumId))
+    if (!fresh(gen)) { result.stale = true; return result }
+    albumVersion = detail?.version ?? null
+    if (detail) albumState.detail = detail
+  }
   for (const item of items || []) {
     if (!fresh(gen)) { result.stale = true; return result }
-    try {
-      assertBody(await deps.albumsApi.removeAlbumPhoto(albumId, item.id, {
-        baseVersion: item.version, expectedFamilyId: expectedFamily(id)
-      }))
-      result.removed += 1
-    } catch (e) {
-      if (!fresh(gen)) { result.stale = true; return result }
-      result.failed.push({ id: item.id, error: e?.response?.data?.message || e?.message || 'remove-failed' })
+    let retried = false
+    for (;;) {
+      try {
+        const body = assertBody(await deps.albumsApi.removeAlbumPhoto(albumId, item.id, {
+          baseVersion: albumVersion, expectedFamilyId: expectedFamily(id)
+        }))
+        if (body.album?.version != null) albumVersion = body.album.version
+        else if (albumVersion != null) albumVersion += 1
+        result.removed += 1
+        break
+      } catch (e) {
+        if (!fresh(gen)) { result.stale = true; return result }
+        const conflictVersion = e?.response?.data?.currentVersion ?? e?.currentVersion
+        const isConflict = e?.response?.status === 409 || e?.status === 409
+          || e?.response?.data?.reason === 'version-conflict' || e?.reason === 'version-conflict'
+        if (!retried && isConflict && conflictVersion != null
+          && Number(conflictVersion) !== Number(albumVersion)) {
+          albumVersion = conflictVersion
+          retried = true
+          continue
+        }
+        result.failed.push({ id: item.id, error: e?.response?.data?.message || e?.message || 'remove-failed' })
+        break
+      }
     }
   }
   if (!fresh(gen)) { result.stale = true; return result }
