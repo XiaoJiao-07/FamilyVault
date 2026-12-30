@@ -1,0 +1,1625 @@
+{
+  "startedAt": "2026-12-30T12:23:41.461Z",
+  "testedSha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+  "results": [
+    {
+      "id": "ALB-01",
+      "name": "单张移除 + 批量移除（UI 真实点击）及回收站恢复",
+      "ok": true,
+      "notes": "单张后 7 张，批量后 4 张，回收站 4 项恢复后 8 张",
+      "detail": {
+        "afterSingleCount": 7,
+        "afterBatchCount": 4,
+        "trashCountBefore": 4,
+        "afterRestoreCount": 8,
+        "batchDeleteBodies": [
+          {
+            "baseVersion": 10,
+            "expectedFamilyId": 2
+          },
+          {
+            "baseVersion": 11,
+            "expectedFamilyId": 2
+          },
+          {
+            "baseVersion": 12,
+            "expectedFamilyId": 2
+          }
+        ],
+        "batchDeleteStatuses": [
+          200,
+          200,
+          200
+        ],
+        "strict递增": true,
+        "expectedFamilyOk": true,
+        "loadDetailListUrls": [
+          "http://127.0.0.1:58696/api/albums/1/photos?page=1&pageSize=48&expectedFamilyId=2&sort=captured_desc"
+        ],
+        "noticeText": [
+          "已移除 3 张照片"
+        ],
+        "errors": [],
+        "singleBodyOk": false,
+        "detAfterBatchVersion": 13,
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-02",
+      "name": "补充契约检查：服务端版本缺失、非法版本与 expectedFamilyId 校验",
+      "ok": true,
+      "notes": "listPhotos错家庭=409；getAlbum错家庭=200；baseVersion=0→400；'abc'→400；缺baseVersion→200（实际移除至 4 张）",
+      "detail": {
+        "listWrongFid": {
+          "status": 409,
+          "body": {
+            "success": false,
+            "reason": "family-scope-mismatch",
+            "message": "请求声明的家庭与当前账号所属家庭不一致，已拒绝操作",
+            "conflict": true
+          }
+        },
+        "getWrongFidStatus": 200,
+        "badZero": {
+          "status": 400,
+          "body": {
+            "success": false,
+            "reason": "invalid-base-version",
+            "message": "baseVersion 必须为正整数"
+          }
+        },
+        "badStr": {
+          "status": 400,
+          "body": {
+            "success": false,
+            "reason": "invalid-base-version",
+            "message": "baseVersion 必须为正整数"
+          }
+        },
+        "missingVer": {
+          "status": 200,
+          "body": {
+            "success": true,
+            "data": {
+              "id": 9,
+              "familyId": 3,
+              "albumId": 2,
+              "mediaId": 9,
+              "capturedAt": "2026-12-30T12:23:47Z",
+              "addedAt": "2026-12-30T12:23:48.185Z",
+              "sortOrder": 1,
+              "deletedAt": "2026-12-30T12:23:48.340Z",
+              "version": 2,
+              "uploadedBy": {
+                "id": 3,
+                "username": "alb2_we512",
+                "displayName": "alb2_we512"
+              },
+              "media": {
+                "id": 9,
+                "filename": "1798633427961-927bb0e0-fa32-416a-a936-28fc469ab526.png",
+                "originalName": "m09a-0.png",
+                "mimeType": "image/png",
+                "size": 19083,
+                "sha256": "c1bf4bcc13a362f560943b542def9fa1ce72a6a5c08de1cd38707f650323c7ae",
+                "kind": "image",
+                "createdAt": "2026-12-30 12:23:47",
+                "url": "/api/upload/1798633427961-927bb0e0-fa32-416a-a936-28fc469ab526.png?f=3&u=3&sid=67815d491f084d4e90cf7b01ca6dc85d0d3acada41d281d44018a3ea08f088e8&e=1798637028340&s=lfq3uD2jD5OeXVJXkbFc6vDXLJ85dVewfVL5_-YR1xU"
+              }
+            },
+            "coverCleared": false,
+            "album": {
+              "id": 2,
+              "familyId": 3,
+              "name": "M09A相册_we51_815",
+              "description": "M09-A 验收测试相册",
+              "cover": null,
+              "createdBy": {
+                "id": 3,
+                "username": "alb2_we512",
+                "displayName": "alb2_we512"
+              },
+              "createdAt": "2026-12-30T12:23:47.926Z",
+              "updatedAt": "2026-12-30T12:23:48.340Z",
+              "deletedAt": null,
+              "version": 7,
+              "itemCount": 4
+            }
+          }
+        },
+        "missingRemovedItem": true,
+        "serverMissingVersionEnforced": false,
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-03",
+      "name": "真实并发 409 version-conflict：自动重取版本与归属后重试成功 + 重取列表 expectedFamilyId 检查",
+      "ok": false,
+      "notes": "真实并发 409→重试200 恢复成功=true（剩 5 张）；冲突重取列表带 expectedFamilyId=false（loadDetail 带=true）",
+      "detail": {
+        "retryFlowOk": true,
+        "delResponses": [
+          {
+            "at": 1798633431361,
+            "kind": "resp",
+            "method": "DELETE",
+            "url": "http://127.0.0.1:58696/api/albums/3/photos/14",
+            "status": 409,
+            "body": "{\"baseVersion\":7,\"expectedFamilyId\":4}"
+          },
+          {
+            "at": 1798633431386,
+            "kind": "resp",
+            "method": "DELETE",
+            "url": "http://127.0.0.1:58696/api/albums/3/photos/14",
+            "status": 200,
+            "body": "{\"baseVersion\":8,\"expectedFamilyId\":4}"
+          }
+        ],
+        "externalBump": {
+          "kind": "external-patch-bump",
+          "status": 200,
+          "fromVersion": 7,
+          "toVersion": 8
+        },
+        "conflictRefetchUrl": "http://127.0.0.1:58696/api/albums/3/photos?page=1&pageSize=100",
+        "refetchHasExpected": false,
+        "loadDetailListUrl": "http://127.0.0.1:58696/api/albums/3/photos?page=1&pageSize=48&expectedFamilyId=4&sort=captured_desc",
+        "loadDetailHasExpected": true,
+        "shot": "m09a-alb03-after-real-409-retry.png",
+        "pageErrors": [],
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-04",
+      "name": "连续 409 冲突：仅重试一次，不无限循环且保留照片",
+      "ok": true,
+      "notes": "持续并发下 DELETE 共尝试 2 次（上限 2），无继续循环，照片仍保留 5 张",
+      "detail": {
+        "delAttempts": 2,
+        "afterFirstWaitAttempts": 2,
+        "refetchListCount": 1,
+        "serverCount": 5,
+        "noticeText": [
+          "已移除 0 张照片；1 张照片移除失败，已保留选中，请重试"
+        ],
+        "shot": "m09a-alb04-persistent-409-kept.png",
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-05a",
+      "name": "前端相册版本异常响应保护（null）：整批不发删除请求",
+      "ok": true,
+      "notes": "异常版本 null 下发出 0 个删除请求，服务端仍 4 张",
+      "detail": {
+        "badVal": null,
+        "deleteCount": 0,
+        "serverCount": 4,
+        "noticeText": [
+          "已移除 0 张照片；1 张照片移除失败，已保留选中，请重试"
+        ],
+        "shot": "m09a-ALB-05a-version-unavailable.png",
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-05b",
+      "name": "前端相册版本异常响应保护（非数字字符串 abc）：整批不发删除请求",
+      "ok": true,
+      "notes": "异常版本 非数字字符串 abc 下发出 0 个删除请求，服务端仍 4 张",
+      "detail": {
+        "badVal": "abc",
+        "deleteCount": 0,
+        "serverCount": 4,
+        "noticeText": [
+          "已移除 0 张照片；1 张照片移除失败，已保留选中，请重试"
+        ],
+        "shot": "m09a-ALB-05b-version-unavailable.png",
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-05c",
+      "name": "前端相册版本异常响应保护（0）：整批不发删除请求",
+      "ok": true,
+      "notes": "异常版本 0 下发出 0 个删除请求，服务端仍 4 张",
+      "detail": {
+        "badVal": 0,
+        "deleteCount": 0,
+        "serverCount": 4,
+        "noticeText": [
+          "已移除 0 张照片；1 张照片移除失败，已保留选中，请重试"
+        ],
+        "shot": "m09a-ALB-05c-version-unavailable.png",
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-06",
+      "name": "返回相册身份校验：异常 id 的详情/删除响应是否被采用版本",
+      "ok": false,
+      "notes": "错误id详情响应的版本被用于DELETE=true；错误id删除响应的版本被用于下一项DELETE=true",
+      "detail": {
+        "usedForeignGetVersion": true,
+        "delBodiesA": [
+          {
+            "baseVersion": 5,
+            "expectedFamilyId": 9
+          },
+          {
+            "baseVersion": 987654,
+            "expectedFamilyId": 9
+          },
+          {
+            "baseVersion": 6,
+            "expectedFamilyId": 9
+          },
+          {
+            "baseVersion": 555555,
+            "expectedFamilyId": 9
+          }
+        ],
+        "photosLeftA": 4,
+        "shotA": "m09a-alb06-wrong-id-getalbum.png",
+        "usedForeignDelVersion": true,
+        "delBodiesB": [
+          {
+            "baseVersion": 6,
+            "expectedFamilyId": 9
+          },
+          {
+            "baseVersion": 555555,
+            "expectedFamilyId": 9
+          },
+          {
+            "baseVersion": 7,
+            "expectedFamilyId": 9
+          }
+        ],
+        "shotB": "m09a-alb06-wrong-id-del-response.png",
+        "realDetailId": 8,
+        "realFirstGetStatus": 200,
+        "screenshots": []
+      }
+    },
+    {
+      "id": "VIEW-DESK",
+      "name": "桌面 1440×1024 真实鼠标点击下一张/上一张/关闭（含横图、竖图、超宽图）",
+      "ok": true,
+      "notes": "横/竖/超宽三比例下一张均在屏内=true，鼠标真实点击双向翻页成功=true，翻页后图片均在视口内=true",
+      "detail": {
+        "logs": [
+          {
+            "spec": "landscape",
+            "startText": "2 / 3",
+            "afterOutText": "3 / 3",
+            "afterBackText": "2 / 3",
+            "nextInBounds": true,
+            "prevInBounds": true,
+            "nextRight": 1424,
+            "nextHitClass": "yq-viewer__nav yq-viewer__nav--next",
+            "imgBox": {
+              "left": 72,
+              "right": 1368,
+              "top": 72,
+              "bottom": 1004,
+              "width": 1296,
+              "height": 932,
+              "cx": 720,
+              "cy": 538
+            },
+            "imgAfter": {
+              "left": 72,
+              "right": 1368,
+              "width": 1296,
+              "naturalW": 600,
+              "naturalH": 1200
+            },
+            "shotNext": "m09a-view-desk-landscape-after-mouse-click.png",
+            "moved": true
+          },
+          {
+            "spec": "portrait",
+            "startText": "3 / 3",
+            "afterOutText": "2 / 3",
+            "afterBackText": "3 / 3",
+            "nextInBounds": true,
+            "prevInBounds": true,
+            "nextRight": 1424,
+            "nextHitClass": "yq-viewer__nav yq-viewer__nav--next",
+            "imgBox": {
+              "left": 72,
+              "right": 1368,
+              "top": 72,
+              "bottom": 1004,
+              "width": 1296,
+              "height": 932,
+              "cx": 720,
+              "cy": 538
+            },
+            "imgAfter": {
+              "left": 72,
+              "right": 1368,
+              "width": 1296,
+              "naturalW": 1200,
+              "naturalH": 800
+            },
+            "shotNext": "m09a-view-desk-portrait-after-mouse-click.png",
+            "moved": true
+          },
+          {
+            "spec": "ultrawide",
+            "startText": "1 / 3",
+            "afterOutText": "2 / 3",
+            "afterBackText": "1 / 3",
+            "nextInBounds": true,
+            "prevInBounds": true,
+            "nextRight": 1424,
+            "nextHitClass": "yq-viewer__nav yq-viewer__nav--next",
+            "imgBox": {
+              "left": 72,
+              "right": 1368,
+              "top": 72,
+              "bottom": 1004,
+              "width": 1296,
+              "height": 932,
+              "cx": 720,
+              "cy": 538
+            },
+            "imgAfter": {
+              "left": 72,
+              "right": 1368,
+              "width": 1296,
+              "naturalW": 1200,
+              "naturalH": 800
+            },
+            "shotNext": "m09a-view-desk-ultrawide-after-mouse-click.png",
+            "moved": true
+          }
+        ],
+        "errors": [],
+        "screenshots": []
+      }
+    },
+    {
+      "id": "VIEW-TOUCH",
+      "name": "手机 390×844 触屏环境真实 touchscreen.tap 与左右滑动手势",
+      "ok": true,
+      "notes": "触屏 tap 与中央区域左右滑手势全通过=true；prev/next 无重叠且均在屏内",
+      "detail": {
+        "logs": [
+          {
+            "spec": "landscape",
+            "startAlt": "landscape-1200x800.png",
+            "overlapPx": -286,
+            "geom": {
+              "prevLeft": 8,
+              "prevRight": 52,
+              "nextLeft": 338,
+              "nextRight": 382,
+              "prevW": 44,
+              "prevH": 60.796875,
+              "nextW": 44,
+              "nextH": 60.796875,
+              "overlapPx": -286,
+              "imgLeft": 8,
+              "imgRight": 382,
+              "imgTop": 72,
+              "imgH": 756
+            },
+            "t0": "2 / 3",
+            "tTapOut": "3 / 3",
+            "tBack": "2 / 3",
+            "swipeCoords": {
+              "sy": 272,
+              "xStart": 270,
+              "xEnd": 120
+            },
+            "tSwipeOut": "3 / 3",
+            "shotSwipe": "m09a-view-touch-landscape-after-swipe.png",
+            "tSwipeBack": "2 / 3",
+            "prevInside": true,
+            "nextInside": true,
+            "touchMoved": true,
+            "swipeMoved": true
+          },
+          {
+            "spec": "portrait",
+            "startAlt": "portrait-600x1200.png",
+            "overlapPx": -286,
+            "geom": {
+              "prevLeft": 8,
+              "prevRight": 52,
+              "nextLeft": 338,
+              "nextRight": 382,
+              "prevW": 44,
+              "prevH": 60.796875,
+              "nextW": 44,
+              "nextH": 60.796875,
+              "overlapPx": -286,
+              "imgLeft": 8,
+              "imgRight": 382,
+              "imgTop": 72,
+              "imgH": 756
+            },
+            "t0": "3 / 3",
+            "tTapOut": "2 / 3",
+            "tBack": "3 / 3",
+            "swipeCoords": {
+              "sy": 272,
+              "xStart": 120,
+              "xEnd": 270
+            },
+            "tSwipeOut": "2 / 3",
+            "shotSwipe": "m09a-view-touch-portrait-after-swipe.png",
+            "tSwipeBack": "3 / 3",
+            "prevInside": true,
+            "nextInside": true,
+            "touchMoved": true,
+            "swipeMoved": true
+          },
+          {
+            "spec": "ultrawide",
+            "startAlt": "ultrawide-3000x600.png",
+            "overlapPx": -286,
+            "geom": {
+              "prevLeft": 8,
+              "prevRight": 52,
+              "nextLeft": 338,
+              "nextRight": 382,
+              "prevW": 44,
+              "prevH": 60.796875,
+              "nextW": 44,
+              "nextH": 60.796875,
+              "overlapPx": -286,
+              "imgLeft": 8,
+              "imgRight": 382,
+              "imgTop": 72,
+              "imgH": 756
+            },
+            "t0": "1 / 3",
+            "tTapOut": "2 / 3",
+            "tBack": "1 / 3",
+            "swipeCoords": {
+              "sy": 272,
+              "xStart": 270,
+              "xEnd": 120
+            },
+            "tSwipeOut": "2 / 3",
+            "shotSwipe": "m09a-view-touch-ultrawide-after-swipe.png",
+            "tSwipeBack": "1 / 3",
+            "prevInside": true,
+            "nextInside": true,
+            "touchMoved": true,
+            "swipeMoved": true
+          }
+        ],
+        "loopError": null,
+        "panYExperiment": {
+          "note": "仅内存注入 touch-action:pan-y 的对照实验，不代表未修改产品表现",
+          "panYResult": {
+            "start": "1 / 3",
+            "after": "2 / 3",
+            "viewerOpen": true,
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          "panYReverse": {
+            "start": "2 / 3",
+            "after": "1 / 3",
+            "viewerOpen": true
+          }
+        },
+        "traceEvents": [
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/login"
+          },
+          {
+            "type": "document-init",
+            "url": "/login"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/login"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/login"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "van-button van-button--default van-button--normal van-button--block van-button--",
+            "url": "/login"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "document-init",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 195,
+            "y": 419,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 195,
+            "y": 419,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 360,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 360,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 30,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 30,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 270,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 251,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 214,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 158,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 120,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 120,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 139,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 176,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 214,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 251,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 270,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 348,
+            "y": 36,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 348,
+            "y": 36,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "document-init",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 316,
+            "y": 419,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 316,
+            "y": 419,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 30,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 30,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 360,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 360,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 120,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 139,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 176,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 214,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 251,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 270,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 270,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 251,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 214,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 158,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 120,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 348,
+            "y": 36,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 348,
+            "y": 36,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "document-init",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 74,
+            "y": 419,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 74,
+            "y": 419,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 360,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 360,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--next",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 30,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 30,
+            "y": 458,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__nav yq-viewer__nav--prev",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 270,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 251,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 214,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 158,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 120,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 120,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 139,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 176,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 214,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 251,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 270,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 348,
+            "y": 36,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 348,
+            "y": 36,
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "BUTTON",
+            "cls": "yq-viewer__btn",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "document-init",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 74,
+            "y": 419,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 74,
+            "y": 419,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "click",
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 270,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 251,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 214,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 158,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 120,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchstart",
+            "x": 120,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 139,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 176,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 214,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchmove",
+            "x": 251,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "touchend",
+            "x": 270,
+            "y": 272,
+            "defaultPrevented": false,
+            "tag": "IMG",
+            "cls": "media-img yq-viewer__img",
+            "url": "/yingqin/albums/9"
+          },
+          {
+            "type": "framenavigated",
+            "url": "http://127.0.0.1:58696/yingqin/albums/9"
+          }
+        ],
+        "errors": [],
+        "screenshots": []
+      }
+    },
+    {
+      "id": "GUARD-01",
+      "name": "上传期间站内路由离开守卫：阻止返回、保留草稿与任务",
+      "ok": true,
+      "notes": "上传中返回被拦截留在 /interview=true；放行响应真实到达=true",
+      "detail": {
+        "urlAfterBack": "http://127.0.0.1:58696/interview",
+        "urlAfterReleaseBack": "http://127.0.0.1:58696/",
+        "draftJobKeptAfterBlock": true,
+        "serverStatus": 200,
+        "tracker": {
+          "intercepted": 1,
+          "serverStatus": 200,
+          "serverBody": {
+            "success": true,
+            "data": {
+              "id": 44,
+              "filename": "1798633486708-1ab6ed91-7d14-4c72-a6de-ee0ea47a16d6.webm",
+              "originalName": "interview-1798633486697.webm",
+              "mimeType": "audio/webm",
+              "size": 25293,
+              "kind": "audio",
+              "familyId": 11,
+              "sha256": "529a2e5ea0644318759f07e6571e67869e2c8ae53056c3db7144294dabe14af1",
+              "url": "/api/upload/1798633486708-1ab6ed91-7d14-4c72-a6de-ee0ea47a16d6.webm?f=11&u=11&sid=e9deb62a3b5fcf12d013f6dc55c0357c65687e5b6d1a2b823954b9cc39d402e9&e=1798637086743&s=u0j1TXZSQHfHaHYmMOl2h-NsqFctCymtkl8fNPd2PGs",
+              "expiresIn": 3600,
+              "transcription": "",
+              "demo": false,
+              "asr": null,
+              "skipped": null,
+              "duration": 1
+            }
+          },
+          "serverDoneAt": 1798633486745,
+          "releasedAt": 1798633487099,
+          "fulfilledAt": null,
+          "fulfillError": null,
+          "fulfillDone": true,
+          "netEvents": [
+            {
+              "type": "requestfinished",
+              "at": 1798633487102
+            }
+          ],
+          "responses": [
+            {
+              "status": 200,
+              "at": 1798633487102
+            }
+          ],
+          "routeContinuedOrFulfilled": false,
+          "fulfillDoneAt": 1798633487100
+        },
+        "shotBlocked": "m09a-guard-blocked-upload.png",
+        "shotAfter": "m09a-guard-after-release-back.png",
+        "errors": [],
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ISO-01",
+      "name": "跨标签页账号切换 + 旧上传真实成功返回后数据隔离（事件确认真实返回）",
+      "ok": true,
+      "notes": "旧200响应真实投递网络层=true（fulfillDone=true, http=[200]）；B会话未受影响=true；B页面与作用域无A残留=true",
+      "detail": {
+        "outcome": {
+          "finished": true
+        },
+        "serverStatus": 200,
+        "serverBodyFilename": "1798633492686-5edd4f39-cd15-4378-9334-e78e635eee64.webm",
+        "trackerTimes": {
+          "serverDoneAt": 1798633492707,
+          "releasedAt": 1798633494693,
+          "fulfillDoneAt": 1798633494694,
+          "netEvents": [
+            {
+              "type": "requestfinished",
+              "at": 1798633494695
+            }
+          ]
+        },
+        "fulfillError": null,
+        "bTokenSame": true,
+        "p1BeforeRelease": {
+          "url": "/interview",
+          "instMarker": null,
+          "hasPersonText": false,
+          "msgCount": 0,
+          "draftBannerCount": 0,
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMyIsInVzZXJuYW1lIjoiaXNvQjFfd2U1MTEyIiwicm9sZSI6Im1lbWJlciIsInNpZCI6IjNiN2U5NzA1NWY2YTJhMTliZDMwOTdlMTQxNWVjZWZiYmI2Njc0Yjg0YzMwMzJiNWJhNTk0ODI3NWUyZmJkNzQiLCJpYXQiOjE3OTg2MzM0OTMsImV4cCI6MTc5OTIzODI5MywiYXVkIjoiZmFtaWx5dmF1bHQtYXBpIiwiaXNzIjoiZmFtaWx5dmF1bHQifQ.JJNVdoj2tH40fb9IPXMlV-I15upwzxXcOz4bH2mWXWk"
+        },
+        "p1AfterSummary": {
+          "url": "/interview",
+          "instMarker": null,
+          "hasPersonText": false,
+          "msgCount": 0,
+          "draftBannerCount": 0,
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMyIsInVzZXJuYW1lIjoiaXNvQjFfd2U1MTEyIiwicm9sZSI6Im1lbWJlciIsInNpZCI6IjNiN2U5NzA1NWY2YTJhMTliZDMwOTdlMTQxNWVjZWZiYmI2Njc0Yjg0YzMwMzJiNWJhNTk0ODI3NWUyZmJkNzQiLCJpYXQiOjE3OTg2MzM0OTMsImV4cCI6MTc5OTIzODI5MywiYXVkIjoiZmFtaWx5dmF1bHQtYXBpIiwiaXNzIjoiZmFtaWx5dmF1bHQifQ.JJNVdoj2tH40fb9IPXMlV-I15upwzxXcOz4bH2mWXWk"
+        },
+        "p2AfterSummary": {
+          "url": "/interview",
+          "text": "采访\nI\n采访\n提纲模式：没连接 AI，按问题一问一答记录就好\n选择采访对象\n\n还没有采访对象\n\n在下面填一位家人的称呼就能开始；录下的对话会按人物存好，随时翻回来听。\n\n或添加新采访对象\n称呼\n年龄\n籍贯\n关系\n添加\n首页\nAI 采访\n家族图谱\n记忆地图\n时光胶囊",
+          "msgCount": 0,
+          "draftBannerCount": 0,
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMyIsInVzZXJuYW1lIjoiaXNvQjFfd2U1MTEyIiwicm9sZSI6Im1lbWJlciIsInNpZCI6IjNiN2U5NzA1NWY2YTJhMTliZDMwOTdlMTQxNWVjZWZiYmI2Njc0Yjg0YzMwMzJiNWJhNTk0ODI3NWUyZmJkNzQiLCJpYXQiOjE3OTg2MzM0OTMsImV4cCI6MTc5OTIzODI5MywiYXVkIjoiZmFtaWx5dmF1bHQtYXBpIiwiaXNzIjoiZmFtaWx5dmF1bHQifQ.JJNVdoj2tH40fb9IPXMlV-I15upwzxXcOz4bH2mWXWk"
+        },
+        "bScopedKeys": [],
+        "aDraftBeforePending": 1,
+        "aDraftAfterPending": null,
+        "errors": {
+          "p1": [],
+          "p2": []
+        },
+        "shots": [
+          "m09a-iso01-p1-before-release.png",
+          "m09a-iso01-p2-before-release.png",
+          "m09a-iso01-p1-after-release.png",
+          "m09a-iso01-p2-after-release.png"
+        ],
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ISO-02",
+      "name": "跨标签页撤销 A 令牌并切换 B 后，旧上传真实送达服务端返回 401 的隔离（不伤及 B 会话）",
+      "ok": true,
+      "notes": "A 服务端退出响应=200；旧上传放行后真实 HTTP 响应=401（真实到达=true）；B token 未被清除=true，B /api/auth/me=200",
+      "detail": {
+        "revokeStatus": 200,
+        "outcome": {
+          "gotResponse": true,
+          "status": 401
+        },
+        "tracker": {
+          "intercepted": 1,
+          "serverStatus": null,
+          "serverBody": null,
+          "serverDoneAt": null,
+          "releasedAt": 1798633501402,
+          "fulfilledAt": null,
+          "fulfillError": null,
+          "fulfillDone": false,
+          "netEvents": [
+            {
+              "type": "requestfinished",
+              "at": 1798633501407
+            }
+          ],
+          "responses": [
+            {
+              "status": 401,
+              "at": 1798633501405
+            }
+          ],
+          "routeContinuedOrFulfilled": true
+        },
+        "tokenPreserved": true,
+        "bAuthStatus": 200,
+        "bDomClean": true,
+        "isolationBlock": null,
+        "errors": {
+          "p1": [],
+          "p2": []
+        },
+        "shots": [
+          "m09a-iso02-p1-after-real401.png",
+          "m09a-iso02-p2-after-real401.png"
+        ],
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ISO-03",
+      "name": "跨标签页换账号后旧上传返回 500 失败分支：不写入 B、不破坏 B 会话",
+      "ok": true,
+      "notes": "迟到 500 已真实投递=true，requestfinished=true；B 无残留且 token 完整=true",
+      "detail": {
+        "tracker": {
+          "intercepted": 1,
+          "serverStatus": 200,
+          "serverBody": {
+            "success": true,
+            "data": {
+              "id": 46,
+              "filename": "1798633508417-1065e90f-29b3-4a53-b26d-3277858ef5cc.webm",
+              "originalName": "interview-1798633508407.webm",
+              "mimeType": "audio/webm",
+              "size": 25293,
+              "kind": "audio",
+              "familyId": 16,
+              "sha256": "ebe4fdfe22ebf7303f7f7ff980bd212c50cc667c9aa6da8cf49fd954e191887b",
+              "url": "/api/upload/1798633508417-1065e90f-29b3-4a53-b26d-3277858ef5cc.webm?f=16&u=16&sid=942a445b85a03138e5ec7fbd66db181203aa2807a95013360e7dccbbffb88a4c&e=1798637108437&s=D5RR7Y5-wdwPOJsfu39CmXjbompplfiHNCjafRWwYDc",
+              "expiresIn": 3600,
+              "transcription": "",
+              "demo": false,
+              "asr": null,
+              "skipped": null,
+              "duration": 1
+            }
+          },
+          "serverDoneAt": 1798633508439,
+          "releasedAt": 1798633510334,
+          "fulfilledAt": null,
+          "fulfillError": null,
+          "fulfillDone": true,
+          "netEvents": [
+            {
+              "type": "requestfinished",
+              "at": 1798633510336
+            }
+          ],
+          "responses": [
+            {
+              "status": 500,
+              "at": 1798633510335
+            }
+          ],
+          "routeContinuedOrFulfilled": false,
+          "fulfillDoneAt": 1798633510335
+        },
+        "bClean": true,
+        "tokenPreserved": true,
+        "bScopedKeys": [],
+        "errors": {
+          "p1": [],
+          "p2": []
+        },
+        "shots": [
+          "m09a-iso03-p1-after-500.png",
+          "m09a-iso03-p2-after-500.png"
+        ],
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ISO-04",
+      "name": "同账号跨标签页切换家庭（About 页真实加入确认）+ 旧上传 200 真实迟到返回隔离",
+      "ok": true,
+      "notes": "同账号切家庭成功(F1=18→F2=19，服务端一致)；旧200真实迟到投递=true；F2本地/服务端/DOM 无 F1 残留=true",
+      "detail": {
+        "inviteF2": "L8H3FL7K",
+        "dialogText": "加入新家庭\n你会离开当前家庭，但旧家庭的家史数据会完整保留在服务端，并生成可恢复归档。确定继续吗？\n取消\n确认加入",
+        "familyF1": 18,
+        "activeAfterJoin": "19",
+        "serverFidAfterJoin": 19,
+        "p1Before": {
+          "url": "/interview",
+          "instMarker": null,
+          "activeFamily": "19",
+          "hasF1Person": false,
+          "msgCount": 0,
+          "draftBannerCount": 0
+        },
+        "p1After": {
+          "url": "/login",
+          "activeFamily": "19",
+          "draftBannerCount": 0,
+          "msgCount": 0
+        },
+        "lateReallyReturned": true,
+        "finished": true,
+        "fulfillDone": true,
+        "serverStatus": 200,
+        "responses": [
+          {
+            "status": 200,
+            "at": 1798633519671
+          }
+        ],
+        "trackerNet": [
+          {
+            "type": "requestfinished",
+            "at": 1798633519671
+          }
+        ],
+        "p2DomClean": true,
+        "f2LocalDraftKeys": [],
+        "f2ServerHasInterviewSessions": false,
+        "isolationBlockP2": null,
+        "errors": {
+          "p1": [],
+          "p2": []
+        },
+        "shots": [
+          "m09a-iso04-family-join-confirm.png",
+          "m09a-iso04-p1-before-release.png",
+          "m09a-iso04-p1-after-release.png",
+          "m09a-iso04-p2-f2-interview.png"
+        ],
+        "screenshots": []
+      }
+    }
+  ],
+  "finishedAt": "2026-12-30T12:25:21.177Z",
+  "summary": {
+    "total": 15,
+    "pass": 13,
+    "fail": 2
+  }
+}

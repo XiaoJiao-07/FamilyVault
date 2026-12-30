@@ -1,0 +1,9 @@
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-m09a-custom-lF8HnW\\.familyvault-instance.lock","pid":38124,"noncePrefix":"2d6e8ac4","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 m09aadmin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节
+{"level":"info","scope":"single-instance-lock","event":"instance_lock_held","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-m09a-custom-lF8HnW\\.familyvault-instance.lock","pid":38124,"noncePrefix":"2d6e8ac4","acquiredAt":"2026-12-30T12:17:02.268Z","recoveredStale":false}
+🚀 FamilyVault Server running on http://localhost:0
+📝 Environment: production
+[M09A custom] server base = http://127.0.0.1:56154, tmp = C:\Users\16560\AppData\Local\Temp\fv-m09a-custom-lF8HnW

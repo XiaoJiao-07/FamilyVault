@@ -1,0 +1,28 @@
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-interview-r513-E7H2yI\\.familyvault-instance.lock","pid":45052,"noncePrefix":"2311efc7","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节
+{"level":"info","scope":"single-instance-lock","event":"instance_lock_held","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-interview-r513-E7H2yI\\.familyvault-instance.lock","pid":45052,"noncePrefix":"2311efc7","acquiredAt":"2026-12-30T12:11:37.537Z","recoveredStale":false}
+🚀 FamilyVault Server running on http://localhost:0
+📝 Environment: production
+✔ 真实回放：三段可区分的音频在浏览器中真实播放（元数据/进度/结束/无解码错误/刷新后仍可播放） (27409.5025ms)
+✔ 真实回放：原声上传失败后重试恢复，恢复后的音频仍可真实播放（含刷新后） (10915.7304ms)
+✔ IndexedDB 不可用：原声仅内存 + 上传失败 → 明确警示、可重试保存到本机/重新上传，禁止误报已保存 (4127.2754ms)
+✔ IndexedDB 写入配额不足：原声仅内存暂存并明确警示，不误报已保存；原声可重新上传 (4009.2297ms)
+✔ IndexedDB 事务失败：原声仅内存暂存并明确警示，不误报已保存；原声可重新上传 (3962.8334ms)
+✔ 原声仅处于内存时尝试退出：beforeunload 拦截、结束采访需确认；可取消；明确确认后仅保留文字 (5013.2885ms)
+✔ 原声上传成功但草稿写入失败：保留原声与已上传结果，提供重试保存且不重复上传 (3459.6426ms)
+✔ 原声上传成功但历史记录更新失败：保留原声与已上传结果，重试保存不重复上传（双击也仅一次） (6205.6472ms)
+✔ 上传任务超时：结束采访有上限并反馈，保留现场与原声恢复能力，可稍后重试结束 (14625.4412ms)
+✔ 上传中切换家庭：旧任务返回后不写入新家庭，B 家庭无草稿/记录残留 (7918.0582ms)
+✔ 切换账号后旧异步任务返回（失败分支）：不得污染新账号/新家庭数据 (7871.9971ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 96286.6028
+R513_EXIT=0
