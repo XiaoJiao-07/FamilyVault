@@ -116,6 +116,26 @@ async function newPage(context) {
   return page
 }
 
+// M09-A.2 适配：AppShell 安全退出与当前用户定位（优先 Muse 稳定 data-testid，回退旧首页定位）。
+// 仅替换定位器，登录就绪校验与退出后 /login 跳转、跨家庭隔离等核心断言全部保留不变。
+async function waitLoggedInIndicator(page, user) {
+  const byTestId = page.locator('[data-testid="yq-current-user"]:visible')
+  if (await byTestId.count() > 0) {
+    await byTestId.first().waitFor({ state: 'visible', timeout: 15000 })
+    return
+  }
+  await page.getByText(`当前用户：${user.displayName}`).waitFor({ state: 'visible', timeout: 15000 })
+}
+
+async function clickSafeLogout(page) {
+  const byTestId = page.locator('[data-testid="yq-logout"]:visible')
+  if (await byTestId.count() > 0) {
+    await byTestId.first().click()
+    return
+  }
+  await page.getByRole('button', { name: '退出', exact: true }).click()
+}
+
 async function loginUI(page, user) {
   if (!page.url().startsWith(base) || !page.url().includes('/login')) {
     await page.goto(`${base}/login`, { waitUntil: 'domcontentloaded' })
@@ -125,7 +145,7 @@ async function loginUI(page, user) {
   await page.locator('#panel-login input[name="password"]').fill('browser-pass-123')
   await page.locator('#panel-login button[type="submit"]').click()
   await page.waitForURL((url) => url.pathname === '/', { timeout: 15000 })
-  await page.getByText(`当前用户：${user.displayName}`).waitFor({ state: 'visible', timeout: 15000 })
+  await waitLoggedInIndicator(page, user)
 }
 
 async function goInterview(page) {
@@ -446,7 +466,7 @@ test('隔离：切换账号/家庭后，采访记录与草稿不串家庭', asyn
 
     // 回首页退出登录（真实清理本地作用域），再登录 B 家庭账号
     await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' })
-    await page.getByRole('button', { name: '退出', exact: true }).click()
+    await clickSafeLogout(page)
     await page.waitForURL((url) => url.pathname === '/login', { timeout: 15000 })
     await loginUI(page, userB)
 

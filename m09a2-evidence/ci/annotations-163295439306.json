@@ -1,0 +1,14 @@
+[
+  {
+    "path": ".github",
+    "blob_href": "https://github.com/XiaoJiao-07/FamilyVault/blob/8e576126d595ad93f5da5cfd91e818e81e7fb28e/.github",
+    "start_line": 291,
+    "start_column": null,
+    "end_line": 291,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "The process '/usr/bin/sh' failed with exit code 1",
+    "raw_details": ""
+  }
+]

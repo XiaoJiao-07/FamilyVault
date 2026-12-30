@@ -149,6 +149,34 @@ async function newPage(context) {
   return page
 }
 
+// M09-A.2 适配：AppShell 安全退出、当前用户与底部采访导航定位（核心断言不变）。
+async function waitLoggedInIndicator(page, user) {
+  const byTestId = page.locator('[data-testid="yq-current-user"]:visible')
+  if (await byTestId.count() > 0) {
+    await byTestId.first().waitFor({ state: 'visible', timeout: 15000 })
+    return
+  }
+  await page.getByText(`当前用户：${user.displayName}`).waitFor({ state: 'visible', timeout: 15000 })
+}
+
+async function clickSafeLogout(page) {
+  const byTestId = page.locator('[data-testid="yq-logout"]:visible')
+  if (await byTestId.count() > 0) {
+    await byTestId.first().click()
+    return
+  }
+  await page.getByRole('button', { name: '退出', exact: true }).click()
+}
+
+async function clickInterviewTab(page) {
+  const yqTab = page.locator('.yq-tabbar a[href="/interview"]:visible')
+  if (await yqTab.count() > 0) {
+    await yqTab.first().click()
+    return
+  }
+  await page.locator('.van-tabbar-item', { hasText: '采访' }).click()
+}
+
 async function loginUI(page, user) {
   if (!page.url().startsWith(base) || !page.url().includes('/login')) {
     await page.goto(`${base}/login`, { waitUntil: 'domcontentloaded' })
@@ -158,7 +186,7 @@ async function loginUI(page, user) {
   await page.locator('#panel-login input[name="password"]').fill('browser-pass-123')
   await page.locator('#panel-login button[type="submit"]').click()
   await page.waitForURL((url) => url.pathname === '/', { timeout: 15000 })
-  await page.getByText(`当前用户：${user.displayName}`).waitFor({ state: 'visible', timeout: 15000 })
+  await waitLoggedInIndicator(page, user)
 }
 
 async function goInterview(page) {
@@ -994,10 +1022,10 @@ async function runSwitchDuringUpload(label, releaseWithError) {
     // 本页旧上传任务仍被 gate 挂起，稍后放行验证迟到返回的隔离。
     const page2 = await newPage(context)
     await page2.goto(`${base}/`, { waitUntil: 'domcontentloaded' })
-    await page2.getByRole('button', { name: '退出', exact: true }).click()
+    await clickSafeLogout(page2)
     await page2.waitForURL((u) => u.pathname === '/login', { timeout: 15000 })
     await loginUI(page2, userB)
-    await page2.locator('.van-tabbar-item', { hasText: '采访' }).click()
+    await clickInterviewTab(page2)
     await page2.locator('.interview-page').waitFor({ state: 'visible', timeout: 10000 })
     await page2.waitForTimeout(400)
 

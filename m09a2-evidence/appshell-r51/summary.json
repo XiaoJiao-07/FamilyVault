@@ -1,0 +1,58 @@
+{
+  "stage": "M09-A.2 第一部分第5项 R51.2/R51.3 适配新版 AppShell",
+  "verificationMode": "local-only disposable worktree merge (NOT pushed, NOT merged into main or remote PR #19)",
+  "techBranch": "fix/m09a-album-version-scope",
+  "techTestAdaptCommit": "c8d41fd633a4a0752600f97d26160151a025d544",
+  "musePr17Branch": "muse/m09b-visual-integration",
+  "musePr17CommitWithLogout": "dc4fa3f2fd168ae700067b752647146b890a30d6",
+  "localCombinedMergeHead": "1070bba88705bfbfde3d394a9f786b2e988bcadf",
+  "buildEnv": {
+    "VITE_YINGQIN_UI": "1",
+    "VITE_YINGQIN_UI_ACCEPTANCE": "1"
+  },
+  "results": {
+    "buildAppShell": {
+      "exitCode": 0,
+      "log": "logs/build-appshell-combined.log"
+    },
+    "clientUnit": {
+      "exitCode": 0,
+      "tests": 223,
+      "pass": 223,
+      "fail": 0,
+      "log": "logs/unit-combined.log"
+    },
+    "r51_2AppShell": {
+      "exitCode": 0,
+      "tests": 4,
+      "pass": 4,
+      "fail": 0,
+      "log": "logs/r51-appshell-combined.log"
+    },
+    "r51_3AppShell": {
+      "exitCode": 0,
+      "tests": 11,
+      "pass": 11,
+      "fail": 0,
+      "log": "logs/r513-appshell-combined.log"
+    }
+  },
+  "defaultBuildRegressionAdapted": {
+    "branchCommit": "c8d41fd633a4a0752600f97d26160151a025d544",
+    "cleanDefaultBuildExit": 0,
+    "r51_2Default": {
+      "exitCode": 0,
+      "tests": 4,
+      "pass": 4,
+      "fail": 0,
+      "log": "logs/r51-default-adapted.log"
+    },
+    "r51_3Default": {
+      "exitCode": 0,
+      "tests": 11,
+      "pass": 11,
+      "fail": 0,
+      "log": "logs/r513-default-adapted.log"
+    }
+  }
+}
