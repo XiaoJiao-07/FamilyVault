@@ -1,0 +1,221 @@
+// R51.2 · 采访草稿与待上传原声的可靠性存储（前端本地）
+//
+// 设计目标：
+// 1. 草稿只留在本机（storage.LOCAL_ONLY 中的 interview_draft），不参与云端同步；
+// 2. 草稿按 [家庭作用域 + 当前用户 + 采访会话] 隔离：
+//    - 家庭：storage 的 dataKey 已按 activeFamilyId 分命名空间；
+//    - 用户：草稿内记录 ownerUserId，读取时与当前登录用户比对，不一致不恢复；
+//    - 会话：草稿内保存 sessionId，恢复时按同一会话继续，不与其他会话混合。
+// 3. 原始录音（Blob）无法放进 localStorage，放入 IndexedDB 并按同样的作用域 + 任务 id 隔离；
+//    上传失败后即使刷新页面，仍可凭 jobId 找回原声重试（不静默丢弃）。
+import storage, { STORAGE_KEYS } from './storage.js'
+
+const DRAFT_VERSION = 1
+const DB_NAME = 'familyvault_interview_audio'
+const DB_STORE = 'pending_audio'
+
+/** 当前本地身份（家庭 + 用户）；用于草稿归属与待上传原声的键 */
+export function currentScope() {
+  const user = (typeof storage.currentUser === 'function' && storage.currentUser()) || {}
+  const userId = user.id ?? user.userId ?? user.user_id ?? null
+  return {
+    familyId: storage.getActiveFamilyId() == null ? null : String(storage.getActiveFamilyId()),
+    userId: userId == null ? null : String(userId)
+  }
+}
+
+/** 草稿是否属于给定作用域（家庭 + 用户）；纯函数，便于单测 */
+export function draftMatchesScope(draft, scope) {
+  if (!draft || typeof draft !== 'object' || !scope) return false
+  if (scope.familyId == null) return false
+  if (String(draft.familyId ?? '') !== String(scope.familyId)) return false
+  // 用户维度必须严格一致：同一家庭的其他成员不能看到这份未完成采访
+  const draftOwner = draft.ownerUserId == null ? null : String(draft.ownerUserId)
+  const currentOwner = scope.userId == null ? null : String(scope.userId)
+  return draftOwner === currentOwner
+}
+
+/**
+ * 写入草稿（带品牌与归属字段）
+ * @returns {boolean} 本地写入是否成功（失败不抛错，由调用方决定是否提示）
+ */
+export function saveDraft(draft) {
+  const scope = currentScope()
+  if (scope.familyId == null) return false
+  if (!draft || !Array.isArray(draft.messages) || draft.messages.length === 0) return false
+  try {
+    const payload = {
+      ...draft,
+      version: DRAFT_VERSION,
+      familyId: scope.familyId,
+      ownerUserId: scope.userId,
+      updatedAt: Date.now()
+    }
+    return storage.set(STORAGE_KEYS.INTERVIEW_DRAFT, payload)
+  } catch {
+    return false
+  }
+}
+
+/** 读取当前用户 + 当前家庭下可恢复的草稿；不匹配或空草稿返回 null */
+export function readDraft() {
+  const scope = currentScope()
+  if (scope.familyId == null) return null
+  let draft = null
+  try {
+    draft = storage.get(STORAGE_KEYS.INTERVIEW_DRAFT, null)
+  } catch {
+    draft = null
+  }
+  if (!draftMatchesScope(draft, scope)) return null
+  if (!Array.isArray(draft.messages) || draft.messages.length === 0) return null
+  return draft
+}
+
+export function clearDraft() {
+  try {
+    return storage.remove(STORAGE_KEYS.INTERVIEW_DRAFT)
+  } catch {
+    return false
+  }
+}
+
+/* --------------------------- 待上传原声（IndexedDB） --------------------------- */
+
+const memoryAudio = new Map() // 无 IndexedDB 环境（旧浏览器/测试）下的后备存储
+let dbPromise = null
+
+function audioKeyForScope(scope, jobId) {
+  return `${scope.familyId || 'none'}:${scope.userId || 'anon'}:${jobId}`
+}
+
+function hasIndexedDB() {
+  return typeof indexedDB !== 'undefined' && indexedDB !== null
+}
+
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1)
+      req.onupgradeneeded = () => {
+        const db = req.result
+        if (!db.objectStoreNames.contains(DB_STORE)) {
+          db.createObjectStore(DB_STORE, { keyPath: 'key' })
+        }
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error || new Error('indexedDB open failed'))
+    })
+  }
+  return dbPromise
+}
+
+function runTx(db, mode, executor) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, mode)
+    const store = tx.objectStore(DB_STORE)
+    let result
+    try {
+      const req = executor(store)
+      if (req) req.onsuccess = () => { result = req.result }
+    } catch (err) {
+      reject(err)
+      return
+    }
+    tx.oncomplete = () => resolve(result)
+    tx.onerror = () => reject(tx.error || new Error('indexedDB tx failed'))
+    tx.onabort = () => reject(tx.error || new Error('indexedDB tx aborted'))
+  })
+}
+
+/**
+ * 保留一段原始录音。record: { blob, filename, duration, liveText }
+ * @returns {Promise<boolean>}
+ */
+export async function savePendingAudio(jobId, record) {
+  if (!jobId || !record || !record.blob) return false
+  const scope = currentScope()
+  if (scope.familyId == null) return false
+  const key = audioKeyForScope(scope, jobId)
+  const entry = {
+    key,
+    jobId,
+    familyId: scope.familyId,
+    ownerUserId: scope.userId,
+    blob: record.blob,
+    filename: record.filename || '',
+    duration: Number(record.duration) || 0,
+    liveText: record.liveText || '',
+    savedAt: Date.now()
+  }
+  if (!hasIndexedDB()) {
+    memoryAudio.set(key, entry)
+    return true
+  }
+  try {
+    const db = await openDb()
+    await runTx(db, 'readwrite', (store) => store.put(entry))
+    return true
+  } catch {
+    // IndexedDB 不可用（隐私模式/配额）：退回内存，至少保证本次会话内可重试
+    memoryAudio.set(key, entry)
+    return false
+  }
+}
+
+/** 取回当前用户 + 当前家庭下的待上传原声；不匹配返回 null */
+export async function loadPendingAudio(jobId) {
+  if (!jobId) return null
+  const scope = currentScope()
+  if (scope.familyId == null) return null
+  const key = audioKeyForScope(scope, jobId)
+  if (memoryAudio.has(key)) return memoryAudio.get(key)
+  if (!hasIndexedDB()) return null
+  try {
+    const db = await openDb()
+    const entry = await runTx(db, 'readonly', (store) => store.get(key))
+    if (!entry || !entry.blob) return null
+    if (String(entry.familyId) !== String(scope.familyId)) return null
+    if (String(entry.ownerUserId ?? '') !== String(scope.userId ?? '')) return null
+    return entry
+  } catch {
+    return null
+  }
+}
+
+export async function removePendingAudio(jobId) {
+  if (!jobId) return
+  const scope = currentScope()
+  if (scope.familyId == null) return
+  const key = audioKeyForScope(scope, jobId)
+  memoryAudio.delete(key)
+  if (!hasIndexedDB()) return
+  try {
+    const db = await openDb()
+    await runTx(db, 'readwrite', (store) => store.delete(key))
+  } catch {
+    /* 清不掉时下沉为残留记录：下次重试成功后仍会尝试清理 */
+  }
+}
+
+/** 丢弃草稿时清掉当前作用域下的全部待上传原声（不影响其他家庭/用户） */
+export async function clearPendingAudioForScope() {
+  const scope = currentScope()
+  if (scope.familyId == null) return
+  const prefix = `${scope.familyId}:${scope.userId || 'anon'}:`
+  for (const key of [...memoryAudio.keys()]) {
+    if (key.startsWith(prefix)) memoryAudio.delete(key)
+  }
+  if (!hasIndexedDB()) return
+  try {
+    const db = await openDb()
+    const keys = await runTx(db, 'readonly', (store) => store.getAllKeys())
+    const mine = (keys || []).filter((k) => typeof k === 'string' && k.startsWith(prefix))
+    if (!mine.length) return
+    await runTx(db, 'readwrite', (store) => {
+      mine.forEach((k) => store.delete(k))
+    })
+  } catch {
+    /* 忽略清理失败 */
+  }
+}

@@ -23,6 +23,19 @@
       <div class="finish-seal">收</div>
       <h2 class="finish-title">这段，收进家史馆了</h2>
       <p class="finish-sub">已经存进「故事记录」，家人打开就能读到原话。</p>
+      <p class="finish-save" :class="{ 'is-warn': syncFailed }">
+        <van-icon name="passed" />
+        <span>已保存到本机{{ localSavedText ? '（' + localSavedText + '）' : '' }}</span>
+        <span class="finish-save-sep">·</span>
+        <span v-if="syncStatus === 'syncing'">正在同步到家庭…</span>
+        <span v-else-if="syncFailed">同步到家庭失败，仅保存在本机</span>
+        <span v-else-if="lastSyncedAt">已同步到家庭</span>
+        <span v-else>等待同步到家庭</span>
+        <button v-if="syncFailed" type="button" class="finish-sync-retry" @click="retrySync">重试同步</button>
+      </p>
+      <p v-if="finishedInfo.hasPendingAudio" class="finish-pending">
+        有原声未上传成功，已保留在本机；打开「采访记录」详情可重试上传。
+      </p>
 
       <div class="finish-card">
         <div class="finish-who">
@@ -57,6 +70,20 @@
 
     <!-- 采访对象选择 -->
     <div v-else-if="!sessionId" class="setup-section">
+      <!-- R51.2：上次意外退出/刷新时保留的未完成采访草稿（仅当前用户 + 家庭） -->
+      <div v-if="draftNotice" class="draft-banner" role="status">
+        <div class="draft-banner-main">
+          <b>发现一段未完成的采访</b>
+          <span>
+            {{ draftNotice.interviewee?.name || '家人' }} · {{ draftNotice.messages?.length || 0 }} 条记录<template v-if="draftNotice.pendingCount"> · {{ draftNotice.pendingCount }} 段原声待上传</template>
+          </span>
+        </div>
+        <div class="draft-banner-actions">
+          <van-button size="small" type="primary" round @click="resumeDraft">继续这段采访</van-button>
+          <van-button size="small" plain round @click="discardDraft">丢弃</van-button>
+        </div>
+      </div>
+
       <div class="section-header">
         <div class="section-title">选择采访对象</div>
       </div>
@@ -172,7 +199,15 @@
             </span>
           </div>
         </div>
-        <van-button size="small" round @click="endInterview">结束</van-button>
+        <van-button size="small" round :loading="ending" :disabled="ending" @click="endInterview">
+          {{ ending ? '保存中…' : '结束' }}
+        </van-button>
+      </div>
+
+      <!-- R51.2：保存失败提示（内容仍留在页面，不清空、不显示成功页） -->
+      <div v-if="savingError" class="save-error-bar" role="alert">
+        <span class="save-error-text">{{ savingError }}</span>
+        <van-button size="small" type="danger" round :loading="ending" @click="endInterview">重试保存</van-button>
       </div>
 
       <!-- 对话区域 -->
@@ -203,6 +238,16 @@
               preload="none"
               class="voice-audio"
             />
+            <!-- R51.2：原声上传失败时保留重试入口，不静默丢弃 -->
+            <div v-if="message.audioStatus === 'failed'" class="audio-retry-row">
+              <span class="audio-retry-text">原声未上传，已保留在本机</span>
+              <button
+                type="button"
+                class="audio-retry-btn"
+                :disabled="retryingId === message.audioJobId"
+                @click="retryAudio(message)"
+              >{{ retryingId === message.audioJobId ? '正在重试…' : '重试上传原声' }}</button>
+            </div>
             <div class="message-time">{{ message.time }}</div>
           </div>
         </div>
@@ -323,6 +368,7 @@
               <div class="history-date">{{ cnDate(session.date) }}</div>
               <div class="history-stats">
                 {{ session.messages.length }}条对话 · {{ formatDuration(session.duration) }}
+                <span v-if="session.hasPendingAudio" class="history-pending"> · 有原声待上传</span>
               </div>
             </div>
             <van-icon name="arrow" color="var(--fv-ink-3)" />
@@ -355,6 +401,23 @@
             </div>
             <div class="message-content">
               <div class="message-bubble" :class="msg.role">{{ msg.text }}</div>
+              <!-- R51.2：历史记录里的原声可重新播放；未上传成功的可重试 -->
+              <audio
+                v-if="detailAudioSrc(idx, msg)"
+                :src="detailAudioSrc(idx, msg)"
+                controls
+                preload="none"
+                class="voice-audio"
+              />
+              <div v-else-if="msg.audioStatus === 'failed'" class="audio-retry-row">
+                <span class="audio-retry-text">原声未上传，已保留在本机</span>
+                <button
+                  type="button"
+                  class="audio-retry-btn"
+                  :disabled="retryingId === msg.audioJobId"
+                  @click="retryAudio(msg, currentSession)"
+                >{{ retryingId === msg.audioJobId ? '正在重试…' : '重试上传原声' }}</button>
+              </div>
               <div class="message-time">{{ msg.time }}</div>
             </div>
           </div>
@@ -411,13 +474,22 @@
 
 <script setup>
 import { useRouter } from 'vue-router'
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import speechRecognizer from '@/utils/speech'
 import audioRecorder from '@/utils/recorder'
 import { mediaAPI } from '@/utils/api'
 import { resolveMediaUrl } from '@/utils/media'
 import storage, { STORAGE_KEYS } from '@/utils/storage'
+import {
+  saveDraft,
+  readDraft,
+  clearDraft,
+  savePendingAudio,
+  loadPendingAudio,
+  removePendingAudio,
+  clearPendingAudioForScope
+} from '@/utils/interviewDraft'
 import { interviewAPI } from '@/utils/api'
 import { cloudChat, getCloudSession } from '@/services/cloud'
 import EmptyState from '@/components/EmptyState.vue'
@@ -449,7 +521,9 @@ const intervieweeMeta = computed(() => {
 const sessionId = ref(null)
 const messages = ref([])
 const isRecording = ref(false)
-const isTranscribing = ref(false)
+// R51.2：停止录音 → 原声上传 → 转写 的进行态（原 isTranscribing 只覆盖了其中一部分）
+const stopping = ref(false)
+const isTranscribing = computed(() => stopping.value)
 const recordingDuration = ref(0)
 const chatArea = ref(null)
 const transcribedText = ref('')
@@ -465,6 +539,22 @@ const finishedInfo = ref(null)
 let pendingYearSessionId = null
 let durationTimer = null
 let currentSessionId = null
+
+// ---------- R51.2 采访数据可靠性状态 ----------
+const ending = ref(false) // 结束保存进行中：同时作为防重复提交锁
+const savingError = ref('') // 保存失败原因（失败时页面内容保留，可重试）
+const totalDuration = ref(0) // 本次采访累计录音时长（秒）；不再使用会被清零的 recordingDuration
+const pendingJobs = ref([]) // 原声上传失败、仍在本机保留、等待重试的录音任务（不含 Blob，可写草稿）
+const retryingId = ref('') // 正在重试原声的消息对应 jobId
+const draftNotice = ref(null) // 可恢复的未完成采访草稿提示
+const localSavedAt = ref(null) // 最近一次成功保存到本机的时间
+const syncStatus = ref('idle') // 本地存储的同步状态：idle | syncing | error | offline
+const lastSyncedAt = ref(null)
+const detailAudioUrls = ref({}) // 历史详情弹窗中按消息索引换取的可用音频地址
+const jobRecords = new Map() // jobId -> { blob, file, filename, duration, liveText }（原始录音只放内存 + IndexedDB）
+let activeTask = null // 正在进行的「停止录音 → 上传 → 转写」任务；结束采访前必须等它完成
+let draftStartedAt = null
+let unsubscribeSync = null
 
 // 从 localStorage 加载采访历史
 const interviewSessions = ref(storage.get(STORAGE_KEYS.INTERVIEW_SESSIONS, []))
@@ -532,9 +622,67 @@ const formatDuration = (seconds) => {
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
-// 保存采访对象列表
-const saveInterviewees = () => {
-  storage.set(STORAGE_KEYS.INTERVIEWEES, interviewees.value)
+// 保存采访对象列表（返回是否真的写入成功，供调用方判断，避免“写失败还提示成功”）
+const saveInterviewees = () => storage.set(STORAGE_KEYS.INTERVIEWEES, interviewees.value)
+
+// ---------- R51.2 草稿 / 存储辅助 ----------
+// 把当前未完成的采访写入本机草稿（仅本机、按家庭 + 用户隔离；不参与云端同步）
+const persistDraft = () => {
+  if (finishedInfo.value) return false
+  if (!currentSessionId || !selectedInterviewee.value) return false
+  if (!Array.isArray(messages.value) || messages.value.length === 0) return false
+  const pending = pendingJobs.value.map((j) => ({
+    id: j.id,
+    filename: j.filename || '',
+    duration: j.duration || 0,
+    liveText: j.liveText || '',
+    error: j.error || '',
+    status: 'failed'
+  }))
+  return saveDraft({
+    sessionId: currentSessionId,
+    startedAt: draftStartedAt || Date.now(),
+    interviewee: { ...selectedInterviewee.value },
+    messages: messages.value.map((m) => ({ ...m })),
+    totalDuration: totalDuration.value,
+    pendingJobs: pending
+  })
+}
+
+// 启动时尝试读取可恢复草稿（身份不匹配时 readDraft 已返回 null，不会串家庭/串用户）
+const loadDraftCandidate = () => {
+  if (currentSessionId) return
+  const draft = readDraft()
+  if (!draft) {
+    draftNotice.value = null
+    return
+  }
+  draftNotice.value = {
+    ...draft,
+    pendingCount: Array.isArray(draft.pendingJobs) ? draft.pendingJobs.length : 0
+  }
+}
+
+const pushUserMessage = (payload) => {
+  messages.value.push({ role: 'user', time: getCurrentTime(), ...payload })
+  scrollToBottom()
+  // 返回响应式数组里的那条消息（后续重试/补原声需要修改它）
+  return messages.value[messages.value.length - 1]
+}
+
+// 新建待处理录音任务对象（元数据可写草稿；Blob 另存内存 + IndexedDB）
+const createJob = (record, liveText) => {
+  const ext = audioRecorder.getFileExtension()
+  const ts = Date.now()
+  const job = {
+    id: `job-${ts}-${Math.random().toString(36).slice(2, 8)}`,
+    filename: `interview-${ts}.${ext}`,
+    duration: Number(record.duration) || 0,
+    liveText: String(liveText || '').trim(),
+    status: 'uploading',
+    error: ''
+  }
+  return job
 }
 
 // 选择采访对象
@@ -670,6 +818,8 @@ const requestCloudTurn = async (messagesPayload) => {
 
 // 请求一轮 AI 回应（云大模型 → 服务端 → 本地话题库）
 const requestAiTurn = async (userText) => {
+  // R51.2：绑定发起时的会话，结束/切换后迟到的 AI 回复不得再写进下一条会话
+  const turnSessionId = currentSessionId
   aiThinking.value = true
   scrollToBottom()
   let text = ''
@@ -703,6 +853,7 @@ const requestAiTurn = async (userText) => {
   }
 
   aiThinking.value = false
+  if (currentSessionId !== turnSessionId) return
 
   if (!text) {
     applyAiMode(true)
@@ -739,6 +890,13 @@ const startInterview = async () => {
 
   currentSessionId = Date.now()
   sessionId.value = currentSessionId
+  // R51.2：新采访从零累计；之前遗留的待重试任务不跨会话混用
+  draftStartedAt = Date.now()
+  totalDuration.value = 0
+  pendingJobs.value = []
+  jobRecords.clear()
+  savingError.value = ''
+  draftNotice.value = null
   messages.value = []
   aiThinking.value = true
 
@@ -847,93 +1005,280 @@ const stopDurationTimer = () => {
   }
 }
 
-// 停止录音：先停原生识别（拿实时文本作参考），再上传录音由服务端转写
-const stopRecording = async () => {
-  if (!isRecording.value) return
-
-  isRecording.value = false
-  isTranscribing.value = true
-  stopDurationTimer()
-
-  let liveText = ''
-  try {
-    const finalText = speechRecognizer.stop()
-    liveText = String(finalText || transcribedText.value || '').trim()
-  } catch {
-    liveText = String(transcribedText.value || '').trim()
-  }
-
-  let record = null
-  try {
-    record = await audioRecorder.stop()
-  } catch (err) {
-    console.warn('[record] 停止录音失败:', err)
-  }
-
-  // 录得太短 / 没录到：有实时文本就先用上
-  if (!record || !record.blob || record.blob.size < 200) {
-    isTranscribing.value = false
-    recordingDuration.value = 0
-    if (liveText) {
-      messages.value.push({ role: 'user', text: liveText, time: getCurrentTime() })
-      scrollToBottom()
-      await requestAiTurn(liveText)
-    } else {
-      showToast('没录到声音，请再试一次')
+// 上传并转写一段录音。失败时绝不静默丢弃：文字先留在会话，原声 Blob 仍在本机（内存 + IndexedDB），
+// 消息上标记 audioStatus='failed' 并提供重试；结束后仍可在历史详情里重试。
+const processAudioJob = async (job) => {
+  const rec = jobRecords.get(job.id)
+  if (!rec || !rec.blob) {
+    job.status = 'failed'
+    job.error = '原始录音已丢失，无法重试'
+    if (!pendingJobs.value.some((j) => j.id === job.id)) {
+      pendingJobs.value.push({ id: job.id, filename: job.filename, duration: job.duration, liveText: job.liveText, status: 'failed', error: job.error })
     }
+    persistDraft()
     return
   }
 
-  const duration = record.duration || recordingDuration.value
   const ext = audioRecorder.getFileExtension()
-  const file = audioRecorder.blobToFile(record.blob, `interview-${Date.now()}.${ext}`)
+  const file = rec.file || audioRecorder.blobToFile(rec.blob, job.filename || `interview-${Date.now()}.${ext}`)
+  rec.file = file
 
-  // 原声本身就是重要资料，先落库；转写在服务端完成
-  const res = await mediaAPI.uploadAudio(file, duration)
-  isTranscribing.value = false
-  recordingDuration.value = 0
+  let res = null
+  try {
+    res = await mediaAPI.uploadAudio(file, job.duration)
+  } catch (err) {
+    res = { success: false, message: err?.message || '原声上传失败' }
+  }
 
-  if (!res.success) {
-    if (liveText) {
-      messages.value.push({ role: 'user', text: liveText, time: getCurrentTime() })
-      scrollToBottom()
-      await requestAiTurn(liveText)
-      return
+  // 找到（或创建）这条录音对应的用户消息
+  let msg = messages.value.find((m) => m.role === 'user' && m.audioJobId === job.id)
+
+  if (!res || !res.success) {
+    job.status = 'failed'
+    job.error = (res && res.message) || '原声上传失败'
+    if (!msg) {
+      msg = pushUserMessage({
+        text: job.liveText
+          ? job.liveText
+          : `语音留言 ${formatDuration(job.duration)}（原声待上传）`,
+        audioJobId: job.id,
+        audioStatus: 'failed',
+        audioDuration: job.duration
+      })
+    } else {
+      msg.audioStatus = 'failed'
     }
-    showToast(res.message || '录音保存失败')
+    if (!pendingJobs.value.some((j) => j.id === job.id)) {
+      pendingJobs.value.push({ id: job.id, filename: job.filename, duration: job.duration, liveText: job.liveText, status: 'failed', error: job.error })
+    }
+    persistDraft()
+    showToast('原声上传失败，已保留在本机，可点击重试')
+
+    if (!msg.aiRequested) {
+      msg.aiRequested = true
+      if (job.liveText) {
+        // 有实时文字：对话照常继续，原声稍后补上
+        await requestAiTurn(msg.text)
+      } else {
+        // 无文字且原声尚未上传：先摆出下一题，等原声重试成功后补文字
+        pushNextQuestion()
+      }
+    }
     return
   }
 
   const { filename, url, transcription, skipped } = res.data || {}
-  const text = String(transcription || '').trim() || liveText
+  const text = String(transcription || '').trim() || job.liveText
 
-  // 识别出文字：文字 + 原声都留下
-  if (text) {
-    messages.value.push({
-      role: 'user',
-      text,
+  if (msg) {
+    // 之前失败占位（或草稿恢复）的消息：补齐原声与文字
+    msg.audio = filename || ''
+    msg.audioUrl = url || ''
+    msg.audioStatus = 'done'
+    if (text) msg.text = text
+    else if (String(msg.text || '').includes('（原声待上传）')) msg.text = `语音留言 ${formatDuration(job.duration)}`
+  } else {
+    msg = pushUserMessage({
+      text: text || `语音留言 ${formatDuration(job.duration)}`,
       audio: filename || '',
       audioUrl: url || '',
-      time: getCurrentTime()
+      audioStatus: 'done',
+      audioDuration: job.duration,
+      audioJobId: job.id
     })
-    scrollToBottom()
-    await requestAiTurn(text)
-    return
+  }
+  scrollToBottom()
+
+  // 成功：从待重试清单移除，并清掉本机暂存的原声
+  pendingJobs.value = pendingJobs.value.filter((j) => j.id !== job.id)
+  jobRecords.delete(job.id)
+  await removePendingAudio(job.id)
+  persistDraft()
+
+  if (!msg.aiRequested) {
+    msg.aiRequested = true
+    if (text) {
+      await requestAiTurn(text)
+    } else {
+      if (skipped === 'too_long') {
+        showToast('这段较长，原声已保存；建议每段控制在 5 分钟内')
+      }
+      pushNextQuestion()
+    }
+  }
+}
+
+// 原声重试：当前采访中的消息（session 为空）或已保存的历史会话消息（session 非空）
+const retryAudio = async (message, session = null) => {
+  const jobId = message && message.audioJobId
+  if (!jobId || retryingId.value) return
+  retryingId.value = jobId
+  try {
+    let rec = jobRecords.get(jobId)
+    if (!rec || !rec.blob) {
+      const stored = await loadPendingAudio(jobId)
+      if (stored && stored.blob) {
+        rec = {
+          blob: stored.blob,
+          filename: stored.filename || message.audio || '',
+          duration: Number(stored.duration) || Number(message.audioDuration) || 0,
+          liveText: stored.liveText || ''
+        }
+        jobRecords.set(jobId, rec)
+      }
+    }
+    if (!rec || !rec.blob) {
+      showToast('本机找不到这段原声，无法重试')
+      return
+    }
+    const ext = audioRecorder.getFileExtension()
+    const file = rec.file || audioRecorder.blobToFile(rec.blob, rec.filename || `interview-${Date.now()}.${ext}`)
+    rec.file = file
+
+    let res = null
+    try {
+      res = await mediaAPI.uploadAudio(file, Number(rec.duration || message.audioDuration) || 0)
+    } catch (err) {
+      res = { success: false, message: err?.message || '原声上传失败' }
+    }
+    if (!res || !res.success) {
+      showToast((res && res.message) || '原声上传失败，请稍后再试')
+      return
+    }
+
+    const { filename, url, transcription } = res.data || {}
+    const newText = String(transcription || '').trim()
+    message.audio = filename || ''
+    message.audioUrl = url || ''
+    message.audioStatus = 'done'
+    if (newText) message.text = newText
+    else if (String(message.text || '').includes('（原声待上传）')) {
+      message.text = `语音留言 ${formatDuration(Number(message.audioDuration) || 0)}`
+    }
+
+    if (session) {
+      // 已保存的历史会话：把补上的原声写回记录（写失败不假装成功）
+      const list = storage.get(STORAGE_KEYS.INTERVIEW_SESSIONS, [])
+      let written = false
+      if (Array.isArray(list)) {
+        const sIdx = list.findIndex((s) => s && String(s.id) === String(session.id))
+        if (sIdx >= 0) {
+          const msgs = Array.isArray(list[sIdx].messages) ? list[sIdx].messages.map((m) => ({ ...m })) : []
+          const mIdx = msgs.findIndex((m) => m && m.audioJobId === jobId)
+          if (mIdx >= 0) {
+            msgs[mIdx] = { ...msgs[mIdx], audio: message.audio, audioUrl: message.audioUrl, audioStatus: 'done', text: message.text }
+            const next = list.slice()
+            next[sIdx] = { ...list[sIdx], messages: msgs, hasPendingAudio: msgs.some((m) => m && m.audioStatus === 'failed') }
+            if (storage.set(STORAGE_KEYS.INTERVIEW_SESSIONS, next)) {
+              interviewSessions.value = next
+              currentSession.value = next[sIdx]
+              written = true
+            }
+          }
+        }
+      }
+      if (!written) {
+        showToast('原声已上传，但记录写回失败，请重试保存')
+        return
+      }
+      if (finishedInfo.value && String(finishedInfo.value.id) === String(session.id)) {
+        finishedInfo.value.hasPendingAudio = nextHasPendingAudio(session.id)
+      }
+    } else {
+      // 当前采访里：如果此前还没问过 AI，用补到的文字继续
+      if (!message.aiRequested) {
+        if (!newText && String(message.text || '').includes('（原声待上传）')) {
+          message.text = `语音留言 ${formatDuration(Number(message.audioDuration) || 0)}`
+        }
+        message.aiRequested = true
+        await requestAiTurn(message.text)
+      }
+      persistDraft()
+    }
+
+    jobRecords.delete(jobId)
+    pendingJobs.value = pendingJobs.value.filter((j) => j.id !== jobId)
+    await removePendingAudio(jobId)
+    showToast('原声已保存')
+  } finally {
+    retryingId.value = ''
+  }
+}
+
+const nextHasPendingAudio = (sessionId) => {
+  const found = interviewSessions.value.find((s) => s && String(s.id) === String(sessionId))
+  if (!found || !Array.isArray(found.messages)) return false
+  return found.messages.some((m) => m && m.audioStatus === 'failed')
+}
+
+// 停止录音：先停原生识别（拿实时文本作参考），原声先落本机（IndexedDB 暂存）再上传由服务端转写。
+// 整个“停止 → 上传 → 转写”作为 activeTask 保留，结束采访前会等待它跑完（P0-01）。
+const stopRecording = async () => {
+  if (stopping.value) return activeTask
+  if (!isRecording.value) return
+
+  const run = async () => {
+    isRecording.value = false
+    stopping.value = true
+    stopDurationTimer()
+
+    let liveText = ''
+    try {
+      const finalText = speechRecognizer.stop()
+      liveText = String(finalText || transcribedText.value || '').trim()
+    } catch {
+      liveText = String(transcribedText.value || '').trim()
+    }
+
+    let record = null
+    try {
+      record = await audioRecorder.stop()
+    } catch (err) {
+      console.warn('[record] 停止录音失败:', err)
+    }
+
+    const fallbackDuration = recordingDuration.value
+    // 显示用的当前段读数归零；累计时长由 totalDuration 单独维护（P2-01）
+    recordingDuration.value = 0
+    transcribedText.value = ''
+
+    try {
+      // 录得太短 / 没录到：有实时文本就先用上
+      if (!record || !record.blob || record.blob.size < 200) {
+        if (liveText) {
+          pushUserMessage({ text: liveText })
+          await requestAiTurn(liveText)
+        } else {
+          showToast('没录到声音，请再试一次')
+        }
+        return
+      }
+
+      const duration = Number(record.duration) || fallbackDuration
+      const job = createJob({ ...record, duration }, liveText)
+      const rec = {
+        blob: record.blob,
+        filename: job.filename,
+        duration: job.duration,
+        liveText: job.liveText
+      }
+      jobRecords.set(job.id, rec)
+      // 原声本身就是重要资料：先写入本机 IndexedDB 暂存，上传失败或刷新后仍可找回（不静默丢弃）
+      await savePendingAudio(job.id, rec)
+      // 累计时长：每段只累加一次（P2-01）
+      totalDuration.value += Math.round(duration)
+      persistDraft()
+
+      await processAudioJob(job)
+    } finally {
+      stopping.value = false
+      if (activeTask === task) activeTask = null
+    }
   }
 
-  // 没识别出文字：保留语音留言，继续下一题
-  if (skipped === 'too_long') {
-    showToast('这段较长，原声已保存；建议每段控制在 5 分钟内')
-  }
-  messages.value.push({
-    role: 'user',
-    text: `语音留言 ${formatDuration(duration)}`,
-    audio: filename || '',
-    audioUrl: url || '',
-    time: getCurrentTime()
-  })
-  scrollToBottom()
-  pushNextQuestion()
+  const task = run()
+  activeTask = task
+  return task
 }
 
 // 发送手动输入的文字
@@ -953,70 +1298,116 @@ const sendManualInput = async () => {
   await requestAiTurn(userInput)
 }
 
-// 结束采访 - 保存到 localStorage
-const endInterview = () => {
-  // 只要长辈真正说过一句话就保存。
-  // 一问一答正好是 2 条消息，原来 <=2 就当作「取消」，等于把唯一那句原话删掉。
-  const said = messages.value.filter(m => m.role !== 'ai' && String(m.text || '').trim())
-  if (!said.length) {
+// 结束采访 - 先收尾所有未完成的录音任务，再保存；保存失败绝不显示成功、不计数、不清空内容（P0-01/P0-02）
+const endInterview = async () => {
+  if (ending.value || finishedInfo.value) return
+  ending.value = true
+  savingError.value = ''
+  try {
+    // 1) 处理最后一段：正在录音则先停止（内部会等上传/转写完成）；正在转写则等任务结束（P0-01）
+    if (isRecording.value) {
+      await stopRecording()
+    } else if (activeTask) {
+      try { await activeTask } catch { /* 任务内部已处理错误 */ }
+    }
+    let guard = 0
+    while (activeTask && guard < 60) {
+      try { await activeTask } catch { /* ignore */ }
+      guard += 1
+    }
+    // 等 AI 思考结束，避免迟到的回复改变待保存内容
+    let waitAi = 0
+    while (aiThinking.value && waitAi < 20) {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      waitAi += 1
+    }
+
+    // 2) 只要长辈真正说过一句话就保存（一问一答是 2 条消息，不能用 <=2 当作取消）
+    const said = messages.value.filter(m => m.role !== 'ai' && String(m.text || '').trim())
+    if (!said.length) {
+      sessionId.value = null
+      messages.value = []
+      totalDuration.value = 0
+      recordingDuration.value = 0
+      currentSessionId = null
+      savingError.value = ''
+      clearDraft()
+      showToast('这次没记下话，已退出')
+      return
+    }
+
+    // 3) 同一会话 id 幂等保存：已经存过就不再插入、不再加次数（防重复提交）
+    const id = currentSessionId || (currentSessionId = Date.now())
+    const existingIndex = interviewSessions.value.findIndex(s => s && String(s.id) === String(id))
+    const session = {
+      id,
+      interviewee: { ...selectedInterviewee.value },
+      date: new Date().toLocaleString('zh-CN'),
+      timestamp: Date.now(),
+      duration: totalDuration.value,
+      messages: messages.value.map(m => ({ ...m })),
+      hasPendingAudio: messages.value.some(m => m.audioStatus === 'failed')
+    }
+
+    if (existingIndex < 0) {
+      const next = [session, ...interviewSessions.value]
+      const saved = storage.set(STORAGE_KEYS.INTERVIEW_SESSIONS, next)
+      if (!saved) {
+        // 保存失败：内容留在页面、不显示成功页、不增加次数、不清空、不删草稿
+        savingError.value = '保存失败：内容仍保留在本页，请检查存储空间后点「重试保存」'
+        showToast('保存失败，内容还在，请重试')
+        return
+      }
+      interviewSessions.value = next
+
+      // 只有会话真的保存成功后才更新采访次数；次数写入失败则回滚内存值
+      const person = interviewees.value.find(p => p.id === selectedInterviewee.value.id)
+      if (person) {
+        const previousCount = person.sessions_count || 0
+        person.sessions_count = previousCount + 1
+        if (!saveInterviewees()) {
+          person.sessions_count = previousCount
+          showToast('采访已保存；采访次数更新失败，可稍后重新保存')
+        }
+      }
+    }
+
+    const stored = existingIndex >= 0 ? interviewSessions.value[existingIndex] : session
+    const turns = session.messages.filter(m => m && String(m.text || '').trim()).length
+    const quote = String(said[0].text || '').replace(/\s+/g, ' ').trim()
+
+    // 结束落在一个「已经收好」的完成页上，而不是退回选择采访对象的表单
+    finishedInfo.value = {
+      id: session.id,
+      name: session.interviewee?.name || '这位家人',
+      color: session.interviewee?.color || 'var(--fv-primary)',
+      initial: (session.interviewee?.name || '家').charAt(0),
+      quote: quote.length > 26 ? `${quote.slice(0, 26)}…` : quote,
+      duration: session.duration,
+      turns,
+      storyYear: (stored && stored.storyYear) || null,
+      hasPendingAudio: Boolean(session.hasPendingAudio)
+    }
+
+    // 年份：给建议、不预填、不替人决定
+    yearSuggestions.value = suggestStoryYears(session)
+    yearDraft.value = ''
+    pendingYearSessionId = session.id
+    showYearAsk.value = true
+
+    // 成功后重置状态并清除草稿
     sessionId.value = null
     messages.value = []
+    totalDuration.value = 0
     recordingDuration.value = 0
     currentSessionId = null
-    showToast('这次没记下话，已退出')
-    return
+    transcribedText.value = ''
+    localSavedAt.value = new Date()
+    clearDraft()
+    showToast(session.hasPendingAudio ? '已保存；仍有原声待上传，可在记录里重试' : '已收进故事记录')
+  } finally {
+    ending.value = false
   }
-
-  // 创建采访记录
-  const session = {
-    id: currentSessionId,
-    interviewee: { ...selectedInterviewee.value },
-    date: new Date().toLocaleString('zh-CN'),
-    timestamp: Date.now(),
-    duration: recordingDuration.value,
-    messages: [...messages.value]
-  }
-
-  // 保存到历史列表
-  interviewSessions.value.unshift(session)
-  storage.set(STORAGE_KEYS.INTERVIEW_SESSIONS, interviewSessions.value)
-
-  // 更新采访对象的采访次数
-  const person = interviewees.value.find(p => p.id === selectedInterviewee.value.id)
-  if (person) {
-    person.sessions_count = (person.sessions_count || 0) + 1
-    saveInterviewees()
-  }
-
-  const turns = messages.value.filter(m => m && String(m.text || '').trim()).length
-  const quote = String(said[0].text || '').replace(/\s+/g, ' ').trim()
-
-  // 结束落在一个「已经收好」的完成页上，而不是退回选择采访对象的表单
-  finishedInfo.value = {
-    id: session.id,
-    name: session.interviewee?.name || '这位家人',
-    color: session.interviewee?.color || 'var(--fv-primary)',
-    initial: (session.interviewee?.name || '家').charAt(0),
-    quote: quote.length > 26 ? `${quote.slice(0, 26)}…` : quote,
-    duration: session.duration,
-    turns,
-    storyYear: null
-  }
-
-  // 年份：给建议、不预填、不替人决定
-  yearSuggestions.value = suggestStoryYears(session)
-  yearDraft.value = ''
-  pendingYearSessionId = session.id
-  showYearAsk.value = true
-
-  // 重置状态
-  sessionId.value = null
-  messages.value = []
-  recordingDuration.value = 0
-  currentSessionId = null
-  transcribedText.value = ''
-
-  showToast('已收进故事记录')
 }
 
 // 完成页上的「标年份」重新打开弹层
@@ -1049,7 +1440,7 @@ const writeStoryYear = (year) => {
   const idx = list.findIndex(s => s && String(s.id) === String(pendingYearSessionId))
   if (idx < 0) return false
   list[idx] = { ...list[idx], storyYear: year }
-  storage.set(STORAGE_KEYS.INTERVIEW_SESSIONS, list)
+  if (!storage.set(STORAGE_KEYS.INTERVIEW_SESSIONS, list)) return false
   interviewSessions.value = list
   return true
 }
@@ -1087,10 +1478,96 @@ const pickYear = (y) => {
 }
 
 // 查看历史会话
-const viewSession = (session) => {
+const viewSession = async (session) => {
   currentSession.value = session
   showHistory.value = false
   showSessionDetail.value = true
+  detailAudioUrls.value = {}
+  // 签名地址可能已过期：按 filename 重新换取可播放地址；换不到则退回消息里保存的地址
+  const list = Array.isArray(session?.messages) ? session.messages : []
+  for (let i = 0; i < list.length; i += 1) {
+    const m = list[i]
+    if (!m) continue
+    if (m.audio) {
+      let fresh = null
+      try { fresh = await resolveMediaUrl(m.audio) } catch { fresh = null }
+      const url = fresh || m.audioUrl || ''
+      if (url) detailAudioUrls.value = { ...detailAudioUrls.value, [i]: url }
+    } else if (m.audioUrl) {
+      detailAudioUrls.value = { ...detailAudioUrls.value, [i]: m.audioUrl }
+    }
+  }
+}
+
+const detailAudioSrc = (idx, msg) => {
+  if (!msg) return ''
+  return detailAudioUrls.value[idx] || msg.audioUrl || ''
+}
+
+// 完成页：本地保存与服务器同步状态分开显示（P0-02 / 要求 8）
+const syncFailed = computed(() => syncStatus.value === 'error' || syncStatus.value === 'offline')
+const localSavedText = computed(() => {
+  const t = localSavedAt.value
+  if (!t) return ''
+  const d = t instanceof Date ? t : new Date(t)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+})
+const retrySync = async () => {
+  try {
+    if (typeof storage.flushPending === 'function') {
+      const result = await storage.flushPending()
+      if (result && result.ok) {
+        showToast('已同步到家庭')
+        return
+      }
+    }
+    showToast('同步暂时不可用，记录已保存在本机')
+  } catch {
+    showToast('同步暂时不可用，记录已保存在本机')
+  }
+}
+
+// 恢复未完成的采访草稿（按当前用户 + 家庭 + 会话，恢复后原声仍可从本机 IndexedDB 找回）
+const resumeDraft = async () => {
+  const draft = draftNotice.value
+  if (!draft || !draft.interviewee) {
+    showToast('草稿不完整，无法恢复')
+    return
+  }
+  selectedInterviewee.value = { ...draft.interviewee }
+  currentSessionId = draft.sessionId || Date.now()
+  sessionId.value = currentSessionId
+  draftStartedAt = draft.startedAt || Date.now()
+  messages.value = Array.isArray(draft.messages) ? draft.messages.map(m => ({ ...m })) : []
+  totalDuration.value = Number(draft.totalDuration) || 0
+  jobRecords.clear()
+  const restoredJobs = []
+  for (const meta of Array.isArray(draft.pendingJobs) ? draft.pendingJobs : []) {
+    if (!meta || !meta.id) continue
+    const stored = await loadPendingAudio(meta.id)
+    if (stored && stored.blob) {
+      jobRecords.set(meta.id, {
+        blob: stored.blob,
+        filename: stored.filename || meta.filename || '',
+        duration: Number(stored.duration) || Number(meta.duration) || 0,
+        liveText: stored.liveText || meta.liveText || ''
+      })
+    }
+    restoredJobs.push({ ...meta, status: 'failed', error: meta.error || '上次未上传成功，请重试' })
+  }
+  pendingJobs.value = restoredJobs
+  draftNotice.value = null
+  savingError.value = ''
+  scrollToBottom()
+  showToast('已恢复未完成的采访')
+}
+
+const discardDraft = async () => {
+  draftNotice.value = null
+  clearDraft()
+  await clearPendingAudioForScope()
+  showToast('草稿已丢弃')
 }
 
 // 导出采访记录
@@ -1169,12 +1646,33 @@ onMounted(async () => {
     }
   } catch { /* 未连接云账号 */ }
 
+  // R51.2：订阅本地存储的同步状态（完成页区分「本机已保存」与「已同步到家庭」）
+  syncStatus.value = storage.status || 'idle'
+  lastSyncedAt.value = storage.lastSyncedAt || null
+  try {
+    unsubscribeSync = storage.subscribe((snapshot) => {
+      if (!snapshot) return
+      syncStatus.value = snapshot.status
+      lastSyncedAt.value = snapshot.lastSyncedAt || null
+    })
+  } catch { /* 订阅失败不影响本地保存 */ }
+
+  // R51.2：检查本机是否有当前用户 + 家庭下可恢复的未完成采访草稿
+  loadDraftCandidate()
+
   // 不预置任何示例采访对象：用户没加过就是空的，先让自己的家人出现在这里
 })
+
+// R51.2：消息/累计时长/待上传任务变化时实时写草稿（只写本机，按家庭 + 用户隔离）
+watch([messages, totalDuration, pendingJobs], () => { persistDraft() }, { deep: true })
 
 onUnmounted(() => {
   if (durationTimer) {
     clearInterval(durationTimer)
+  }
+  if (unsubscribeSync) {
+    try { unsubscribeSync() } catch { /* ignore */ }
+    unsubscribeSync = null
   }
 })
 </script>
@@ -2056,5 +2554,141 @@ onUnmounted(() => {
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+
+/* ---------- R51.2 采访数据可靠性：保存/同步状态、草稿提示、原声重试 ---------- */
+.finish-save {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fv-ink-2);
+}
+
+.finish-save .van-icon {
+  color: #10b981;
+  font-size: 15px;
+}
+
+.finish-save-sep {
+  color: var(--fv-ink-4);
+}
+
+.finish-save.is-warn {
+  color: #b4442e;
+}
+
+.finish-save.is-warn .van-icon {
+  color: #b4442e;
+}
+
+.finish-sync-retry {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+  font-size: 12px;
+  padding: 2px 10px;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.finish-pending {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #b4442e;
+  text-align: center;
+}
+
+.draft-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: #FDF6E9;
+  border: 1px solid #F0DDB6;
+}
+
+.draft-banner-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.draft-banner-main b {
+  font-size: 14px;
+  color: var(--fv-ink);
+}
+
+.draft-banner-main span {
+  font-size: 12.5px;
+  color: var(--fv-ink-2);
+}
+
+.draft-banner-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+
+.save-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 12px 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #FDEDEA;
+  border: 1px solid #F3C9C0;
+}
+
+.save-error-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #b4442e;
+}
+
+.audio-retry-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.audio-retry-text {
+  font-size: 12px;
+  color: #b4442e;
+}
+
+.audio-retry-btn {
+  border: 1px solid #b4442e;
+  background: transparent;
+  color: #b4442e;
+  border-radius: 999px;
+  font-size: 12px;
+  padding: 3px 12px;
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.audio-retry-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.history-pending {
+  color: #b4442e;
 }
 </style>

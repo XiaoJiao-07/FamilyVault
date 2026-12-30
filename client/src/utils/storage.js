@@ -49,7 +49,8 @@ const UNSCOPED_PREFIX = 'familyvault_u_'
 const SYNC_DELAY = 500
 
 // 只属于当前设备的偏好，不参与家庭共享、不参与作用域切换
-const LOCAL_ONLY = new Set(['welcome_shown', 'dark_mode', 'search_history', 'user_settings'])
+// R51.2：采访草稿只留在本机（按家庭作用域隔离），不上传云端，避免未完成内容被同步成正式记录
+const LOCAL_ONLY = new Set(['welcome_shown', 'dark_mode', 'search_history', 'user_settings', 'interview_draft'])
 
 /* ---------------------- 作用域键（纯函数，可单测） ---------------------- */
 
@@ -1459,6 +1460,7 @@ export const STORAGE_KEYS = {
   FAMILY_RELATIONSHIPS: 'family_relationships',
   INTERVIEWEES: 'interviewees',
   INTERVIEW_SESSIONS: 'interview_sessions',
+  INTERVIEW_DRAFT: 'interview_draft',
   INTERVIEW_MESSAGES: 'interview_messages',
   MEMORY_LOCATIONS: 'memory_locations',
   TIME_CAPSULES: 'time_capsules',
