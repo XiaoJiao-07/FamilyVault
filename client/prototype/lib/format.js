@@ -1,4 +1,4 @@
-// Kinvelin 原型 · 本地化格式化工具（日期 / 时间 / 文件大小 / 数字）
+// Yingqin 原型 · 本地化格式化工具（日期 / 时间 / 文件大小 / 数字）
 import { i18nState, t } from '../i18n/index.js'
 
 function locale() {

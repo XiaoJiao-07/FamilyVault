@@ -20,6 +20,7 @@ import {
   deleteAlbumPersisted,
   restoreAlbumPersisted,
   listAlbumPhotos,
+  listFamilyPhotos,
   addAlbumPhotoPersisted,
   removeAlbumPhotoPersisted,
   restoreAlbumPhotoPersisted,
@@ -85,6 +86,15 @@ export function createAlbumRouter(deps = {}) {
     ...ctxOf(req),
     page: req.query.page,
     pageSize: req.query.pageSize,
+    expectedFamilyId: req.query.expectedFamilyId
+  })))
+
+  /** 12.1（R51.1）家庭级全部照片：跨相册分页、按媒体去重、保留相册关联（必须声明在 /:albumId 之前） */
+  router.get('/photos', handle((db, req) => listFamilyPhotos(db, {
+    ...ctxOf(req),
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+    sort: req.query.sort,
     expectedFamilyId: req.query.expectedFamilyId
   })))
 

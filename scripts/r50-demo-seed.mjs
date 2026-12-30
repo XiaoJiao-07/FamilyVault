@@ -449,7 +449,7 @@ export function renderScenePng({ width, height, scene, seed, variant = 0 }) {
    5. HTTP 客户端（真实接口）
    ========================================================================== */
 
-function createApi(base) {
+export function createApi(base) {
   async function request(pathname, { method = 'GET', token, json, form } = {}) {
     const headers = {}
     if (token) {
@@ -516,7 +516,9 @@ function createApi(base) {
 
   async function uploadImage(token, buffer, filename) {
     const form = new FormData()
-    form.append('image', new Blob([buffer], { type: 'image/png' }), filename)
+    const ext = String(filename || '').toLowerCase().split('.').pop()
+    const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : (ext === 'webp' ? 'image/webp' : 'image/png')
+    form.append('image', new Blob([buffer], { type: mime }), filename)
     const res = await request('/api/upload/image', { method: 'POST', token, form })
     return assertOk(res, `上传 ${filename}`).data
   }

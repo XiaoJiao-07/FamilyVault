@@ -628,6 +628,130 @@ export function listAlbumPhotos(db, params = {}) {
   )
 }
 
+/* ==========================================================================
+   R51.1：家庭级「全部照片」统一分页查询
+   --------------------------------------------------------------------------
+   背景：客户端「全部照片」原先需要按相册逐个拉取（每相册只取第一页），
+   相册数多时既产生无上限并发请求，也只能看到每个相册的前 100 张。
+
+   语义（全部带 family_id 约束，跨家庭不可见）：
+   - 只统计：未删除相册（a.deleted_at IS NULL）+ 未移除关联（i.deleted_at IS NULL）；
+   - 以媒体（media_id）去重：同一照片关联多个相册时只返回一条，并在 albums[] 中
+     保留全部实际相册关联（itemId / albumId / albumName / addedAt / uploadedBy）；
+   - 分页：page / pageSize 复用 parsePagination（1–100，非法值 400，不静默截断）；
+   - 排序白名单：added_desc（最近添加优先）/ added_asc（最早添加优先），
+     同一媒体取 MAX(added_at)，并以 media_id 作确定性次级排序，翻页稳定不重不漏；
+   - 只返回短时签名 URL，不返回物理路径，不读取媒体文件本体。
+   ========================================================================== */
+
+const FAMILY_PHOTO_SORTS = {
+  added_desc: 'last_added_at DESC, media_id DESC',
+  added_asc: 'first_added_at ASC, media_id ASC'
+}
+const DEFAULT_FAMILY_PHOTO_SORT = 'added_desc'
+
+const FAMILY_PHOTO_GROUPS_SQL = `
+  SELECT m.id AS media_id,
+         MAX(i.added_at) AS last_added_at,
+         MIN(i.added_at) AS first_added_at,
+         COUNT(*) AS association_count
+  FROM family_album_items i
+  JOIN family_albums a ON a.id = i.album_id AND a.family_id = i.family_id AND a.deleted_at IS NULL
+  JOIN media_files m ON m.id = i.media_id AND m.family_id = i.family_id
+  WHERE i.family_id = ? AND i.deleted_at IS NULL
+  GROUP BY m.id
+`
+
+const FAMILY_PHOTO_ITEMS_SQL = `${ITEM_SELECT_SQL.replace('SELECT i.*,', 'SELECT i.*, a.name AS album_name,')}
+  JOIN family_albums a ON a.id = i.album_id AND a.family_id = i.family_id AND a.deleted_at IS NULL
+  WHERE i.family_id = ? AND i.deleted_at IS NULL AND i.media_id IN
+`
+
+/** 家庭级全部照片（跨相册分页、按媒体去重、保留相册关联） */
+export function listFamilyPhotos(db, params = {}) {
+  const membership = resolveMembership(db, params.userId)
+  if (!membership) return membershipRequired()
+  const scopeError = checkExpectedFamily(params, membership)
+  if (scopeError) return scopeError
+  const paging = parsePagination(params.page, params.pageSize)
+  if (!paging.ok) return paging.result
+  const { page, pageSize } = paging
+
+  const sortKey = params.sort === undefined || params.sort === null || params.sort === ''
+    ? DEFAULT_FAMILY_PHOTO_SORT
+    : String(params.sort)
+  const orderBy = FAMILY_PHOTO_SORTS[sortKey]
+  if (!orderBy) {
+    return fail(400, 'invalid-sort', `排序参数无效，仅支持：${Object.keys(FAMILY_PHOTO_SORTS).join(', ')}`)
+  }
+
+  const totalRow = queryOne(
+    db,
+    `SELECT COUNT(DISTINCT i.media_id) AS c
+     FROM family_album_items i
+     JOIN family_albums a ON a.id = i.album_id AND a.family_id = i.family_id AND a.deleted_at IS NULL
+     WHERE i.family_id = ? AND i.deleted_at IS NULL`,
+    [membership.familyId]
+  )
+  const groupRows = queryAll(
+    db,
+    `${FAMILY_PHOTO_GROUPS_SQL}
+     ORDER BY ${orderBy}
+     LIMIT ? OFFSET ?`,
+    [membership.familyId, pageSize, (page - 1) * pageSize]
+  )
+  const mediaIds = groupRows.map(row => Number(row.media_id))
+  const ctx = { userId: membership.userId, sessionId: params.sessionId }
+
+  const associationsByMedia = new Map()
+  if (mediaIds.length) {
+    const placeholders = mediaIds.map(() => '?').join(', ')
+    const itemRows = queryAll(
+      db,
+      `${FAMILY_PHOTO_ITEMS_SQL} (${placeholders})
+       ORDER BY i.added_at DESC, i.id DESC`,
+      [membership.familyId, ...mediaIds]
+    )
+    for (const row of itemRows) {
+      const key = Number(row.media_id)
+      const list = associationsByMedia.get(key) || []
+      const serialized = { ...serializeItem(row, ctx), albumName: row.album_name || '' }
+      list.push(serialized)
+      associationsByMedia.set(key, list)
+    }
+  }
+
+  const photos = []
+  for (const group of groupRows) {
+    const mediaId = Number(group.media_id)
+    const links = associationsByMedia.get(mediaId) || []
+    if (!links.length) continue
+    const primary = links[0]
+    photos.push({
+      ...primary,
+      albumName: primary.albumName,
+      lastAddedAt: group.last_added_at,
+      firstAddedAt: group.first_added_at,
+      albumCount: links.length,
+      albums: links.map(link => ({
+        itemId: link.id,
+        albumId: link.albumId,
+        albumName: link.albumName,
+        addedAt: link.addedAt,
+        capturedAt: link.capturedAt,
+        uploadedBy: link.uploadedBy
+      }))
+    })
+  }
+
+  return ok(photos, {
+    familyId: membership.familyId,
+    sort: sortKey,
+    dedupe: 'media',
+    pagination: { page, pageSize, total: Number(totalRow?.c || 0) }
+  })
+}
+
 function validateMediaId(raw) {
   // 接受正整数或纯数字字符串；拒绝 0、负数、小数与其他类型
   const num = parsePositiveId(raw)

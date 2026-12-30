@@ -1,0 +1,219 @@
+/* 由 r51-evidence/extract-muse-home-css.mjs 从 Muse 原始 HTML 内联样式自动提取生成。
+   来源：ying-qin-kinvelin-uishe-ji.html（桌面首页）
+   规则声明逐字保留；选择器统一加 .muse-app 作用域前缀。 */
+.muse-app {
+  --burgundy-900:#501A28;--burgundy:#682337;--burgundy-600:#823249;
+  --blush:#F3E8EC;--bg:#FBFBFD;--warm:#F8F8F7;--white:#fff;--ink:#1D1D1F;--grey:#4E4E52;
+  --gold:#C5A675;--line:#ECECEF;--line2:#E4CFD6;
+  --sans:"Manrope","Noto Sans SC",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  --serif:"Noto Serif SC","Songti SC",serif;
+}
+.muse-app, .muse-app * {box-sizing:border-box;margin:0;padding:0}
+.muse-app {font-family:var(--sans);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;}
+.muse-app button {font-family:inherit;cursor:pointer;border:0;background:none;color:inherit;min-height:36px}
+.muse-app input, .muse-app textarea {font-family:inherit;color:inherit}
+.muse-app img {display:block;max-width:100%}
+.muse-app :focus-visible {outline:2px solid var(--burgundy-600);outline-offset:2px;border-radius:6px}
+.muse-app svg.ic {width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.muse-app {--side:#fff;--bg:#FBFBFD;--surface:#fff;--ink:#1D1D1F;--sub:#4E4E52;--hair:#ECECEF;
+  --primary:#682337;--deep:#501A28;--tint:#F3E8EC;--gold:#C5A675;--r:20px;--field:#F0F0F3;
+  font-family:var(--sans);color:var(--ink);background:var(--bg);text-align:left}
+.muse-app .av {border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;flex:none}
+.muse-app .av.s {width:30px;height:30px;font-size:12px}
+.muse-app .av.m {width:38px;height:38px;font-size:14px}
+.muse-app .av.l {width:52px;height:52px;font-size:18px}
+.muse-app .av.xl {width:76px;height:76px;font-size:26px}
+.muse-app .av-stack {display:flex}
+.muse-app .av-stack .av {border:2px solid #fff;margin-left:-8px}
+.muse-app .av-stack .av:first-child {margin-left:0}
+.muse-app .btn {display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:700;padding:13px 24px;border-radius:999px;transition:.18s}
+.muse-app .btn svg {width:18px;height:18px}
+.muse-app .btn.primary {background:var(--primary);color:#fff}
+.muse-app .btn.primary:hover {background:var(--burgundy-600)}
+.muse-app .btn.ghost {background:#fff;border:1px solid var(--hair);color:var(--ink)}
+.muse-app .btn.soft {background:var(--tint);color:var(--primary)}
+.muse-app .btn.dark {background:#1D1D1F;color:#fff}
+.muse-app .btn.block {width:100%;padding:16px;font-size:16px}
+.muse-app .soon {font-size:10.5px;letter-spacing:.06em;padding:2.5px 9px;border-radius:999px;background:var(--tint);color:var(--primary);font-weight:700;white-space:nowrap}
+.muse-app .chiprow {display:flex;gap:8px;flex-wrap:wrap}
+.muse-app .chip {padding:9px 17px;border-radius:999px;font-size:13.5px;font-weight:600;color:var(--sub);background:#fff;border:1px solid var(--hair);transition:.18s}
+.muse-app .chip.on {background:var(--primary);color:#fff;border-color:var(--primary)}
+.muse-app .ph {border-radius:var(--r);overflow:hidden;position:relative;cursor:pointer;background:#EFE9EB}
+.muse-app .ph img {width:100%;height:100%;object-fit:cover;object-position:center 30%;transition:transform .5s ease}
+.muse-app .ph:hover img {transform:scale(1.04)}
+.muse-app .ph .cap {position:absolute;left:0;right:0;bottom:0;padding:26px 14px 11px;color:#fff;font-size:13px;font-weight:600;background:linear-gradient(transparent,rgba(30,8,16,.66));opacity:0;transition:.25s}
+.muse-app .ph:hover .cap {opacity:1}
+.muse-app .ph .badge {position:absolute;top:12px;left:12px;background:rgba(40,10,20,.55);color:#fff;font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:999px}
+.muse-app .ph .tick {position:absolute;top:10px;right:10px;width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.9);color:transparent;display:grid;place-items:center;transition:.18s}
+.muse-app .ph .tick svg {width:15px;height:15px}
+.muse-app .ph.sel {outline:3px solid var(--primary);outline-offset:-3px}
+.muse-app .ph.sel .tick {background:var(--primary);color:#fff}
+.muse-app .field {display:flex;align-items:center;gap:10px;background:var(--field);border:1.5px solid transparent;border-radius:16px;padding:15px 18px;transition:.18s}
+.muse-app .field:focus-within {background:#fff;border-color:var(--primary)}
+.muse-app .field svg {width:19px;height:19px;color:var(--sub)}
+.muse-app .field input {border:0;outline:0;background:none;font-size:15.5px;flex:1;min-width:0}
+.muse-app .field label {font-size:12px;color:var(--sub);font-weight:700;letter-spacing:.08em}
+.muse-app .switch {width:52px;height:31px;border-radius:999px;background:#E3E3E8;position:relative;transition:.22s;flex:none;min-height:31px}
+.muse-app .switch::after {content:"";position:absolute;top:2.5px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18);transition:.22s}
+.muse-app .switch.on {background:var(--primary)}
+.muse-app .switch.on::after {left:23px}
+.muse-app .bar {height:8px;border-radius:99px;background:#EDEDEF;overflow:hidden}
+.muse-app .bar i {display:block;height:100%;border-radius:99px;background:var(--primary);transition:width .6s ease}
+.muse-app .desk {width:1440px;height:1024px;display:flex;overflow:hidden}
+.muse-app .side {width:266px;flex:none;background:var(--side);border-right:1px solid var(--hair);display:flex;flex-direction:column;padding:30px 18px 20px}
+.muse-app .side-logo {display:flex;align-items:center;gap:12px;padding:2px 10px 24px}
+.muse-app .side-logo .mk {width:46px;height:46px;border-radius:13px;display:grid;place-items:center;background:var(--deep);color:#fff;flex:none}
+.muse-app .side-logo .mk svg {width:30px;height:30px}
+.muse-app .side-logo b {font-size:22px;display:block;line-height:1.1}
+.muse-app .side-logo span {font-size:11.5px;color:#5C5C62;letter-spacing:.3em}
+.muse-app .nav {display:flex;flex-direction:column;gap:3px}
+.muse-app .nav a svg.ic {width:23px;height:23px}
+.muse-app .nav a {display:flex;align-items:center;gap:14px;padding:13px 15px;border-radius:14px;color:#4E4E52;font-size:16.5px;font-weight:550;text-decoration:none;transition:.18s}
+.muse-app .nav a:hover {color:var(--ink);background:#F7F3F5}
+.muse-app .nav a.on {background:var(--tint);color:var(--primary);font-weight:700}
+.muse-app .nav a .soon {margin-left:auto}
+.muse-app .side-foot {margin-top:auto;border-top:1px solid var(--hair);padding-top:14px;display:flex;flex-direction:column;gap:3px}
+.muse-app .account {display:flex;align-items:center;gap:11px;padding:10px 14px 2px;cursor:pointer;border-radius:14px}
+.muse-app .account:hover {background:#F7F3F5}
+.muse-app .account b {font-size:15.5px;display:block}
+.muse-app .account span {font-size:12.5px;color:#5C5C62}
+.muse-app .main {flex:1;min-width:0;display:flex;flex-direction:column}
+.muse-app .topbar {height:74px;flex:none;display:flex;align-items:center;gap:18px;padding:0 44px}
+.muse-app .search {flex:1;max-width:520px;display:flex;align-items:center;gap:10px;background:var(--field);border-radius:999px;padding:11px 18px;color:var(--sub);font-size:14.5px}
+.muse-app .search svg {width:18px;height:18px}
+.muse-app .fam-switch {margin-left:auto;display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px;padding:10px 6px}
+.muse-app .fam-switch svg {width:16px;height:16px;color:var(--sub)}
+.muse-app .icon-btn {width:42px;height:42px;border-radius:50%;display:grid;place-items:center;color:var(--sub);position:relative;flex:none}
+.muse-app .icon-btn:hover {background:var(--tint);color:var(--primary)}
+.muse-app .icon-btn .dot {position:absolute;top:9px;right:10px;width:8px;height:8px;border-radius:50%;background:var(--primary);border:2px solid var(--bg)}
+.muse-app .content {flex:1;overflow:hidden;padding:26px 48px 34px}
+.muse-app .page-head {display:flex;align-items:flex-end;gap:20px;margin-bottom:22px}
+.muse-app .page-head h1 {font-size:33px;font-weight:800;letter-spacing:-.02em;line-height:1.15}
+.muse-app .page-head p {color:var(--sub);font-size:15px;margin-top:7px}
+.muse-app .page-head .actions {margin-left:auto;display:flex;gap:12px;align-items:center}
+.muse-app .sec-head {display:flex;align-items:baseline;gap:14px;margin-bottom:15px}
+.muse-app .sec-head h2 {font-size:19px;font-weight:800}
+.muse-app .sec-head span {color:var(--sub);font-size:13.5px}
+.muse-app .sec-head a {margin-left:auto;color:var(--primary);font-size:14px;font-weight:700;text-decoration:none;display:flex;align-items:center;gap:2px}
+.muse-app .sec-head a svg {width:15px;height:15px}
+.muse-app .tabs {display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--hair);margin-bottom:24px}
+.muse-app .tabs button {padding:11px 18px;font-size:15px;font-weight:600;color:var(--sub);border-bottom:2.5px solid transparent;margin-bottom:-1px;display:flex;gap:7px;align-items:center}
+.muse-app .tabs button.on {color:var(--primary);border-color:var(--primary);font-weight:800}
+.muse-app .tabs .search {margin-left:auto;max-width:300px;padding:9px 16px;margin-bottom:10px}
+.muse-app .greet {display:flex;align-items:flex-end;gap:24px;margin-bottom:22px}
+.muse-app .greet h1 {font-size:34px;font-weight:800;letter-spacing:-.02em;line-height:1.2}
+.muse-app .greet p {color:var(--sub);font-size:15px;margin-top:7px}
+.muse-app .greet .slogan-en {margin-left:auto;text-align:right;color:var(--sub);font-size:13px;letter-spacing:.14em;line-height:1.9}
+.muse-app .greet .slogan-en b {color:var(--primary);letter-spacing:.04em;font-size:14px}
+.muse-app .home-grid {display:grid;grid-template-columns:1fr 336px;gap:36px}
+.muse-app .cover {position:relative;border-radius:26px;overflow:hidden;height:304px}
+.muse-app .cover img {width:100%;height:100%;object-fit:cover;object-position:center 8%}
+.muse-app .cover figcaption {position:absolute;left:0;right:0;bottom:0;padding:56px 28px 22px;color:#fff;background:linear-gradient(transparent,rgba(30,8,16,.72));display:flex;align-items:flex-end;gap:16px}
+.muse-app .cover figcaption b {font-size:20px;display:block}
+.muse-app .cover figcaption span {font-size:13.5px;opacity:.88}
+.muse-app .cover .edit {margin-left:auto;background:rgba(255,255,255,.18);color:#fff;padding:8px 16px;border-radius:999px;font-size:13px;font-weight:600}
+.muse-app .sec {margin-top:22px}
+.muse-app .photo-row {display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.muse-app .photo-row .ph {height:136px}
+.muse-app .album-row {display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.muse-app .album {cursor:pointer}
+.muse-app .album .ph {height:112px}
+.muse-app .album b {display:block;font-size:15.5px;margin:11px 2px 3px}
+.muse-app .album span {color:var(--sub);font-size:13px;margin:0 2px}
+.muse-app .rail .block {padding:15px 0;border-top:1px solid var(--hair)}
+.muse-app .rail .block:first-child {padding-top:2px;border-top:0}
+.muse-app .rail h3 {font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.muse-app .rail h3 svg {width:17px;height:17px;color:var(--primary)}
+.muse-app .today {display:flex;gap:14px;cursor:pointer}
+.muse-app .today img {width:102px;height:102px;object-fit:cover;border-radius:18px}
+.muse-app .today b {font-size:15.5px;line-height:1.45;display:block}
+.muse-app .today span {color:var(--sub);font-size:13px;line-height:1.6;display:block;margin-top:4px}
+.muse-app .anni {display:flex;align-items:center;gap:14px;padding:8px 0}
+.muse-app .anni .date {width:52px;height:52px;flex:none;border-radius:15px;background:var(--tint);color:var(--primary);display:grid;place-items:center;text-align:center}
+.muse-app .anni .date b {font-size:18px;line-height:1;display:block}
+.muse-app .anni .date span {font-size:10.5px;letter-spacing:.1em}
+.muse-app .anni b {font-size:15px;display:block}
+.muse-app .anni span {color:var(--sub);font-size:13px}
+.muse-app .ai-card {background:#1D1D1F;color:#F6E9ED;border-radius:24px;padding:19px 22px}
+.muse-app .ai-card .ai-head {display:flex;align-items:center;gap:9px;font-weight:800;font-size:15px}
+.muse-app .ai-card .ai-head svg {color:var(--gold)}
+.muse-app .ai-card .ai-head .soon {margin-left:auto;background:rgba(255,255,255,.14);color:#fff}
+.muse-app .ai-card p {font-size:14px;line-height:1.75;opacity:.88;margin:11px 0 16px}
+.muse-app .ai-card button {background:#fff;color:#1D1D1F;font-weight:700;font-size:14px;padding:10px 18px;border-radius:999px}
+
+/* ==========================================================================
+   R51.1 工程适配（非视觉设计改动，仅解决实时应用运行所需）
+   1. .desk 原稿为固定 1440×1024 画布；实时应用中改为流体宽度、最小高度 100vh；
+   2. .content 原稿 overflow:hidden（画布裁切）；实时页面允许纵向滚动；
+   3. 原稿 button 默认 min-height:36px 作用于所有按钮；.search / .fam-switch / .icon-btn / .edit
+      为整行/圆形点击区域，按原稿实际渲染盒模型还原（padding 已决定高度），避免撑高布局。
+   ========================================================================== */
+.muse-app {
+  display: flex;
+  width: 100%;
+  min-height: 100vh;
+  overflow-x: hidden;
+  /* 原稿 body 未声明 line-height / font-size，浏览器默认 16px + normal；
+     本项目全局 base.css 设为 15px / 24px，这里恢复为原稿的继承值 */
+  font-size: 16px;
+  line-height: normal;
+}
+/* MediaImage 组件自带占位底色；原稿 img 无背景色，首页统一交由 .ph / .cover 提供底色 */
+.muse-app img.media-img {
+  background: transparent;
+}
+.muse-app .content {
+  overflow: visible;
+  min-width: 0;
+}
+.muse-app button {
+  font-size: 13.3333px;
+}
+.muse-app button.search,
+.muse-app button.fam-switch,
+.muse-app button.icon-btn,
+.muse-app a.edit {
+  min-height: 0;
+}
+.muse-app button.search {
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.muse-app .nav a.off {
+  cursor: default;
+}
+.muse-app .rail-empty {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 2px 0;
+}
+/* 4. 真实数据为空时的占位封面：沿用 .cover 尺寸/圆角，改为浅色底避免伪造照片 */
+.muse-app .cover--empty {
+  background: var(--tint);
+}
+.muse-app .cover--empty figcaption {
+  position: static;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 28px;
+  color: var(--ink);
+  background: none;
+  align-items: center;
+  justify-content: space-between;
+}
+.muse-app .cover--empty figcaption b {
+  font-size: 20px;
+}
+.muse-app .cover--empty figcaption span {
+  color: var(--sub);
+  opacity: 1;
+  display: block;
+  margin-top: 6px;
+}
+.muse-app .cover--empty .edit {
+  background: var(--primary);
+  color: #fff;
+  margin-left: 0;
+}

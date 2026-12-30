@@ -5,7 +5,7 @@
 // 1. 中英文案键完全一致，且页面用到的键都在两套语言里存在；
 // 2. 品牌可替换：品牌字面量只允许出现在 brand.js / i18n 资源 / 注释里，组件模板必须走配置与 t()；
 // 3. 图标体系：不使用 Emoji 代替图标，不引入第三方图标库；
-// 4. 原型数据边界：家庭数据只存内存，本地存储只允许语言偏好键 kinvelin_lang；
+// 4. 原型数据边界：家庭数据只存内存，本地存储只允许语言/主题偏好键；
 // 5. 工程隔离：原型不进入正式客户端入口与生产构建；FamilyVault 既有工程标识未被全局改名。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -123,7 +123,7 @@ test('品牌可替换：组件模板不硬编码品牌字面量（必须走 BRAN
     } else if (file.endsWith('.js')) {
       src = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
     }
-    if (/\bKinvelin\b/.test(src)) offenders.push(path.relative(ROOT, file))
+    if (/\b(Yingqin|Kinvelin|Kinora)\b/.test(src)) offenders.push(path.relative(ROOT, file))
   }
   assert.deepEqual(offenders, [], `以下文件在模板/代码中硬编码了品牌字面量：${offenders.join(', ')}`)
 })
@@ -155,7 +155,7 @@ test('图标体系：不使用 Emoji 代替图标，且不引入第三方图标�
   assert.ok((icons.match(/^\s*'?[a-zA-Z]+'?\s*:/gm) || []).length >= 20, '自绘图标数量不足')
 })
 
-test('数据边界：本地存储只允许语言偏好键 kinvelin_lang', () => {
+test('数据边界：本地存储只允许语言/主题偏好键', () => {
   const offenders = []
   for (const file of protoSourceFiles) {
     const src = read(file)
@@ -163,7 +163,7 @@ test('数据边界：本地存储只允许语言偏好键 kinvelin_lang', () => 
     if (/document\.cookie/.test(src)) offenders.push(`${path.relative(ROOT, file)} 直接读写 cookie`)
     for (const match of src.matchAll(/localStorage\.(getItem|setItem|removeItem)\(\s*([^)]*)\)/g)) {
       const arg = match[2]
-      if (!/LANG_STORAGE_KEY|kinvelin_lang/.test(arg)) {
+      if (!/LANG_STORAGE_KEY|kinvelin_lang|THEME_STORAGE_KEY|yingqin_theme/.test(arg)) {
         offenders.push(`${path.relative(ROOT, file)} → localStorage.${match[1]}(${arg.slice(0, 40)})`)
       }
     }
@@ -235,8 +235,8 @@ test('设计令牌：R50 品牌色与中性色已按任务书定义', () => {
     '#FAF4F6',
     '#F8F8F7',
     '#1D1D1F',
-    '#656567',
-    '#E8E8E6',
+    '#4E4E52',
+    '#ECECEF',
     '#C5A675',
     '#287A55',
     '#996115',

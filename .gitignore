@@ -76,3 +76,8 @@ r50-demo-backup-*/
 r50-evidence/*
 !r50-evidence/r50-e2e-result.json
 !r50-evidence/e2e-run.log
+
+# 第五十一阶段（R51）本地产物：抽取中间件、调试脚本与日志不入库；仅保留 CSS 生成器与对比测量结果
+r51-evidence/*
+!r51-evidence/extract-muse-home-css.mjs
+!r51-evidence/muse-vue-home-measure.json

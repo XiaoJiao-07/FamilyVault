@@ -1,4 +1,4 @@
-// Kinvelin Prototype · English (en-US)
+// Yingqin Prototype · English (en-US)
 // UI copy stays separated from business code. Keys must mirror zh-CN.js exactly.
 export default {
   /* ------------------------------ Common ------------------------------ */
@@ -42,7 +42,7 @@ export default {
   'nav.settings': 'Settings',
   'nav.account': 'Account',
   'nav.futureTitle': 'Coming later',
-  'nav.futureAi': 'Kinvelin AI',
+  'nav.futureAi': 'Yingqin AI',
   'nav.futureStories': 'Family Stories',
   'nav.futureMemories': 'Smart Memories',
   'nav.comingSoon': 'Planned',
@@ -146,6 +146,11 @@ export default {
   'albums.allEmptyCta': 'Upload photos',
   'albums.loadMore': 'Load more',
   'albums.loadingMore': 'Loading…',
+  'albums.loadFailed': 'Failed to load the list. Check your network and try again.',
+  'albums.loadMoreFailed': 'Failed to load more. Please try again.',
+  'albums.photosLoadFailed': 'Failed to load photos. Check your network and try again.',
+  'albums.photosLoadMoreFailed': 'Failed to load more photos. Please try again.',
+  'albums.photoAlbumCount': 'In {count} albums',
   'albums.newModalTitle': 'New shared album',
   'albums.newModalDesc': 'Everyone in the family can view and add photos. The creator and family owner can edit the album.',
   'albums.nameLabel': 'Album name',
@@ -296,7 +301,7 @@ export default {
   'members.rotatedToast': 'Invite code updated',
   'members.copyInvite': 'Copy code',
   'members.copyInviteLink': 'Copy invitation',
-  'members.inviteText': 'Join our family space “{family}” on Kinvelin. Sign up and enter the invite code: {code}',
+  'members.inviteText': 'Join our family space “{family}” on Yingqin. Sign up and enter the invite code: {code}',
   'members.copiedToast': 'Copied to clipboard',
   'members.you': 'You',
   'members.joinedAt': 'Joined {date}',
@@ -517,5 +522,34 @@ export default {
   'session.expired': 'Your session has expired. Please sign in again.',
   'session.restoring': 'Restoring your session…',
   'session.bootFailed': 'Cannot reach the server. Make sure the backend is running.',
-  'session.reload': 'Reload'
+  'session.reload': 'Reload',
+  /* ------------------------------ Muse desktop home (R51.1 source port) ------------------------------ */
+  'muse.searchPlaceholder': 'Search photos, members, stories',
+  'muse.notifications': 'Notifications',
+  'muse.noNotifications': 'No new notifications',
+  'muse.roleAdmin': 'Family admin',
+  'muse.futureMap': 'Memory Map',
+  'muse.soonPlanned': 'Planned',
+  'muse.soonLater': 'Later',
+  'muse.subtitleNewPhotos': '{date} · {family} added {count} new photos, {name} just uploaded.',
+  'muse.subtitlePlain': '{date} · {family} · {count} family members',
+  'muse.coverPrefix': 'Family cover',
+  'muse.coverChange': 'Change cover',
+  'muse.recentSub': 'Freshly shared by the family',
+  'muse.albumsSub': 'Kept by the whole family',
+  'muse.enterAlbums': 'Open albums',
+  'muse.albumMeta': '{photos} photos · {members} members',
+  'muse.onThisDayTitle': 'On this day',
+  'muse.onThisDayYearsAgo': '{years} years ago today',
+  'muse.onThisDayEmpty': 'No photos from this day in past years.',
+  'muse.anniTitle': 'Upcoming anniversaries',
+  'muse.anniDays': 'In {days} days',
+  'muse.anniKind': 'Time capsule',
+  'muse.anniEmpty': 'No upcoming anniversaries yet.',
+  'muse.aiTitle': 'Yingqin AI memories',
+  'muse.aiSoon': 'Planned',
+  'muse.aiDesc': 'AI memory curation is still being planned. Once available, it will turn your family\u2019s photos and moments into stories here.',
+  'muse.aiButton': 'Learn more',
+  'muse.aiToast': 'Yingqin AI memories are still being planned and not available yet.',
+
 }

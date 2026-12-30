@@ -89,10 +89,15 @@ function pickPaging(params = {}) {
   return query
 }
 
+/** R51.1：可选的取消信号（AbortSignal）透传；不传时行为与此前完全一致 */
+function pickOptions(options = {}) {
+  return options && options.signal ? { signal: options.signal } : {}
+}
+
 export const albumsApi = {
   /** 1. 获取当前家庭共享相册列表（分页） @returns {Promise<import('axios').AxiosResponse<AlbumListResponse>>} */
-  listAlbums(params = {}) {
-    return request.get('/albums', { params: pickPaging(params) })
+  listAlbums(params = {}, options = {}) {
+    return request.get('/albums', { params: pickPaging(params), ...pickOptions(options) })
   },
 
   /** 2. 创建家庭共享相册 */
@@ -132,10 +137,20 @@ export const albumsApi = {
   },
 
   /** 7. 获取相册照片列表（分页 + sort: captured_desc|captured_asc|added_desc|added_asc） */
-  listAlbumPhotos(albumId, params = {}) {
+  listAlbumPhotos(albumId, params = {}, options = {}) {
     const query = pickPaging(params)
     if (params.sort !== undefined) query.sort = params.sort
-    return request.get(`${albumPath(albumId)}/photos`, { params: query })
+    return request.get(`${albumPath(albumId)}/photos`, { params: query, ...pickOptions(options) })
+  },
+
+  /**
+   * 7.1（R51.1）家庭级全部照片（跨相册分页）：同一媒体只返回一条并按媒体去重，
+   * albums[] 保留全部相册关联；sort 支持 added_desc | added_asc。
+   */
+  listFamilyPhotos(params = {}, options = {}) {
+    const query = pickPaging(params)
+    if (params.sort !== undefined) query.sort = params.sort
+    return request.get('/albums/photos', { params: query, ...pickOptions(options) })
   },
 
   /** 8. 添加已有同家庭媒体照片（可选 capturedAt ISO 时间） */
@@ -166,8 +181,8 @@ export const albumsApi = {
   },
 
   /** 12. 获取当前用户有权查看的回收站内容（owner 全部；普通成员仅自己创建/贡献的） */
-  getAlbumTrash(params = {}) {
-    return request.get('/albums/trash', { params: pickPaging(params) })
+  getAlbumTrash(params = {}, options = {}) {
+    return request.get('/albums/trash', { params: pickPaging(params), ...pickOptions(options) })
   }
 }
 

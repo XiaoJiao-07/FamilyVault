@@ -1,0 +1,1985 @@
+{
+  "muse": {
+    ".side": {
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 266,
+        "h": 1024
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderRadius": "0px",
+        "padding": "30px 18px 20px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".side-logo": {
+      "rect": {
+        "x": 18,
+        "y": 30,
+        "w": 229,
+        "h": 72.2
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "2px 10px 24px",
+        "margin": "0px",
+        "gap": "12px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".side-logo .mk": {
+      "rect": {
+        "x": 28,
+        "y": 32.1,
+        "w": 46,
+        "h": 46
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgb(80, 26, 40)",
+        "borderRadius": "13px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "grid",
+        "gridTemplateColumns": "46px"
+      }
+    },
+    ".side-logo b": {
+      "rect": {
+        "x": 86,
+        "y": 32,
+        "w": 80.5,
+        "h": 24.2
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "22px",
+        "fontWeight": "700",
+        "lineHeight": "24.2px",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".nav a:nth-of-type(1)": {
+      "rect": {
+        "x": 18,
+        "y": 102.2,
+        "w": 229,
+        "h": 50
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16.5px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(104, 35, 55)",
+        "backgroundColor": "rgb(243, 232, 236)",
+        "borderRadius": "14px",
+        "padding": "13px 15px",
+        "margin": "0px",
+        "gap": "14px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".nav a:nth-of-type(2)": {
+      "rect": {
+        "x": 18,
+        "y": 155.2,
+        "w": 229,
+        "h": 50
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16.5px",
+        "fontWeight": "550",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "14px",
+        "padding": "13px 15px",
+        "margin": "0px",
+        "gap": "14px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".side-foot": {
+      "rect": {
+        "x": 18,
+        "y": 826,
+        "w": 229,
+        "h": 178
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "14px 0px 0px",
+        "margin": "250.812px 0px 0px",
+        "gap": "3px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".account": {
+      "rect": {
+        "x": 18,
+        "y": 947,
+        "w": 229,
+        "h": 57
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "14px",
+        "padding": "10px 14px 2px",
+        "margin": "0px",
+        "gap": "11px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".topbar": {
+      "rect": {
+        "x": 266,
+        "y": 0,
+        "w": 1174,
+        "h": 74
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px 44px",
+        "margin": "0px",
+        "gap": "18px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".search": {
+      "rect": {
+        "x": 310,
+        "y": 15.5,
+        "w": 520,
+        "h": 43
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14.5px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgb(240, 240, 243)",
+        "borderRadius": "999px",
+        "padding": "11px 18px",
+        "margin": "0px",
+        "gap": "10px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".fam-switch": {
+      "rect": {
+        "x": 1213,
+        "y": 16,
+        "w": 67,
+        "h": 42
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "10px 6px",
+        "margin": "0px 0px 0px 365px",
+        "gap": "9px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".topbar .icon-btn": {
+      "rect": {
+        "x": 1298,
+        "y": 16,
+        "w": 42,
+        "h": 42
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "13.3333px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "50%",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "grid",
+        "gridTemplateColumns": "42px"
+      }
+    },
+    ".topbar .av": {
+      "rect": {
+        "x": 1358,
+        "y": 18,
+        "w": 38,
+        "h": 38
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgb(104, 35, 55)",
+        "borderRadius": "50%",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "grid",
+        "gridTemplateColumns": "38px"
+      }
+    },
+    ".content": {
+      "rect": {
+        "x": 266,
+        "y": 74,
+        "w": 1174,
+        "h": 950
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "26px 48px 34px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".greet": {
+      "rect": {
+        "x": 314,
+        "y": 100,
+        "w": 1078,
+        "h": 69.8
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px 0px 22px",
+        "gap": "24px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".greet h1": {
+      "rect": {
+        "x": 314,
+        "y": 100,
+        "w": 380,
+        "h": 40.8
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "34px",
+        "fontWeight": "800",
+        "lineHeight": "40.8px",
+        "letterSpacing": "-0.68px",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".greet p": {
+      "rect": {
+        "x": 314,
+        "y": 147.8,
+        "w": 380,
+        "h": 22
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "7px 0px 0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".slogan-en": {
+      "rect": {
+        "x": 1185.8,
+        "y": 118.5,
+        "w": 206.2,
+        "h": 51.3
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "13px",
+        "fontWeight": "400",
+        "lineHeight": "24.7px",
+        "letterSpacing": "1.82px",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px 0px 0px 467.875px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".home-grid": {
+      "rect": {
+        "x": 314,
+        "y": 191.8,
+        "w": 1078,
+        "h": 741
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "36px",
+        "display": "grid",
+        "gridTemplateColumns": "706px 336px"
+      }
+    },
+    ".cover": {
+      "rect": {
+        "x": 314,
+        "y": 191.8,
+        "w": 706,
+        "h": 304
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "26px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".cover figcaption": {
+      "rect": {
+        "x": 314,
+        "y": 366.8,
+        "w": 706,
+        "h": 129
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "56px 28px 22px",
+        "margin": "0px",
+        "gap": "16px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".cover figcaption b": {
+      "rect": {
+        "x": 342,
+        "y": 422.8,
+        "w": 218.7,
+        "h": 29
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "20px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".cover .edit": {
+      "rect": {
+        "x": 908,
+        "y": 437.8,
+        "w": 84,
+        "h": 36
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "13px",
+        "fontWeight": "600",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgba(255, 255, 255, 0.18)",
+        "borderRadius": "999px",
+        "padding": "8px 16px",
+        "margin": "0px 0px 0px 331.328px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".photo-row .ph:nth-child(1)": {
+      "rect": {
+        "x": 314,
+        "y": 560.8,
+        "w": 164.5,
+        "h": 136
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgb(239, 233, 235)",
+        "borderRadius": "20px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".photo-row .ph:nth-child(4)": {
+      "rect": {
+        "x": 855.5,
+        "y": 560.8,
+        "w": 164.5,
+        "h": 136
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgb(239, 233, 235)",
+        "borderRadius": "20px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".album-row .album:nth-child(1)": {
+      "rect": {
+        "x": 314,
+        "y": 761.8,
+        "w": 164.5,
+        "h": 171
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".album-row .album:nth-child(4)": {
+      "rect": {
+        "x": 855.5,
+        "y": 761.8,
+        "w": 164.5,
+        "h": 171
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".sec-head h2": {
+      "rect": {
+        "x": 314,
+        "y": 517.8,
+        "w": 76,
+        "h": 28
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "19px",
+        "fontWeight": "800",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".sec-head span": {
+      "rect": {
+        "x": 404,
+        "y": 523.8,
+        "w": 121.5,
+        "h": 20
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "13.5px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".sec-head a": {
+      "rect": {
+        "x": 947,
+        "y": 523.8,
+        "w": 73,
+        "h": 20
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(104, 35, 55)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px 0px 0px 407.5px",
+        "gap": "2px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail": {
+      "rect": {
+        "x": 1056,
+        "y": 191.8,
+        "w": 336,
+        "h": 741
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail .block:nth-child(1)": {
+      "rect": {
+        "x": 1056,
+        "y": 191.8,
+        "w": 336,
+        "h": 153
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "2px 0px 15px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail .block:nth-child(2)": {
+      "rect": {
+        "x": 1056,
+        "y": 344.8,
+        "w": 336,
+        "h": 201
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "15px 0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail .block:nth-child(3)": {
+      "rect": {
+        "x": 1056,
+        "y": 545.8,
+        "w": 336,
+        "h": 207
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "15px 0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail h3": {
+      "rect": {
+        "x": 1056,
+        "y": 193.8,
+        "w": 336,
+        "h": 22
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15px",
+        "fontWeight": "800",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px 0px 12px",
+        "gap": "8px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".today img": {
+      "rect": {
+        "x": 1056,
+        "y": 227.8,
+        "w": 102,
+        "h": 102
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "18px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".today b": {
+      "rect": {
+        "x": 1172,
+        "y": 227.8,
+        "w": 220,
+        "h": 44.9
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15.5px",
+        "fontWeight": "700",
+        "lineHeight": "22.475px",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".anni .date": {
+      "rect": {
+        "x": 1056,
+        "y": 402.8,
+        "w": 52,
+        "h": 52
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(104, 35, 55)",
+        "backgroundColor": "rgb(243, 232, 236)",
+        "borderRadius": "15px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "grid",
+        "gridTemplateColumns": "52px"
+      }
+    },
+    ".ai-card": {
+      "rect": {
+        "x": 1056,
+        "y": 561.8,
+        "w": 336,
+        "h": 176
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(246, 233, 237)",
+        "backgroundColor": "rgb(29, 29, 31)",
+        "borderRadius": "24px",
+        "padding": "19px 22px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".ai-card .ai-head": {
+      "rect": {
+        "x": 1078,
+        "y": 580.8,
+        "w": 292,
+        "h": 22
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15px",
+        "fontWeight": "800",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(246, 233, 237)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "9px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".ai-card p": {
+      "rect": {
+        "x": 1078,
+        "y": 613.8,
+        "w": 292,
+        "h": 49
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14px",
+        "fontWeight": "400",
+        "lineHeight": "24.5px",
+        "letterSpacing": "normal",
+        "color": "rgb(246, 233, 237)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "11px 0px 16px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".ai-card button": {
+      "rect": {
+        "x": 1078,
+        "y": 678.8,
+        "w": 120,
+        "h": 40
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderRadius": "999px",
+        "padding": "10px 18px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "inline-block",
+        "gridTemplateColumns": "none"
+      }
+    }
+  },
+  "vue": {
+    ".side": {
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 266,
+        "h": 1024
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderRadius": "0px",
+        "padding": "30px 18px 20px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".side-logo": {
+      "rect": {
+        "x": 18,
+        "y": 30,
+        "w": 229,
+        "h": 72.2
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "2px 10px 24px",
+        "margin": "0px",
+        "gap": "12px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".side-logo .mk": {
+      "rect": {
+        "x": 28,
+        "y": 32.1,
+        "w": 46,
+        "h": 46
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgb(80, 26, 40)",
+        "borderRadius": "13px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "grid",
+        "gridTemplateColumns": "46px"
+      }
+    },
+    ".side-logo b": {
+      "rect": {
+        "x": 86,
+        "y": 32,
+        "w": 80.5,
+        "h": 24.2
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "22px",
+        "fontWeight": "700",
+        "lineHeight": "24.2px",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".nav a:nth-of-type(1)": {
+      "rect": {
+        "x": 18,
+        "y": 102.2,
+        "w": 229,
+        "h": 50
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16.5px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(104, 35, 55)",
+        "backgroundColor": "rgb(243, 232, 236)",
+        "borderRadius": "14px",
+        "padding": "13px 15px",
+        "margin": "0px",
+        "gap": "14px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".nav a:nth-of-type(2)": {
+      "rect": {
+        "x": 18,
+        "y": 155.2,
+        "w": 229,
+        "h": 50
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16.5px",
+        "fontWeight": "550",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "14px",
+        "padding": "13px 15px",
+        "margin": "0px",
+        "gap": "14px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".side-foot": {
+      "rect": {
+        "x": 18,
+        "y": 826,
+        "w": 229,
+        "h": 178
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "14px 0px 0px",
+        "margin": "250.812px 0px 0px",
+        "gap": "3px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".account": {
+      "rect": {
+        "x": 18,
+        "y": 947,
+        "w": 229,
+        "h": 57
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "14px",
+        "padding": "10px 14px 2px",
+        "margin": "0px",
+        "gap": "11px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".topbar": {
+      "rect": {
+        "x": 266,
+        "y": 0,
+        "w": 1174,
+        "h": 74
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px 44px",
+        "margin": "0px",
+        "gap": "18px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".search": {
+      "rect": {
+        "x": 310,
+        "y": 15.5,
+        "w": 520,
+        "h": 43
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14.5px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgb(240, 240, 243)",
+        "borderRadius": "999px",
+        "padding": "11px 18px",
+        "margin": "0px",
+        "gap": "10px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".fam-switch": {
+      "rect": {
+        "x": 1213,
+        "y": 16,
+        "w": 67,
+        "h": 42
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "10px 6px",
+        "margin": "0px 0px 0px 365px",
+        "gap": "9px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".topbar .icon-btn": {
+      "rect": {
+        "x": 1298,
+        "y": 16,
+        "w": 42,
+        "h": 42
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "13.3333px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "50%",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "grid",
+        "gridTemplateColumns": "20px"
+      }
+    },
+    ".topbar .av": {
+      "rect": {
+        "x": 1358,
+        "y": 18,
+        "w": 38,
+        "h": 38
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgb(104, 35, 55)",
+        "borderRadius": "50%",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "grid",
+        "gridTemplateColumns": "38px"
+      }
+    },
+    ".content": {
+      "rect": {
+        "x": 266,
+        "y": 74,
+        "w": 1174,
+        "h": 950
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "26px 48px 34px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".greet": {
+      "rect": {
+        "x": 314,
+        "y": 100,
+        "w": 1078,
+        "h": 69.8
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px 0px 22px",
+        "gap": "24px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".greet h1": {
+      "rect": {
+        "x": 314,
+        "y": 100,
+        "w": 379.7,
+        "h": 40.8
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "34px",
+        "fontWeight": "800",
+        "lineHeight": "40.8px",
+        "letterSpacing": "-0.68px",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".greet p": {
+      "rect": {
+        "x": 314,
+        "y": 147.8,
+        "w": 379.7,
+        "h": 22
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "7px 0px 0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".slogan-en": {
+      "rect": {
+        "x": 1184.5,
+        "y": 118.5,
+        "w": 207.5,
+        "h": 51.3
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "13px",
+        "fontWeight": "400",
+        "lineHeight": "24.7px",
+        "letterSpacing": "1.82px",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px 0px 0px 466.859px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".home-grid": {
+      "rect": {
+        "x": 314,
+        "y": 191.8,
+        "w": 1078,
+        "h": 741
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "36px",
+        "display": "grid",
+        "gridTemplateColumns": "706px 336px"
+      }
+    },
+    ".cover": {
+      "rect": {
+        "x": 314,
+        "y": 191.8,
+        "w": 706,
+        "h": 304
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "26px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".cover figcaption": {
+      "rect": {
+        "x": 314,
+        "y": 366.8,
+        "w": 706,
+        "h": 129
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "56px 28px 22px",
+        "margin": "0px",
+        "gap": "16px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".cover figcaption b": {
+      "rect": {
+        "x": 342,
+        "y": 422.8,
+        "w": 206.8,
+        "h": 29
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "20px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".cover .edit": {
+      "rect": {
+        "x": 908,
+        "y": 438.8,
+        "w": 84,
+        "h": 35
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "13px",
+        "fontWeight": "600",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgba(255, 255, 255, 0.18)",
+        "borderRadius": "999px",
+        "padding": "8px 16px",
+        "margin": "0px 0px 0px 343.172px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".photo-row .ph:nth-child(1)": {
+      "rect": {
+        "x": 314,
+        "y": 560.8,
+        "w": 164.5,
+        "h": 136
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgb(239, 233, 235)",
+        "borderRadius": "20px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".photo-row .ph:nth-child(4)": {
+      "rect": {
+        "x": 855.5,
+        "y": 560.8,
+        "w": 164.5,
+        "h": 136
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgb(239, 233, 235)",
+        "borderRadius": "20px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".album-row .album:nth-child(1)": {
+      "rect": {
+        "x": 314,
+        "y": 761.8,
+        "w": 164.5,
+        "h": 171
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".album-row .album:nth-child(4)": {
+      "rect": {
+        "x": 855.5,
+        "y": 761.8,
+        "w": 164.5,
+        "h": 171
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".sec-head h2": {
+      "rect": {
+        "x": 314,
+        "y": 517.8,
+        "w": 76,
+        "h": 28
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "19px",
+        "fontWeight": "800",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".sec-head span": {
+      "rect": {
+        "x": 404,
+        "y": 523.8,
+        "w": 121.5,
+        "h": 20
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "13.5px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(78, 78, 82)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".sec-head a": {
+      "rect": {
+        "x": 947,
+        "y": 523.8,
+        "w": 73,
+        "h": 20
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(104, 35, 55)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px 0px 0px 407.5px",
+        "gap": "2px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail": {
+      "rect": {
+        "x": 1056,
+        "y": 191.8,
+        "w": 336,
+        "h": 741
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail .block:nth-child(1)": {
+      "rect": {
+        "x": 1056,
+        "y": 191.8,
+        "w": 336,
+        "h": 153
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "2px 0px 15px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail .block:nth-child(2)": {
+      "rect": {
+        "x": 1056,
+        "y": 344.8,
+        "w": 336,
+        "h": 201
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "15px 0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail .block:nth-child(3)": {
+      "rect": {
+        "x": 1056,
+        "y": 545.8,
+        "w": 336,
+        "h": 207
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "15px 0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".rail h3": {
+      "rect": {
+        "x": 1056,
+        "y": 193.8,
+        "w": 336,
+        "h": 22
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15px",
+        "fontWeight": "800",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px 0px 12px",
+        "gap": "8px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".today img": {
+      "rect": {
+        "x": 1056,
+        "y": 227.8,
+        "w": 102,
+        "h": 102
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "18px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".today b": {
+      "rect": {
+        "x": 1172,
+        "y": 227.8,
+        "w": 190.8,
+        "h": 22.5
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15.5px",
+        "fontWeight": "700",
+        "lineHeight": "22.475px",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".anni .date": {
+      "rect": {
+        "x": 1056,
+        "y": 402.8,
+        "w": 52,
+        "h": 52
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(104, 35, 55)",
+        "backgroundColor": "rgb(243, 232, 236)",
+        "borderRadius": "15px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "grid",
+        "gridTemplateColumns": "52px"
+      }
+    },
+    ".ai-card": {
+      "rect": {
+        "x": 1056,
+        "y": 561.8,
+        "w": 336,
+        "h": 176
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "16px",
+        "fontWeight": "400",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(246, 233, 237)",
+        "backgroundColor": "rgb(29, 29, 31)",
+        "borderRadius": "24px",
+        "padding": "19px 22px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".ai-card .ai-head": {
+      "rect": {
+        "x": 1078,
+        "y": 580.8,
+        "w": 292,
+        "h": 22
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "15px",
+        "fontWeight": "800",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(246, 233, 237)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "0px",
+        "gap": "9px",
+        "display": "flex",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".ai-card p": {
+      "rect": {
+        "x": 1078,
+        "y": 613.8,
+        "w": 292,
+        "h": 49
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14px",
+        "fontWeight": "400",
+        "lineHeight": "24.5px",
+        "letterSpacing": "normal",
+        "color": "rgb(246, 233, 237)",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "padding": "0px",
+        "margin": "11px 0px 16px",
+        "gap": "normal",
+        "display": "block",
+        "gridTemplateColumns": "none"
+      }
+    },
+    ".ai-card button": {
+      "rect": {
+        "x": 1078,
+        "y": 678.8,
+        "w": 92,
+        "h": 40
+      },
+      "style": {
+        "fontFamily": "Manrope, \"Noto Sans SC\", -apple-system, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fontSize": "14px",
+        "fontWeight": "700",
+        "lineHeight": "normal",
+        "letterSpacing": "normal",
+        "color": "rgb(29, 29, 31)",
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderRadius": "999px",
+        "padding": "10px 18px",
+        "margin": "0px",
+        "gap": "normal",
+        "display": "inline-block",
+        "gridTemplateColumns": "none"
+      }
+    }
+  },
+  "diffs": [
+    {
+      "sel": ".slogan-en",
+      "dr": {
+        "x": -1.3,
+        "w": 1.3
+      },
+      "ds": {
+        "margin": [
+          "0px 0px 0px 467.875px",
+          "0px 0px 0px 466.859px"
+        ]
+      }
+    },
+    {
+      "sel": ".cover figcaption b",
+      "dr": {
+        "w": -11.9
+      },
+      "ds": {}
+    },
+    {
+      "sel": ".cover .edit",
+      "dr": {},
+      "ds": {
+        "margin": [
+          "0px 0px 0px 331.328px",
+          "0px 0px 0px 343.172px"
+        ]
+      }
+    },
+    {
+      "sel": ".today b",
+      "dr": {
+        "w": -29.2,
+        "h": -22.4
+      },
+      "ds": {}
+    },
+    {
+      "sel": ".ai-card button",
+      "dr": {
+        "w": -28
+      },
+      "ds": {}
+    }
+  ]
+}

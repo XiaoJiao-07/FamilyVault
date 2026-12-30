@@ -1,9 +1,13 @@
 <template>
   <div class="shell">
+    <!-- R51.1 · 首页桌面视口使用 Muse 源码移植外壳；其余页面与移动端保持现有外壳 -->
+    <MuseDesktopShell v-if="museShell" />
+
+    <template v-else>
     <!-- ====================== 桌面端左侧导航（>=1024px） ====================== -->
     <aside class="sidebar" :aria-label="$t('nav.home')">
       <router-link to="/" class="side-brand" :aria-label="BRAND.brandName">
-        <BrandMark variant="on-dark" :size="30" :aria-label="BRAND.brandName" />
+        <BrandMark variant="light" :size="34" :aria-label="BRAND.brandName" />
         <span class="side-wordmark">{{ BRAND.brandName }}</span>
       </router-link>
 
@@ -24,7 +28,7 @@
           class="side-link"
           :class="{ 'is-active': isActive(item) }"
         >
-          <Icon :name="item.icon" :size="19" />
+          <Icon :name="item.icon" :size="23" />
           <span>{{ $t(item.label) }}</span>
         </router-link>
       </nav>
@@ -37,7 +41,7 @@
           class="side-link is-disabled"
           aria-disabled="true"
         >
-          <Icon :name="item.icon" :size="19" />
+          <Icon :name="item.icon" :size="23" />
           <span>{{ $t(item.label) }}</span>
           <em>{{ $t('nav.comingSoon') }}</em>
         </div>
@@ -47,15 +51,15 @@
 
       <nav class="side-bottom">
         <router-link to="/trash" class="side-link" :class="{ 'is-active': route.path === '/trash' }">
-          <Icon name="trash" :size="19" />
+          <Icon name="trash" :size="23" />
           <span>{{ $t('nav.trash') }}</span>
         </router-link>
         <router-link to="/settings" class="side-link" :class="{ 'is-active': route.path === '/settings' && route.hash !== '#account' }">
-          <Icon name="settings" :size="19" />
+          <Icon name="settings" :size="23" />
           <span>{{ $t('nav.settings') }}</span>
         </router-link>
         <router-link to="/settings#account" class="side-link" :class="{ 'is-active': route.path === '/settings' && route.hash === '#account' }">
-          <span class="avatar avatar--on-dark side-avatar">{{ initials(userName) }}</span>
+          <span class="avatar side-avatar">{{ initials(userName) }}</span>
           <span>{{ $t('nav.account') }}</span>
         </router-link>
       </nav>
@@ -73,6 +77,7 @@
             <Icon name="search" :size="17" />
             <span>{{ $t('search.placeholder') }}</span>
           </button>
+          <button type="button" class="icon-btn" :aria-label="themeLabel" @click="toggleTheme"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="20" /></button>
           <div class="account-wrap">
             <button
               type="button"
@@ -182,6 +187,7 @@
         <span>{{ $t(tab.label) }}</span>
       </router-link>
     </nav>
+    </template>
 
     <!-- 全局浮层 -->
     <SearchOverlay />
@@ -219,6 +225,9 @@ import { initials } from '../lib/format.js'
 import { toast } from '../lib/toast.js'
 import { usePullToRefresh } from '../lib/pullRefresh.js'
 import { t } from '../i18n/index.js'
+import { theme, toggleTheme } from '../lib/theme.js'
+import MuseDesktopShell from '../muse/MuseDesktopShell.vue'
+const themeLabel = computed(() => theme.value === 'dark' ? '浅色主题' : '深色主题')
 
 const route = useRoute()
 const router = useRouter()
@@ -245,6 +254,7 @@ const futureNav = [
 const mobileTabs = [
   { key: 'home', to: '/', icon: 'home', label: 'nav.home' },
   { key: 'albums', to: '/albums', icon: 'photos', label: 'nav.albums' },
+  { key: 'ai', to: '/memory', icon: 'sparkle', label: 'nav.futureAi', planned: true },
   { key: 'memory', to: '/memory', icon: 'hourglass', label: 'nav.mobileMemory' },
   { key: 'me', to: '/settings', icon: 'user', label: 'nav.mobileMe' }
 ]
@@ -253,12 +263,14 @@ const isHome = computed(() => route.name === 'home')
 const userName = computed(() => state.user?.displayName || state.user?.username || '')
 const familyName = computed(() => state.family?.name || t('settings.family'))
 const roleLabel = computed(() => (state.role === 'owner' ? t('role.owner') : t('role.member')))
-
 /* 下拉刷新：仅移动端视口生效 */
-const isMobileViewport = ref(false)
+const isMobileViewport = ref(typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches)
 function updateViewport() {
   isMobileViewport.value = typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches
 }
+/* 首页 + 桌面视口才启用 Muse 外壳（移动端与其它页面在后续页面移植前保持现有外壳） */
+const museShell = computed(() => isHome.value && !isMobileViewport.value)
+
 const {
   distance: pullDistance,
   refreshing: pullRefreshing,
@@ -368,8 +380,9 @@ watch(() => route.fullPath, () => {
   flex-direction: column;
   gap: 4px;
   padding: 22px 14px 16px;
-  background: var(--c-burgundy-900);
-  color: #fff;
+  background: var(--c-sidebar);
+  color: var(--c-ink);
+  border-right: 1px solid var(--c-line);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
@@ -388,7 +401,7 @@ watch(() => route.fullPath, () => {
   font-weight: var(--fw-semibold);
   letter-spacing: -0.02em;
   line-height: 1;
-  color: #FAF7F3;
+  color: var(--c-burgundy-800);
 }
 
 .family-card {
@@ -399,15 +412,15 @@ watch(() => route.fullPath, () => {
   padding: 10px;
   margin-bottom: 12px;
   border-radius: var(--r-card);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  border: 1px solid var(--c-line);
+  background: var(--c-field);
+  color: var(--c-ink);
   text-align: left;
   transition: background-color var(--dur-1) var(--ease);
 }
 
 .family-card:hover {
-  background: rgba(255, 255, 255, 0.11);
+  background: var(--c-burgundy-100);
 }
 
 .family-card__badge {
@@ -417,8 +430,8 @@ watch(() => route.fullPath, () => {
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: rgba(250, 247, 243, 0.14);
-  color: #FAF7F3;
+  background: var(--c-burgundy-100);
+  color: var(--c-burgundy-800);
   font-size: 15px;
   font-weight: var(--fw-semibold);
   flex: none;
@@ -442,11 +455,11 @@ watch(() => route.fullPath, () => {
 
 .family-card__text small {
   font-size: 12px;
-  color: rgba(250, 247, 244, 0.62);
+  color: var(--c-ink-2);
 }
 
 .family-card :deep(.icon) {
-  color: rgba(250, 247, 244, 0.55);
+  color: var(--c-ink-2);
 }
 
 .side-nav,
@@ -460,37 +473,38 @@ watch(() => route.fullPath, () => {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 42px;
+  height: 48px;
   padding: 0 12px;
   border-radius: var(--r-btn);
   font-size: var(--fs-nav);
-  color: rgba(250, 247, 244, 0.7);
+  color: var(--c-ink-2);
   transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 
 .side-link:hover {
-  background: rgba(255, 255, 255, 0.07);
-  color: #fff;
+  background: var(--c-field);
+  color: var(--c-ink);
 }
 
 .side-link.is-active {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: var(--c-burgundy-100);
+  color: var(--c-burgundy-800);
+  font-weight: var(--fw-semibold);
 }
 
 .side-link.is-active :deep(.icon) {
-  color: #FAF7F3;
+  color: var(--c-burgundy-800);
 }
 
 .side-link.is-disabled {
-  color: rgba(250, 247, 244, 0.42);
+  color: var(--c-ink-3);
   cursor: default;
   user-select: none;
 }
 
 .side-link.is-disabled:hover {
   background: transparent;
-  color: rgba(250, 247, 244, 0.42);
+  color: var(--c-ink-3);
 }
 
 .side-link em {
@@ -499,14 +513,14 @@ watch(() => route.fullPath, () => {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 5px;
-  border: 1px solid rgba(250, 247, 244, 0.18);
-  color: rgba(250, 247, 244, 0.5);
+  border: 1px solid var(--c-line);
+  color: var(--c-ink-3);
 }
 
 .side-future {
   margin-top: 20px;
   padding-top: 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--c-line);
 }
 
 .side-future__title {
@@ -515,7 +529,7 @@ watch(() => route.fullPath, () => {
   font-weight: var(--fw-semibold);
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(250, 247, 244, 0.42);
+  color: var(--c-ink-3);
 }
 
 .side-spacer {
@@ -525,7 +539,7 @@ watch(() => route.fullPath, () => {
 
 .side-bottom {
   padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--c-line);
 }
 
 .side-avatar {

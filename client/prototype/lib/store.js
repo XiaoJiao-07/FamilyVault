@@ -1,5 +1,5 @@
 /**
- * Kinvelin 原型 · 应用状态与业务编排
+ * Yingqin 原型 · 应用状态与业务编排
  * ---------------------------------------------------------------------------
  * 安全与隔离设计：
  * 1. 认证复用 client/src/utils/api.js（authAPI / familyAPI / mediaAPI / apiRequest）与
@@ -16,9 +16,17 @@ import { authAPI, familyAPI, mediaAPI, dataAPI, apiRequest } from '@/utils/api.j
 import { albumsApi } from '@/services/albums.js'
 import { t, errorText, getLocale } from '../i18n/index.js'
 import { toast } from './toast.js'
+import { createRequestQueue } from './requestQueue.js'
+import { dedupeByKey, isAbortError, mergeUniqueByKey, nextPageOf, normalizePagination } from './pagination.js'
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 const UPLOAD_CONCURRENCY = 2
+/** R51.1：列表分页大小（服务端上限 100；客户端 24 / 48 以降低首屏数据量与渲染量） */
+export const ALBUM_PAGE_SIZE = 24
+export const PHOTO_PAGE_SIZE = 48
+/** 受控并发队列：同一时刻最多 4 个读请求（含相册缓存回填 / 并行刷新） */
+const READ_CONCURRENCY = 4
+export const readQueue = createRequestQueue({ concurrency: READ_CONCURRENCY })
 
 export const state = reactive({
   booted: false,
@@ -28,9 +36,17 @@ export const state = reactive({
   albums: [],
   albumsLoaded: false,
   albumsLoading: false,
+  albumsLoadingMore: false,
+  albumsPagination: null,
+  albumsError: null,
+  albumsMoreError: null,
   allPhotos: [],
   allPhotosLoaded: false,
   allPhotosLoading: false,
+  allPhotosLoadingMore: false,
+  allPhotosPagination: null,
+  allPhotosError: null,
+  allPhotosMoreError: null,
   albumDetails: {},
   albumPhotos: {},
   familyData: {},
@@ -105,6 +121,10 @@ async function call(promise) {
     const body = await promise
     return { ok: true, res: body, body }
   } catch (error) {
+    if (isAbortError(error)) {
+      // 主动取消（刷新 / 切换家庭 / 退出登录）不是失败，不触发会话丢失也不弹错误
+      return { ok: false, aborted: true, error: { ok: false, status: 0, reason: 'aborted', message: '' } }
+    }
     const err = normalizeError(error)
     if (isSessionError(err.status, error)) {
       handleSessionLost()
@@ -112,6 +132,80 @@ async function call(promise) {
     return { ok: false, error: err }
   }
 }
+
+/* --------------------------------------------------------------------------
+   R51.1 并发与过期响应控制
+   --------------------------------------------------------------------------
+   - workspaceGeneration：切换家庭 / 退出登录 / 切换账号时自增；所有读请求返回后先比对代际，
+     不一致直接丢弃，不写入 state，避免旧家庭或旧账号的数据覆盖新数据；
+   - listTokens：同一列表（相册 / 全部照片）各自的请求序号，后发起的刷新使先发起的响应作废，
+     防止慢响应回写旧列表造成“刷新后回退”；
+   - controllers：每次列表刷新创建 AbortController，新刷新 / 切换 / 退出时中止上一轮请求，
+     同时作为受控并发队列的取消信号。
+   -------------------------------------------------------------------------- */
+
+let workspaceGeneration = 0
+let albumsToken = 0
+let photosToken = 0
+let trashToken = 0
+let albumsController = null
+let photosController = null
+/** 相册详情照片列表：按 (albumId|sort) 维度保存进行中的请求控制器与请求序号 */
+const albumPhotoControllers = new Map()
+const albumPhotoTokens = new Map()
+
+function abortAlbums() {
+  if (albumsController) {
+    try { albumsController.abort() } catch { /* ignore */ }
+    albumsController = null
+  }
+  albumsToken += 1
+}
+
+function abortPhotos() {
+  if (photosController) {
+    try { photosController.abort() } catch { /* ignore */ }
+    photosController = null
+  }
+  photosToken += 1
+}
+
+function abortAlbumPhotoRequests() {
+  for (const controller of albumPhotoControllers.values()) {
+    try { controller.abort() } catch { /* ignore */ }
+  }
+  albumPhotoControllers.clear()
+  albumPhotoTokens.clear()
+}
+
+function readAlbumList({ page, pageSize, signal }) {
+  return readQueue.run(() => albumsApi.listAlbums({ page, pageSize }, { signal }), { signal })
+}
+
+function readPhotoList({ page, pageSize, sort, signal }) {
+  return readQueue.run(() => albumsApi.listFamilyPhotos({ page, pageSize, sort }, { signal }), { signal })
+}
+
+function readAlbumPhotos(key, albumId, { sort, page, pageSize }) {
+  const previous = albumPhotoControllers.get(key)
+  if (previous) {
+    try { previous.abort() } catch { /* ignore */ }
+  }
+  const controller = new AbortController()
+  albumPhotoControllers.set(key, controller)
+  return readQueue
+    .run(
+      () => albumsApi.listAlbumPhotos(albumId, { sort, page, pageSize }, { signal: controller.signal }),
+      { signal: controller.signal }
+    )
+    .finally(() => {
+      if (albumPhotoControllers.get(key) === controller) albumPhotoControllers.delete(key)
+    })
+}
+
+const albumKeyOf = (album) => Number(album?.id)
+const photoKeyOf = (photo) => Number(photo?.mediaId ?? photo?.id)
+const albumPhotoItemKeyOf = (item) => Number(item?.id)
 
 /* --------------------------------------------------------------------------
    Workspace reset / load
@@ -130,8 +224,15 @@ export function cancelUploads({ silent = true } = {}) {
   if (!silent) toast(t('upload.finish'))
 }
 
-/** 清空所有已加载家庭数据（退出登录 / 切换家庭 / 会话失效） */
+/** 清空所有已加载家庭数据（退出登录 / 切换家庭 / 会话失效 / 切换账号） */
 export function resetWorkspace() {
+  // 代际自增 + 中止在途请求 + 清空队列：旧家庭 / 旧账号的迟到响应一律作废
+  workspaceGeneration += 1
+  abortAlbums()
+  abortPhotos()
+  abortAlbumPhotoRequests()
+  trashToken += 1
+  readQueue.clear()
   cancelUploads()
   state.user = null
   state.family = null
@@ -139,9 +240,17 @@ export function resetWorkspace() {
   state.albums = []
   state.albumsLoaded = false
   state.albumsLoading = false
+  state.albumsLoadingMore = false
+  state.albumsPagination = null
+  state.albumsError = null
+  state.albumsMoreError = null
   state.allPhotos = []
   state.allPhotosLoaded = false
   state.allPhotosLoading = false
+  state.allPhotosLoadingMore = false
+  state.allPhotosPagination = null
+  state.allPhotosError = null
+  state.allPhotosMoreError = null
   state.albumDetails = {}
   state.albumPhotos = {}
   state.familyData = {}
@@ -189,16 +298,13 @@ async function loadFamilyData() {
 
 async function loadWorkspace() {
   await Promise.all([refreshFamily(), loadFamilyData()])
-  await refreshAlbums()
-  await refreshAllPhotos()
+  await Promise.all([refreshAlbums(), refreshAllPhotos()])
 }
 
 /** 移动端下拉刷新：按当前家庭重新拉取家庭信息、家庭档案、相册、照片与回收站 */
 export async function refreshWorkspace() {
   await Promise.all([refreshFamily(), loadFamilyData()])
-  await refreshAlbums()
-  await refreshAllPhotos()
-  await loadTrash()
+  await Promise.all([refreshAlbums(), refreshAllPhotos(), loadTrash()])
   return { ok: true }
 }
 
@@ -280,48 +386,141 @@ export async function rotateInvite() {
    Albums & photos
    -------------------------------------------------------------------------- */
 
-export async function refreshAlbums() {
-  state.albumsLoading = true
-  const r = await call(albumsApi.listAlbums({ page: 1, pageSize: 100 }))
-  state.albumsLoading = false
-  if (!r.ok) return r
-  state.albums = Array.isArray(r.body?.data) ? r.body.data : []
+/**
+ * 相册列表（真实分页）
+ * - refreshAlbums()：从第 1 页重新加载（刷新替换）；旧的同列表请求被中止并作废；
+ * - refreshAlbums({ append: true }) / loadMoreAlbums()：按分页元数据加载下一页并去重追加；
+ * - 失败时保留已有数据并记录 albumsError（首屏）/ albumsMoreError（加载更多），可调用 retryAlbums / loadMoreAlbums 重试；
+ * - 同一时刻只允许一个在途请求（防止重复请求 / 重复展示），迟到响应按代际与序号丢弃。
+ */
+export async function refreshAlbums({ append = false } = {}) {
+  if (append) {
+    if (state.albumsLoading || state.albumsLoadingMore) return { ok: false, skipped: true, reason: 'in-flight' }
+    if (!state.albumsPagination?.hasMore) return { ok: true, done: true }
+  }
+  const page = append ? nextPageOf(state.albumsPagination) : 1
+  const generation = workspaceGeneration
+  abortAlbums()
+  const token = albumsToken
+  const controller = new AbortController()
+  albumsController = controller
+  if (append) {
+    state.albumsLoadingMore = true
+    state.albumsMoreError = null
+  } else {
+    state.albumsLoading = true
+    state.albumsLoadingMore = false
+    state.albumsError = null
+    state.albumsMoreError = null
+  }
+  let r
+  try {
+    r = await call(readAlbumList({ page, pageSize: ALBUM_PAGE_SIZE, signal: controller.signal }))
+  } catch (error) {
+    r = { ok: false, error: normalizeError(error) }
+  }
+  if (generation !== workspaceGeneration || token !== albumsToken) return { ok: false, stale: true }
+  if (albumsController === controller) albumsController = null
+  if (append) state.albumsLoadingMore = false
+  else state.albumsLoading = false
+  if (r.aborted) return { ok: false, aborted: true }
+  if (!r.ok) {
+    if (append) state.albumsMoreError = r.error
+    else state.albumsError = r.error
+    return r
+  }
+  const incoming = Array.isArray(r.body?.data) ? r.body.data : []
+  state.albums = append
+    ? mergeUniqueByKey(state.albums, incoming, albumKeyOf)
+    : dedupeByKey(incoming, albumKeyOf)
+  state.albumsPagination = normalizePagination(r.body?.pagination, {
+    page,
+    pageSize: ALBUM_PAGE_SIZE,
+    received: incoming.length
+  })
   state.albumsLoaded = true
-  return { ok: true }
+  return { ok: true, page, received: incoming.length, pagination: state.albumsPagination }
 }
 
-export async function refreshAllPhotos() {
-  state.allPhotosLoading = true
-  const albums = state.albums.slice()
-  const results = await Promise.all(
-    albums.map(async (album) => {
-      try {
-        // apiRequest 已解包响应体：res 即 { success, data, pagination } 本体
-        const res = await albumsApi.listAlbumPhotos(album.id, { page: 1, pageSize: 100, sort: 'added_desc' })
-        return { album, body: res || null }
-      } catch {
-        return { album, body: null }
-      }
-    })
-  )
-  const photos = []
-  for (const { album, body } of results) {
-    if (!Array.isArray(body?.data)) continue
-    for (const item of body.data) {
-      photos.push({ ...item, albumName: album.name })
-    }
+export function loadMoreAlbums() {
+  return refreshAlbums({ append: true })
+}
+
+export function retryAlbums() {
+  return refreshAlbums()
+}
+
+/**
+ * 家庭全部照片（统一分页接口 GET /api/albums/photos）
+ * - 同一媒体跨多个相册只出现一次（服务端按 media_id 去重，并保留 albums[] 关联）；
+ * - 不再按相册逐个请求，也不再限制每个相册仅前 100 张；
+ * - 分页 / 去重 / 失败重试 / 过期响应控制与相册列表一致。
+ */
+export async function refreshAllPhotos({ append = false } = {}) {
+  if (append) {
+    if (state.allPhotosLoading || state.allPhotosLoadingMore) return { ok: false, skipped: true, reason: 'in-flight' }
+    if (!state.allPhotosPagination?.hasMore) return { ok: true, done: true }
   }
-  photos.sort((a, b) => String(b.addedAt || '').localeCompare(String(a.addedAt || '')) || b.id - a.id)
-  state.allPhotos = photos
+  const page = append ? nextPageOf(state.allPhotosPagination) : 1
+  const generation = workspaceGeneration
+  abortPhotos()
+  const token = photosToken
+  const controller = new AbortController()
+  photosController = controller
+  if (append) {
+    state.allPhotosLoadingMore = true
+    state.allPhotosMoreError = null
+  } else {
+    state.allPhotosLoading = true
+    state.allPhotosLoadingMore = false
+    state.allPhotosError = null
+    state.allPhotosMoreError = null
+  }
+  let r
+  try {
+    r = await call(readPhotoList({ page, pageSize: PHOTO_PAGE_SIZE, sort: 'added_desc', signal: controller.signal }))
+  } catch (error) {
+    r = { ok: false, error: normalizeError(error) }
+  }
+  if (generation !== workspaceGeneration || token !== photosToken) return { ok: false, stale: true }
+  if (photosController === controller) photosController = null
+  if (append) state.allPhotosLoadingMore = false
+  else state.allPhotosLoading = false
+  if (r.aborted) return { ok: false, aborted: true }
+  if (!r.ok) {
+    if (append) state.allPhotosMoreError = r.error
+    else state.allPhotosError = r.error
+    return r
+  }
+  const incoming = Array.isArray(r.body?.data) ? r.body.data : []
+  state.allPhotos = append
+    ? mergeUniqueByKey(state.allPhotos, incoming, photoKeyOf)
+    : dedupeByKey(incoming, photoKeyOf)
+  state.allPhotosPagination = normalizePagination(r.body?.pagination, {
+    page,
+    pageSize: PHOTO_PAGE_SIZE,
+    received: incoming.length
+  })
   state.allPhotosLoaded = true
-  state.allPhotosLoading = false
-  return { ok: true }
+  return { ok: true, page, received: incoming.length, pagination: state.allPhotosPagination }
+}
+
+export function loadMorePhotos() {
+  return refreshAllPhotos({ append: true })
+}
+
+export function retryPhotos() {
+  return refreshAllPhotos()
 }
 
 export async function loadTrash() {
+  const generation = workspaceGeneration
+  const token = ++trashToken
   state.trash.loading = true
   const r = await call(albumsApi.getAlbumTrash({ page: 1, pageSize: 100 }))
+  if (generation !== workspaceGeneration || token !== trashToken) return { ok: false, stale: true }
   state.trash.loading = false
+  if (r.aborted) return r
   if (!r.ok) return r
   const data = r.body?.data || {}
   state.trash.albums = Array.isArray(data.albums) ? data.albums : []
@@ -332,7 +531,9 @@ export async function loadTrash() {
 }
 
 export async function loadAlbum(albumId) {
-  const r = await call(albumsApi.getAlbum(albumId))
+  const generation = workspaceGeneration
+  const r = await call(readQueue.run(() => albumsApi.getAlbum(albumId)))
+  if (generation !== workspaceGeneration) return { ok: false, stale: true }
   if (!r.ok) return r
   const album = r.body?.data
   if (album) {
@@ -356,31 +557,46 @@ export async function loadAlbumPhotos(albumId, { sort = 'captured_desc', page = 
   const key = albumPhotoKey(albumId, sort)
   let entry = state.albumPhotos[key]
   if (!entry) {
-    state.albumPhotos[key] = { items: [], pagination: null, loading: true, loadingMore: false, loaded: false }
+    state.albumPhotos[key] = {
+      items: [],
+      pagination: null,
+      loading: true,
+      loadingMore: false,
+      loaded: false,
+      error: null,
+      moreError: null
+    }
     // 重新读取以拿到响应式代理：直接持有原始对象会让后续 loading/items 写入无法触发视图更新
     entry = state.albumPhotos[key]
   } else if (!append) {
     // 已有数据时刷新：保留当前列表直到新数据返回，避免刷新瞬间出现空白闪烁
     entry.loading = true
+    entry.loadingMore = false
+    entry.error = null
+    entry.moreError = null
   } else {
     entry.loadingMore = true
+    entry.moreError = null
   }
-  const r = await call(albumsApi.listAlbumPhotos(albumId, { sort, page, pageSize }))
+  const generation = workspaceGeneration
+  const token = (albumPhotoTokens.get(key) || 0) + 1
+  albumPhotoTokens.set(key, token)
+  const r = await call(readAlbumPhotos(key, albumId, { sort, page, pageSize }))
+  if (generation !== workspaceGeneration || token !== albumPhotoTokens.get(key)) return { ok: false, stale: true }
+  entry.loading = false
+  entry.loadingMore = false
+  if (r.aborted) return r
   if (!r.ok) {
-    entry.loading = false
-    entry.loadingMore = false
+    // 失败保留已有列表，并显式暴露错误（首屏 error / 加载更多 moreError）供页面重试
+    if (append) entry.moreError = r.error
+    else entry.error = r.error
     return r
   }
   const incoming = Array.isArray(r.body?.data) ? r.body.data : []
-  if (append) {
-    const seen = new Set(entry.items.map((item) => item.id))
-    entry.items.push(...incoming.filter((item) => !seen.has(item.id)))
-  } else {
-    entry.items = incoming
-  }
-  entry.pagination = r.body?.pagination || null
-  entry.loading = false
-  entry.loadingMore = false
+  entry.items = append
+    ? mergeUniqueByKey(entry.items, incoming, albumPhotoItemKeyOf)
+    : dedupeByKey(incoming, albumPhotoItemKeyOf)
+  entry.pagination = normalizePagination(r.body?.pagination, { page, pageSize, received: incoming.length })
   entry.loaded = true
   return { ok: true, items: entry.items, pagination: entry.pagination }
 }
@@ -421,9 +637,35 @@ export async function deleteAlbum(albumId, baseVersion) {
   state.albums = state.albums.filter((a) => Number(a.id) !== Number(albumId))
   delete state.albumDetails[String(albumId)]
   clearAlbumPhotoCache(albumId)
-  state.allPhotos = state.allPhotos.filter((p) => Number(p.albumId) !== Number(albumId))
+  // 同一媒体可能同时属于其它相册：仅移除当前相册关联，仍有其它关联时保留该照片
+  dropAlbumAssociation(albumId)
   await loadTrash()
   return { ok: true }
+}
+
+/** 从全部照片视图移除某个相册的关联（支持同一媒体关联多个相册） */
+function dropAlbumAssociation(albumId) {
+  const id = Number(albumId)
+  const next = []
+  for (const photo of state.allPhotos) {
+    if (!Array.isArray(photo.albums) || !photo.albums.length) {
+      if (Number(photo.albumId) !== id) next.push(photo)
+      continue
+    }
+    const remaining = photo.albums.filter((link) => Number(link.albumId) !== id)
+    if (remaining.length === photo.albums.length) {
+      next.push(photo)
+    } else if (remaining.length) {
+      next.push({
+        ...photo,
+        albums: remaining,
+        albumCount: remaining.length,
+        albumId: remaining[0].albumId,
+        albumName: remaining[0].albumName
+      })
+    }
+  }
+  state.allPhotos = next
 }
 
 export async function restoreAlbum(albumId) {
@@ -472,7 +714,34 @@ export async function removeAlbumPhoto(albumId, itemId, baseVersion) {
       entry.pagination = { ...entry.pagination, total: Math.max(0, Number(entry.pagination.total || 0) - 1) }
     }
   }
-  state.allPhotos = state.allPhotos.filter((p) => !(Number(p.albumId) === Number(albumId) && Number(p.id) === Number(itemId)))
+  // 同一媒体可能同时属于其它相册：仅移除当前相册关联，无其它关联时从全部照片视图中移除
+  const targetItemId = Number(itemId)
+  const targetAlbumId = Number(albumId)
+  const nextPhotos = []
+  for (const photo of state.allPhotos) {
+    const links = Array.isArray(photo.albums) && photo.albums.length ? photo.albums : null
+    if (!links) {
+      if (!(Number(photo.albumId) === targetAlbumId && Number(photo.id) === targetItemId)) nextPhotos.push(photo)
+      continue
+    }
+    const hit = links.some((link) => Number(link.itemId) === targetItemId)
+      || (Number(photo.albumId) === targetAlbumId && Number(photo.id) === targetItemId)
+    if (!hit) {
+      nextPhotos.push(photo)
+      continue
+    }
+    const remaining = links.filter((link) => Number(link.itemId) !== targetItemId)
+    if (!remaining.length) continue
+    nextPhotos.push({
+      ...photo,
+      albums: remaining,
+      albumCount: remaining.length,
+      albumId: remaining[0].albumId,
+      albumName: remaining[0].albumName,
+      id: remaining[0].itemId ?? photo.id
+    })
+  }
+  state.allPhotos = nextPhotos
   if (body.album) {
     state.albumDetails[String(albumId)] = body.album
     upsertAlbumSummary(body.album)
@@ -713,13 +982,16 @@ async function settleUploads() {
   if (touchedUploadAlbums.size) {
     const albumIds = Array.from(touchedUploadAlbums)
     touchedUploadAlbums.clear()
-    await refreshAlbums()
-    await refreshAllPhotos()
-    for (const id of albumIds) {
-      await loadAlbum(id)
-      // 相册详情页的照片列表按 (albumId, sort) 缓存：清空后立即回填，避免上传完成后面板仍为空
-      await reloadAlbumPhotoCache(id)
-    }
+    // 刷新同样经 readQueue 受控并发（最多 4 个在途），不再串行等待每个相册
+    await Promise.all([
+      refreshAlbums(),
+      refreshAllPhotos(),
+      ...albumIds.map(async (id) => {
+        await loadAlbum(id)
+        // 相册详情页的照片列表按 (albumId, sort) 缓存：清空后立即回填，避免上传完成后面板仍为空
+        await reloadAlbumPhotoCache(id)
+      })
+    ])
     state.albumRevision += 1
   }
 }
@@ -814,6 +1086,10 @@ const store = {
   resetWorkspace,
   refreshAlbums,
   refreshAllPhotos,
+  loadMoreAlbums,
+  loadMorePhotos,
+  retryAlbums,
+  retryPhotos,
   refreshWorkspace,
   loadTrash,
   loadAlbum,
