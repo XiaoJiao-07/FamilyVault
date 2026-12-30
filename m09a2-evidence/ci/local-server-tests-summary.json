@@ -1,0 +1,11 @@
+{
+  "purpose": "Cross-check of CI step 'Windows 服务端自动化测试全量回归' (node --test server/tests/*.test.mjs) on local Windows NTFS for PR #19 branch",
+  "branch": "fix/m09a-album-version-scope",
+  "nodeTestExitCode": 0,
+  "tests": 478,
+  "pass": 476,
+  "fail": 0,
+  "cancelled": 0,
+  "skipped": 2,
+  "note": "Full raw log (~large) intentionally NOT committed to source repo per unified delivery spec rule II.4; summary recorded only. Diff of branch does not touch server/ files."
+}

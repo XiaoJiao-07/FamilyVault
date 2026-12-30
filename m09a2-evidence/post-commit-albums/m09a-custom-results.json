@@ -1,0 +1,288 @@
+{
+  "startedAt": "2026-12-30T13:22:43.861Z",
+  "testedSha": "f7ebfb3f8ffe83d0ffb2d4645b9324d02f1fa736",
+  "results": [
+    {
+      "id": "ALB-01",
+      "name": "单张移除 + 批量移除（UI 真实点击）及回收站恢复",
+      "ok": true,
+      "notes": "单张后 7 张，批量后 4 张，回收站 4 项恢复后 8 张",
+      "detail": {
+        "afterSingleCount": 7,
+        "afterBatchCount": 4,
+        "trashCountBefore": 4,
+        "afterRestoreCount": 8,
+        "batchDeleteBodies": [
+          {
+            "baseVersion": 10,
+            "expectedFamilyId": 2
+          },
+          {
+            "baseVersion": 11,
+            "expectedFamilyId": 2
+          },
+          {
+            "baseVersion": 12,
+            "expectedFamilyId": 2
+          }
+        ],
+        "batchDeleteStatuses": [
+          200,
+          200,
+          200
+        ],
+        "strict递增": true,
+        "expectedFamilyOk": true,
+        "loadDetailListUrls": [
+          "http://127.0.0.1:65473/api/albums/1/photos?page=1&pageSize=48&expectedFamilyId=2&sort=captured_desc"
+        ],
+        "noticeText": [
+          "已移除 3 张照片"
+        ],
+        "errors": [],
+        "singleBodyOk": false,
+        "detAfterBatchVersion": 13,
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-02",
+      "name": "补充契约检查：服务端版本缺失、非法版本与 expectedFamilyId 校验",
+      "ok": true,
+      "notes": "listPhotos错家庭=409；getAlbum错家庭=200；baseVersion=0→400；'abc'→400；缺baseVersion→200（实际移除至 4 张）",
+      "detail": {
+        "listWrongFid": {
+          "status": 409,
+          "body": {
+            "success": false,
+            "reason": "family-scope-mismatch",
+            "message": "请求声明的家庭与当前账号所属家庭不一致，已拒绝操作",
+            "conflict": true
+          }
+        },
+        "getWrongFidStatus": 200,
+        "badZero": {
+          "status": 400,
+          "body": {
+            "success": false,
+            "reason": "invalid-base-version",
+            "message": "baseVersion 必须为正整数"
+          }
+        },
+        "badStr": {
+          "status": 400,
+          "body": {
+            "success": false,
+            "reason": "invalid-base-version",
+            "message": "baseVersion 必须为正整数"
+          }
+        },
+        "missingVer": {
+          "status": 200,
+          "body": {
+            "success": true,
+            "data": {
+              "id": 9,
+              "familyId": 3,
+              "albumId": 2,
+              "mediaId": 9,
+              "capturedAt": "2026-12-30T13:22:51Z",
+              "addedAt": "2026-12-30T13:22:51.657Z",
+              "sortOrder": 1,
+              "deletedAt": "2026-12-30T13:22:51.825Z",
+              "version": 2,
+              "uploadedBy": {
+                "id": 3,
+                "username": "alb2_0bh12",
+                "displayName": "alb2_0bh12"
+              },
+              "media": {
+                "id": 9,
+                "filename": "1798636971446-28ba7bd0-07da-4cab-924f-016517d97bad.png",
+                "originalName": "m09a-0.png",
+                "mimeType": "image/png",
+                "size": 19083,
+                "sha256": "c1bf4bcc13a362f560943b542def9fa1ce72a6a5c08de1cd38707f650323c7ae",
+                "kind": "image",
+                "createdAt": "2026-12-30 13:22:51",
+                "url": "/api/upload/1798636971446-28ba7bd0-07da-4cab-924f-016517d97bad.png?f=3&u=3&sid=bddc809c68251fa605f69e6056471415edcc41b9f6fb44634c768e2b0484c09e&e=1798640571825&s=uhtRnFczxQsUz_uIFmozcAcJv66pEcU2mX7PC6zIeEQ"
+              }
+            },
+            "coverCleared": false,
+            "album": {
+              "id": 2,
+              "familyId": 3,
+              "name": "M09A相册_0bh1_875",
+              "description": "M09-A 验收测试相册",
+              "cover": null,
+              "createdBy": {
+                "id": 3,
+                "username": "alb2_0bh12",
+                "displayName": "alb2_0bh12"
+              },
+              "createdAt": "2026-12-30T13:22:51.417Z",
+              "updatedAt": "2026-12-30T13:22:51.825Z",
+              "deletedAt": null,
+              "version": 7,
+              "itemCount": 4
+            }
+          }
+        },
+        "missingRemovedItem": true,
+        "serverMissingVersionEnforced": false,
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-03",
+      "name": "真实并发 409 version-conflict：自动重取版本与归属后重试成功 + 重取列表 expectedFamilyId 检查",
+      "ok": true,
+      "notes": "真实并发 409→重试200 恢复成功=true（剩 5 张）；冲突重取列表带 expectedFamilyId=true（loadDetail 带=true）",
+      "detail": {
+        "retryFlowOk": true,
+        "delResponses": [
+          {
+            "at": 1798636974848,
+            "kind": "resp",
+            "method": "DELETE",
+            "url": "http://127.0.0.1:65473/api/albums/3/photos/15",
+            "status": 409,
+            "body": "{\"baseVersion\":7,\"expectedFamilyId\":4}"
+          },
+          {
+            "at": 1798636974876,
+            "kind": "resp",
+            "method": "DELETE",
+            "url": "http://127.0.0.1:65473/api/albums/3/photos/15",
+            "status": 200,
+            "body": "{\"baseVersion\":8,\"expectedFamilyId\":4}"
+          }
+        ],
+        "externalBump": {
+          "kind": "external-patch-bump",
+          "status": 200,
+          "fromVersion": 7,
+          "toVersion": 8
+        },
+        "conflictRefetchUrl": "http://127.0.0.1:65473/api/albums/3/photos?page=1&pageSize=100&expectedFamilyId=4",
+        "refetchHasExpected": true,
+        "loadDetailListUrl": "http://127.0.0.1:65473/api/albums/3/photos?page=1&pageSize=48&expectedFamilyId=4&sort=captured_desc",
+        "loadDetailHasExpected": true,
+        "shot": "m09a-alb03-after-real-409-retry.png",
+        "pageErrors": [],
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-04",
+      "name": "连续 409 冲突：仅重试一次，不无限循环且保留照片",
+      "ok": true,
+      "notes": "持续并发下 DELETE 共尝试 2 次（上限 2），无继续循环，照片仍保留 5 张",
+      "detail": {
+        "delAttempts": 2,
+        "afterFirstWaitAttempts": 2,
+        "refetchListCount": 1,
+        "serverCount": 5,
+        "noticeText": [
+          "已移除 0 张照片；1 张照片移除失败，已保留选中，请重试"
+        ],
+        "shot": "m09a-alb04-persistent-409-kept.png",
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-05a",
+      "name": "前端相册版本异常响应保护（null）：整批不发删除请求",
+      "ok": true,
+      "notes": "异常版本 null 下发出 0 个删除请求，服务端仍 4 张",
+      "detail": {
+        "badVal": null,
+        "deleteCount": 0,
+        "serverCount": 4,
+        "noticeText": [
+          "已移除 0 张照片；1 张照片移除失败，已保留选中，请重试"
+        ],
+        "shot": "m09a-ALB-05a-version-unavailable.png",
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-05b",
+      "name": "前端相册版本异常响应保护（非数字字符串 abc）：整批不发删除请求",
+      "ok": true,
+      "notes": "异常版本 非数字字符串 abc 下发出 0 个删除请求，服务端仍 4 张",
+      "detail": {
+        "badVal": "abc",
+        "deleteCount": 0,
+        "serverCount": 4,
+        "noticeText": [
+          "已移除 0 张照片；1 张照片移除失败，已保留选中，请重试"
+        ],
+        "shot": "m09a-ALB-05b-version-unavailable.png",
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-05c",
+      "name": "前端相册版本异常响应保护（0）：整批不发删除请求",
+      "ok": true,
+      "notes": "异常版本 0 下发出 0 个删除请求，服务端仍 4 张",
+      "detail": {
+        "badVal": 0,
+        "deleteCount": 0,
+        "serverCount": 4,
+        "noticeText": [
+          "已移除 0 张照片；1 张照片移除失败，已保留选中，请重试"
+        ],
+        "shot": "m09a-ALB-05c-version-unavailable.png",
+        "screenshots": []
+      }
+    },
+    {
+      "id": "ALB-06",
+      "name": "返回相册身份校验：异常 id 的详情/删除响应是否被采用版本",
+      "ok": true,
+      "notes": "错误id详情响应的版本被用于DELETE=false；错误id删除响应的版本被用于下一项DELETE=false",
+      "detail": {
+        "usedForeignGetVersion": false,
+        "delBodiesA": [
+          {
+            "baseVersion": 5,
+            "expectedFamilyId": 9
+          },
+          {
+            "baseVersion": 6,
+            "expectedFamilyId": 9
+          },
+          {
+            "baseVersion": 7,
+            "expectedFamilyId": 9
+          }
+        ],
+        "photosLeftA": 4,
+        "shotA": "m09a-alb06-wrong-id-getalbum.png",
+        "usedForeignDelVersion": false,
+        "delBodiesB": [
+          {
+            "baseVersion": 6,
+            "expectedFamilyId": 9
+          },
+          {
+            "baseVersion": 7,
+            "expectedFamilyId": 9
+          }
+        ],
+        "shotB": "m09a-alb06-wrong-id-del-response.png",
+        "realDetailId": 8,
+        "realFirstGetStatus": 200,
+        "screenshots": []
+      }
+    }
+  ],
+  "finishedAt": "2026-12-30T13:23:25.539Z",
+  "summary": {
+    "total": 8,
+    "pass": 8,
+    "fail": 0
+  }
+}
