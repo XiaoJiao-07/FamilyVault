@@ -62,11 +62,13 @@
       <main class="yq-content"><slot /></main>
     </div>
 
-    <!-- 手机底栏：已定架构五项不变，AI 采访入口保留可达 -->
+    <!-- 手机底栏（原稿）：首页/相册/中央悬浮 AI/记忆/我的 -->
     <nav class="yq-tabbar" :aria-label="t('nav.home')">
       <RouterLink v-for="tab in MOBILE_TABS" :key="tab.to" :to="tab.to"
-        class="yq-tab" :class="{ 'is-active': isNavActive(tab, route.path) }">
-        <Icon :name="tab.icon" :size="22" /><span>{{ t(tab.label) }}</span>
+        class="yq-tab" :class="{ 'is-active': isNavActive(tab, route.path), 'is-center': tab.center }"
+        :aria-label="t(tab.label)">
+        <span v-if="tab.center" class="yq-tab__fab"><Icon :name="tab.icon" :size="24" /></span>
+        <Icon v-else :name="tab.icon" :size="22" /><span>{{ t(tab.label) }}</span>
       </RouterLink>
     </nav>
   </div>
@@ -133,6 +135,10 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
 .yq-tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
   min-height:var(--tabbar-h);color:var(--c-ink-3);text-decoration:none;font-size:12px}
 .yq-tab.is-active{color:var(--c-burgundy-800);font-weight:var(--fw-semibold)}
+.yq-tab.is-center{position:relative}
+.yq-tab__fab{display:inline-flex;align-items:center;justify-content:center;width:52px;height:52px;margin-top:-26px;
+  border-radius:50%;background:var(--c-burgundy-800);color:#FAF7F3;box-shadow:0 8px 20px rgba(80,26,40,.32);
+  border:3px solid var(--c-surface)}
 @media (min-width:1024px){
   .yq-side{display:flex;flex-direction:column;width:var(--sidebar-w);flex:none;position:sticky;top:0;
     height:100vh;overflow-y:auto;padding:30px 18px 20px;background:var(--c-sidebar);

@@ -1,8 +1,7 @@
 /**
  * M07 统一框架导航模型（纯函数，可测）。
  * 原则：既有功能全部可达、复用既有正式路由，不改 PR#8/#9 业务逻辑；
- * 手机底部导航保持已定架构（与旧版五项一致，AI 采访入口保留可达，
- * 未确认前不删除、不重组）；未实现能力只标「规划中」，不做假入口。
+ * 手机底栏沿用原稿：首页/相册/中央悬浮 AI（采访）/记忆/我的（M10 负责人确认）；未实现能力只标「规划中」，不做假入口。
  */
 
 /** 桌面侧边栏主导航：新首页/相册 + 全部既有功能页 */
@@ -32,16 +31,13 @@ export const PLANNED_NAV = Object.freeze([
   { icon: 'sparkle', label: 'nav.futureMemories' }
 ])
 
-/**
- * 手机底部导航：与旧版 App.vue 五项完全一致（首页/采访/图谱/地图/胶囊）。
- * AI 入口（采访）未确认重组前保留可达，不删不换位；相册从首页进入。
- */
+/** 手机底栏（原稿）：首页/相册/中央悬浮 AI 采访/记忆/我的。 */
 export const MOBILE_TABS = Object.freeze([
   { to: '/', icon: 'home', label: 'nav.home' },
-  { to: '/interview', icon: 'sparkle', label: 'nav.interview' },
-  { to: '/graph', icon: 'tree', label: 'nav.graph' },
-  { to: '/map', icon: 'image', label: 'nav.map' },
-  { to: '/capsule', icon: 'hourglass', label: 'nav.capsule' }
+  { to: '/yingqin/albums', icon: 'photos', label: 'nav.albums', match: ['/yingqin/albums'] },
+  { to: '/interview', icon: 'sparkle', label: 'nav.interview', center: true },
+  { to: '/yingqin/memory', icon: 'hourglass', label: 'nav.mobileMemory', match: ['/yingqin/memory', '/capsule', '/graph', '/map', '/stories', '/archive', '/timeline', '/heirloom'] },
+  { to: '/yingqin/me', icon: 'users', label: 'nav.mobileMe', match: ['/yingqin/me', '/about'] }
 ])
 
 /** 独立页不套统一框架（登录/欢迎/隔离阻断保持原样） */

@@ -25,8 +25,9 @@ test('M07 桌面导航覆盖全部既有功能且复用既有路由', () => {
   }
 })
 
-test('M07 手机底栏保持已定五项、AI 采访入口保留可达不重组', () => {
-  assert.deepEqual(MOBILE_TABS.map((t) => t.to), ['/', '/interview', '/graph', '/map', '/capsule'])
+test('M10 手机底栏沿用原稿五项、中央悬浮 AI 采访', () => {
+  assert.deepEqual(MOBILE_TABS.map((t) => t.to), ['/', '/yingqin/albums', '/interview', '/yingqin/memory', '/yingqin/me'])
+  assert.equal(MOBILE_TABS[2].center, true)
 })
 
 test('M07 开关关=旧版不变：旧首页/旧 tabbar、无 shell；开=新首页+shell', () => {

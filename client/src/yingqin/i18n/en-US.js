@@ -97,6 +97,18 @@ export default {
   'auth.leftPoint3': 'Bilingual by design, built for families worldwide',
   'auth.previewNote': 'Development prototype · working brand, final design subject to review',
   'auth.selectLanguage': 'Change language',
+  'auth.errLogin': 'Sign-in failed, please try again',
+  'auth.errRegister': 'Registration failed, please try again',
+  'memory.title': 'Memory',
+  'memory.subtitle': 'Capsules, family tree, map and stories in one place',
+  'memory.capsuleDesc': 'Letters to the future, opened in time',
+  'memory.graphDesc': 'Family relationships across generations',
+  'memory.mapDesc': 'Where photos and stories happened',
+  'memory.storiesDesc': 'Family stories, spoken and written',
+  'memory.archiveDesc': 'Member records and key documents',
+  'memory.timelineDesc': 'Family milestones by year',
+  'memory.heirloomDesc': 'Heirlooms and where they came from',
+  'memory.trashDesc': 'Removed photos can be restored here',
 
   /* ------------------------------ Home ------------------------------ */
   'home.greetingMorning': 'Good morning',
