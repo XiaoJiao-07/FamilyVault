@@ -291,7 +291,9 @@ async function reload() {
     // 胶囊为次要信息：失败只隐藏纪念日，不阻断首页
     try {
       const res = await dataAPI.getAll()
-      capsules.value = res?.success && Array.isArray(res.data?.time_capsules) ? res.data.time_capsules : []
+      // W10 前后端衔接最小修复：/api/data 返回版本信封 { time_capsules: { value, version } }，兼容裸数组
+      const rawCapsules = res?.data?.time_capsules
+      capsules.value = res?.success && Array.isArray(rawCapsules?.value ?? rawCapsules) ? (rawCapsules.value ?? rawCapsules) : []
     } catch { capsules.value = [] }
   } catch (e) {
     error.value = e?.message || 'load-failed'

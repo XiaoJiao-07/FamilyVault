@@ -517,6 +517,7 @@ import audioRecorder from '@/utils/recorder'
 import { mediaAPI } from '@/utils/api'
 import { resolveMediaUrl } from '@/utils/media'
 import storage, { STORAGE_KEYS } from '@/utils/storage'
+import { registerSessionExitGuard } from '@/utils/sessionExitGuard.js'
 import {
   saveDraft,
   readDraft,
@@ -739,6 +740,8 @@ const persistDraft = (scopeAtStart, snapshot = null) => {
     pendingJobs: pending
   })
 }
+
+let unsubscribeLogoutGuard = null
 
 // 启动时尝试读取可恢复草稿（身份不匹配时 readDraft 已返回 null，不会串家庭/串用户）
 const loadDraftCandidate = () => {
@@ -1731,6 +1734,24 @@ const exitBlockedMessage = (result) => {
   return '保存失败，原声仍保留，已留在本页，请重试'
 }
 
+// W10：AppShell/旧首页主动退出按钮会先走 authAPI.logout（吊销 Token + 清理会话 + sessionEpoch 重挂载），
+// 该过程不经过 onBeforeRouteLeave。这里在退出吊销前复用完全相同的原声退出决策：
+// - 上传/录音中或用户点「留在本页」/保存失败：返回 ok:false，authAPI.logout 直接取消且原地停留；
+// - 无风险或用户明确「仅保留文字并离开」且落盘成功：返回 ok:true，继续原有安全退出流程。
+const guardLogoutExit = async () => {
+  if (activeTask || stopping.value || isRecording.value) {
+    showToast('录音正在上传处理中，请等它完成后再退出')
+    return { ok: false, reason: 'upload-in-progress' }
+  }
+  if (unsafeAudioCount.value <= 0) return { ok: true }
+  const exitResult = await resolveExitRisks('leave')
+  if (!exitResult.ok) {
+    showToast(exitBlockedMessage(exitResult))
+    return { ok: false, reason: 'audio-exit-unresolved' }
+  }
+  return { ok: true }
+}
+
 // 结束采访 - 先收尾所有未完成的录音任务，再保存；保存失败绝不显示成功、不计数、不清空内容（P0-01/P0-02）
 // R51.3：等待上传有上限；超时保留现场与录音恢复能力，不销毁录音；仅内存暂存的原声退出前必须用户明确确认
 const endInterview = async () => {
@@ -2146,6 +2167,7 @@ onMounted(async () => {
   window.addEventListener('beforeunload', onBeforeUnload)
 
   // 不预置任何示例采访对象：用户没加过就是空的，先让自己的家人出现在这里
+  unsubscribeLogoutGuard = registerSessionExitGuard(guardLogoutExit)
 })
 
 // R51.3：原声仅处于内存时，刷新/关闭页面前的浏览器级提醒
@@ -2180,6 +2202,10 @@ watch([messages, totalDuration, pendingJobs], () => { persistDraft() }, { deep: 
 
 onUnmounted(() => {
   pageAlive = false
+  if (unsubscribeLogoutGuard) {
+    unsubscribeLogoutGuard()
+    unsubscribeLogoutGuard = null
+  }
   window.removeEventListener('beforeunload', onBeforeUnload)
   if (durationTimer) {
     clearInterval(durationTimer)

@@ -82,7 +82,7 @@ async function onRegister() {
       username: reg.value.username,
       displayName: reg.value.displayName,
       password: reg.value.password,
-      invitationCode: reg.value.invitationCode.toUpperCase().replace(/[^A-Z0-9]/g, '')
+      invitationCode: reg.value.invitationCode.trim().toUpperCase()
     }), 'auth.errRegister')
   } catch (e) { errorMsg.value = e?.message || t('auth.errRegister') }
   finally { submitting.value = false }

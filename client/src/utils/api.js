@@ -8,6 +8,7 @@ import {
   TOKEN_KEY,
   USER_KEY
 } from './sessionGuard.js'
+import { runSessionExitGuards } from './sessionExitGuard.js'
 import {
   getAuthTransportMode,
   getCsrfHeaders,
@@ -318,6 +319,18 @@ export const authAPI = {
 
   // 登出
   async logout() {
+    // W10：主动退出必须先通过当前页面的未保存数据守卫（如采访中未保存/上传中的原声），
+    // 再向服务端吊销 Token 和清理本地作用域；守卫拦截时原会话完整保留、零网络退出副作用。
+    const exitGate = await runSessionExitGuards('logout')
+    if (!exitGate.ok) {
+      return {
+        success: false,
+        cancelled: true,
+        tokenCleared: false,
+        sessionChanged: false,
+        reason: exitGate.reason || 'logout-blocked-by-exit-guard'
+      }
+    }
     const priorToken = readStoredTokenSafely()
     const priorMode = getAuthTransportMode()
     const sessionTag = parseCookieSessionMarker(priorToken)

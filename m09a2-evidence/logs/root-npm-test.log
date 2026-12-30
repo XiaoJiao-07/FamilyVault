@@ -1,0 +1,60 @@
+
+> familyvault@1.0.0 test
+> node --test tests/smoke.test.mjs tests/boundary.test.mjs tests/plan-comparison.test.mjs tests/r50-prototype-static.test.mjs tests/r51-yingqin-ui.test.mjs
+
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-r34-root-TgtdUd\\.familyvault-instance.lock","pid":28884,"noncePrefix":"679e7a90","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+✔ 未登录访问受保护接口应被 401 拦截（鉴权中间件 fail-closed，真实 HTTP） (854.4394ms)
+✔ 家庭数据/家庭/AI采访路由整组挂鉴权（逐端点真实 HTTP） (152.3179ms)
+✔ 上传/签名/删除媒体必须登录且校验家庭归属（真实 HTTP + 真实签名） (468.6556ms)
+✔ 注册参数校验：用户名/昵称/密码/邀请码边界（真实 HTTP） (203.3723ms)
+✔ 登录失败限流与统一失败文案（防账号枚举，真实 HTTP） (418.621ms)
+✔ 家庭数据写入边界：键长/体积/版本冲突 409/家庭作用域（真实 HTTP） (383.451ms)
+✔ 家庭改名/重置邀请码仅创建者，家庭名长度校验（真实 HTTP） (362.9493ms)
+✔ AI采访输入清洗与限流（截断/空内容/429，真实 HTTP） (679.2553ms)
+✔ 数据契约关键字段完整（实际建表 PRAGMA + docs/SCHEMA.md 双向核对） (3.3198ms)
+✔ 旧 /api/capsule 接口已下线：统一 410 且不暴露未解锁数据（真实 HTTP） (72.1079ms)
+✔ JWT 算法与声明约束：伪造/错误签名/过期/HS384/HS512/alg:none/缺 sid 全部 401（真实 HTTP） (263.5387ms)
+[instance-lock] 已释放实例锁：C:\Users\16560\AppData\Local\Temp\fv-r34-root-TgtdUd\.familyvault-instance.lock（pid=28884, nonce=679e7a90…）
+✔ 退出登录后旧 Token 与旧媒体链接立即失效，新会话可用（真实 HTTP） (323.4056ms)
+✔ 共同基线：顺序编辑两方案都成功 (46.5148ms)
+✔ 并发编辑：A检出冲突返回 409 且不丢数据，B静默覆盖丢一份 (7.6251ms)
+✔ 时钟偏差：B会误拒或误收，A按服务端版本判定不受时钟影响 (4.6733ms)
+✔ 缺失 baseVersion 时必须拒绝覆盖已有记录（409 missing-base-version），旧“放行覆盖”断言已修正 (5.0953ms)
+✔ 缺少或错误的 expectedFamilyId 一律 409 拒绝，不作为授权依据 (6.4563ms)
+✔ R50 原型源码可被定位（防止目录被误移后校验静默跳过） (1.0714ms)
+✔ i18n：zh-CN 与 en-US 键集合完全一致 (27.9175ms)
+✔ i18n：页面代码里用到的文案键在中英文里都能找到 (310.9171ms)
+✔ 品牌可替换：配置字段齐全且字标写法正确 (1.0306ms)
+✔ 品牌可替换：组件模板不硬编码品牌字面量（必须走 BRAND / t()） (17.656ms)
+✔ 图标体系：不使用 Emoji 代替图标，且不引入第三方图标库 (37.3155ms)
+✔ 数据边界：本地存储只允许语言/主题偏好键 (7.4229ms)
+✔ 工程隔离：原型不进入正式客户端入口与生产构建 (31.5453ms)
+✔ 工程隔离：FamilyVault 既有工程标识未被全局改名 (8.1844ms)
+✔ 设计令牌：R50 品牌色与中性色已按任务书定义 (0.6252ms)
+✔ 品牌 Yingqin 且历史名清理 (187.3313ms)
+✔ 白侧边栏+酒红选中+深色主题令牌 (7.2779ms)
+✔ Logo B并肩三方向可替换 (0.4954ms)
+✔ 第一批页面与真实数据入口存在 (0.8529ms)
+✔ 禁止 iframe/整页缩放移植 (0.3411ms)
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-r34-root-ocv5GG\\.familyvault-instance.lock","pid":26712,"noncePrefix":"9500eb6e","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+✔ 健康检查接口存在且返回 ok（真实 HTTP） (727.5651ms)
+✔ 核心路由全部挂载（真实 HTTP 探测，不以静态字符串替代） (124.1639ms)
+✔ 数据契约与实际建表一致（schema.js 建表清单与 docs/SCHEMA.md 双向核对） (7.0268ms)
+✔ 交接与证据文档齐全 (0.5037ms)
+[instance-lock] 已释放实例锁：C:\Users\16560\AppData\Local\Temp\fv-r34-root-ocv5GG\.familyvault-instance.lock（pid=26712, nonce=9500eb6e…）
+✔ 媒体文件不公开暴露：未签名访问拒绝，仅签名 URL 可下载（真实 HTTP） (165.2661ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4432.3641
+ROOT_TEST_EXIT=0

@@ -1,0 +1,21 @@
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-interview-r51-77Oip4\\.familyvault-instance.lock","pid":44564,"noncePrefix":"407cfa0b","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节
+{"level":"info","scope":"single-instance-lock","event":"instance_lock_held","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-interview-r51-77Oip4\\.familyvault-instance.lock","pid":44564,"noncePrefix":"407cfa0b","acquiredAt":"2026-12-30T13:15:49.288Z","recoveredStale":false}
+🚀 FamilyVault Server running on http://localhost:0
+📝 Environment: production
+✔ P0-01 + P2-01：三段录音采访，最后一段上传/转写中点击结束 → 最后一段保留、时长累计正确、刷新后三段原声可回放 (13726.5457ms)
+✔ P0-02：本地保存失败不显示成功、不清空、不增加次数；重试/双击不重复创建记录 (4816.2321ms)
+✔ P1-01 + P1-02：原声上传失败保留本机并可重试；刷新后草稿与待上传原声可恢复 (3821.1886ms)
+✔ 隔离：切换账号/家庭后，采访记录与草稿不串家庭 (9296.7969ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 32447.3822
+R51_EXIT=0

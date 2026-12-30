@@ -1,0 +1,37 @@
+ok 1 - M07 桌面导航覆盖全部既有功能且复用既有路由
+ok 2 - M10 手机底栏沿用原稿五项、中央悬浮 AI 采访
+ok 3 - M07 开关关=旧版不变：旧首页/旧 tabbar、无 shell；开=新首页+shell
+ok 4 - M07 导航高亮：相册子路由/回收站/首页精确匹配
+ok 5 - M07 首页真实数据派生：封面/情境快捷/胶囊无假数据
+ok 6 - M07 首页/AppShell 结构：真实接口、规划标记、触控与安全区
+ok 7 - M07 i18n 新增键中英一致
+ok 8 - M07 V0.1 隔离启动脚本：参数/生产目录拒绝/隔离 env
+ok 9 - F-01 冲突重取照片列表每页都携带 expectedFamilyId（含跨页查找）
+ok 10 - F-01 冲突重取列表途中切换家庭：请求携带原家庭 expectedFamilyId，结果到达后停手不重试、不碰新家庭
+ok 11 - F-02 getAlbum 返回错误相册 ID：不更新 albumState.detail、不采信其 987654 版本，0 个 DELETE 请求
+ok 12 - F-02 DELETE 200 响应塞入其他相册 id/version：下一项不采用 555555，重新 getAlbum 核对目标 id 后取真实版本
+ok 13 - F-02 DELETE 响应版本无效但相册 id 匹配：重新 getAlbum 获取有效版本（沿用 r61 契约并覆盖错误 id 回退失败）
+ok 14 - F-02 DELETE 返回外部 album.id 且重取 getAlbum 也为错误 id：后续项 fail-closed 不发删除请求
+ok 15 - F-02 初始无有效缓存版本且 getAlbum 抛异常：整批 0 个 DELETE 请求
+ok 16 - F-02 冲突后重取 getAlbum 返回错误相册 id：该项不重试删除，记录失败且不循环
+ok 17 - 组合：外部 getAlbum 返回版本 0/负数/浮点/字符串时一律判无效
+ok 18 - 组合：多个连续 409 版本冲突 + 每轮响应混入外部 id，最多 1+1 次尝试且冲突重取始终带 expectedFamilyId
+ok 19 - 退出成功回登录页，归档失败阻断隔离失败页
+ok 20 - 退出在途防重复点击，只调用一次 authAPI.logout 逻辑
+ok 21 - AppShell 稳定测试定位：当前用户与双端退出入口
+ok 22 - 封面回退有上限按需非阻塞，不遍历全部照片分页
+ok 23 - M10 手机底栏原稿顺序与中央悬浮 AI
+ok 24 - M10 记忆/我的高亮覆盖既有功能路由
+ok 25 - M10 登录注册新版仅开关开启时启用、复用正式 authAPI 与隔离阻断
+ok 26 - M10 记忆中心与个人中心真实入口、AI 规划标注、退出复用
+ok 27 - W10-G1 未注册守卫时退出守卫直接放行
+ok 28 - W10-G2 守卫返回 false/ok:false 时拦截退出，注销后恢复放行
+ok 29 - W10-G3 守卫抛异常时 fail-closed 拦截，绝不静默放行退出
+ok 30 - W10-G4 用户取消退出（cancelled）时 createLogoutHandler 原地停留、不跳隔离失败页也不跳登录页
+ok 31 - W10-G5 原有归档失败跳隔离页、成功跳登录页契约不变
+# tests 31
+# suites 0
+# pass 31
+# fail 0
+# cancelled 0
+# skipped 0

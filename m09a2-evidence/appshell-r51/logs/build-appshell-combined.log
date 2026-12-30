@@ -1,0 +1,114 @@
+
+> familyvault@1.0.0 build
+> npm run build --workspace=client
+
+
+> familyvault-client@1.0.0 build
+> vite build
+
+[36mvite v8.4.4 [32mbuilding client environment for production...[36m[39m
+transforming...
+✓ 1083 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/registerSW.js                                   0.13 kB
+dist/index.html                                      2.01 kB │ gzip:   1.03 kB
+dist/assets/Icon-oAYZQtub.css                        0.04 kB │ gzip:   0.06 kB
+dist/assets/base-DS8WVnLd.css                        0.38 kB │ gzip:   0.24 kB
+dist/assets/EmptyState-BfW9pxTG.css                  0.63 kB │ gzip:   0.35 kB
+dist/assets/style-DYng3Mnv.css                       0.95 kB │ gzip:   0.26 kB
+dist/assets/EmptyState-ybwgE0xG.css                  0.96 kB │ gzip:   0.43 kB
+dist/assets/TrashPage-ByhM4rLJ.css                   1.06 kB │ gzip:   0.46 kB
+dist/assets/IsolationFailurePage-xK9vbx3P.css        1.11 kB │ gzip:   0.47 kB
+dist/assets/PhotoViewer-CWuDpfNJ.css                 1.53 kB │ gzip:   0.58 kB
+dist/assets/UploadPanel-Dz2N7hWo.css                 1.55 kB │ gzip:   0.51 kB
+dist/assets/swipe-item-CGkjTpHp.css                  1.55 kB │ gzip:   0.47 kB
+dist/assets/style-B9zmvWKX.css                       1.59 kB │ gzip:   0.49 kB
+dist/assets/style-3DI1e5Mo.css                       1.98 kB │ gzip:   0.52 kB
+dist/assets/albumStore-PBArZwzm.css                  2.01 kB │ gzip:   0.75 kB
+dist/assets/style-CW2_YUda.css                       2.25 kB │ gzip:   0.58 kB
+dist/assets/tokens-wYnOvosG.css                      2.27 kB │ gzip:   1.07 kB
+dist/assets/SearchPage-CGlPjIiL.css                  2.30 kB │ gzip:   0.65 kB
+dist/assets/loading-CYKtIo3R.css                     2.34 kB │ gzip:   0.69 kB
+dist/assets/ArchivePage-BXsQ12Na.css                 2.61 kB │ gzip:   0.78 kB
+dist/assets/AlbumsPage-yLt6_9IT.css                  2.71 kB │ gzip:   0.79 kB
+dist/assets/cell-Clsg_zf0.css                        3.01 kB │ gzip:   0.75 kB
+dist/assets/style-B1jUkIkM.css                       3.03 kB │ gzip:   0.69 kB
+dist/assets/HeirloomPage-BOEbRcfu.css                3.05 kB │ gzip:   0.93 kB
+dist/assets/AlbumDetailPage-D7sRUfEQ.css             3.62 kB │ gzip:   1.14 kB
+dist/assets/field-EnqnzTl6.css                       4.07 kB │ gzip:   0.95 kB
+dist/assets/WelcomePage-CcMJIjbM.css                 4.24 kB │ gzip:   1.19 kB
+dist/assets/TimelinePage-Cn6UyNwt.css                4.25 kB │ gzip:   1.05 kB
+dist/assets/PlacesPage-D6Fv7mWk.css                  4.48 kB │ gzip:   1.04 kB
+dist/assets/AboutPage-ddJoFVVp.css                   4.93 kB │ gzip:   1.18 kB
+dist/assets/AppShell-COMj6hG3.css                    5.35 kB │ gzip:   1.30 kB
+dist/assets/style-CQYrTlDs.css                       5.44 kB │ gzip:   1.13 kB
+dist/assets/picker-group-BfSnkMtO.css                6.33 kB │ gzip:   1.49 kB
+dist/assets/LoginPage-Ck_9EwBF.css                   7.08 kB │ gzip:   2.09 kB
+dist/assets/StoriesPage-C977Q3fq.css                 7.62 kB │ gzip:   1.70 kB
+dist/assets/HomePage-DV-hciB-.css                    9.68 kB │ gzip:   2.27 kB
+dist/assets/CapsulePage-DuA4eBcp.css                10.21 kB │ gzip:   2.21 kB
+dist/assets/HomePage-BRyHcGxn.css                   10.44 kB │ gzip:   2.17 kB
+dist/assets/GraphPage-BbGKn_yS.css                  11.22 kB │ gzip:   2.39 kB
+dist/assets/InterviewPage-Bxv97d6M.css              17.18 kB │ gzip:   3.23 kB
+dist/assets/MapPage-DM-avhJR.css                    22.86 kB │ gzip:   8.08 kB
+dist/assets/index-DWx5xJKw.css                     236.64 kB │ gzip:  80.57 kB
+dist/assets/loading-FckHx6Mm.js                      0.02 kB │ gzip:   0.04 kB
+dist/assets/style-C3tnmdCv.js                        0.02 kB │ gzip:   0.04 kB
+dist/assets/style-B86VSRlG.js                        0.05 kB │ gzip:   0.06 kB
+dist/assets/style-Bz8fCKqf.js                        0.05 kB │ gzip:   0.06 kB
+dist/assets/style-DD-xC4-j.js                        0.08 kB │ gzip:   0.08 kB
+dist/assets/_plugin-vue_export-helper-BDNMzG2s.js    0.08 kB │ gzip:   0.09 kB
+dist/assets/style-NS9zkIes.js                        0.17 kB │ gzip:   0.15 kB
+dist/assets/theme-C9AHZRKY.js                        0.43 kB │ gzip:   0.28 kB
+dist/assets/style-BNu_HQAn.js                        0.51 kB │ gzip:   0.34 kB
+dist/assets/storyYear-Dv_brAOT.js                    0.66 kB │ gzip:   0.43 kB
+dist/assets/EmptyState-Bay6wEQG.js                   0.79 kB │ gzip:   0.45 kB
+dist/assets/style-DbkL6JI4.js                        0.83 kB │ gzip:   0.50 kB
+dist/assets/timeText-CYmecbEY.js                     0.98 kB │ gzip:   0.49 kB
+dist/assets/EmptyState-CcNwBGeg.js                   1.09 kB │ gzip:   0.66 kB
+dist/assets/style-BL7cuTY1.js                        1.35 kB │ gzip:   0.65 kB
+dist/assets/style-CRA1V7xS.js                        1.53 kB │ gzip:   0.75 kB
+dist/assets/cell-B8rO1UZP.js                         1.69 kB │ gzip:   0.80 kB
+dist/assets/style-D8bwqC_M.js                        1.78 kB │ gzip:   0.89 kB
+dist/assets/style-B1xED13d.js                        1.79 kB │ gzip:   0.92 kB
+dist/assets/PhotoViewer-BEdjRjTj.js                  3.27 kB │ gzip:   1.41 kB
+dist/assets/TrashPage-3pUSay40.js                    3.63 kB │ gzip:   1.42 kB
+dist/assets/Icon-HEwfNkAR.js                         4.26 kB │ gzip:   1.98 kB
+dist/assets/UploadPanel-CZ7pmkow.js                  4.44 kB │ gzip:   1.87 kB
+dist/assets/IsolationFailurePage-CSqXAoL0.js         4.48 kB │ gzip:   2.29 kB
+dist/assets/placeDupes-CSOkvv7r.js                   4.75 kB │ gzip:   2.11 kB
+dist/assets/function-call-DQL9EETN.js                4.86 kB │ gzip:   2.00 kB
+dist/assets/swipe-item-WdiatVXO.js                   4.99 kB │ gzip:   2.22 kB
+dist/assets/WelcomePage-BU7NW59f.js                  5.30 kB │ gzip:   2.23 kB
+dist/assets/TimelinePage-BZhen8EI.js                 5.46 kB │ gzip:   2.66 kB
+dist/assets/AlbumsPage-CVPAbMfa.js                   5.99 kB │ gzip:   2.32 kB
+dist/assets/PlacesPage-BV-htDvD.js                   6.64 kB │ gzip:   3.03 kB
+dist/assets/SearchPage-BoNSEyq3.js                   6.76 kB │ gzip:   3.02 kB
+dist/assets/HeirloomPage-DBfXosWb.js                 6.81 kB │ gzip:   3.14 kB
+dist/assets/AppShell-UuwMWQCy.js                     7.46 kB │ gzip:   2.77 kB
+dist/assets/field-DLACxE49.js                        8.36 kB │ gzip:   3.43 kB
+dist/assets/StoriesPage-BHbmHAHT.js                  8.37 kB │ gzip:   3.80 kB
+dist/assets/AlbumDetailPage-5V--_J-m.js              8.53 kB │ gzip:   3.23 kB
+dist/assets/HomePage-Nm2c3SOV.js                    10.45 kB │ gzip:   3.63 kB
+dist/assets/HomePage-Urbdtuzq.js                    10.69 kB │ gzip:   4.25 kB
+dist/assets/LoginPage-DjrVMFj8.js                   10.87 kB │ gzip:   3.92 kB
+dist/assets/AboutPage-CNli7fbS.js                   17.85 kB │ gzip:   7.37 kB
+dist/assets/CapsulePage-yuoC3SQL.js                 18.20 kB │ gzip:   7.14 kB
+dist/assets/picker-group-DMP8oau9.js                18.26 kB │ gzip:   7.19 kB
+dist/assets/ArchivePage-DtzFLS_i.js                 22.18 kB │ gzip:   8.25 kB
+dist/assets/albumStore-ziXazhjW.js                  23.11 kB │ gzip:   7.32 kB
+dist/assets/InterviewPage-DUB1GAMz.js               57.71 kB │ gzip:  19.92 kB
+dist/assets/i18n-CyJ83Q3q.js                        58.24 kB │ gzip:  17.86 kB
+dist/assets/GraphPage-DK8JT01M.js                   93.44 kB │ gzip:  31.78 kB
+dist/assets/MapPage-Cki-a5ZY.js                    169.23 kB │ gzip:  51.64 kB
+dist/assets/index-5xBcVoqw.js                      340.96 kB │ gzip: 116.13 kB
+
+[32m✓ built in 1.80s[39m
+
+PWA v2.0.0
+mode      generateSW
+precache  103 entries (1436.94 KiB)
+files generated
+  dist/sw.js
+  dist/workbox-dcde9eb3.js

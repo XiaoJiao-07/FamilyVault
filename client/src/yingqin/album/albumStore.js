@@ -215,6 +215,11 @@ export async function loadDetail(albumId, page = 1, pageSize = 48) {
     if (page === 1) {
       const detail = dataOf(await deps.albumsApi.getAlbum(albumId))
       if (!freshList(gen, 'detail', seq)) return null
+      /* M09-A.2 F-02：返回相册 ID 与目标相册不一致时不写入 detail、不使用其版本 */
+      if (!detail || Number(detail.id) !== Number(albumId)) {
+        albumState.error = 'album-identity-mismatch'
+        return null
+      }
       albumState.detail = detail
     }
     const { items, total } = pageOf(await deps.albumsApi.listAlbumPhotos(albumId, {
@@ -273,7 +278,9 @@ export async function removePhotos(albumId, items) {
   const fetchVersion = async () => {
     const detail = dataOf(await deps.albumsApi.getAlbum(albumId))
     if (!fresh(gen)) return null
-    if (detail && Number(detail.id) === Number(albumId)) albumState.detail = detail
+    /* M09-A.2 F-02：必须核对返回相册 ID 与目标一致，才写入 detail 并采信其版本 */
+    if (!detail || Number(detail.id) !== Number(albumId)) return null
+    albumState.detail = detail
     return validAlbumVersion(detail?.version)
   }
   let albumVersion = Number(albumState.detail?.id) === Number(albumId)
@@ -289,7 +296,11 @@ export async function removePhotos(albumId, items) {
   const photoStillInAlbum = async (itemId) => {
     let page = 1
     for (;;) {
-      const body = assertBody(await deps.albumsApi.listAlbumPhotos(albumId, { page, pageSize: 100 }))
+      if (!fresh(gen)) return false
+      /* M09-A.2 F-01：冲突重取照片列表同样携带 expectedFamilyId（家庭作用域纵深一致） */
+      const body = assertBody(await deps.albumsApi.listAlbumPhotos(albumId, {
+        page, pageSize: 100, expectedFamilyId: expectedFamily(id)
+      }))
       if (!fresh(gen)) return false
       const rows = Array.isArray(body.data) ? body.data : []
       if (rows.some((r) => Number(r.id) === Number(itemId))) return true
@@ -312,7 +323,10 @@ export async function removePhotos(albumId, items) {
         }))
         if (!fresh(gen)) { result.stale = true; return result }
         result.removed += 1
-        albumVersion = validAlbumVersion(body.album?.version)
+        /* M09-A.2 F-02：仅当响应 album.id 与目标相册一致时才采信 album.version；
+         * 缺失或身份不符一律重新 getAlbum 核实，重取仍不符则后续项停手，绝不用外部版本继续删除 */
+        albumVersion = body.album && Number(body.album.id) === Number(albumId)
+          ? validAlbumVersion(body.album.version) : null
         if (albumVersion == null) {
           try { albumVersion = await fetchVersion() } catch { albumVersion = null }
           if (!fresh(gen)) { result.stale = true; return result }
