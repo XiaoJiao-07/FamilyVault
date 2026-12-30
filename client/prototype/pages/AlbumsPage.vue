@@ -48,8 +48,44 @@
         </div>
       </div>
 
-      <div v-else-if="state.albums.length" class="album-grid">
-        <AlbumCard v-for="album in state.albums" :key="album.id" :album="album" />
+      <template v-else-if="state.albums.length">
+        <div class="album-grid">
+          <AlbumCard v-for="album in state.albums" :key="album.id" :album="album" />
+        </div>
+
+        <!-- R51.1：真实分页：继续加载 / 加载更多失败重试 -->
+        <div ref="albumsSentinelRef" class="pane-more">
+          <div v-if="state.albumsMoreError" class="pane-error" role="alert">
+            <span>{{ $t('albums.loadMoreFailed') }}</span>
+            <button type="button" class="btn btn--secondary btn--sm" @click="onLoadMoreAlbums">
+              {{ $t('common.retry') }}
+            </button>
+          </div>
+          <button
+            v-else-if="state.albumsPagination?.hasMore"
+            type="button"
+            class="btn btn--secondary"
+            :disabled="state.albumsLoadingMore"
+            @click="onLoadMoreAlbums"
+          >
+            <template v-if="state.albumsLoadingMore">{{ $t('albums.loadingMore') }}</template>
+            <template v-else>
+              {{ $t('albums.loadMore') }}
+              <span class="pane-more__count">{{ pageCount(state.albums, state.albumsPagination) }}</span>
+            </template>
+          </button>
+        </div>
+      </template>
+
+      <!-- 首次加载失败：明确错误提示，可重试 -->
+      <div v-else-if="state.albumsError" class="empty albums-empty" role="alert">
+        <span class="empty__icon"><Icon name="photos" :size="24" /></span>
+        <h2 class="empty__title">{{ $t('albums.loadFailed') }}</h2>
+        <p class="empty__desc">{{ $t('errors.network') }}</p>
+        <button type="button" class="btn btn--primary empty__action" @click="onRetryAlbums">
+          <Icon name="refresh" :size="16" />
+          <span>{{ $t('common.retry') }}</span>
+        </button>
       </div>
 
       <div v-else class="empty albums-empty">
@@ -66,18 +102,29 @@
     <!-- ============================ 全部照片 ============================ -->
     <section v-else-if="activeTab === 'all'" class="albums-pane" role="tabpanel">
       <p class="pane-note">
-        {{ $t('albums.allSubtitle', { count: state.allPhotos.length }) }}
+        {{ $t('albums.allSubtitle', { count: photoTotal }) }}
       </p>
 
       <div v-if="state.allPhotosLoading && !state.allPhotosLoaded" class="photo-grid">
         <div v-for="n in 12" :key="n" class="skeleton photo-skeleton"></div>
       </div>
 
+      <!-- 首次加载失败：明确错误提示与重试 -->
+      <div v-else-if="state.allPhotosError && !state.allPhotos.length" class="empty albums-empty" role="alert">
+        <span class="empty__icon"><Icon name="photos" :size="24" /></span>
+        <h2 class="empty__title">{{ $t('albums.photosLoadFailed') }}</h2>
+        <p class="empty__desc">{{ $t('errors.network') }}</p>
+        <button type="button" class="btn btn--primary empty__action" @click="onRetryPhotos">
+          <Icon name="refresh" :size="16" />
+          <span>{{ $t('common.retry') }}</span>
+        </button>
+      </div>
+
       <template v-else-if="state.allPhotos.length">
         <div class="photo-grid">
           <button
-            v-for="(photo, i) in visiblePhotos"
-            :key="`${photo.albumId}-${photo.id}`"
+            v-for="(photo, i) in state.allPhotos"
+            :key="photoKey(photo)"
             type="button"
             class="photo-tile"
             :aria-label="photo.media?.originalName || photo.albumName"
@@ -92,19 +139,33 @@
             <span class="photo-tile__meta">
               <strong>{{ photo.albumName }}</strong>
               <small>{{ formatRelative(photo.addedAt) }}</small>
+              <small v-if="photo.albumCount > 1" class="photo-tile__albums">
+                {{ $t('albums.photoAlbumCount', { count: photo.albumCount }) }}
+              </small>
             </span>
           </button>
         </div>
 
-        <div ref="sentinelRef" class="pane-more">
+        <!-- R51.1：服务端真实分页，继续加载下一页 / 加载失败重试 -->
+        <div ref="photosSentinelRef" class="pane-more">
+          <div v-if="state.allPhotosMoreError" class="pane-error" role="alert">
+            <span>{{ $t('albums.photosLoadMoreFailed') }}</span>
+            <button type="button" class="btn btn--secondary btn--sm" @click="onLoadMorePhotos">
+              {{ $t('common.retry') }}
+            </button>
+          </div>
           <button
-            v-if="visibleCount < state.allPhotos.length"
+            v-else-if="state.allPhotosPagination?.hasMore"
             type="button"
             class="btn btn--secondary"
-            @click="showMore"
+            :disabled="state.allPhotosLoadingMore"
+            @click="onLoadMorePhotos"
           >
-            {{ $t('albums.loadMore') }}
-            <span class="pane-more__count">{{ visibleCount }} / {{ state.allPhotos.length }}</span>
+            <template v-if="state.allPhotosLoadingMore">{{ $t('albums.loadingMore') }}</template>
+            <template v-else>
+              {{ $t('albums.loadMore') }}
+              <span class="pane-more__count">{{ pageCount(state.allPhotos, state.allPhotosPagination) }}</span>
+            </template>
           </button>
         </div>
       </template>
@@ -129,7 +190,7 @@
 
     <PhotoViewer
       :open="viewerOpen"
-      :items="visiblePhotos"
+      :items="state.allPhotos"
       :index="viewerIndex"
       :album-title="viewerAlbumTitle"
       @update:index="viewerIndex = $event"
@@ -153,12 +214,15 @@ import {
   activeAlbumCount,
   uniquePhotoCount,
   openUploadPanel,
+  refreshAlbums,
   refreshAllPhotos,
+  loadMoreAlbums,
+  loadMorePhotos,
+  retryAlbums,
+  retryPhotos,
   loadTrash
 } from '../lib/store.js'
 import { formatRelative } from '../lib/format.js'
-
-const PAGE_SIZE = 48
 
 const route = useRoute()
 const router = useRouter()
@@ -166,8 +230,8 @@ const router = useRouter()
 const newAlbumOpen = ref(false)
 const viewerOpen = ref(false)
 const viewerIndex = ref(0)
-const visibleCount = ref(PAGE_SIZE)
-const sentinelRef = ref(null)
+const albumsSentinelRef = ref(null)
+const photosSentinelRef = ref(null)
 
 const TABS = ['albums', 'all', 'trash']
 
@@ -182,10 +246,14 @@ const tabs = computed(() => [
   { key: 'trash', label: 'albums.tabTrash', count: null }
 ])
 
-const visiblePhotos = computed(() => state.allPhotos.slice(0, visibleCount.value))
+/** 全部照片总数：优先使用服务端分页元数据（按媒体去重后的总数），否则退回已加载数量 */
+const photoTotal = computed(() => {
+  const total = state.allPhotosPagination?.total
+  return Number.isFinite(Number(total)) ? Number(total) : state.allPhotos.length
+})
 
 const viewerAlbumTitle = computed(() => {
-  const photo = visiblePhotos.value[viewerIndex.value]
+  const photo = state.allPhotos[viewerIndex.value]
   return photo?.albumName || ''
 })
 
@@ -198,8 +266,29 @@ function startUpload() {
   openUploadPanel()
 }
 
-function showMore() {
-  visibleCount.value = Math.min(state.allPhotos.length, visibleCount.value + PAGE_SIZE)
+function photoKey(photo) {
+  return `${photo.mediaId ?? photo.id}`
+}
+
+function pageCount(list, pagination) {
+  const total = Number(pagination?.total)
+  return Number.isFinite(total) ? `${list.length} / ${total}` : `${list.length}`
+}
+
+async function onLoadMoreAlbums() {
+  await loadMoreAlbums()
+}
+
+async function onRetryAlbums() {
+  await retryAlbums()
+}
+
+async function onLoadMorePhotos() {
+  await loadMorePhotos()
+}
+
+async function onRetryPhotos() {
+  await retryPhotos()
 }
 
 function openViewer(index) {
@@ -217,43 +306,52 @@ function onAlbumCreated(album) {
   if (album?.id) router.push(`/albums/${album.id}`)
 }
 
-/* 全部照片：进入时按需补拉一次，保证汇总数据是最新的 */
+/* 切换视图时：未加载过的列表按需补拉；回收站同理 */
 watch(activeTab, async (tab) => {
-  if (tab === 'all' && !state.allPhotosLoading) {
+  if (tab === 'all' && !state.allPhotosLoaded && !state.allPhotosLoading) {
     await refreshAllPhotos()
+  }
+  if (tab === 'albums' && !state.albumsLoaded && !state.albumsLoading) {
+    await refreshAlbums()
   }
   if (tab === 'trash' && !state.trash.loading) {
     await loadTrash()
   }
 })
 
-/* 懒加载：底部哨兵进入视口时自动追加下一批 */
+/* 底部哨兵：进入视口时自动加载下一页（失败或正在加载时不触发，交由按钮重试） */
 let observer = null
 
 function setupObserver() {
   if (typeof IntersectionObserver === 'undefined') return
   if (observer) observer.disconnect()
-  if (!sentinelRef.value) return
+  observer = null
+  let target = null
+  if (activeTab.value === 'albums') target = albumsSentinelRef.value
+  else if (activeTab.value === 'all') target = photosSentinelRef.value
+  if (!target) return
   observer = new IntersectionObserver((entries) => {
-    const hit = entries.some((entry) => entry.isIntersecting)
-    if (hit && activeTab.value === 'all' && visibleCount.value < state.allPhotos.length) {
-      showMore()
+    if (!entries.some((entry) => entry.isIntersecting)) return
+    if (activeTab.value === 'albums') {
+      if (state.albumsPagination?.hasMore && !state.albumsLoadingMore && !state.albumsMoreError) loadMoreAlbums()
+    } else if (activeTab.value === 'all') {
+      if (state.allPhotosPagination?.hasMore && !state.allPhotosLoadingMore && !state.allPhotosMoreError) loadMorePhotos()
     }
   }, { rootMargin: '320px 0px' })
-  observer.observe(sentinelRef.value)
+  observer.observe(target)
 }
 
-watch([activeTab, sentinelRef], async () => {
-  await nextTick()
-  setupObserver()
-})
-
-watch(() => state.allPhotos.length, () => {
-  if (visibleCount.value > state.allPhotos.length) visibleCount.value = Math.max(PAGE_SIZE, state.allPhotos.length)
-})
+watch(
+  [activeTab, albumsSentinelRef, photosSentinelRef, () => state.albums.length, () => state.allPhotos.length],
+  async () => {
+    await nextTick()
+    setupObserver()
+  }
+)
 
 onMounted(() => {
-  if (activeTab.value === 'all') refreshAllPhotos()
+  if (activeTab.value === 'all' && !state.allPhotosLoaded && !state.allPhotosLoading) refreshAllPhotos()
+  if (activeTab.value === 'albums' && !state.albumsLoaded && !state.albumsLoading) refreshAlbums()
   if (activeTab.value === 'trash') loadTrash()
   setupObserver()
 })
@@ -387,9 +485,29 @@ onBeforeUnmount(() => {
 
 .pane-more {
   display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
   padding: 28px 0 4px;
   min-height: 44px;
+}
+
+.pane-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--r-card);
+  background: var(--c-burgundy-50);
+  color: var(--c-burgundy-800);
+  font-size: 13px;
+}
+
+.photo-tile__albums {
+  color: rgba(250, 247, 243, 0.9);
+  font-weight: var(--fw-medium);
 }
 
 .pane-more__count {
