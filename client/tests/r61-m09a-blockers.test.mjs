@@ -82,6 +82,8 @@ test('A1 并发冲突：409 带 currentVersion 时刷新版本重试一次并成
   let first = true
   const { calls } = setup({
     albumsApi: {
+      // M09-A.1：409 后重新获取相册真实状态（版本已变为 12），不直接信冲突体
+      getAlbum: async (id) => dataBody({ id: Number(id), name: 'A', version: first ? 7 : 12 }),
       removeAlbumPhoto: async (albumId, itemId, payload) => {
         if (first) {
           first = false
@@ -191,4 +193,94 @@ test('A3 已上传待保存：先重试保存引用，失败阻止退出不走�
   assert.equal(r.ok, false)
   assert.equal(confirmCalled, false)
   assert.equal(r.blocked[0].blockReason, 'retry-save-reference-failed')
+})
+
+/* M09-A.1 版本安全补修 */
+test('A1.1 版本缺失/非法：重新获取仍无效时不发送删除请求', async () => {
+  for (const bad of [undefined, null, '', 0, -1, 1.5, 'x']) {
+    const { calls } = setup({ albumsApi: {
+      getAlbum: async (id) => dataBody({ id: Number(id), name: 'A', version: bad })
+    } })
+    const r = await removePhotos(1, [{ id: 1 }, { id: 2 }])
+    assert.equal(r.removed, 0)
+    assert.equal(r.failed.length, 2)
+    assert.equal(removeCalls(calls).length, 0, `version=${String(bad)} 不得发删除请求`)
+  }
+})
+
+test('A1.1 响应缺版本：重新获取真实版本后才继续下一项，不自行推算', async () => {
+  let getCount = 0
+  const { calls } = setup({ albumsApi: {
+    getAlbum: async (id) => dataBody({ id: Number(id), name: 'A', version: ++getCount === 1 ? 7 : 20 }),
+    removeAlbumPhoto: async (albumId, itemId, payload) =>
+      itemId === 1 ? dataBody({ id: 1 }) : dataBody({ id: 2 }, { album: { id: 1, version: 21 } })
+  } })
+  const r = await removePhotos(1, [{ id: 1 }, { id: 2 }])
+  assert.equal(r.removed, 2)
+  assert.deepEqual(removeCalls(calls).map((c) => c[3].baseVersion), [7, 20])
+})
+
+test('A1.1 连续409冲突：确认类型重取状态验证归属后最多重试一次', async () => {
+  const conflict = () => { const e = new Error('conflict'); e.status = 409; e.reason = 'version-conflict'; return e }
+  const { calls } = setup({ albumsApi: {
+    getAlbum: async (id) => dataBody({ id: Number(id), name: 'A', version: 9 }),
+    removeAlbumPhoto: async () => { throw conflict() }
+  } })
+  const r = await removePhotos(1, [{ id: 1 }])
+  assert.equal(r.removed, 0); assert.equal(r.failed.length, 1)
+  assert.equal(removeCalls(calls).length, 2, '首次+重试一次，不得循环')
+})
+
+test('A1.1 409但照片已不在相册：不重试删除', async () => {
+  const { calls } = setup({ albumsApi: {
+    getAlbum: async (id) => dataBody({ id: Number(id), name: 'A', version: 9 }),
+    listAlbumPhotos: async () => listBody([{ id: 2 }], 1),
+    removeAlbumPhoto: async () => { const e = new Error('c'); e.status = 409; e.reason = 'version-conflict'; throw e }
+  } })
+  const r = await removePhotos(1, [{ id: 1 }])
+  assert.equal(r.failed.length, 1)
+  assert.equal(removeCalls(calls).length, 1)
+})
+
+test('A1.1 非版本冲突409/异常响应：不重试、记失败', async () => {
+  const { calls } = setup({ albumsApi: {
+    removeAlbumPhoto: async () => { const e = new Error('other'); e.status = 409; e.reason = 'family-mismatch'; throw e }
+  } })
+  await loadDetail(1, 1)
+  const r = await removePhotos(1, [{ id: 1 }])
+  assert.equal(r.failed.length, 1)
+  assert.equal(removeCalls(calls).length, 1)
+  const s2 = setup({ albumsApi: { removeAlbumPhoto: async () => ({ success: false, message: 'boom' }) } })
+  await loadDetail(1, 1)
+  const r2 = await removePhotos(1, [{ id: 1 }])
+  assert.equal(r2.removed, 0); assert.equal(r2.failed[0].error, 'boom')
+  assert.equal(removeCalls(s2.calls).length, 1)
+})
+
+test('A1.1 删除中切换家庭：立即停手标 stale，不向新家庭继续删除', async () => {
+  let familyId = '10'
+  const calls = []
+  __setAlbumStoreDepsForTest({
+    storage: {
+      sessionEpoch: 1, currentUser: () => ({ id: 1 }),
+      getActiveFamilyId: () => familyId, isIsolationBlocked: () => false,
+      onSessionInvalidated: () => {}
+    },
+    albumsApi: {
+      getAlbum: async (id) => dataBody({ id: Number(id), name: 'A', version: 7 }),
+      listAlbumPhotos: async () => listBody([{ id: 1 }, { id: 2 }], 2),
+      removeAlbumPhoto: async (albumId, itemId, payload) => {
+        calls.push([itemId, payload])
+        familyId = '20'
+        return dataBody({ id: itemId }, { album: { id: 1, version: 8 } })
+      }
+    },
+    apiRequest: { post: async () => dataBody({}) },
+    familyAPI: { get: async () => ({ success: true, family: { id: 10 }, role: 'owner' }) }
+  })
+  resetAlbumState(); syncIdentity()
+  const r = await removePhotos(1, [{ id: 1 }, { id: 2 }])
+  assert.equal(r.stale, true)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][1].expectedFamilyId, 10)
 })

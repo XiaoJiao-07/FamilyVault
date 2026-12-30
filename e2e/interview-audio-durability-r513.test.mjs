@@ -979,27 +979,40 @@ async function runSwitchDuringUpload(label, releaseWithError) {
     const aJobId = draftA.pendingJobs[0].id
     assert.ok(aJobId, '切换前 A 家庭应已写入草稿任务')
 
-    // SPA 内切换：采访页 -> 首页 -> 退出 -> 登录 B 家庭账号 -> 进入采访页（页面不整页刷新，旧异步任务仍会返回）
+    // M09-A.1 场景一：上传中路由离开必须被 onBeforeRouteLeave 守卫阻止（独立验证，
+    // 不再用旧流程强行 waitForURL 首页——那正是守卫要拦的行为）。
     await page.locator('.van-nav-bar__left').click()
-    await page.waitForURL((u) => u.pathname === '/', { timeout: 10000 })
-    await page.getByRole('button', { name: '退出', exact: true }).click()
-    await page.waitForURL((u) => u.pathname === '/login', { timeout: 15000 })
-    await loginUI(page, userB)
-    await page.locator('.van-tabbar-item', { hasText: '采访' }).click()
-    await page.locator('.interview-page').waitFor({ state: 'visible', timeout: 10000 })
+    await page.getByText('录音正在上传处理中，请等它完成后再离开').waitFor({ state: 'visible', timeout: 5000 })
     await page.waitForTimeout(400)
+    assert.equal(new URL(page.url()).pathname, '/interview', `${label}：上传中离开应被守卫阻止并留在采访页`)
+    const draftAfterBlock = await storedDraft(page)
+    assert.ok(draftAfterBlock?.pendingJobs?.some((j) => j.id === aJobId),
+      `${label}：守卫阻止后 A 的待上传任务应仍在草稿中`)
 
-    assert.equal(await page.locator('.draft-banner').count(), 0, `${label}：B 家庭进入采访页不应出现 A 的草稿`)
-    assert.equal(await page.locator('.message-item').count(), 0, `${label}：B 家庭不应看到 A 的对话`)
-    assert.equal(await page.locator('.add-section').count(), 1, `${label}：B 家庭应处于全新采访设置页`)
-    assert.equal(await page.locator('.start-section').count(), 0, `${label}：B 家庭不应带入 A 的采访对象`)
+    // M09-A.1 场景二：经真实支持的跨标签页账号切换使本页会话失效。
+    // 第二标签页退出 A、登录 B（共享存储触发 storage-event/sessionSync），
+    // 本页旧上传任务仍被 gate 挂起，稍后放行验证迟到返回的隔离。
+    const page2 = await newPage(context)
+    await page2.goto(`${base}/`, { waitUntil: 'domcontentloaded' })
+    await page2.getByRole('button', { name: '退出', exact: true }).click()
+    await page2.waitForURL((u) => u.pathname === '/login', { timeout: 15000 })
+    await loginUI(page2, userB)
+    await page2.locator('.van-tabbar-item', { hasText: '采访' }).click()
+    await page2.locator('.interview-page').waitFor({ state: 'visible', timeout: 10000 })
+    await page2.waitForTimeout(400)
+
+    assert.equal(await page2.locator('.draft-banner').count(), 0, `${label}：B 家庭进入采访页不应出现 A 的草稿`)
+    assert.equal(await page2.locator('.message-item').count(), 0, `${label}：B 家庭不应看到 A 的对话`)
+    assert.equal(await page2.locator('.add-section').count(), 1, `${label}：B 家庭应处于全新采访设置页`)
+    assert.equal(await page2.locator('.start-section').count(), 0, `${label}：B 家庭不应带入 A 的采访对象`)
 
     // 放行旧上传，让旧异步任务在 B 已登录后返回
     releaseUpload()
     await page.waitForTimeout(2600)
 
-    assert.equal(await page.locator('.draft-banner').count(), 0, `${label}：旧异步任务返回后 B 仍不应出现 A 的草稿`)
-    assert.equal(await page.locator('.message-item').count(), 0, `${label}：旧异步任务返回后 B 不应出现 A 的消息`)
+    assert.equal(await page2.locator('.draft-banner').count(), 0, `${label}：旧异步任务返回后 B 仍不应出现 A 的草稿`)
+    assert.equal(await page2.locator('.message-item').count(), 0, `${label}：旧异步任务返回后 B 不应出现 A 的消息`)
+    assert.equal(await page2.locator('.add-section').count(), 1, `${label}：旧异步任务返回后 B 仍应是全新采访设置页`)
     const bStorage = await page.evaluate((fid) => {
       const prefix = `familyvault_s_${fid}_`
       const out = {}
@@ -1014,6 +1027,7 @@ async function runSwitchDuringUpload(label, releaseWithError) {
     assert.ok(!Object.keys(bStorage).some((k) => k.endsWith('_interview_draft')), `${label}：B 不应有采访草稿`)
     assert.ok(!blob.includes('奶奶'), `${label}：B 的本地作用域不应出现 A 的采访对象/草稿内容`)
     assert.deepEqual(page.errors, [], `页面不应有未捕获错误：${page.errors.join('; ')}`)
+    assert.deepEqual(page2.errors, [], `B 页面不应有未捕获错误：${page2.errors.join('; ')}`)
   } finally {
     await context.close()
   }
