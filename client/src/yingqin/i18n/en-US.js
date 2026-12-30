@@ -230,6 +230,9 @@ export default {
   'album.loadingMore': 'Loading…',
   'album.membersOnlyHint': 'Only the family owner can delete an album',
   'album.versionConflict': 'Another member just updated this album. It has been refreshed — please try again.',
+  'album.batchRemoveFailed': '{failed} photos could not be removed and stay selected — please retry',
+  'album.coverFailed': 'Could not set the cover. Please try again.',
+  'album.saveFailed': 'Could not save. Please try again.',
 
   /* ------------------------------ Viewer ------------------------------ */
   'viewer.prev': 'Previous photo',
@@ -303,6 +306,8 @@ export default {
   'upload.similarMetadataKept': '"{name}" shares a name but has different content; kept as a new photo',
   'upload.unverifiedMetadataKept': '"{name}" shares a name with a queued file and content could not be verified; kept for your review',
   'upload.skipRetry': 'Remove failed',
+  'upload.retryStale': 'This file belongs to a previous family or account and was stopped — please choose it again',
+  'upload.rejectedSummary': '{count} invalid files were skipped (see queue for reasons)',
 
   /* ------------------------------ Members ------------------------------ */
   'members.title': 'Family',
@@ -417,6 +422,7 @@ export default {
   'trash.photoCount': '{count} photos',
   'trash.deletedAlbumBadge': 'Album deleted',
   'trash.memberCannotRestoreAlbum': 'Only the family owner can restore albums',
+  'trash.restoreFailed': 'Restore failed. Please try again.',
   'trash.summary': '{albums} albums · {items} photos',
 
   /* ------------------------------ Memories (mobile) ------------------------------ */

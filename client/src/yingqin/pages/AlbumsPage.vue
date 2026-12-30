@@ -24,6 +24,7 @@
       <span class="yq-planned">{{ t('albums.aiClassify') }} · {{ t('nav.comingSoon') }}</span>
     </div>
     <input v-model.trim="query" class="yq-search" type="search" :placeholder="t('albums.searchPlaceholder')" />
+    <p v-if="notice" class="yq-notice" role="status">{{ notice }}</p>
 
     <LoadingState v-if="loading" />
     <ErrorState v-else-if="error" :title="t('albums.loadFailed')" :desc="error" :retry-text="t('common.retry')" @retry="reload" />
@@ -36,7 +37,11 @@
           <small>{{ t('albums.cardPhotoCount', { count: a.itemCount || 0 }) }}</small>
         </RouterLink>
       </div>
-      <button v-if="albumState.albums.length < albumState.albumsTotal" type="button" class="yq-btn" @click="moreAlbums">
+      <p v-if="albumState.pageErrors.albums" class="yq-notice" role="alert">
+        {{ t('albums.loadMoreFailed') }}
+        <button type="button" class="yq-btn" @click="moreAlbums">{{ t('common.retry') }}</button>
+      </p>
+      <button v-else-if="albumState.albums.length < albumState.albumsTotal" type="button" class="yq-btn" @click="moreAlbums">
         {{ t('albums.loadMore') }}
       </button>
     </template>
@@ -50,7 +55,11 @@
           </button>
         </div>
       </section>
-      <button v-if="albumState.allPhotos.length < albumState.allPhotosTotal" type="button" class="yq-btn" @click="morePhotos">
+      <p v-if="albumState.pageErrors.allPhotos" class="yq-notice" role="alert">
+        {{ t('albums.photosLoadMoreFailed') }}
+        <button type="button" class="yq-btn" @click="morePhotos">{{ t('common.retry') }}</button>
+      </p>
+      <button v-else-if="albumState.allPhotos.length < albumState.allPhotosTotal" type="button" class="yq-btn" @click="morePhotos">
         {{ t('albums.loadMore') }}
       </button>
     </template>
@@ -74,7 +83,7 @@ import { theme, toggleTheme } from '../theme.js'
 import { t } from '../i18n/index.js'
 
 const tab = ref('albums'); const query = ref(''); const loading = ref(true)
-const error = ref(''); const busy = ref(false); const creating = ref(false)
+const error = ref(''); const notice = ref(''); const busy = ref(false); const creating = ref(false)
 const newName = ref(''); const newDesc = ref('')
 const viewer = reactive({ open: false, items: [], index: 0 })
 const visibleAlbums = computed(() => filterAlbums(albumState.albums, query.value))
@@ -87,12 +96,12 @@ async function reload() {
   catch (e) { error.value = e?.message || 'load-failed' }
   finally { loading.value = false }
 }
-async function moreAlbums() { await loadAlbums(albumState.albumsPage + 1) }
-async function morePhotos() { await loadAllPhotos(albumState.allPhotosPage + 1) }
+async function moreAlbums() { try { await loadAlbums(albumState.albumsPage + 1) } catch { /* pageErrors 已记录 */ } }
+async function morePhotos() { try { await loadAllPhotos(albumState.allPhotosPage + 1) } catch { /* pageErrors 已记录 */ } }
 async function submitCreate() {
   busy.value = true
   try { await createAlbum(newName.value, newDesc.value); creating.value = false; newName.value = ''; newDesc.value = '' }
-  catch (e) { error.value = e?.message || 'create-failed' }
+  catch (e) { notice.value = e?.message || t('album.saveFailed') }
   finally { busy.value = false }
 }
 function openViewer(photo) {
@@ -125,5 +134,6 @@ onMounted(reload)
 .yq-card__cover{aspect-ratio:4/3;border-radius:var(--r-photo);overflow:hidden}
 .yq-photo{border:0;padding:0;background:none;cursor:pointer;aspect-ratio:1;border-radius:var(--r-photo);overflow:hidden}
 .yq-group{font-size:var(--fs-h3);margin:28px 0 14px}
+.yq-notice{color:var(--c-warning);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 @media (max-width:767px){.yq-page{padding:20px 16px}.yq-grid--albums{grid-template-columns:repeat(2,1fr);gap:12px}.yq-grid--photos{grid-template-columns:repeat(3,1fr);gap:6px}}
 </style>

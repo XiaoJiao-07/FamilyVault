@@ -50,10 +50,24 @@ async function bootstrap() {
     console.error('[yingqin] 新界面初始化失败:', err)
     const el = document.getElementById('app')
     if (el) {
-      el.innerHTML = '<div style="padding:48px 24px;font-family:system-ui,sans-serif;text-align:center">'
-        + '<h1 style="font-size:20px">新界面初始化失败</h1>'
-        + '<p style="color:#666">资源加载未完成，已停止进入不完整界面。请检查网络后重试。</p>'
-        + '<button onclick="location.reload()" style="min-height:44px;padding:8px 24px;border:0;border-radius:10px;background:#682337;color:#fff;cursor:pointer">重新加载</button></div>'
+      // P2-02：不用内联 onclick/style（CSP 不放宽）；类名样式在既有 theme.css，
+      // 事件走 addEventListener，文案走 textContent。
+      const wrap = document.createElement('div')
+      wrap.className = 'fv-init-error'
+      const title = document.createElement('h1')
+      title.className = 'fv-init-error__title'
+      title.textContent = '新界面初始化失败'
+      const desc = document.createElement('p')
+      desc.className = 'fv-init-error__desc'
+      desc.textContent = '资源加载未完成，已停止进入不完整界面。请检查网络后重试。'
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'fv-init-error__button'
+      button.textContent = '重新加载'
+      button.addEventListener('click', () => location.reload())
+      wrap.append(title, desc, button)
+      el.textContent = '' // replaceChildren 需 Chrome 86+，下限 Chrome 69 不可用
+      el.appendChild(wrap)
     }
     return
   }

@@ -13,15 +13,35 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'sr
 const read = (rel) => fs.readFileSync(path.join(SRC, rel), 'utf8')
 const tick = () => new Promise((r) => setTimeout(r, 5))
 
-test('M06 签名刷新期间切换照片：旧请求迟到返回被丢弃', async () => {
+test('M06 签名刷新三态：失效静默丢弃、成功回新链接（结构化结果）', async () => {
   const guard = createSignedImageGuard()
   let resolveOld
   const pending = guard.refresh('old.jpg', () => new Promise((r) => { resolveOld = r }))
   guard.next() // 切换照片
   resolveOld('https://signed/old')
-  assert.equal(await pending, null)
+  assert.deepEqual(await pending, { status: 'stale', url: null })
   const fresh = await guard.refresh('new.jpg', async () => 'https://signed/new')
-  assert.equal(fresh, 'https://signed/new')
+  assert.deepEqual(fresh, { status: 'ok', url: 'https://signed/new' })
+})
+
+test('M06 签名刷新失败态：抛错/空链接都返回 failed 供占位重试，失效后失败仍是 stale', async () => {
+  const guard = createSignedImageGuard()
+  const thrown = await guard.refresh('a.jpg', async () => { throw new Error('sign-down') })
+  assert.equal(thrown.status, 'failed')
+  assert.equal(thrown.url, null)
+  assert.match(thrown.error.message, /sign-down/)
+  const empty = await guard.refresh('a.jpg', async () => null)
+  assert.equal(empty.status, 'failed')
+  let rejectOld
+  const pending = guard.refresh('a.jpg', () => new Promise((_, rej) => { rejectOld = rej }))
+  guard.next()
+  rejectOld(new Error('late-failure'))
+  assert.deepEqual(await pending, { status: 'stale', url: null })
+  // MediaImage 失败占位带重试入口，失效不回写
+  const media = read('yingqin/components/MediaImage.vue')
+  assert.match(media, /viewer\.loadFailed/)
+  assert.match(media, /viewer\.retryLoad/)
+  assert.match(media, /result\.status === 'stale'/)
 })
 
 test('M06 组件销毁后签名回写被阻断', async () => {
@@ -30,7 +50,7 @@ test('M06 组件销毁后签名回写被阻断', async () => {
   const pending = guard.refresh('a.jpg', () => new Promise((r) => { resolveIt = r }))
   guard.invalidate() // onBeforeUnmount
   resolveIt('https://signed/a')
-  assert.equal(await pending, null)
+  assert.deepEqual(await pending, { status: 'stale', url: null })
   await tick()
 })
 

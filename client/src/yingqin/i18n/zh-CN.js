@@ -230,6 +230,9 @@ export default {
   'album.loadingMore': '正在加载…',
   'album.membersOnlyHint': '删除相册需要家庭创建者权限',
   'album.versionConflict': '相册刚被其他成员更新，已刷新最新内容，请再试一次',
+  'album.batchRemoveFailed': '{failed} 张照片移除失败，已保留选中，请重试',
+  'album.coverFailed': '设置封面失败，请重试',
+  'album.saveFailed': '保存失败，请重试',
 
   /* ------------------------------ 照片预览 ------------------------------ */
   'viewer.prev': '上一张',
@@ -303,6 +306,8 @@ export default {
   'upload.similarMetadataKept': '「{name}」名称相同但内容不同，已作为新照片保留',
   'upload.unverifiedMetadataKept': '「{name}」与队列中文件名称相同，无法核对内容，已保留请自行确认',
   'upload.skipRetry': '移除失败项',
+  'upload.retryStale': '该文件属于已切换的家庭或账号，已终止，请重新选择照片',
+  'upload.rejectedSummary': '{count} 个文件不合法，已跳过（见队列原因）',
 
   /* ------------------------------ 家庭成员 ------------------------------ */
   'members.title': '家庭成员',
@@ -417,6 +422,7 @@ export default {
   'trash.photoCount': '{count} 张照片',
   'trash.deletedAlbumBadge': '相册已删除',
   'trash.memberCannotRestoreAlbum': '只有家庭创建者可以恢复相册',
+  'trash.restoreFailed': '恢复失败，请重试',
   'trash.summary': '相册 {albums} 个 · 照片 {items} 张',
 
   /* ------------------------------ 记忆（移动端） ------------------------------ */

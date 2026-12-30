@@ -1,6 +1,7 @@
 <template>
   <section class="yq-trash">
     <p class="yq-trash__hint">{{ owner ? t('trash.ownerHint') : t('trash.memberHint') }}</p>
+    <p v-if="notice" class="yq-trash__notice" role="status">{{ notice }}</p>
     <LoadingState v-if="loading" />
     <ErrorState v-else-if="error" :title="t('albums.loadFailed')" :desc="error" :retry-text="t('common.retry')" @retry="reload" />
     <EmptyState v-else-if="!albumState.trash.albums.length && !albumState.trash.items.length"
@@ -43,7 +44,7 @@ import ErrorState from '../components/ErrorState.vue'
 import { albumState, loadTrash, loadRole, isOwner, restoreTrashAlbum, restoreTrashItem } from './albumStore.js'
 import { t } from '../i18n/index.js'
 
-const loading = ref(true); const error = ref(''); const busy = ref('')
+const loading = ref(true); const error = ref(''); const notice = ref(''); const busy = ref('')
 const owner = computed(() => isOwner())
 async function reload() {
   loading.value = true; error.value = ''
@@ -51,13 +52,24 @@ async function reload() {
   catch (e) { error.value = e?.message || 'load-failed' }
   finally { loading.value = false }
 }
-async function restoreAlbum(a) { busy.value = `a-${a.id}`; try { await restoreTrashAlbum(a.id) } finally { busy.value = '' } }
-async function restoreItem(item) { busy.value = `i-${item.id}`; try { await restoreTrashItem(item.albumId, item.id) } finally { busy.value = '' } }
+async function restoreAlbum(a) {
+  busy.value = `a-${a.id}`; notice.value = ''
+  try { await restoreTrashAlbum(a.id); notice.value = t('trash.restoredAlbumToast', { name: a.name }) }
+  catch (e) { notice.value = e?.message || t('trash.restoreFailed') }
+  finally { busy.value = '' }
+}
+async function restoreItem(item) {
+  busy.value = `i-${item.id}`; notice.value = ''
+  try { await restoreTrashItem(item.albumId, item.id); notice.value = t('trash.restoredPhotoToast') }
+  catch (e) { notice.value = e?.message || t('trash.restoreFailed') }
+  finally { busy.value = '' }
+}
 onMounted(reload)
 </script>
 
 <style scoped>
 .yq-trash__hint{color:var(--c-ink-2)}
+.yq-trash__notice{color:var(--c-warning)}
 .yq-trash__list{list-style:none;padding:0}
 .yq-trash__list li{display:flex;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--c-line)}
 .yq-trash__thumb{width:64px;height:64px;border-radius:var(--r-photo);overflow:hidden;flex:none}
