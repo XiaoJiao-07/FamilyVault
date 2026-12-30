@@ -125,21 +125,6 @@
           <p v-else class="rail-empty">{{ t('muse.anniEmpty') }}</p>
         </div>
 
-        <div class="block block-members">
-          <h3><Icon name="users" :size="17" />{{ t('home.membersTitle') }}
-            <RouterLink class="rail-more" to="/about">{{ t('home.membersManage') }}</RouterLink>
-          </h3>
-          <ul v-if="membersPreview.length" class="members">
-            <li v-for="m in membersPreview" :key="m.userId">
-              <span class="member-avatar">{{ initials(m.displayName || m.username) }}</span>
-              <span class="member-text">
-                <b>{{ m.displayName || m.username }}<em v-if="Number(m.userId) === Number(currentUserId)">{{ t('members.you') }}</em></b>
-                <span>{{ m.role === 'owner' ? t('role.owner') : t('role.member') }}</span>
-              </span>
-            </li>
-          </ul>
-          <p v-else class="rail-empty">{{ t('home.membersEmpty') }}</p>
-        </div>
 
         <div class="block block-ai">
           <div class="ai-card" aria-disabled="true">

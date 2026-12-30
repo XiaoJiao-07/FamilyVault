@@ -7,10 +7,6 @@
         <BrandMark variant="light" :size="34" />
         <span class="yq-wordmark">{{ BRAND.brandName }}<small>{{ BRAND.brandChineseName }}</small></span>
       </RouterLink>
-      <div v-if="familyName" class="yq-family">
-        <span class="yq-family__badge">{{ initials(familyName) }}</span>
-        <span class="yq-family__text"><strong>{{ familyName }}</strong><small>{{ roleLabel }}</small></span>
-      </div>
       <nav class="yq-nav" :aria-label="t('nav.home')">
         <RouterLink v-for="item in PRIMARY_NAV" :key="item.to" :to="item.to"
           class="yq-nav__link" :class="{ 'is-active': isNavActive(item, route.path) }">
@@ -42,10 +38,12 @@
         <RouterLink to="/" class="yq-topbar__brand" :aria-label="BRAND.brandName">
           <BrandMark variant="app" :size="26" />
         </RouterLink>
+        <button v-if="canGoBack" type="button" class="yq-icon-btn" aria-label="返回" @click="router.back()"><Icon name="chevronLeft" :size="20" /></button>
         <span class="yq-topbar__title">{{ pageTitle }}</span>
         <RouterLink to="/search" class="yq-search" :aria-label="t('nav.openSearch')">
           <Icon name="search" :size="18" /><span>{{ t('search.placeholder') }}</span>
         </RouterLink>
+        <span v-if="familyName" class="yq-topbar__family">{{ familyName }}</span>
         <span class="yq-topbar__spacer" />
         <RouterLink to="/search" class="yq-icon-btn yq-search-icon" :aria-label="t('nav.openSearch')">
           <Icon name="search" :size="20" />
@@ -101,6 +99,7 @@ const familyName = computed(() => idState.familyName)
 const userName = computed(() => idState.userName)
 const roleLabel = computed(() => (idState.role === 'owner' ? t('role.owner') : t('role.member')))
 const pageTitle = computed(() => route.meta?.title || t('nav.home'))
+const canGoBack = computed(() => !['/', '/yingqin/albums', '/yingqin/memory', '/yingqin/me'].includes(route.path))
 let unsubscribe = null
 onMounted(() => {
   identity.refresh()
@@ -119,6 +118,7 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   border-bottom:1px solid var(--c-line)}
 .yq-topbar__title{font-weight:var(--fw-semibold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .yq-topbar__spacer{flex:1}
+.yq-topbar__family{color:var(--c-ink-2);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
 .yq-search{display:none}
 .yq-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;
   border:0;border-radius:var(--r-btn);background:transparent;color:var(--c-ink-2);cursor:pointer;text-decoration:none}

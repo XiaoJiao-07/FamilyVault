@@ -14,8 +14,10 @@ export async function installYingqinUi(app, { enabled = isYingqinUiEnabled() } =
     import('./i18n/index.js'),
     import('./theme.js'),
     import('./tokens.css'),
-    import('./base.css')
+    import('./base.css'),
+    import('./unify.css')
   ])
+  document.documentElement.dataset.yingqin = '1'
   setLocale(detectLocale(), { persist: false })
   initTheme()
   app.config.globalProperties.$t = t

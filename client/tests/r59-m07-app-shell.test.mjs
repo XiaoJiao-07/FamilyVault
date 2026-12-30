@@ -14,7 +14,12 @@ const CLIENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (rel) => fs.readFileSync(path.join(CLIENT, rel), 'utf8')
 
 test('M07 桌面导航覆盖全部既有功能且复用既有路由', () => {
+  // M11：桌面一级导航收敛为原稿九项，年轮/传家宝/地点收纳记忆中心，搜索在顶栏，均真实可达
+  const memory = read('src/yingqin/pages/MemoryPage.vue')
+  const shell = read('src/yingqin/shell/AppShell.vue')
   const tos = [...PRIMARY_NAV, ...SECONDARY_NAV].map((i) => i.to)
+    .concat(['/timeline', '/heirloom', '/places'].filter((p) => memory.includes(`to: '${p}'`)))
+    .concat(shell.includes('to="/search"') ? ['/search'] : [])
   for (const p of ['/', '/yingqin/albums', '/interview', '/stories', '/graph', '/map',
     '/capsule', '/timeline', '/heirloom', '/archive', '/places', '/about',
     '/yingqin/albums/trash', '/search']) assert.ok(tos.includes(p), p)

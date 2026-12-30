@@ -1,0 +1,56 @@
+/* M11 全应用视觉统一：仅集成开关开启时由 install.js 加载。
+   把旧业务页的 --fv-* / --van-* 令牌整体映射到方案 B 设计令牌，
+   消除米黄纸面/橘红按钮/复古渐变，不改任何业务逻辑与 DOM 结构。
+   作用域 html[data-yingqin="1"]，开关关闭时本文件不加载、旧版不变。 */
+html[data-yingqin="1"]{
+  --fv-paper:#F8F8F7; --fv-paper-deep:#F2F2F0; --fv-surface:#FFFFFF; --fv-surface-soft:#FFFFFF;
+  --fv-surface-cream:#FFFFFF; --fv-paper-glow:#FFFFFF;
+  --fv-ink:#1D1D1F; --fv-ink-2:#4E4E52; --fv-ink-3:#737377; --fv-ink-4:#9A9AA0; --fv-ink-soft:#4E4E52;
+  --fv-border:#ECECEF; --fv-border-soft:#F0F0F3; --fv-border-cream:#ECECEF; --fv-border-warm:#F3E8EC;
+  --fv-primary:#682337; --fv-primary-deep:#501A28; --fv-primary-soft:#F3E8EC;
+  --fv-brass:#C5A675; --fv-brass-soft:#F3E8EC; --fv-success:#287A55;
+  --fv-interview:#682337; --fv-interview-soft:#F3E8EC;
+  --fv-graph:#682337; --fv-graph-soft:#F3E8EC;
+  --fv-map:#682337; --fv-map-soft:#F3E8EC;
+  --fv-capsule:#682337; --fv-capsule-soft:#F3E8EC;
+  --fv-heirloom:#682337; --fv-heirloom-soft:#F3E8EC;
+  --fv-timeline:#682337; --fv-timeline-soft:#F3E8EC;
+  --fv-gradient-banner:linear-gradient(160deg,#682337 0%,#501A28 100%);
+  --fv-gradient-cta:linear-gradient(135deg,#823249 0%,#682337 100%);
+  --fv-gradient-quote:linear-gradient(140deg,#FAF4F6 0%,#F3E8EC 100%);
+  --fv-shadow:0 10px 28px rgba(29,29,31,.09),0 2px 6px rgba(29,29,31,.04);
+  --fv-shadow-sm:0 1px 2px rgba(29,29,31,.04);
+  --fv-font-serif:'Noto Sans SC',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
+  --van-primary-color:#682337; --van-background:#F8F8F7; --van-background-2:#FFFFFF; --van-background-3:#FFFFFF;
+  --van-text-color:#1D1D1F; --van-text-color-2:#737377; --van-text-color-3:#9A9AA0;
+  --van-border-color:#ECECEF; --van-active-color:rgba(104,35,55,.06);
+  --van-cell-background:#FFFFFF; --van-cell-text-color:#1D1D1F;
+  --van-button-primary-background:#682337; --van-button-primary-border-color:#682337;
+  --van-tabbar-background:#FFFFFF; --van-tabbar-item-active-color:#682337;
+  --van-nav-bar-background:#FFFFFF; --van-nav-bar-title-text-color:#1D1D1F;
+  --van-nav-bar-icon-color:#4E4E52; --van-nav-bar-text-color:#682337;
+  --van-tabs-bottom-bar-color:#682337; --van-tag-primary-color:#682337;
+  --van-loading-spinner-color:#682337; --van-popup-background:#FFFFFF;
+  --van-overlay-background:rgba(20,12,14,.55); --van-toast-background:rgba(29,29,31,.9);
+}
+html[data-yingqin="1"][data-theme="dark"]{
+  --fv-paper:#171416; --fv-paper-deep:#1D191C; --fv-surface:#211D20; --fv-surface-soft:#211D20;
+  --fv-surface-cream:#211D20; --fv-paper-glow:#211D20;
+  --fv-ink:#F5F0F2; --fv-ink-2:#CFC4CA; --fv-ink-3:#A99BA2; --fv-ink-4:#8A7B83; --fv-ink-soft:#CFC4CA;
+  --fv-border:#332C31; --fv-border-soft:#2A2328; --fv-border-cream:#332C31; --fv-border-warm:#4A3540;
+  --fv-primary:#D98AA0; --fv-primary-deep:#F0B9C8; --fv-primary-soft:#33222A;
+  --fv-gradient-quote:linear-gradient(140deg,#2A1D23 0%,#33222A 100%);
+  --van-background:#171416; --van-background-2:#211D20; --van-background-3:#211D20;
+  --van-text-color:#F5F0F2; --van-text-color-2:#A99BA2; --van-border-color:#332C31;
+  --van-cell-background:#211D20; --van-cell-text-color:#F5F0F2;
+  --van-button-primary-background:#823249; --van-button-primary-border-color:#823249;
+  --van-tabbar-background:#1D191C; --van-nav-bar-background:#1D191C;
+  --van-nav-bar-title-text-color:#F5F0F2; --van-popup-background:#211D20;
+}
+html[data-yingqin="1"] body{background:var(--fv-paper);color:var(--fv-ink)}
+/* 统一框架内旧页自带标题栏与顶栏重复：隐藏旧 nav-bar，返回由 AppShell 顶栏承担 */
+html[data-yingqin="1"] .yq-shell .van-nav-bar{display:none}
+/* 旧页内容宽度：桌面不拉满、不贴边 */
+@media (min-width:1024px){
+  html[data-yingqin="1"] .yq-content>*{max-width:1180px;margin-left:auto;margin-right:auto}
+}

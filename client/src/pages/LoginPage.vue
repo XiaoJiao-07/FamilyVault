@@ -33,7 +33,7 @@
           <circle cx="45.5" cy="88.5" r="1.8" fill="#9E3626" />
           <circle cx="54.5" cy="88.5" r="1.8" fill="#9E3626" />
         </svg>
-        <h1 class="brand-title">家史馆</h1>
+        <h1 class="brand-title">映亲 Yingqin</h1>
         <p class="brand-en">FAMILY VAULT</p>
         <p class="brand-slogan">趁老人还能说，把家族故事留下来</p>
       </header>
@@ -119,7 +119,7 @@
             :loading="submitting"
             loading-text="登录中…"
           >
-            进入家史馆
+            进入映亲
           </van-button>
 
           <p class="inline-tip">

@@ -456,7 +456,6 @@ export default {
 
   /* ------------------------------ 记忆（移动端） ------------------------------ */
   'memory.title': '记忆',
-  'memory.subtitle': '{family} · 共同书写的家庭记忆',
   'memory.membersDesc': '查看家庭成员与每个人的贡献',
   'memory.graphDesc': '家族成员与关系图谱',
   'memory.capsuleDesc': '写给未来的信与重要日子',

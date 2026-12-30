@@ -456,7 +456,6 @@ export default {
 
   /* ------------------------------ Memories (mobile) ------------------------------ */
   'memory.title': 'Memories',
-  'memory.subtitle': '{family} · a family story written together',
   'memory.membersDesc': 'See everyone and what they have contributed',
   'memory.graphDesc': 'Family members and relationships',
   'memory.capsuleDesc': 'Letters to the future and important dates',

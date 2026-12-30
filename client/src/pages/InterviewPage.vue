@@ -21,7 +21,7 @@
     <!-- 采访完成页：先让人看到「已经收好了」，再问年份 -->
     <div v-if="finishedInfo" class="finish-section">
       <div class="finish-seal">收</div>
-      <h2 class="finish-title">这段，收进家史馆了</h2>
+      <h2 class="finish-title">这段，收进映亲了</h2>
       <p class="finish-sub">已经存进「故事记录」，家人打开就能读到原话。</p>
       <p class="finish-save" :class="{ 'is-warn': syncFailed }">
         <van-icon name="passed" />
@@ -2103,10 +2103,10 @@ const shareSession = () => {
   if (!currentSession.value) return
   const session = currentSession.value
 
-  const text = `我刚完成了对${session.interviewee.name}的采访，记录了${session.messages.length}条对话，快来 FamilyVault 看看！`
+  const text = `我刚完成了对${session.interviewee.name}的采访，记录了${session.messages.length}条对话，快来映亲看看！`
 
   if (navigator.share) {
-    navigator.share({ title: 'FamilyVault 采访记录', text })
+    navigator.share({ title: '映亲采访记录', text })
   } else {
     navigator.clipboard.writeText(text)
     showToast('已复制到剪贴板')

@@ -41,8 +41,8 @@
               <circle cx="54.5" cy="88.5" r="1.8" fill="#9E3626" />
             </svg>
           </div>
-          <h1 class="welcome-title">FamilyVault</h1>
-          <h2 class="welcome-subtitle">家史馆</h2>
+          <h1 class="welcome-title">Yingqin</h1>
+          <h2 class="welcome-subtitle">映亲</h2>
           <p class="welcome-desc">
             趁老人还能说<br>
             把家族故事永久保存
@@ -134,7 +134,7 @@
             让我们开始吧！
           </p>
           <van-button type="primary" block round size="large" @click="startUsing">
-            开始使用 FamilyVault
+            开始使用映亲
           </van-button>
         </div>
       </van-swipe-item>

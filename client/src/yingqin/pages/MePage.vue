@@ -40,6 +40,7 @@ import storage from '@/utils/storage'
 import { authAPI, familyAPI } from '@/utils/api'
 
 const ENTRIES = Object.freeze([
+  { to: '/yingqin/settings', icon: 'archive', label: 'nav.settings' },
   { to: '/about', icon: 'users', label: 'nav.members' },
   { to: '/yingqin/albums', icon: 'photos', label: 'nav.albums' },
   { to: '/interview', icon: 'sparkle', label: 'nav.interview' },
