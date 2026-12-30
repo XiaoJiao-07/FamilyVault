@@ -238,15 +238,39 @@
               preload="none"
               class="voice-audio"
             />
-            <!-- R51.2：原声上传失败时保留重试入口，不静默丢弃 -->
-            <div v-if="message.audioStatus === 'failed'" class="audio-retry-row">
-              <span class="audio-retry-text">原声未上传，已保留在本机</span>
+            <div v-if="message.audioStatus === 'text_only'" class="audio-dropped-note">原声未保留，仅保留文字</div>
+            <!-- R51.2 / R51.3：原声未完成时保留恢复入口；仅内存/本地失败时不得声称已可靠保存 -->
+            <div
+              v-else-if="message.audioStatus === 'failed'"
+              class="audio-retry-row"
+              :class="{ 'is-unsafe': !isAudioDurable(message) }"
+            >
+              <span v-if="!isAudioDurable(message)" class="audio-unsafe-text">
+                原声尚未可靠保存：{{ message.audioPersist === 'none' ? '本机持久化失败' : '浏览器无法写入本机存储' }}，当前仅暂存在本页内存；关闭或刷新页面可能丢失。
+              </span>
+              <span v-else-if="message.audioUploaded" class="audio-retry-text">原声已上传，记录待保存</span>
+              <span v-else class="audio-retry-text">原声未上传，已保留在本机</span>
+              <div class="audio-retry-actions">
+                <button
+                  type="button"
+                  class="audio-retry-btn"
+                  :disabled="retryingId === message.audioJobId"
+                  @click="retryAudio(message)"
+                >{{ retryingId === message.audioJobId ? '正在重试…' : (message.audioUploaded ? '重试保存记录' : '重试上传原声') }}</button>
+                <template v-if="!isAudioDurable(message)">
+                  <button type="button" class="audio-local-btn" @click="retryLocalSave(message)">重试保存到本机</button>
+                  <button type="button" class="audio-text-only-btn" @click="keepTextOnly(message)">仅保留文字</button>
+                </template>
+              </div>
+            </div>
+            <div v-else-if="message.audioStatus === 'done' && message.audioRecordSaved === false" class="audio-save-row">
+              <span class="audio-save-text">原声已上传，但记录尚未保存到本机</span>
               <button
                 type="button"
                 class="audio-retry-btn"
                 :disabled="retryingId === message.audioJobId"
                 @click="retryAudio(message)"
-              >{{ retryingId === message.audioJobId ? '正在重试…' : '重试上传原声' }}</button>
+              >{{ retryingId === message.audioJobId ? '正在重试…' : '重试保存记录' }}</button>
             </div>
             <div class="message-time">{{ message.time }}</div>
           </div>
@@ -401,7 +425,7 @@
             </div>
             <div class="message-content">
               <div class="message-bubble" :class="msg.role">{{ msg.text }}</div>
-              <!-- R51.2：历史记录里的原声可重新播放；未上传成功的可重试 -->
+              <!-- R51.2 / R51.3：历史记录里的原声可重新播放；未上传成功或未写回的可重试 -->
               <audio
                 v-if="detailAudioSrc(idx, msg)"
                 :src="detailAudioSrc(idx, msg)"
@@ -409,14 +433,26 @@
                 preload="none"
                 class="voice-audio"
               />
-              <div v-else-if="msg.audioStatus === 'failed'" class="audio-retry-row">
-                <span class="audio-retry-text">原声未上传，已保留在本机</span>
-                <button
-                  type="button"
-                  class="audio-retry-btn"
-                  :disabled="retryingId === msg.audioJobId"
-                  @click="retryAudio(msg, currentSession)"
-                >{{ retryingId === msg.audioJobId ? '正在重试…' : '重试上传原声' }}</button>
+              <div v-if="msg.audioStatus === 'text_only'" class="audio-dropped-note">原声未保留，仅保留文字</div>
+              <div
+                v-else-if="msg.audioStatus === 'failed' || (msg.audioStatus === 'done' && msg.audioRecordSaved === false)"
+                class="audio-retry-row"
+                :class="{ 'is-unsafe': msg.audioStatus === 'failed' && msg.audioPersist && msg.audioPersist !== 'indexeddb' }"
+              >
+                <span v-if="msg.audioStatus === 'failed' && msg.audioPersist && msg.audioPersist !== 'indexeddb'" class="audio-unsafe-text">
+                  原声尚未可靠保存：之前仅暂存在页面内存，可能已丢失。
+                </span>
+                <span v-else-if="msg.audioStatus === 'done'" class="audio-save-text">原声已上传，但记录尚未写回</span>
+                <span v-else-if="msg.audioUploaded" class="audio-retry-text">原声已上传，记录待保存</span>
+                <span v-else class="audio-retry-text">原声未上传，已保留在本机</span>
+                <div class="audio-retry-actions">
+                  <button
+                    type="button"
+                    class="audio-retry-btn"
+                    :disabled="retryingId === msg.audioJobId"
+                    @click="retryAudio(msg, currentSession)"
+                  >{{ retryingId === msg.audioJobId ? '正在重试…' : ((msg.audioUploaded || msg.audioStatus === 'done') ? '重试保存记录' : '重试上传原声') }}</button>
+                </div>
               </div>
               <div class="message-time">{{ msg.time }}</div>
             </div>
@@ -473,7 +509,7 @@
 </template>
 
 <script setup>
-import { useRouter } from 'vue-router'
+import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import speechRecognizer from '@/utils/speech'
@@ -488,7 +524,10 @@ import {
   savePendingAudio,
   loadPendingAudio,
   removePendingAudio,
-  clearPendingAudioForScope
+  clearPendingAudioForScope,
+  currentScope,
+  scopeMatches,
+  PERSISTENCE
 } from '@/utils/interviewDraft'
 import { interviewAPI } from '@/utils/api'
 import { cloudChat, getCloudSession } from '@/services/cloud'
@@ -551,10 +590,29 @@ const localSavedAt = ref(null) // 最近一次成功保存到本机的时间
 const syncStatus = ref('idle') // 本地存储的同步状态：idle | syncing | error | offline
 const lastSyncedAt = ref(null)
 const detailAudioUrls = ref({}) // 历史详情弹窗中按消息索引换取的可用音频地址
-const jobRecords = new Map() // jobId -> { blob, file, filename, duration, liveText }（原始录音只放内存 + IndexedDB）
+const jobRecords = new Map() // jobId -> { blob, file, filename, duration, liveText, persistence, uploaded }（原始录音只放内存 + IndexedDB）
 let activeTask = null // 正在进行的「停止录音 → 上传 → 转写」任务；结束采访前必须等它完成
 let draftStartedAt = null
 let unsubscribeSync = null
+let pageAlive = true // R51.3：组件卸载（切换账号/家庭会重新挂载页面）后，旧异步任务不得再写任何本地数据
+const END_WAIT_TIMEOUT_MS = 10000 // 结束采访等待上传任务的上限；超时保留现场供用户重试，不销毁录音
+
+// R51.3：原声仍未可靠保存（仅内存/本地持久化失败）的消息数量；>0 时拦截退出/刷新并明确警示
+const unsafeAudioMessages = computed(() =>
+  messages.value.filter((m) => m && m.role === 'user' && m.audioStatus === 'failed' && m.audioPersist !== PERSISTENCE.INDEXEDDB)
+)
+const unsafeAudioCount = computed(() => {
+  const ids = new Set(unsafeAudioMessages.value.map((m) => m.audioJobId))
+  const extra = pendingJobs.value.filter((j) => j && j.persistence && j.persistence !== PERSISTENCE.INDEXEDDB && !ids.has(j.id))
+  return unsafeAudioMessages.value.length + extra.length
+})
+
+// 原声是否已可靠保存到本机
+const isAudioDurable = (msg) => Boolean(msg) && msg.audioPersist === PERSISTENCE.INDEXEDDB
+const audioNeedsSave = (msg) => Boolean(msg) && (
+  msg.audioStatus === 'failed' ||
+  (msg.audioStatus === 'done' && msg.audioRecordSaved === false)
+)
 
 // 从 localStorage 加载采访历史
 const interviewSessions = ref(storage.get(STORAGE_KEYS.INTERVIEW_SESSIONS, []))
@@ -626,8 +684,36 @@ const formatDuration = (seconds) => {
 const saveInterviewees = () => storage.set(STORAGE_KEYS.INTERVIEWEES, interviewees.value)
 
 // ---------- R51.2 草稿 / 存储辅助 ----------
+const isSameActiveScope = (scopeAtStart) => {
+  if (!pageAlive) return false
+  if (!scopeAtStart) return true
+  return scopeMatches(currentScope(), scopeAtStart)
+}
+
+// 写入或更新一条待处理录音任务（元数据可写草稿；不含 Blob）
+const upsertPendingJob = (job, status, persistence) => {
+  if (!job || !job.id) return
+  const meta = {
+    id: job.id,
+    filename: job.filename || '',
+    duration: Number(job.duration) || 0,
+    liveText: job.liveText || '',
+    status: status || job.status || 'failed',
+    persistence: persistence || job.persistence || PERSISTENCE.NONE,
+    error: job.error || ''
+  }
+  const rest = pendingJobs.value.filter((j) => j && j.id !== job.id)
+  pendingJobs.value = [...rest, meta]
+}
+
+const removePendingJob = (jobId) => {
+  pendingJobs.value = pendingJobs.value.filter((j) => j && j.id !== jobId)
+}
+
 // 把当前未完成的采访写入本机草稿（仅本机、按家庭 + 用户隔离；不参与云端同步）
-const persistDraft = () => {
+// 返回是否真的写入成功；scopeAtStart 用于阻止切换账号/家庭后的旧异步任务写错作用域
+const persistDraft = (scopeAtStart) => {
+  if (scopeAtStart && !isSameActiveScope(scopeAtStart)) return false
   if (finishedInfo.value) return false
   if (!currentSessionId || !selectedInterviewee.value) return false
   if (!Array.isArray(messages.value) || messages.value.length === 0) return false
@@ -637,7 +723,8 @@ const persistDraft = () => {
     duration: j.duration || 0,
     liveText: j.liveText || '',
     error: j.error || '',
-    status: 'failed'
+    status: j.status || 'failed',
+    persistence: j.persistence || PERSISTENCE.NONE
   }))
   return saveDraft({
     sessionId: currentSessionId,
@@ -1005,96 +1092,87 @@ const stopDurationTimer = () => {
   }
 }
 
-// 上传并转写一段录音。失败时绝不静默丢弃：文字先留在会话，原声 Blob 仍在本机（内存 + IndexedDB），
-// 消息上标记 audioStatus='failed' 并提供重试；结束后仍可在历史详情里重试。
-const processAudioJob = async (job) => {
-  const rec = jobRecords.get(job.id)
-  if (!rec || !rec.blob) {
-    job.status = 'failed'
-    job.error = '原始录音已丢失，无法重试'
-    if (!pendingJobs.value.some((j) => j.id === job.id)) {
-      pendingJobs.value.push({ id: job.id, filename: job.filename, duration: job.duration, liveText: job.liveText, status: 'failed', error: job.error })
-    }
-    persistDraft()
-    return
-  }
+// 记录是否还需要补原声/补保存（用于会话的「有原声待上传」标记）
+const messageNeedsAudioSave = (m) => Boolean(m) && (
+  m.audioStatus === 'failed' ||
+  (m.audioStatus === 'done' && m.audioRecordSaved === false)
+)
 
-  const ext = audioRecorder.getFileExtension()
-  const file = rec.file || audioRecorder.blobToFile(rec.blob, job.filename || `interview-${Date.now()}.${ext}`)
-  rec.file = file
-
-  let res = null
+// 确认服务器媒体引用可恢复：按 filename 换取可用签名地址；取不到视为尚未确认
+const verifyServerAudioRef = async (filename, fallbackUrl = '') => {
+  if (!filename) return Boolean(fallbackUrl)
   try {
-    res = await mediaAPI.uploadAudio(file, job.duration)
-  } catch (err) {
-    res = { success: false, message: err?.message || '原声上传失败' }
+    const url = await resolveMediaUrl(filename)
+    return Boolean(url)
+  } catch {
+    return false
   }
+}
 
-  // 找到（或创建）这条录音对应的用户消息
-  let msg = messages.value.find((m) => m.role === 'user' && m.audioJobId === job.id)
-
-  if (!res || !res.success) {
-    job.status = 'failed'
-    job.error = (res && res.message) || '原声上传失败'
-    if (!msg) {
-      msg = pushUserMessage({
-        text: job.liveText
-          ? job.liveText
-          : `语音留言 ${formatDuration(job.duration)}（原声待上传）`,
-        audioJobId: job.id,
-        audioStatus: 'failed',
-        audioDuration: job.duration
-      })
-    } else {
-      msg.audioStatus = 'failed'
-    }
-    if (!pendingJobs.value.some((j) => j.id === job.id)) {
-      pendingJobs.value.push({ id: job.id, filename: job.filename, duration: job.duration, liveText: job.liveText, status: 'failed', error: job.error })
-    }
-    persistDraft()
-    showToast('原声上传失败，已保留在本机，可点击重试')
-
-    if (!msg.aiRequested) {
-      msg.aiRequested = true
-      if (job.liveText) {
-        // 有实时文字：对话照常继续，原声稍后补上
-        await requestAiTurn(msg.text)
-      } else {
-        // 无文字且原声尚未上传：先摆出下一题，等原声重试成功后补文字
-        pushNextQuestion()
-      }
-    }
-    return
-  }
-
-  const { filename, url, transcription, skipped } = res.data || {}
-  const text = String(transcription || '').trim() || job.liveText
-
+// 当前采访内：上传成功后的统一收尾（按 R51.3 顺序：关联信息 → 持久化草稿并检查 → 验证引用 → 清理缓存）
+const finalizeCurrentUpload = async (job, rec, uploaded, existingMsg) => {
+  const scopeStart = rec && rec.scopeAtStart ? rec.scopeAtStart : null
+  if (scopeStart && !isSameActiveScope(scopeStart)) return
+  const { filename, url, transcription, skipped } = uploaded || {}
+  const text = String(transcription || '').trim() || job.liveText || ''
+  let msg = existingMsg || messages.value.find((m) => m.role === 'user' && m.audioJobId === job.id)
   if (msg) {
-    // 之前失败占位（或草稿恢复）的消息：补齐原声与文字
     msg.audio = filename || ''
     msg.audioUrl = url || ''
     msg.audioStatus = 'done'
+    msg.audioPersist = rec.persistence || msg.audioPersist || PERSISTENCE.NONE
+    msg.audioRecordSaved = true
+    delete msg.audioUploaded
     if (text) msg.text = text
-    else if (String(msg.text || '').includes('（原声待上传）')) msg.text = `语音留言 ${formatDuration(job.duration)}`
+    else if (String(msg.text || '').includes('（原声待上传）')) {
+      msg.text = `语音留言 ${formatDuration(Number(job.duration) || 0)}`
+    }
   } else {
     msg = pushUserMessage({
-      text: text || `语音留言 ${formatDuration(job.duration)}`,
+      text: text || `语音留言 ${formatDuration(Number(job.duration) || 0)}`,
       audio: filename || '',
       audioUrl: url || '',
       audioStatus: 'done',
-      audioDuration: job.duration,
+      audioPersist: rec.persistence || PERSISTENCE.NONE,
+      audioRecordSaved: true,
+      audioDuration: Number(job.duration) || 0,
       audioJobId: job.id
     })
   }
   scrollToBottom()
 
-  // 成功：从待重试清单移除，并清掉本机暂存的原声
-  pendingJobs.value = pendingJobs.value.filter((j) => j.id !== job.id)
+  // 3) 持久化草稿并检查结果：写失败不能清理原声缓存，也不能显示处理完成
+  const saved = persistDraft(scopeStart)
+  if (!saved) {
+    msg.audioRecordSaved = false
+    job.status = 'uploaded_pending_save'
+    job.error = '原声已上传，但记录尚未保存到本机'
+    upsertPendingJob(job, 'uploaded_pending_save', rec.persistence)
+    showToast('原声已上传，但记录尚未保存到本机，请重试保存')
+    return
+  }
+
+  // 5) 确认服务器媒体引用可恢复；失败同样保留本机副本与待保存标记
+  const refOk = await verifyServerAudioRef(filename, url)
+  if (scopeStart && !isSameActiveScope(scopeStart)) return
+  if (!refOk) {
+    msg.audioRecordSaved = false
+    job.status = 'uploaded_pending_save'
+    job.error = '原声已上传，但暂时无法确认云端可播放'
+    upsertPendingJob(job, 'uploaded_pending_save', rec.persistence)
+    persistDraft(scopeStart)
+    showToast('原声已上传，但暂时无法确认云端可播放，已保留本机副本，请稍后重试保存')
+    return
+  }
+
+  msg.audioRecordSaved = true
+  // 6) 只有在记录保存成功且媒体引用可恢复后，才清除待上传缓存
+  removePendingJob(job.id)
   jobRecords.delete(job.id)
   await removePendingAudio(job.id)
-  persistDraft()
+  persistDraft(scopeStart)
 
+  // 对话推进：只在这里（全部处理完成后）才继续 AI 追问
   if (!msg.aiRequested) {
     msg.aiRequested = true
     if (text) {
@@ -1108,12 +1186,187 @@ const processAudioJob = async (job) => {
   }
 }
 
+// 上传并转写一段录音。R51.3：失败时区分「已保留在本机」与「仅内存暂存/本地保存失败」，
+// 后者必须明确提示尚未可靠保存、关闭或刷新可能丢失，且不得静默丢弃唯一原声副本。
+const processAudioJob = async (job) => {
+  const rec = jobRecords.get(job.id)
+  const scopeStart = rec && rec.scopeAtStart ? rec.scopeAtStart : null
+  let msg = messages.value.find((m) => m.role === 'user' && m.audioJobId === job.id)
+  if (!rec || !rec.blob) {
+    job.status = 'failed'
+    job.error = '原始录音已丢失，无法重试'
+    if (!msg) {
+      msg = pushUserMessage({
+        text: job.liveText || `语音留言 ${formatDuration(job.duration)}（原声未保留）`,
+        audioJobId: job.id,
+        audioStatus: 'text_only',
+        audioPersist: PERSISTENCE.NONE,
+        audioDropped: true,
+        audioDuration: job.duration
+      })
+    }
+    upsertPendingJob(job, 'failed', PERSISTENCE.NONE)
+    persistDraft(scopeStart)
+    showToast('原始录音已不在内存中，无法重试上传')
+    return
+  }
+  if (scopeStart && !isSameActiveScope(scopeStart)) return
+
+  // 之前已经上传成功（例如记录保存失败后重试）：绝不重复上传
+  if (rec.uploaded && rec.uploaded.filename) {
+    return finalizeCurrentUpload(job, rec, rec.uploaded, msg)
+  }
+
+  const ext = audioRecorder.getFileExtension()
+  const file = rec.file || audioRecorder.blobToFile(rec.blob, job.filename || `interview-${Date.now()}.${ext}`)
+  rec.file = file
+
+  let res = null
+  try {
+    res = await mediaAPI.uploadAudio(file, job.duration)
+  } catch (err) {
+    res = { success: false, message: err?.message || '原声上传失败' }
+  }
+  if (scopeStart && !isSameActiveScope(scopeStart)) return
+
+  if (!res || !res.success) {
+    const persist = rec.persistence || PERSISTENCE.NONE
+    job.status = 'failed'
+    job.error = (res && res.message) || '原声上传失败'
+    if (!msg) {
+      msg = pushUserMessage({
+        text: job.liveText
+          ? job.liveText
+          : `语音留言 ${formatDuration(job.duration)}（原声待上传）`,
+        audioJobId: job.id,
+        audioStatus: 'failed',
+        audioPersist: persist,
+        audioDuration: job.duration
+      })
+    } else {
+      msg.audioStatus = 'failed'
+      msg.audioPersist = persist
+    }
+    upsertPendingJob(job, 'failed', persist)
+    persistDraft(scopeStart)
+    if (persist === PERSISTENCE.INDEXEDDB) {
+      showToast('原声上传失败，已保留在本机，可点击重试')
+    } else if (persist === PERSISTENCE.MEMORY) {
+      showToast('原声尚未可靠保存：仅暂存在本页内存，关闭或刷新可能丢失，请重试保存到本机或重新上传')
+    } else {
+      showToast('原声尚未可靠保存：本机持久化失败，仅本页内存保留，关闭或刷新可能丢失，请重试保存到本机或重新上传')
+    }
+
+    if (!msg.aiRequested) {
+      msg.aiRequested = true
+      if (job.liveText) {
+        await requestAiTurn(msg.text)
+      } else {
+        pushNextQuestion()
+      }
+    }
+    return
+  }
+
+  const { filename, url, transcription, skipped } = res.data || {}
+  const uploaded = {
+    filename: filename || '',
+    url: url || '',
+    transcription: String(transcription || ''),
+    skipped: skipped || ''
+  }
+  // 上传成功：先把上传结果写进本机暂存（保留 Blob），再按顺序收尾
+  rec.uploaded = uploaded
+  const saveRes = await savePendingAudio(job.id, { ...rec, uploaded })
+  if (saveRes && saveRes.persistence) rec.persistence = saveRes.persistence
+  job.persistence = rec.persistence
+  if (scopeStart && !isSameActiveScope(scopeStart)) return
+  await finalizeCurrentUpload(job, rec, uploaded, msg)
+}
+
+// 历史会话：上传成功后的统一收尾（不改内存对象冒充成功；写回失败则保留原声缓存并可重试保存）
+const finalizeSessionUpload = async (message, rec, uploaded, session) => {
+  const scopeStart = currentScope()
+  if (!isSameActiveScope(scopeStart)) return
+  const jobId = message.audioJobId
+  const { filename, url, transcription } = uploaded || {}
+  const newText = String(transcription || '').trim()
+  const dur = Number(message.audioDuration) || Number(rec.duration) || 0
+  const nextText = newText || (String(message.text || '').includes('（原声待上传）')
+    ? `语音留言 ${formatDuration(dur)}`
+    : message.text)
+  const baseUpdated = {
+    ...message,
+    audio: filename || '',
+    audioUrl: url || '',
+    audioStatus: 'done',
+    audioPersist: rec.persistence || PERSISTENCE.INDEXEDDB,
+    audioRecordSaved: true,
+    text: nextText
+  }
+  delete baseUpdated.audioUploaded
+
+  const writeSession = (msgObj) => {
+    const list = storage.get(STORAGE_KEYS.INTERVIEW_SESSIONS, [])
+    if (!Array.isArray(list)) return null
+    const sIdx = list.findIndex((s) => s && String(s.id) === String(session.id))
+    if (sIdx < 0) return null
+    const msgs = Array.isArray(list[sIdx].messages) ? list[sIdx].messages.map((m) => ({ ...m })) : []
+    const mIdx = msgs.findIndex((m) => m && m.audioJobId === jobId)
+    if (mIdx < 0) return null
+    msgs[mIdx] = msgObj
+    const next = list.slice()
+    next[sIdx] = {
+      ...list[sIdx],
+      messages: msgs,
+      hasPendingAudio: msgs.some((m) => messageNeedsAudioSave(m))
+    }
+    if (!storage.set(STORAGE_KEYS.INTERVIEW_SESSIONS, next)) return null
+    interviewSessions.value = next
+    currentSession.value = next[sIdx]
+    return next[sIdx]
+  }
+
+  // 3) 持久化正式记录并检查结果
+  const written = writeSession(baseUpdated)
+  if (!written) {
+    // 关联记录写入失败：保留本机原声与已上传信息，不清理缓存；不假装全部完成
+    message.audioUploaded = true
+    message.audioRecordSaved = false
+    showToast('原声已上传，但记录写回失败，已保留本机副本，请重试保存')
+    return
+  }
+  Object.assign(message, baseUpdated)
+
+  // 5) 确认服务器媒体引用可恢复
+  const refOk = await verifyServerAudioRef(filename, url)
+  if (!isSameActiveScope(scopeStart)) return
+  if (!refOk) {
+    writeSession({ ...baseUpdated, audioRecordSaved: false })
+    message.audioRecordSaved = false
+    showToast('原声已上传，但暂时无法确认云端可播放，已保留本机副本，请稍后重试保存')
+    return
+  }
+
+  // 6) 清除待上传缓存
+  jobRecords.delete(jobId)
+  removePendingJob(jobId)
+  await removePendingAudio(jobId)
+  if (finishedInfo.value && String(finishedInfo.value.id) === String(session.id)) {
+    finishedInfo.value.hasPendingAudio = nextHasPendingAudio(session.id)
+  }
+  showToast('原声已保存')
+}
+
 // 原声重试：当前采访中的消息（session 为空）或已保存的历史会话消息（session 非空）
+// R51.3：若原声已经上传成功（例如仅记录写回/草稿保存失败），重试只补保存，不重复上传。
 const retryAudio = async (message, session = null) => {
   const jobId = message && message.audioJobId
   if (!jobId || retryingId.value) return
   retryingId.value = jobId
+  const scopeStart = currentScope()
   try {
+    if (!isSameActiveScope(scopeStart)) return
     let rec = jobRecords.get(jobId)
     if (!rec || !rec.blob) {
       const stored = await loadPendingAudio(jobId)
@@ -1122,93 +1375,157 @@ const retryAudio = async (message, session = null) => {
           blob: stored.blob,
           filename: stored.filename || message.audio || '',
           duration: Number(stored.duration) || Number(message.audioDuration) || 0,
-          liveText: stored.liveText || ''
+          liveText: stored.liveText || '',
+          uploaded: stored.uploaded || null,
+          persistence: stored.persistence || PERSISTENCE.INDEXEDDB,
+          scopeAtStart: scopeStart
         }
         jobRecords.set(jobId, rec)
       }
     }
-    if (!rec || !rec.blob) {
-      showToast('本机找不到这段原声，无法重试')
-      return
-    }
-    const ext = audioRecorder.getFileExtension()
-    const file = rec.file || audioRecorder.blobToFile(rec.blob, rec.filename || `interview-${Date.now()}.${ext}`)
-    rec.file = file
+    if (!isSameActiveScope(scopeStart)) return
 
-    let res = null
-    try {
-      res = await mediaAPI.uploadAudio(file, Number(rec.duration || message.audioDuration) || 0)
-    } catch (err) {
-      res = { success: false, message: err?.message || '原声上传失败' }
-    }
-    if (!res || !res.success) {
-      showToast((res && res.message) || '原声上传失败，请稍后再试')
-      return
+    let uploaded = rec && rec.uploaded && rec.uploaded.filename ? rec.uploaded : null
+    if (!uploaded && message.audio && (message.audioStatus === 'done' || message.audioUploaded)) {
+      // 记录里已有服务器媒体名：说明此前已上传成功，直接进入补保存
+      uploaded = { filename: message.audio, url: message.audioUrl || '', transcription: '', skipped: '' }
+      if (rec) rec.uploaded = uploaded
     }
 
-    const { filename, url, transcription } = res.data || {}
-    const newText = String(transcription || '').trim()
-    message.audio = filename || ''
-    message.audioUrl = url || ''
-    message.audioStatus = 'done'
-    if (newText) message.text = newText
-    else if (String(message.text || '').includes('（原声待上传）')) {
-      message.text = `语音留言 ${formatDuration(Number(message.audioDuration) || 0)}`
+    if (!uploaded) {
+      if (!rec || !rec.blob) {
+        showToast('本机找不到这段原声，无法重试')
+        return
+      }
+      const ext = audioRecorder.getFileExtension()
+      const file = rec.file || audioRecorder.blobToFile(rec.blob, rec.filename || `interview-${Date.now()}.${ext}`)
+      rec.file = file
+      let res = null
+      try {
+        res = await mediaAPI.uploadAudio(file, Number(rec.duration || message.audioDuration) || 0)
+      } catch (err) {
+        res = { success: false, message: err?.message || '原声上传失败' }
+      }
+      if (!isSameActiveScope(scopeStart)) return
+      if (!res || !res.success) {
+        message.audioPersist = rec.persistence || message.audioPersist || PERSISTENCE.NONE
+        showToast((res && res.message) || '原声上传失败，请稍后再试')
+        return
+      }
+      const { filename, url, transcription, skipped } = res.data || {}
+      uploaded = {
+        filename: filename || '',
+        url: url || '',
+        transcription: String(transcription || ''),
+        skipped: skipped || ''
+      }
+      rec.uploaded = uploaded
+      const saveRes = await savePendingAudio(jobId, { ...rec, uploaded })
+      if (saveRes && saveRes.persistence) rec.persistence = saveRes.persistence
+      if (!isSameActiveScope(scopeStart)) return
     }
 
     if (session) {
-      // 已保存的历史会话：把补上的原声写回记录（写失败不假装成功）
-      const list = storage.get(STORAGE_KEYS.INTERVIEW_SESSIONS, [])
-      let written = false
-      if (Array.isArray(list)) {
-        const sIdx = list.findIndex((s) => s && String(s.id) === String(session.id))
-        if (sIdx >= 0) {
-          const msgs = Array.isArray(list[sIdx].messages) ? list[sIdx].messages.map((m) => ({ ...m })) : []
-          const mIdx = msgs.findIndex((m) => m && m.audioJobId === jobId)
-          if (mIdx >= 0) {
-            msgs[mIdx] = { ...msgs[mIdx], audio: message.audio, audioUrl: message.audioUrl, audioStatus: 'done', text: message.text }
-            const next = list.slice()
-            next[sIdx] = { ...list[sIdx], messages: msgs, hasPendingAudio: msgs.some((m) => m && m.audioStatus === 'failed') }
-            if (storage.set(STORAGE_KEYS.INTERVIEW_SESSIONS, next)) {
-              interviewSessions.value = next
-              currentSession.value = next[sIdx]
-              written = true
-            }
-          }
-        }
-      }
-      if (!written) {
-        showToast('原声已上传，但记录写回失败，请重试保存')
-        return
-      }
-      if (finishedInfo.value && String(finishedInfo.value.id) === String(session.id)) {
-        finishedInfo.value.hasPendingAudio = nextHasPendingAudio(session.id)
-      }
+      await finalizeSessionUpload(message, rec, uploaded, session)
     } else {
-      // 当前采访里：如果此前还没问过 AI，用补到的文字继续
-      if (!message.aiRequested) {
-        if (!newText && String(message.text || '').includes('（原声待上传）')) {
-          message.text = `语音留言 ${formatDuration(Number(message.audioDuration) || 0)}`
-        }
-        message.aiRequested = true
-        await requestAiTurn(message.text)
+      const job = {
+        id: jobId,
+        filename: rec.filename || message.audio || '',
+        duration: Number(rec.duration || message.audioDuration) || 0,
+        liveText: rec.liveText || '',
+        persistence: rec.persistence,
+        status: 'uploading',
+        error: ''
       }
-      persistDraft()
+      if (!rec.scopeAtStart) rec.scopeAtStart = scopeStart
+      await finalizeCurrentUpload(job, rec, uploaded, message)
     }
-
-    jobRecords.delete(jobId)
-    pendingJobs.value = pendingJobs.value.filter((j) => j.id !== jobId)
-    await removePendingAudio(jobId)
-    showToast('原声已保存')
   } finally {
     retryingId.value = ''
   }
 }
 
+// 仅重试把内存中的原声写入本机（不重新上传）
+const retryLocalSave = async (message) => {
+  const jobId = message && message.audioJobId
+  if (!jobId) return
+  const scopeStart = currentScope()
+  let rec = jobRecords.get(jobId)
+  if (!rec || !rec.blob) {
+    const stored = await loadPendingAudio(jobId)
+    if (stored && stored.blob) {
+      rec = {
+        blob: stored.blob,
+        filename: stored.filename || '',
+        duration: Number(stored.duration) || Number(message.audioDuration) || 0,
+        liveText: stored.liveText || '',
+        uploaded: stored.uploaded || null,
+        persistence: stored.persistence || PERSISTENCE.INDEXEDDB
+      }
+      jobRecords.set(jobId, rec)
+    }
+  }
+  if (!rec || !rec.blob) {
+    showToast('本机内存中已找不到这段原声，无法重新保存')
+    return
+  }
+  const saveRes = await savePendingAudio(jobId, { ...rec })
+  if (saveRes && saveRes.persistence) {
+    rec.persistence = saveRes.persistence
+    message.audioPersist = saveRes.persistence
+    const pending = pendingJobs.value.find((j) => j.id === jobId)
+    if (pending) upsertPendingJob(pending, pending.status, saveRes.persistence)
+  }
+  persistDraft(scopeStart)
+  if (saveRes && saveRes.durable) {
+    showToast('原声已保存到本机')
+  } else if (saveRes && saveRes.persistence === PERSISTENCE.MEMORY) {
+    showToast('仍无法写入本机存储：原声仅暂存在本页内存，关闭或刷新可能丢失')
+  } else {
+    showToast('本地保存失败：原声仅在本页内存，请勿关闭或刷新页面')
+  }
+}
+
+// 用户明确选择「仅保留文字」后才允许丢弃唯一原声副本
+const applyTextOnly = async (message, { silent = false } = {}) => {
+  if (!message) return
+  const jobId = message.audioJobId
+  const dur = Number(message.audioDuration) || 0
+  message.audioStatus = 'text_only'
+  message.audioPersist = PERSISTENCE.NONE
+  message.audioDropped = true
+  delete message.audioRecordSaved
+  delete message.audioUploaded
+  if (String(message.text || '').includes('（原声待上传）')) {
+    message.text = `语音留言 ${formatDuration(dur)}（原声未保留）`
+  }
+  if (jobId) {
+    jobRecords.delete(jobId)
+    removePendingJob(jobId)
+    await removePendingAudio(jobId)
+  }
+  persistDraft(currentScope())
+  if (!silent) showToast('已仅保留文字，原声已丢弃')
+}
+
+const keepTextOnly = async (message) => {
+  try {
+    await showConfirmDialog({
+      title: '仅保留文字？',
+      message: '这段原声还没有可靠保存到本机。选择「仅保留文字」后，原始录音会被丢弃且无法恢复。',
+      confirmButtonText: '仅保留文字',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  await applyTextOnly(message)
+}
+
 const nextHasPendingAudio = (sessionId) => {
   const found = interviewSessions.value.find((s) => s && String(s.id) === String(sessionId))
   if (!found || !Array.isArray(found.messages)) return false
-  return found.messages.some((m) => m && m.audioStatus === 'failed')
+  return found.messages.some((m) => messageNeedsAudioSave(m))
 }
 
 // 停止录音：先停原生识别（拿实时文本作参考），原声先落本机（IndexedDB 暂存）再上传由服务端转写。
@@ -1254,20 +1571,34 @@ const stopRecording = async () => {
         return
       }
 
+      const scopeStart = currentScope()
       const duration = Number(record.duration) || fallbackDuration
       const job = createJob({ ...record, duration }, liveText)
       const rec = {
         blob: record.blob,
         filename: job.filename,
         duration: job.duration,
-        liveText: job.liveText
+        liveText: job.liveText,
+        uploaded: null,
+        persistence: PERSISTENCE.NONE,
+        scopeAtStart: scopeStart
       }
       jobRecords.set(job.id, rec)
-      // 原声本身就是重要资料：先写入本机 IndexedDB 暂存，上传失败或刷新后仍可找回（不静默丢弃）
-      await savePendingAudio(job.id, rec)
+      // R51.3：原声先落本机，并读取结构化持久化结果（indexeddb / memory / none）
+      const persistRes = await savePendingAudio(job.id, rec)
+      rec.persistence = (persistRes && persistRes.persistence) || PERSISTENCE.NONE
+      job.persistence = rec.persistence
+      if (!isSameActiveScope(scopeStart)) return
+      // 登记一条待上传任务（元数据写草稿；只有在记录保存成功且引用可恢复后才移除）
+      upsertPendingJob({ ...job, status: 'uploading' }, 'uploading', rec.persistence)
       // 累计时长：每段只累加一次（P2-01）
       totalDuration.value += Math.round(duration)
-      persistDraft()
+      persistDraft(scopeStart)
+      if (!persistRes || !persistRes.durable) {
+        showToast(rec.persistence === PERSISTENCE.MEMORY
+          ? '本机存储不可用，原声仅暂存在本页内存，正在上传…'
+          : '本机保存失败，原声仅暂存在本页内存，正在上传…')
+      }
 
       await processAudioJob(job)
     } finally {
@@ -1298,28 +1629,91 @@ const sendManualInput = async () => {
   await requestAiTurn(userInput)
 }
 
+// R51.3：给等待任务设置上限；超时只返回 false，不取消、不销毁正在进行的任务或录音
+const waitTaskWithTimeout = (task, ms) => new Promise((resolve) => {
+  let settled = false
+  const timer = setTimeout(() => {
+    if (!settled) {
+      settled = true
+      resolve(false)
+    }
+  }, Math.max(0, ms))
+  Promise.resolve(task).then(
+    () => { if (!settled) { settled = true; clearTimeout(timer); resolve(true) } },
+    () => { if (!settled) { settled = true; clearTimeout(timer); resolve(true) } }
+  )
+})
+
 // 结束采访 - 先收尾所有未完成的录音任务，再保存；保存失败绝不显示成功、不计数、不清空内容（P0-01/P0-02）
+// R51.3：等待上传有上限；超时保留现场与录音恢复能力，不销毁录音；仅内存暂存的原声退出前必须用户明确确认
 const endInterview = async () => {
   if (ending.value || finishedInfo.value) return
   ending.value = true
   savingError.value = ''
+  const scopeStart = currentScope()
+  const waitTimeoutError = () => {
+    savingError.value = `保存未完成：最后一段录音仍在上传，已等待超过 ${Math.round(END_WAIT_TIMEOUT_MS / 1000)} 秒。当前采访内容与录音均已保留，请稍后点「重试保存」。`
+    showToast('等待上传超时，内容与录音已保留，请重试')
+  }
   try {
+    const deadline = Date.now() + END_WAIT_TIMEOUT_MS
     // 1) 处理最后一段：正在录音则先停止（内部会等上传/转写完成）；正在转写则等任务结束（P0-01）
     if (isRecording.value) {
-      await stopRecording()
+      const stopTask = stopRecording()
+      if (stopTask) {
+        const done = await waitTaskWithTimeout(stopTask, deadline - Date.now())
+        if (!done) {
+          waitTimeoutError()
+          return
+        }
+      }
     } else if (activeTask) {
-      try { await activeTask } catch { /* 任务内部已处理错误 */ }
+      const done = await waitTaskWithTimeout(activeTask, deadline - Date.now())
+      if (!done) {
+        waitTimeoutError()
+        return
+      }
     }
     let guard = 0
-    while (activeTask && guard < 60) {
-      try { await activeTask } catch { /* ignore */ }
+    while (activeTask && guard < 20) {
+      const done = await waitTaskWithTimeout(activeTask, deadline - Date.now())
+      if (!done) {
+        waitTimeoutError()
+        return
+      }
       guard += 1
     }
-    // 等 AI 思考结束，避免迟到的回复改变待保存内容
-    let waitAi = 0
-    while (aiThinking.value && waitAi < 20) {
+    if (!isSameActiveScope(scopeStart)) return
+
+    // 等 AI 思考结束，避免迟到的回复改变待保存内容（最多 3 秒且不超过总等待上限）
+    const aiDeadline = Math.min(Date.now() + 3000, Math.max(Date.now(), deadline))
+    while (aiThinking.value && Date.now() < aiDeadline) {
       await new Promise((resolve) => setTimeout(resolve, 150))
-      waitAi += 1
+    }
+    if (!isSameActiveScope(scopeStart)) return
+
+    // 1.5) 原声仅处于内存/本地持久化失败时尝试退出：必须让用户明确确认，不得静默丢弃唯一原声
+    const unsafeAudio = messages.value.filter(
+      (m) => m && m.role === 'user' && m.audioStatus === 'failed' && m.audioPersist !== PERSISTENCE.INDEXEDDB
+    )
+    if (unsafeAudio.length) {
+      try {
+        await showConfirmDialog({
+          title: '有原声尚未可靠保存',
+          message: `有 ${unsafeAudio.length} 段原声只暂存在本页内存，关闭或刷新页面可能丢失。可先点「先去处理」，重试保存到本机或重新上传；若仍要结束，将只保留文字并丢弃这些原声。`,
+          confirmButtonText: '仅保留文字并结束',
+          cancelButtonText: '先去处理'
+        })
+      } catch {
+        // 用户选择先去处理
+        return
+      }
+      if (!isSameActiveScope(scopeStart)) return
+      for (const m of unsafeAudio) {
+        await applyTextOnly(m, { silent: true })
+      }
+      savingError.value = ''
+      showToast('已按你的选择仅保留文字')
     }
 
     // 2) 只要长辈真正说过一句话就保存（一问一答是 2 条消息，不能用 <=2 当作取消）
@@ -1346,7 +1740,7 @@ const endInterview = async () => {
       timestamp: Date.now(),
       duration: totalDuration.value,
       messages: messages.value.map(m => ({ ...m })),
-      hasPendingAudio: messages.value.some(m => m.audioStatus === 'failed')
+      hasPendingAudio: messages.value.some(m => messageNeedsAudioSave(m))
     }
 
     if (existingIndex < 0) {
@@ -1543,18 +1937,29 @@ const resumeDraft = async () => {
   totalDuration.value = Number(draft.totalDuration) || 0
   jobRecords.clear()
   const restoredJobs = []
+  const scopeStart = currentScope()
   for (const meta of Array.isArray(draft.pendingJobs) ? draft.pendingJobs : []) {
     if (!meta || !meta.id) continue
     const stored = await loadPendingAudio(meta.id)
+    let persistence = meta.persistence || PERSISTENCE.NONE
     if (stored && stored.blob) {
+      persistence = stored.persistence || PERSISTENCE.INDEXEDDB
       jobRecords.set(meta.id, {
         blob: stored.blob,
         filename: stored.filename || meta.filename || '',
         duration: Number(stored.duration) || Number(meta.duration) || 0,
-        liveText: stored.liveText || meta.liveText || ''
+        liveText: stored.liveText || meta.liveText || '',
+        uploaded: stored.uploaded || null,
+        persistence,
+        scopeAtStart: scopeStart
       })
     }
-    restoredJobs.push({ ...meta, status: 'failed', error: meta.error || '上次未上传成功，请重试' })
+    restoredJobs.push({
+      ...meta,
+      status: meta.status || 'failed',
+      persistence,
+      error: meta.error || '上次未上传成功，请重试'
+    })
   }
   pendingJobs.value = restoredJobs
   draftNotice.value = null
@@ -1660,13 +2065,48 @@ onMounted(async () => {
   // R51.2：检查本机是否有当前用户 + 家庭下可恢复的未完成采访草稿
   loadDraftCandidate()
 
+  // R51.3：存在仅内存暂存/本地持久化失败的原声时，关闭或刷新页面前由浏览器弹出确认
+  pageAlive = true
+  window.addEventListener('beforeunload', onBeforeUnload)
+
   // 不预置任何示例采访对象：用户没加过就是空的，先让自己的家人出现在这里
+})
+
+// R51.3：原声仅处于内存时，刷新/关闭页面前的浏览器级提醒
+const onBeforeUnload = (event) => {
+  if (unsafeAudioCount.value > 0) {
+    event.preventDefault()
+    event.returnValue = '原声尚未可靠保存到本机，刷新或关闭页面可能丢失录音。'
+    return event.returnValue
+  }
+  return undefined
+}
+
+// R51.3：站内路由离开（如左上角返回首页）同样不得静默丢弃仅内存的原声
+onBeforeRouteLeave(async () => {
+  if (unsafeAudioCount.value <= 0) return true
+  try {
+    await showConfirmDialog({
+      title: '有原声尚未可靠保存',
+      message: `有 ${unsafeAudioCount.value} 段原声只暂存在本页内存，离开页面后可能丢失。可先留在本页重试保存到本机或重新上传；若仍要离开，将只保留文字并丢弃这些原声。`,
+      confirmButtonText: '仅保留文字并离开',
+      cancelButtonText: '留在本页'
+    })
+  } catch {
+    return false
+  }
+  for (const m of unsafeAudioMessages.value) {
+    await applyTextOnly(m, { silent: true })
+  }
+  return true
 })
 
 // R51.2：消息/累计时长/待上传任务变化时实时写草稿（只写本机，按家庭 + 用户隔离）
 watch([messages, totalDuration, pendingJobs], () => { persistDraft() }, { deep: true })
 
 onUnmounted(() => {
+  pageAlive = false
+  window.removeEventListener('beforeunload', onBeforeUnload)
   if (durationTimer) {
     clearInterval(durationTimer)
   }
@@ -2690,5 +3130,71 @@ onUnmounted(() => {
 
 .history-pending {
   color: #b4442e;
+}
+
+/* ---------- R51.3 原声持久化状态：内存暂存警示、重试保存、仅保留文字 ---------- */
+.audio-retry-row.is-unsafe {
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px dashed #b4442e;
+  border-radius: 10px;
+  background: #fdf1ec;
+  box-sizing: border-box;
+}
+
+.audio-unsafe-text {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #9f3520;
+  font-weight: 600;
+}
+
+.audio-retry-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.audio-local-btn,
+.audio-text-only-btn {
+  border: 1px solid #c9bfae;
+  background: transparent;
+  color: var(--fv-ink-2);
+  border-radius: 999px;
+  font-size: 12px;
+  padding: 3px 12px;
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.audio-text-only-btn {
+  border-color: #b4442e;
+  color: #b4442e;
+}
+
+.audio-save-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 7px 10px;
+  border: 1px dashed #b4442e;
+  border-radius: 10px;
+  background: #fdf6e9;
+}
+
+.audio-save-text {
+  font-size: 12px;
+  color: #9f3520;
+}
+
+.audio-dropped-note {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--fv-ink-3);
 }
 </style>

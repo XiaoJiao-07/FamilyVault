@@ -1,4 +1,4 @@
-// R51.2 · 采访草稿与待上传原声的可靠性存储（前端本地）
+// R51.2 / R51.3 · 采访草稿与待上传原声的可靠性存储（前端本地）
 //
 // 设计目标：
 // 1. 草稿只留在本机（storage.LOCAL_ONLY 中的 interview_draft），不参与云端同步；
@@ -7,12 +7,31 @@
 //    - 用户：草稿内记录 ownerUserId，读取时与当前登录用户比对，不一致不恢复；
 //    - 会话：草稿内保存 sessionId，恢复时按同一会话继续，不与其他会话混合。
 // 3. 原始录音（Blob）无法放进 localStorage，放入 IndexedDB 并按同样的作用域 + 任务 id 隔离；
-//    上传失败后即使刷新页面，仍可凭 jobId 找回原声重试（不静默丢弃）。
+// 4. R51.3：本地持久化结果必须结构化区分——
+//    - indexeddb：已可靠写入本机 IndexedDB（durable=true）；
+//    - memory：IndexedDB 不可用/写入失败，仅退回到当前页面内存暂存（durable=false）；
+//    - none：连内存暂存都失败（durable=false）。
+//    调用方不得把 memory / none 描述为「已保存到本机」。
 import storage, { STORAGE_KEYS } from './storage.js'
 
 const DRAFT_VERSION = 1
 const DB_NAME = 'familyvault_interview_audio'
 const DB_STORE = 'pending_audio'
+
+export const PERSISTENCE = Object.freeze({
+  INDEXEDDB: 'indexeddb',
+  MEMORY: 'memory',
+  NONE: 'none'
+})
+
+function persistResult(ok, persistence, extra = {}) {
+  return {
+    ok,
+    persistence,
+    durable: persistence === PERSISTENCE.INDEXEDDB,
+    ...extra
+  }
+}
 
 /** 当前本地身份（家庭 + 用户）；用于草稿归属与待上传原声的键 */
 export function currentScope() {
@@ -22,6 +41,14 @@ export function currentScope() {
     familyId: storage.getActiveFamilyId() == null ? null : String(storage.getActiveFamilyId()),
     userId: userId == null ? null : String(userId)
   }
+}
+
+/** 两个作用域是否一致（家庭 + 用户） */
+export function scopeMatches(a, b) {
+  if (!a || !b) return false
+  if (a.familyId == null || b.familyId == null) return false
+  return String(a.familyId) === String(b.familyId) &&
+    String(a.userId ?? '') === String(b.userId ?? '')
 }
 
 /** 草稿是否属于给定作用域（家庭 + 用户）；纯函数，便于单测 */
@@ -90,13 +117,39 @@ function audioKeyForScope(scope, jobId) {
 }
 
 function hasIndexedDB() {
-  return typeof indexedDB !== 'undefined' && indexedDB !== null
+  try {
+    return typeof indexedDB !== 'undefined' && indexedDB !== null && typeof indexedDB.open === 'function'
+  } catch {
+    return false
+  }
+}
+
+function memoryPut(key, entry) {
+  try {
+    memoryAudio.set(key, entry)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function fallbackMemory(key, entry, reason) {
+  if (memoryPut(key, entry)) {
+    return persistResult(true, PERSISTENCE.MEMORY, { key, memoryOnly: true, reason })
+  }
+  return persistResult(false, PERSISTENCE.NONE, { key, reason: `${reason || 'memory-failed'}:memory-put-failed` })
 }
 
 function openDb() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1)
+      let req
+      try {
+        req = indexedDB.open(DB_NAME, 1)
+      } catch (err) {
+        reject(err)
+        return
+      }
       req.onupgradeneeded = () => {
         const db = req.result
         if (!db.objectStoreNames.contains(DB_STORE)) {
@@ -105,6 +158,11 @@ function openDb() {
       }
       req.onsuccess = () => resolve(req.result)
       req.onerror = () => reject(req.error || new Error('indexedDB open failed'))
+      req.onblocked = () => reject(new Error('indexedDB open blocked'))
+    }).catch((err) => {
+      // 失败不缓存被拒绝的 Promise，下次重试仍可重新连接
+      dbPromise = null
+      throw err
     })
   }
   return dbPromise
@@ -112,7 +170,13 @@ function openDb() {
 
 function runTx(db, mode, executor) {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, mode)
+    let tx
+    try {
+      tx = db.transaction(DB_STORE, mode)
+    } catch (err) {
+      reject(err)
+      return
+    }
     const store = tx.objectStore(DB_STORE)
     let result
     try {
@@ -129,13 +193,21 @@ function runTx(db, mode, executor) {
 }
 
 /**
- * 保留一段原始录音。record: { blob, filename, duration, liveText }
- * @returns {Promise<boolean>}
+ * 保留一段原始录音，并返回结构化持久化结果。
+ * record: { blob, filename, duration, liveText, uploaded? }
+ * @returns {Promise<{ok:boolean, persistence:'indexeddb'|'memory'|'none', durable:boolean, memoryOnly?:boolean, key?:string, reason?:string}>}
+ *  - ok=true & persistence='indexeddb'：已可靠写入本机
+ *  - ok=true & persistence='memory'  ：仅当前页面内存暂存（刷新/关闭可能丢失）
+ *  - ok=false & persistence='none'  ：本地持久化完全失败（调用方应继续保留内存中的 Blob）
  */
 export async function savePendingAudio(jobId, record) {
-  if (!jobId || !record || !record.blob) return false
+  if (!jobId || !record || !record.blob) {
+    return persistResult(false, PERSISTENCE.NONE, { reason: 'invalid-record' })
+  }
   const scope = currentScope()
-  if (scope.familyId == null) return false
+  if (scope.familyId == null) {
+    return persistResult(false, PERSISTENCE.NONE, { reason: 'no-family-scope' })
+  }
   const key = audioKeyForScope(scope, jobId)
   const entry = {
     key,
@@ -146,30 +218,32 @@ export async function savePendingAudio(jobId, record) {
     filename: record.filename || '',
     duration: Number(record.duration) || 0,
     liveText: record.liveText || '',
+    uploaded: record.uploaded || null,
     savedAt: Date.now()
   }
   if (!hasIndexedDB()) {
-    memoryAudio.set(key, entry)
-    return true
+    return fallbackMemory(key, entry, 'indexeddb-unavailable')
   }
   try {
     const db = await openDb()
     await runTx(db, 'readwrite', (store) => store.put(entry))
-    return true
-  } catch {
-    // IndexedDB 不可用（隐私模式/配额）：退回内存，至少保证本次会话内可重试
-    memoryAudio.set(key, entry)
-    return false
+    memoryAudio.delete(key)
+    return persistResult(true, PERSISTENCE.INDEXEDDB, { key })
+  } catch (err) {
+    const reason = (err && (err.name || err.message)) || 'indexeddb-write-failed'
+    return fallbackMemory(key, entry, String(reason))
   }
 }
 
-/** 取回当前用户 + 当前家庭下的待上传原声；不匹配返回 null */
+/** 取回当前用户 + 当前家庭下的待上传原声；不匹配返回 null。返回值带 persistence 标记来源。 */
 export async function loadPendingAudio(jobId) {
   if (!jobId) return null
   const scope = currentScope()
   if (scope.familyId == null) return null
   const key = audioKeyForScope(scope, jobId)
-  if (memoryAudio.has(key)) return memoryAudio.get(key)
+  if (memoryAudio.has(key)) {
+    return { ...memoryAudio.get(key), persistence: PERSISTENCE.MEMORY, durable: false }
+  }
   if (!hasIndexedDB()) return null
   try {
     const db = await openDb()
@@ -177,7 +251,7 @@ export async function loadPendingAudio(jobId) {
     if (!entry || !entry.blob) return null
     if (String(entry.familyId) !== String(scope.familyId)) return null
     if (String(entry.ownerUserId ?? '') !== String(scope.userId ?? '')) return null
-    return entry
+    return { ...entry, persistence: PERSISTENCE.INDEXEDDB, durable: true }
   } catch {
     return null
   }
