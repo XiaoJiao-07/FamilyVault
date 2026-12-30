@@ -9,13 +9,13 @@
 - 基线 SHA（PR #16 HEAD）：`04ff69680bf2c7f4399711d5dbf95dec04ae3cab`
 - 代码修复提交完整 SHA：`f7ebfb3f8ffe83d0ffb2d4645b9324d02f1fa736`（已在该 SHA 的 AppShell 构建产物上提交后重跑 `albums` 套件 8/8 通过）
 - 首轮证据归档提交完整 SHA：`8e576126d595ad93f5da5cfd91e818e81e7fb28e`
+- R51.2 / R51.3 AppShell 定位器适配提交完整 SHA：`c8d41fd633a4a0752600f97d26160151a025d544`
 - 最新 PR head 完整 SHA：以 PR #19 页面 `head` 字段 / `git rev-parse origin/fix/m09a-album-version-scope` 实时值为准（每次追加报告或证据均产生新提交，不硬编码自引用哈希）
 
-### 未解决的问题（明确清单）
-1. **R51.2 / R51.3 适配新版 AppShell 未执行**：前置条件「Muse 完成安全退出入口及测试定位」未达成（PR #17 `f88d830` 仍无 `authAPI.logout()` 入口按钮）；默认构建下官方 R51.2 4/4、R51.3 11/11 均已通过，保留全部核心断言未改。
+### 未解决的问题（明确清单，含阶段编号 M09-A.2）
+1. **远端分支整合与联合回归尚未进行**：R51.2/R51.3 适配 AppShell 已完成并实测通过（见第 4 节第 5 项），但技术修复分支 `fix/m09a-album-version-scope` 与 Muse UI 分支 `muse/m09b-visual-integration` 在远端仍保持独立，未互相合并；整合顺序与联合回归由 ChatGPT 决定。
 2. **服务端纵深防御仅交兼容方案、未改接口契约**：`baseVersion` 省略与 `getAlbum` 家庭作用域可选校验按任务书要求仅出方案，未实施代码。
-3. **跨平台 CI 仍需闭环**：PR #19 首轮 CI（commit `8e576126`）有 2 项非客户端相册项失败（详见第 6 节，本报告更新推送会触发新一轮 CI 重跑核验）；macOS/iOS 等项须在可用 GitHub runner 全部通过，不关闭任何跨平台必测项。
-4. **整合顺序与联合回归未定**：按任务书由 ChatGPT 判断 PR #16/#19 与 PR #17 Muse UI 的整合顺序并安排联合回归；本分支未合并 main、未部署。
+3. **跨平台 CI 仍需闭环**：PR #19 在 GitHub runner 上有 `windows-ntfs-recovery` 失败项（但本地 Windows NTFS 同命令 478 项 0 失败，详见第 6 节）；macOS/iOS 等项须在可用 GitHub runner 全部通过，不关闭任何跨平台必测项（PR #16 补跑仅剩 iOS job 仍因 runner 未分配而 `queued`）。
 
 ---
 
@@ -54,7 +54,15 @@
 ### 官方 R51.2 / R51.3（默认非外壳构建，本修复分支实测）
 - R51.2 **4/4 通过**（`R51_EXIT=0`），日志 `logs/e2e-r51.log`。
 - R51.3 **11/11 通过**（`R513_EXIT=0`），日志 `logs/e2e-r513.log`（含三段音频真实回放、失败重试恢复后播放、IndexedDB 异常保护、超时与隔离用例）。
-- **第 5 项「适配至新版 AppShell」未执行，原因是前置条件尚未达成**：任务书要求「等待 Muse 完成安全退出入口及测试定位后」再适配。经核查 PR #16 `04ff696` 及 Muse 最新 PR #17 `f88d830` 的 `AppShell.vue` 与全部 `yingqin` 页面，均无调用 `authAPI.logout()` 的退出按钮（`settings.logout` 仅有 i18n 文案），Muse 在 PR #17 也只改了 `m07` 脚本的 `.muse-home` 定位，未交付 R51.2/R51.3 所需的退出定位器。故本轮**未擅改 R51.2/R51.3 测试脚本、未改 Muse 外壳**，保留核心断言原样，待 Muse 交付退出入口与定位规范后再行适配。此项作为明确的**未闭环依赖项**交给 ChatGPT 排期。
+- **第 5 项「适配至新版 AppShell」已完成适配并实测通过（Muse `dc4fa3f` 交付后闭环）**：
+  - **前置条件达成**：Muse 在 PR #17 新提交 `dc4fa3f2fd168ae700067b752647146b890a30d6` 交付了真实退出入口 `data-testid="yq-logout"`（桌面侧边栏与手机顶栏，`authAPI.logout()` + 归档失败阻断 `/isolation-failure` + 在途防重复点击）与 `data-testid="yq-current-user"` 稳定定位。此前 Muse 在 `04ff696`/`f88d830` 上确实未交付该入口（PR #20 首轮 `UI-LOGOUT-ENTRY` FAIL 已如实记录）。
+  - **适配方式（仅改测试脚本定位，不改 Muse UI 文件、不改核心断言）**：在本分支提交 `c8d41fd633a4a0752600f97d26160151a025d544` 中修改 `e2e/interview-reliability-r51.test.mjs` 与 `e2e/interview-audio-durability-r513.test.mjs` 三个定位辅助函数：`waitLoggedInIndicator`（优先 `[data-testid="yq-current-user"]:visible`，回退 `getByText('当前用户：...')`）、`clickSafeLogout`（优先 `[data-testid="yq-logout"]:visible`，回退旧首页 `退出` 按钮）、`clickInterviewTab`（R51.3 优先 `.yq-tabbar a[href="/interview"]:visible`，回退 `.van-tabbar-item`）。**所有三段录音上传延迟、本地保存失败不显示成功、重试幂等、上传失败保留与重试、刷新草稿恢复、原声真实解码与时长、跨账号/跨标签页退出后 B 不可见 A 记录与草稿及 gate 隔离等核心断言一字未改**；未改 Muse 的 `AppShell.vue`、`HomePage.vue` 等任何 UI 文件。
+  - **AppShell 构建实测（与 Muse `dc4fa3f` 联动验证，且不合并远端分支）**：为同时满足第 5 项实测与第三部分「技术修复分支和 Muse UI 分支分别保持独立」，在本地一次性临时工作区将 `fix/m09a-album-version-scope`（`c8d41fd`）与 `dc4fa3f` 合并（本地 detached 合并提交 `1070bba88705bfbfde3d394a9f786b2e988bcadf`，**从未推送，验证后已删除临时工作区**），以 `VITE_YINGQIN_UI=1 VITE_YINGQIN_UI_ACCEPTANCE=1` 构建后实测：
+    - 客户端全量单测（含双方新增 r65 测试）：**223 / 223 通过**（exit 0）；
+    - 官方 R51.2 AppShell：**4 / 4 通过**（exit 0，真实点击 Muse `[data-testid="yq-logout"]` 完成 A→B 切换隔离验证）；
+    - 官方 R51.3 AppShell：**11 / 11 通过**（exit 0，跨标签页真实 UI 退出与底部采访 tab 定位均通过）。
+    - 证据：`m09a2-evidence/appshell-r51/summary.json` 与 `logs/` 下精简测试日志（仅测试 TAP 摘要，无大型音视频或完整运行日志）。
+  - **默认非外壳构建回归**：适配后脚本在本分支干净默认构建（`npm run build`）下复测 R51.2 **4/4**、R51.3 **11/11** 全部通过（回退定位器正常生效），日志见 `appshell-r51/logs/r51-default-adapted.log`、`r513-default-adapted.log`。（说明：首次并行回归时默认构建因本机沙箱 `safe-delete` 批量清理守卫拦截 `client/dist/assets` 清空而构建失败、脚本误在残留旧 dist 上执行导致超时；将旧 dist 移出工作区全新构建后复测全过，非代码回归。）
 
 ### 第 6 项：已验证成功的真实迟到响应与同账号跨家庭隔离用例保留
 - 原已验证脚本完整保留入库为 `scripts/m09a2-album-and-isolation-acceptance.mjs`（仅将输出目录参数化到 `M09A2_OUT_DIR`，其余测试逻辑与断言原样保留），不会被 `npm test` 或 CI 自动执行，可随时用 `node scripts/m09a2-album-and-isolation-acceptance.mjs all` 复跑。
@@ -74,6 +82,7 @@
 - **本 Draft PR #19 首轮 CI 如实记录**（head `8e576126d595ad93f5da5cfd91e818e81e7fb28e`，Run `52759236458`，原始 check-runs JSON 与注解已归档于 `m09a2-evidence/ci/`）：
   - 大部分必测项已通过或运行中：包括 `browser-cookie-cross-platform`（windows chromium、`macos-15-intel/chromium` 本轮均 **success**）、`build-and-smoke`、`cookie-e2e-and-migration`、`docker-deploy-acceptance`、`node-runtime-compat`（Node 24/26）、`android-build-acceptance`、`android-cookie-webview-acceptance (API 26/36)` 等。
   - 两项首轮 `failure`：`windows-ntfs-recovery (Windows NTFS)`（job `163295439331`，失败步骤 10「Windows 服务端自动化测试全量回归」，官方注解 `Process completed with exit code 1.`）与 `android-cookie-webview-acceptance (API 34)`（job `163295439306`，失败步骤 9 Cookie 真实生命周期，官方注解 `/usr/bin/sh failed with exit code 1`）。这两项在基线 `04ff696` 均为 `success`；二者均不读取或测试本次改动的 `client/src/yingqin/album/albumStore.js`（本机 Windows 根测试 37/37 通过，且代码 diff 不含 `server/` 与认证/Cookie 链路）。公开未认证接口无权下载 job 完整日志（403 `Must have admin rights`），故未臆断具体报错行；本次提交报告与 CI 证据归档将产生新 head 自动触发新一轮完整 CI 重跑验证，最新结果以 PR #19 Checks 为准。
+- **二次核查补充**：在 commit `3cbbf7e` 触发的 CI（Run `52760564222`）中，`windows-ntfs-recovery`（job `163299948880`）步骤 10 再次失败，而 Android API 34 本轮仍在运行。本机在本分支 Windows NTFS 环境实跑步骤 10 完全相同的命令 `node --test server/tests/*.test.mjs`：**exit 0，共 478 项测试，476 pass / 0 fail / 2 skipped / 0 cancelled**（本分支 diff 不含 `server/` 与认证/恢复代码；为遵守统一规范二.4「完整大型运行日志不直接提交源码仓库」，仅将精简计数摘要归档为 `m09a2-evidence/ci/local-server-tests-summary.json`，原始全量日志保留于本机临时目录）。本次提交 R51 适配与证据将产生新 head 触发新一轮完整 CI 重跑，继续观察 runner 端结果。
 - 证据目录 `m09a2-evidence/`：
   - `logs/`：客户端全量单测、根测试、默认与验收构建、`verify-build`、R51.2/R51.3、浏览器 15 项全量日志。
   - `browser-all/`：提交前同源码树 15 项完整 JSON 与运行截图（含 `ALB-03` 重取成功、`ALB-06` 错误 id 保护等）。
