@@ -12,11 +12,40 @@ function validTime(stamp) {
   return Number.isFinite(time) ? time : null
 }
 
-function photoIdentity(photo) {
-  // 同一相册条目 id 优先；全部照片流按 mediaId 去重（同一媒体多相册只出现一次）。
-  if (photo?.id != null) return `id:${photo.id}`
-  if (photo?.mediaId != null) return `media:${photo.mediaId}`
+/**
+ * 媒体身份（M05-4）：同一张照片文件本身。mediaId → media.id → media.filename，数值归一。
+ * 只用于展示去重（往年今日/分组/全部照片），不代表它在某个相册中的条目。
+ */
+export function mediaIdentity(photo) {
+  const mediaId = photo?.mediaId ?? photo?.media?.id
+  if (mediaId != null && mediaId !== '') {
+    const n = Number(mediaId)
+    return `media:${Number.isFinite(n) ? n : mediaId}`
+  }
+  if (photo?.media?.filename) return `file:${photo.media.filename}`
   return null
+}
+
+/**
+ * 相册条目身份（M05-4）：媒体在某个相册中的关联记录（albumId + itemId）。
+ * 相册管理操作（移除/恢复/多选/封面关联）必须用条目身份：
+ * 同一媒体在两个相册是两个条目，移除一个不得影响另一个；媒体去重不得吞掉条目操作。
+ */
+export function albumItemIdentity(photo) {
+  const itemId = photo?.itemId ?? photo?.id
+  if (itemId == null) return null
+  const albumId = photo?.albumId
+  return albumId == null ? `item:${itemId}` : `item:${albumId}:${itemId}`
+}
+
+export function photoIdentity(photo) {
+  // 展示去重身份：媒体优先，都缺失才退回条目 id。往年今日/分组/预览共用。
+  return mediaIdentity(photo) || (photo?.id != null ? `id:${photo.id}` : null)
+}
+
+/** 分组展平：预览顺序必须与页面分组展示顺序完全一致（M04）。 */
+export function flattenPhotoGroups(groups) {
+  return (groups || []).flatMap((g) => g.items || [])
 }
 
 /**
@@ -128,7 +157,8 @@ const ACTIVE = ['queued', 'uploading', 'linking']
 export function classifyUploadCandidate(queue, candidate, albumId) {
   const file = candidate?.file || candidate
   const hash = candidate?.contentHash || null
-  const entries = queue || []
+  // 已终止条目（家庭/工作区不匹配，M05-2）不参与判重：同文件在新家庭可正常入队
+  const entries = (queue || []).filter((e) => e.status !== 'terminated')
   const sameAlbum = (e) => Number(e.albumId) === Number(albumId)
   if (hash) {
     const sameContent = entries.filter((e) => e.contentHash === hash)
@@ -157,4 +187,25 @@ export function isDuplicateUpload(queue, file, albumId) {
     Number(e.albumId) === Number(albumId) &&
     entryMetaKey(e) === fileMetaKey(file) &&
     ACTIVE.includes(e.status))
+}
+
+/**
+ * 往年今日（M03 手机首页）：已加载真实照片中拍摄/添加月日与今天相同、年份更早的照片。
+ * 按 yearsAgo 升序、同年按时间降序；同一 mediaId 去重；无匹配返回空数组（不造数据）。
+ */
+export function onThisDayPhotos(photos, today = new Date()) {
+  const seen = new Set()
+  const out = []
+  for (const photo of photos || []) {
+    const time = validTime(photoStamp(photo))
+    if (time == null) continue
+    const d = new Date(time)
+    if (d.getMonth() !== today.getMonth() || d.getDate() !== today.getDate()) continue
+    const yearsAgo = today.getFullYear() - d.getFullYear()
+    if (yearsAgo < 1) continue
+    const identity = photoIdentity(photo)
+    if (identity) { if (seen.has(identity)) continue; seen.add(identity) }
+    out.push({ photo, yearsAgo, time })
+  }
+  return out.sort((a, b) => a.yearsAgo - b.yearsAgo || b.time - a.time)
 }

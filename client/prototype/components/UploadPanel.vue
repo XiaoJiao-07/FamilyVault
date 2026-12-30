@@ -120,6 +120,7 @@
                     <template v-else-if="entry.status === 'queued'">{{ $t('upload.statusQueued') }}</template>
                     <template v-else-if="entry.status === 'done'">{{ $t('upload.statusDone') }}</template>
                     <template v-else-if="entry.status === 'linkFailed'">{{ $t('upload.statusLinkFailed') }}</template>
+                    <template v-else-if="entry.status === 'terminated'">{{ $t('upload.statusTerminated') }}</template>
                     <template v-else>{{ $t('upload.statusFailed') }}</template>
                   </div>
                   <div v-if="entry.status === 'uploading'" class="progress" role="progressbar" :aria-valuenow="entry.progress" aria-valuemin="0" aria-valuemax="100">
@@ -610,5 +611,14 @@ async function submitInlineAlbum() {
   .upload-foot__actions .btn {
     min-height: 42px;
   }
+}
+
+/* M03 手机上传：目标相册整行、队列长文件名省略、底部操作不溢出 */
+@media (max-width: 767px) {
+  .upload-target { flex-wrap: wrap; }
+  .upload-target select, .upload-target .select { flex: 1 1 100%; min-height: 44px; }
+  .upload-foot { flex-wrap: wrap; gap: 8px; }
+  .upload-foot__actions { flex-wrap: wrap; }
+  .upload-title { overflow-wrap: anywhere; }
 }
 </style>

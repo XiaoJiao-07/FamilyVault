@@ -335,7 +335,7 @@ import {
 import { formatDate, formatMonth, initials, monthKey } from '../lib/format.js'
 import { errorText, t } from '../i18n/index.js'
 import { toast } from '../lib/toast.js'
-import { groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
+import { flattenPhotoGroups, groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
 
 const PAGE_SIZE = 48
 
@@ -439,6 +439,7 @@ function resetLocalState() {
   selectedIds.value = []
   viewerOpen.value = false
   viewerIndex.value = 0
+  viewerItems.value = []
   editOpen.value = false
   deleteOpen.value = false
   removeConfirmOpen.value = false
@@ -487,7 +488,7 @@ async function tryOpenFromQuery() {
   const targetId = Number(route.query.photo)
   if (!targetId || !photos.value.length) return
   const target = photos.value.find((item) => Number(item.id) === targetId)
-  const snapshot = target ? openViewerSnapshot(photos.value, target) : null
+  const snapshot = target ? openViewerSnapshot(flattenPhotoGroups(groups.value), target) : null
   if (!snapshot) return
   autoOpenedPhotoQuery = true
   viewerItems.value = snapshot.items
@@ -516,7 +517,7 @@ function onTileClick(item) {
     toggleSelect(item)
     return
   }
-  const snapshot = openViewerSnapshot(photos.value, item)
+  const snapshot = openViewerSnapshot(flattenPhotoGroups(groups.value), item) // 与分组展示同序
   if (!snapshot) return
   viewerItems.value = snapshot.items
   viewerIndex.value = snapshot.index
@@ -1349,4 +1350,18 @@ onBeforeUnmount(() => {
 .album-hero { border-radius: var(--r-card); overflow: hidden; aspect-ratio: 21 / 8; margin-bottom: 26px; background: var(--c-bg-sunken); }
 .album-hero :deep(.media-img) { width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
 @media (max-width: 1023px) { .album-hero { aspect-ratio: 16 / 9; } }
+
+/* M03 手机详情：贡献成员横滑、工具栏换行、标题长文本不断版 */
+@media (max-width: 767px) {
+  .album-hero { border-radius: var(--r-photo); margin-bottom: 18px; }
+  .album-head__title, .album-head__desc { overflow-wrap: anywhere; }
+  .contrib__list { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+  .contrib__item { flex: none; }
+  .album-toolbar { flex-wrap: wrap; gap: 8px; }
+  .album-sort__select { min-height: 40px; max-width: 100%; }
+  .back-link { min-height: 40px; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .photo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+}
 </style>

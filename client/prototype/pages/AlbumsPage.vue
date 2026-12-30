@@ -238,7 +238,7 @@ import {
   loadTrash
 } from '../lib/store.js'
 import { formatMonth, formatRelative } from '../lib/format.js'
-import { filterAlbums, filterPhotos, groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
+import { filterAlbums, filterPhotos, flattenPhotoGroups, groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -314,7 +314,7 @@ async function onRetryPhotos() {
 
 function openViewer(photo) {
   // 搜索后预览只在当前可见结果集内切换；查询/分页变化不影响已打开的预览
-  const snapshot = openViewerSnapshot(visiblePhotos.value, photo)
+  const snapshot = openViewerSnapshot(flattenPhotoGroups(photoGroups.value), photo) // 与分组展示同序
   if (!snapshot) return
   viewerItems.value = snapshot.items
   viewerIndex.value = snapshot.index
@@ -609,5 +609,19 @@ onBeforeUnmount(() => {
   .albums-empty {
     padding: 48px 18px;
   }
+}
+
+/* M03 手机相册：搜索整行、页签可横滑、长英文不溢出（390/430） */
+@media (max-width: 767px) {
+  .albums-tabs { gap: 10px; }
+  .albums-search { order: 3; flex: 1 1 100%; margin-left: 0; padding: 11px 16px; }
+  .albums-search input { flex: 1; min-width: 0; font-size: 16px; }
+  .albums-ai-planned { order: 4; }
+  .page-head__actions .btn { min-height: 44px; white-space: normal; line-height: 1.25; }
+  .photo-group__head h2 { font-size: 17px; overflow-wrap: anywhere; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .photo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 }
 </style>
