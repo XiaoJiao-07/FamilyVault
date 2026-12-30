@@ -51,6 +51,15 @@ export default {
   'nav.openSearch': 'Search',
   'nav.openAccount': 'Account menu',
   'nav.switchFamily': 'Switch family',
+  'nav.interview': 'AI Interview',
+  'nav.stories': 'Family Stories',
+  'nav.map': 'Memory Map',
+  'nav.timeline': 'Family Timeline',
+  'nav.heirloom': 'Heirlooms',
+  'nav.places': 'Memory Places',
+  'nav.search': 'Search',
+  'nav.themeLight': 'Light theme',
+  'nav.themeDark': 'Dark theme',
 
   /* ------------------------------ Auth ------------------------------ */
   'auth.welcomeBack': 'Welcome home',
@@ -125,6 +134,8 @@ export default {
   'home.datesUnlocked': 'Opened',
   'home.datesDaysLeft': 'in {days} days',
   'home.datesToday': 'Today',
+  'home.shortcutCreateAlbum': 'Create first album',
+  'home.shortcutUploadFirst': 'Upload first photo',
 
   /* ------------------------------ Albums ------------------------------ */
   'albums.title': 'Photos',

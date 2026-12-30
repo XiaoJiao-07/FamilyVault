@@ -32,7 +32,11 @@ const routes = [
   {
     path: '/',
     name: 'Home',
-    component: () => import('@/pages/HomePage.vue'),
+    // M07：开关开启（隔离开发/验收构建）时 '/' 为新正式首页；
+    // 关闭时与此前完全一致，仍为旧首页。既有功能路由一律不变。
+    component: isYingqinUiEnabled()
+      ? () => import('@/yingqin/pages/HomePage.vue')
+      : () => import('@/pages/HomePage.vue'),
     meta: { title: '首页', requiresAuth: true }
   },
   {

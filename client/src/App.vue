@@ -1,17 +1,24 @@
 <template>
-  <div class="app-container" :class="{ 'no-tabbar': hideTabbar }">
+  <div class="app-container" :class="{ 'no-tabbar': hideTabbar || useShell }">
     <!-- 标签页之间直接切换，不做淡入淡出：
          不再用 keep-alive 缓存页面实例。账号退出/切换或家庭切换后，
          若复用旧实例，页面 setup/onMounted 中读取的上一账号数据不会刷新，
          会在新账号界面短暂或持续显示旧家庭内容；改为每次路由进入都重新挂载，
          以 localStorage 当前作用域重新读取，彻底避免跨账号/跨家庭缓存泄漏。 -->
-    <router-view v-slot="{ Component, route }">
+    <!-- M07 统一框架：仅集成开关开启且非独立页时挂载新 AppShell（桌面侧边栏/
+         手机底栏），主内容仍为既有页面；关闭时结构与此前完全一致。 -->
+    <component :is="shellComponent" v-if="useShell">
+      <router-view v-slot="{ Component, route }">
+        <component :is="Component" :key="`${route.fullPath}::${sessionEpoch}`" />
+      </router-view>
+    </component>
+    <router-view v-else v-slot="{ Component, route }">
       <!-- 会话失效代数变化时强制重挂载：立即清除已渲染的旧家庭页面 DOM 与内存状态 -->
       <component :is="Component" :key="`${route.fullPath}::${sessionEpoch}`" />
     </router-view>
 
-    <!-- 底部导航栏：登录/欢迎等独立页面不显示 -->
-    <van-tabbar v-if="!hideTabbar" :model-value="activeTab" @change="onTabChange">
+    <!-- 底部导航栏：登录/欢迎等独立页面不显示；统一框架开启时由 AppShell 底栏替代 -->
+    <van-tabbar v-if="!hideTabbar && !useShell" :model-value="activeTab" @change="onTabChange">
       <van-tabbar-item
         v-for="tab in tabs"
         :key="tab.path"
@@ -25,10 +32,17 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import storage from '@/utils/storage'
 import { clearMediaCache } from '@/utils/media'
+import { isYingqinUiEnabled } from '@/yingqin/featureFlag.js'
+import { shouldUseShell } from '@/yingqin/shell/nav.js'
+
+// 开关关闭时不加载 AppShell 代码块，旧版行为/体积不变
+const shellComponent = isYingqinUiEnabled()
+  ? defineAsyncComponent(() => import('@/yingqin/shell/AppShell.vue'))
+  : null
 
 const tabs = [
   { path: '/', icon: 'home-o', label: '首页' },
@@ -71,6 +85,8 @@ const onTabChange = (path) => {
   if (path === route.path) return
   router.replace(path)
 }
+
+const useShell = computed(() => shouldUseShell(isYingqinUiEnabled(), route.path))
 
 // 路由 meta.hideTabbar 优先，其次兜底独立页面
 const hideTabbar = computed(() => {

@@ -51,6 +51,15 @@ export default {
   'nav.openSearch': '搜索',
   'nav.openAccount': '账户菜单',
   'nav.switchFamily': '切换家庭',
+  'nav.interview': 'AI 采访',
+  'nav.stories': '家庭故事',
+  'nav.map': '记忆地图',
+  'nav.timeline': '家族年轮',
+  'nav.heirloom': '传家宝',
+  'nav.places': '记忆地点',
+  'nav.search': '搜索',
+  'nav.themeLight': '浅色主题',
+  'nav.themeDark': '深色主题',
 
   /* ------------------------------ 登录 ------------------------------ */
   'auth.welcomeBack': '欢迎回家',
@@ -125,6 +134,8 @@ export default {
   'home.datesUnlocked': '已解锁',
   'home.datesDaysLeft': '还有 {days} 天',
   'home.datesToday': '就在今天',
+  'home.shortcutCreateAlbum': '创建第一个相册',
+  'home.shortcutUploadFirst': '上传第一张照片',
 
   /* ------------------------------ 相册 ------------------------------ */
   'albums.title': '家庭相册',
