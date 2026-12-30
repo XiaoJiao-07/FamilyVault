@@ -1349,4 +1349,18 @@ onBeforeUnmount(() => {
 .album-hero { border-radius: var(--r-card); overflow: hidden; aspect-ratio: 21 / 8; margin-bottom: 26px; background: var(--c-bg-sunken); }
 .album-hero :deep(.media-img) { width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
 @media (max-width: 1023px) { .album-hero { aspect-ratio: 16 / 9; } }
+
+/* M03 手机详情：贡献成员横滑、工具栏换行、标题长文本不断版 */
+@media (max-width: 767px) {
+  .album-hero { border-radius: var(--r-photo); margin-bottom: 18px; }
+  .album-head__title, .album-head__desc { overflow-wrap: anywhere; }
+  .contrib__list { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+  .contrib__item { flex: none; }
+  .album-toolbar { flex-wrap: wrap; gap: 8px; }
+  .album-sort__select { min-height: 40px; max-width: 100%; }
+  .back-link { min-height: 40px; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .photo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+}
 </style>

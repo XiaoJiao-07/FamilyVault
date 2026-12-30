@@ -13,9 +13,9 @@ function validTime(stamp) {
 }
 
 function photoIdentity(photo) {
-  // 同一相册条目 id 优先；全部照片流按 mediaId 去重（同一媒体多相册只出现一次）。
-  if (photo?.id != null) return `id:${photo.id}`
+  // mediaId 优先：同一媒体在多个相册/分页重叠中只出现一次；无 mediaId 时退回条目 id。
   if (photo?.mediaId != null) return `media:${photo.mediaId}`
+  if (photo?.id != null) return `id:${photo.id}`
   return null
 }
 
@@ -157,4 +157,25 @@ export function isDuplicateUpload(queue, file, albumId) {
     Number(e.albumId) === Number(albumId) &&
     entryMetaKey(e) === fileMetaKey(file) &&
     ACTIVE.includes(e.status))
+}
+
+/**
+ * 往年今日（M03 手机首页）：已加载真实照片中拍摄/添加月日与今天相同、年份更早的照片。
+ * 按 yearsAgo 升序、同年按时间降序；同一 mediaId 去重；无匹配返回空数组（不造数据）。
+ */
+export function onThisDayPhotos(photos, today = new Date()) {
+  const seen = new Set()
+  const out = []
+  for (const photo of photos || []) {
+    const time = validTime(photoStamp(photo))
+    if (time == null) continue
+    const d = new Date(time)
+    if (d.getMonth() !== today.getMonth() || d.getDate() !== today.getDate()) continue
+    const yearsAgo = today.getFullYear() - d.getFullYear()
+    if (yearsAgo < 1) continue
+    const identity = photoIdentity(photo)
+    if (identity) { if (seen.has(identity)) continue; seen.add(identity) }
+    out.push({ photo, yearsAgo, time })
+  }
+  return out.sort((a, b) => a.yearsAgo - b.yearsAgo || b.time - a.time)
 }

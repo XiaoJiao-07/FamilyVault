@@ -611,4 +611,13 @@ async function submitInlineAlbum() {
     min-height: 42px;
   }
 }
+
+/* M03 手机上传：目标相册整行、队列长文件名省略、底部操作不溢出 */
+@media (max-width: 767px) {
+  .upload-target { flex-wrap: wrap; }
+  .upload-target select, .upload-target .select { flex: 1 1 100%; min-height: 44px; }
+  .upload-foot { flex-wrap: wrap; gap: 8px; }
+  .upload-foot__actions { flex-wrap: wrap; }
+  .upload-title { overflow-wrap: anywhere; }
+}
 </style>

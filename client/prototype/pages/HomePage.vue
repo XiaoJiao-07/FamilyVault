@@ -55,6 +55,25 @@
       </div>
     </section>
 
+    <!-- 往年今日：真实已加载照片，无匹配不展示假数据 -->
+    <section v-if="onThisDay.length" class="home-section home-onthisday">
+      <div class="section-head">
+        <h2 class="section-title">{{ $t('muse.onThisDayTitle') }}</h2>
+      </div>
+      <div class="onthisday-row">
+        <button
+          v-for="entry in onThisDay"
+          :key="`${entry.photo.albumId}-${entry.photo.id}`"
+          type="button"
+          class="onthisday-tile"
+          @click="openOnThisDay(entry.photo)"
+        >
+          <MediaImage :src="entry.photo.media?.url" :filename="entry.photo.media?.filename" :alt="entry.photo.media?.originalName || entry.photo.albumName" loading="lazy" />
+          <span class="onthisday-tile__label">{{ $t('muse.onThisDayYearsAgo', { years: entry.yearsAgo }) }}</span>
+        </button>
+      </div>
+    </section>
+
     <!-- 第三层：最近上传的照片 -->
     <section class="home-section">
       <div class="section-head">
@@ -180,7 +199,7 @@
 
     <PhotoViewer
       :open="viewerOpen"
-      :items="recent"
+      :items="viewerItems"
       :index="viewerIndex"
       :album-title="viewerTitle"
       @update:index="viewerIndex = $event"
@@ -200,6 +219,7 @@ import AlbumCard from '../components/AlbumCard.vue'
 import AlbumFormModal from '../components/AlbumFormModal.vue'
 import PhotoViewer from '../components/PhotoViewer.vue'
 import { state, memberCount, openUploadPanel } from '../lib/store.js'
+import { onThisDayPhotos, openViewerSnapshot } from '../lib/albumView.js'
 import { daysUntil, formatDate, formatRelative, initials } from '../lib/format.js'
 import { intlLocale, t } from '../i18n/index.js'
 
@@ -227,6 +247,7 @@ onUnmounted(() => {
 const newAlbumOpen = ref(false)
 const viewerOpen = ref(false)
 const viewerIndex = ref(0)
+const viewerItems = ref([])
 
 const userName = computed(() => state.user?.displayName || state.user?.username || '')
 const familyName = computed(() => state.family?.name || t('settings.family'))
@@ -249,6 +270,7 @@ const hero = computed(() => {
 })
 
 const recent = computed(() => state.allPhotos.slice(0, 12))
+const onThisDay = computed(() => onThisDayPhotos(state.allPhotos).slice(0, 8))
 const albumsPreview = computed(() => state.albums.slice(0, 4))
 const membersPreview = computed(() => (state.family?.members || []).slice(0, 5))
 
@@ -316,12 +338,23 @@ function whenText(capsule) {
 }
 
 const viewerTitle = computed(() => {
-  const photo = recent.value[viewerIndex.value]
+  const photo = viewerItems.value[viewerIndex.value]
   return photo?.albumName || familyName.value
 })
 
 function openViewer(index) {
-  viewerIndex.value = index
+  const snapshot = openViewerSnapshot(recent.value, recent.value[index])
+  if (!snapshot) return
+  viewerItems.value = snapshot.items
+  viewerIndex.value = snapshot.index
+  viewerOpen.value = true
+}
+
+function openOnThisDay(photo) {
+  const snapshot = openViewerSnapshot(onThisDay.value.map((e) => e.photo), photo)
+  if (!snapshot) return
+  viewerItems.value = snapshot.items
+  viewerIndex.value = snapshot.index
   viewerOpen.value = true
 }
 
@@ -796,5 +829,19 @@ function onAlbumCreated(album) {
   .home-bottom__grid {
     gap: 28px;
   }
+}
+
+/* M03 手机首页：往年今日横滑 + 长英文快捷按钮不溢出 */
+.onthisday-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; }
+.onthisday-tile { position: relative; flex: 0 0 132px; aspect-ratio: 3 / 4; border-radius: var(--r-photo); overflow: hidden; background: var(--c-bg-sunken); scroll-snap-align: start; }
+.onthisday-tile__label { position: absolute; left: 8px; bottom: 8px; padding: 3px 9px; border-radius: 999px; background: rgba(20,12,14,.55); color: #FAF7F3; font-size: 11.5px; font-weight: var(--fw-medium); }
+@media (max-width: 767px) {
+  .home-quick .btn { white-space: normal; line-height: 1.25; text-align: center; }
+  .home-greet__title { overflow-wrap: anywhere; }
+  .onthisday-tile { flex-basis: 118px; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .recent-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 </style>

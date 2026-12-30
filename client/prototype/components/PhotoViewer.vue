@@ -889,4 +889,12 @@ onBeforeUnmount(() => {
     display: none;
   }
 }
+
+/* M03 手机预览：44px 触控目标、标题长文本省略、安全区 */
+@media (max-width: 1023px) {
+  .viewer-nav { width: 44px; height: 44px; }
+  .viewer-icon-btn { min-width: 44px; min-height: 44px; }
+  .viewer-top__title { min-width: 0; }
+  .viewer-top__title > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
 </style>
