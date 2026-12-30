@@ -61,7 +61,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive } from 'vue'
 import { useRoute } from 'vue-router'
 import BrandMark from '../components/BrandMark.vue'
 import Icon from '../components/Icon.vue'
@@ -71,26 +71,22 @@ import { t } from '../i18n/index.js'
 import { PRIMARY_NAV, SECONDARY_NAV, PLANNED_NAV, MOBILE_TABS, isNavActive, initials } from './nav.js'
 import storage from '@/utils/storage'
 import { familyAPI } from '@/utils/api'
+import { createShellIdentity } from './shellIdentity.js'
 
 const route = useRoute()
-const familyName = ref('')
-const role = ref('')
-const userName = computed(() => {
-  const u = storage.currentUser() || {}
-  return u.displayName || u.username || ''
-})
-const roleLabel = computed(() => (role.value === 'owner' ? t('role.owner') : t('role.member')))
+const idState = reactive({ familyName: '', role: '', userName: '' })
+const identity = createShellIdentity({ loadFamily: () => familyAPI.get(), currentUser: () => storage.currentUser(), state: idState })
+const familyName = computed(() => idState.familyName)
+const userName = computed(() => idState.userName)
+const roleLabel = computed(() => (idState.role === 'owner' ? t('role.owner') : t('role.member')))
 const pageTitle = computed(() => route.meta?.title || t('nav.home'))
-
-onMounted(async () => {
-  try {
-    const res = await familyAPI.get()
-    if (res?.success && res.family) {
-      familyName.value = res.family.name || ''
-      role.value = res.role || ''
-    }
-  } catch { /* 家庭名加载失败不阻断框架与页面 */ }
+let unsubscribe = null
+onMounted(() => {
+  identity.refresh()
+  // 家庭切换/退出/账号切换：立即清空旧家庭名/角色/头像并按新作用域重载
+  unsubscribe = storage.onSessionInvalidated(() => { identity.invalidate() })
 })
+onUnmounted(() => { if (unsubscribe) unsubscribe() })
 </script>
 
 <style scoped>

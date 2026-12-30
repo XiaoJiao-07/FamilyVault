@@ -7,7 +7,7 @@
          以 localStorage 当前作用域重新读取，彻底避免跨账号/跨家庭缓存泄漏。 -->
     <!-- M07 统一框架：仅集成开关开启且非独立页时挂载新 AppShell（桌面侧边栏/
          手机底栏），主内容仍为既有页面；关闭时结构与此前完全一致。 -->
-    <component :is="shellComponent" v-if="useShell">
+    <component :is="shellComponent" v-if="useShell" :key="`shell::${sessionEpoch}`">
       <router-view v-slot="{ Component, route }">
         <component :is="Component" :key="`${route.fullPath}::${sessionEpoch}`" />
       </router-view>

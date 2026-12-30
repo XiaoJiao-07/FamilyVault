@@ -65,6 +65,8 @@ export function buildEnv({ apiPort, dataDir }, base = process.env) {
 }
 
 function main() {
+  const major = Number(process.versions.node.split('.')[0])
+  if (major < 24) { console.error(`需要 Node >=24（当前 ${process.versions.node}），Windows 请从 nodejs.org 安装 Node 24 LTS 后重开终端`); process.exit(1) }
   const opts = parseArgs(process.argv.slice(2))
   opts.dataDir = assertIsolatedDataDir(opts.dataDir)
   fs.mkdirSync(path.join(opts.dataDir, 'uploads'), { recursive: true })

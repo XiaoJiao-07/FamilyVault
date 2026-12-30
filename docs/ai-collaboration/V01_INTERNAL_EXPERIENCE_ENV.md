@@ -64,3 +64,29 @@ node scripts/v01-experience.mjs --api-port 3101 --web-port 5275 --data-dir <隔�
 ## 未验证
 本方案未实际部署、未接触生产；浏览器多视口截图、真机（iOS/Android）体验、
 实体设备录音播放待 WorkBuddy 环境补验。
+
+## Windows 本地体验（WorkBuddy）
+前置：安装 Node 24 LTS（nodejs.org），重开 PowerShell 后确认 `node -v` ≥ v24、`npm -v` 正常。
+在仓库根目录依次执行（端口默认后端 3100 / 前端 5274，被占用时加参数换端口）：
+
+```powershell
+npm ci
+node scripts/v01-experience.mjs
+# 浏览器打开 http://127.0.0.1:5274/ ，注册体验账号并创建家庭
+# 停止：在该终端按 Ctrl+C
+```
+
+- 依赖只装在仓库 `node_modules`，数据在 `.v01-experience/`，均不提交 Git。
+- 不要设置生产 `JWT_SECRET`/`MEDIA_SECRET`，脚本自动生成随机密钥。
+- 采访可靠性已整合进本分支：录音持久化、草稿恢复、原声重试、保存失败保护、
+  退出保护与新首页/相册在同一体验环境验证。
+
+## WorkBuddy 真实浏览器验收清单
+1. `node scripts/m07-browser-acceptance.mjs` 与 `node scripts/r52-browser-acceptance.mjs`
+   （五视口截图：1440/1920/834/390/430，浅色+深色）。
+2. 登录→新首页→共享相册→建相册→批量上传→预览→回收站→返回首页。
+3. AI 采访：录一段→刷新页面草稿/原声可恢复→仅保留文字→结束采访；
+   上传中/未保存时离开页面应被退出保护拦截。
+4. 切家庭、退出登录、换账号：侧边栏家庭名/角色/头像与页面内容不残留上一家庭。
+5. 采访 e2e：`npx playwright test e2e/interview-reliability-r51.test.mjs e2e/interview-audio-durability-r513.test.mjs`
+   （按仓库既有 Playwright 配置执行，未跑通如实记录）。
