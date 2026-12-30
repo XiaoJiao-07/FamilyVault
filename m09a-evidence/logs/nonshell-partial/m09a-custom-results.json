@@ -1,0 +1,103 @@
+{
+  "startedAt": "2026-12-30T12:15:07.314Z",
+  "testedSha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+  "results": [
+    {
+      "id": "ALB-01",
+      "name": "单张移除 + 批量移除（UI 真实点击）及回收站恢复",
+      "ok": false,
+      "notes": "脚本/断言异常",
+      "detail": {
+        "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.yq-photo').first() to be visible\u001b[22m\n\n    at openAlbumReady (C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\FamilyVault-m09a-test\\m09a-evidence\\m09a-acceptance.mjs:194:43)\n    at async file:///C:/Users/16560/WorkBuddy/2026-12-26-16-02-12/FamilyVault-m09a-test/m09a-evidence/m09a-acceptance.mjs:233:5\n    at async runCase (C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\FamilyVault-m09a-test\\m09a-evidence\\m09a-acceptance.mjs:53:63)\n    at async testAlbumSuite (C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\FamilyVault-m09a-test\\m09a-evidence\\m09a-acceptance.mjs:215:3)\n    at async main (C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\FamilyVault-m09a-test\\m09a-evidence\\m09a-acceptance.mjs:1117:50)"
+      }
+    },
+    {
+      "id": "ALB-02",
+      "name": "补充契约检查：服务端版本缺失、非法版本与 expectedFamilyId 校验",
+      "ok": true,
+      "notes": "listPhotos错家庭=409；getAlbum错家庭=200；baseVersion=0→400；'abc'→400；缺baseVersion→200（实际移除至 4 张）",
+      "detail": {
+        "listWrongFid": {
+          "status": 409,
+          "body": {
+            "success": false,
+            "reason": "family-scope-mismatch",
+            "message": "请求声明的家庭与当前账号所属家庭不一致，已拒绝操作",
+            "conflict": true
+          }
+        },
+        "getWrongFidStatus": 200,
+        "badZero": {
+          "status": 400,
+          "body": {
+            "success": false,
+            "reason": "invalid-base-version",
+            "message": "baseVersion 必须为正整数"
+          }
+        },
+        "badStr": {
+          "status": 400,
+          "body": {
+            "success": false,
+            "reason": "invalid-base-version",
+            "message": "baseVersion 必须为正整数"
+          }
+        },
+        "missingVer": {
+          "status": 200,
+          "body": {
+            "success": true,
+            "data": {
+              "id": 9,
+              "familyId": 3,
+              "albumId": 2,
+              "mediaId": 9,
+              "capturedAt": "2026-12-30T12:15:24Z",
+              "addedAt": "2026-12-30T12:15:25.149Z",
+              "sortOrder": 1,
+              "deletedAt": "2026-12-30T12:15:25.282Z",
+              "version": 2,
+              "uploadedBy": {
+                "id": 3,
+                "username": "alb2_ldf62",
+                "displayName": "alb2_ldf62"
+              },
+              "media": {
+                "id": 9,
+                "filename": "1798632924950-d3028e62-bac7-4249-b7bb-c3109eb580e4.png",
+                "originalName": "m09a-0.png",
+                "mimeType": "image/png",
+                "size": 19083,
+                "sha256": "c1bf4bcc13a362f560943b542def9fa1ce72a6a5c08de1cd38707f650323c7ae",
+                "kind": "image",
+                "createdAt": "2026-12-30 12:15:24",
+                "url": "/api/upload/1798632924950-d3028e62-bac7-4249-b7bb-c3109eb580e4.png?f=3&u=3&sid=6ecb1bf68259f2e747f31717875a1b308573a177e870afd8c8eceeebf3105f71&e=1798636525282&s=UGry4NDp69PuQxYum0FUBp-mMUonqiXf_DsmO8uoNao"
+              }
+            },
+            "coverCleared": false,
+            "album": {
+              "id": 2,
+              "familyId": 3,
+              "name": "M09A相册_ldf6_893",
+              "description": "M09-A 验收测试相册",
+              "cover": null,
+              "createdBy": {
+                "id": 3,
+                "username": "alb2_ldf62",
+                "displayName": "alb2_ldf62"
+              },
+              "createdAt": "2026-12-30T12:15:24.920Z",
+              "updatedAt": "2026-12-30T12:15:25.282Z",
+              "deletedAt": null,
+              "version": 7,
+              "itemCount": 4
+            }
+          }
+        },
+        "missingRemovedItem": true,
+        "serverMissingVersionEnforced": false,
+        "screenshots": []
+      }
+    }
+  ]
+}

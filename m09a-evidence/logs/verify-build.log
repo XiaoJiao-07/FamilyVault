@@ -1,0 +1,13 @@
+
+> familyvault@1.0.0 verify:build
+> node scripts/verify-client-build.mjs
+
+[verify-client-build] 客户端构建产物校验（Vite 8 + PWA Workbox，阈值由源码/产物清单派生）
+  dist=C:\Users\16560\WorkBuddy\2026-12-26-16-02-12\FamilyVault-m09a-test\client\dist
+  派生下限: source={"router":"router/index.js","pages":15,"pagesWithStyle":15} minJs=16 minCss=15 precacheCoverage=required
+  index.html: js=index-BBksehOk.js css=index-DWx5xJKw.css
+  assets: total=88 js=49 css=39
+  manifest: name=FamilyVault · 家史馆 icons=3
+  PWA precache entries: 101 / candidates=97
+CLIENT_BUILD_RESULT={"ok":true,"errors":0,"precacheCount":101,"precacheCandidates":97,"thresholds":{"minJs":16,"minCss":15,"pages":15}}
+VERIFY_BUILD_EXIT=0

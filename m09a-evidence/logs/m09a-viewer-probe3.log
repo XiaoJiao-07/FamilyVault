@@ -1,0 +1,14 @@
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-m09a-custom-JdVjPj\\.familyvault-instance.lock","pid":18548,"noncePrefix":"99c03f6d","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 m09aadmin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节
+{"level":"info","scope":"single-instance-lock","event":"instance_lock_held","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-m09a-custom-JdVjPj\\.familyvault-instance.lock","pid":18548,"noncePrefix":"99c03f6d","acquiredAt":"2026-12-30T12:23:10.481Z","recoveredStale":false}
+🚀 FamilyVault Server running on http://localhost:0
+📝 Environment: production
+[M09A custom] server base = http://127.0.0.1:58636, tmp = C:\Users\16560\AppData\Local\Temp\fv-m09a-custom-JdVjPj
+[PASS] VIEW-DESK 桌面 1440×1024 真实鼠标点击下一张/上一张/关闭（含横图、竖图、超宽图） — 横/竖/超宽三比例下一张均在屏内=true，鼠标真实点击双向翻页成功=true，翻页后图片均在视口内=true
+[FAIL] VIEW-TOUCH 手机 390×844 触屏环境真实 touchscreen.tap 与左右滑动手势 — 触屏用例未全过（loopError=no），详见逐项与 traceEvents
+   detail: {"logs":[{"spec":"landscape","startAlt":"landscape-1200x800.png","geom":{"prevLeft":8,"prevRight":52,"nextLeft":338,"nextRight":382,"prevW":44,"prevH":60.796875,"nextW":44,"nextH":60.796875,"overlapPx":-286,"imgLeft":8,"imgRight":382,"imgTop":72,"imgH":756},"t0":"3 / 3","tTapOut":"2 / 3","tBack":"3 / 3","swipeCoords":{"sy":272,"xStart":120,"xEnd":270},"tSwipeOut":"2 / 3","shotSwipe":"m09a-view-touch-landscape-after-swipe.png","tSwipeBack":"3 / 3","prevInside":true,"nextInside":true,"touchMoved":true,"swipeMoved":true},{"spec":"portrait","startAlt":"portrait-600x1200.png","geom":{"prevLeft":8,"prevRight":52,"nextLeft":338,"nextRight":382,"prevW":44,"prevH":60.796875,"nextW":44,"nextH":60.796875,"overlapPx":-286,"imgLeft":8,"imgRight":382,"imgTop":72,"imgH":756},"t0":"1 / 3","tTapOut":"2 / 3","tBack":"1 / 3","swipeCoords":{"sy":272,"xStart":270,"xEnd":120},"tSwipeOut":"2 / 3","shotSwipe":"m09a-view-touch-portrait-after-swipe.png","tSwipeBack":"1 / 3","prevInside":true,"nextInside":true,"touchMoved":true,"swipeMoved":true},{"spec":"ultrawide","startAlt":"ultrawide-3000x600.png","geom":{"prevLeft":8,"prevRight":52,"nextLeft":338,"nextRight":382,"prevW":44,"prevH":60.796875,"nextW":44,"
+[instance-lock] 已释放实例锁：C:\Users\16560\AppData\Local\Temp\fv-m09a-custom-JdVjPj\.familyvault-instance.lock（pid=18548, nonce=99c03f6d…）
+SUMMARY {"total":2,"pass":1,"fail":1}

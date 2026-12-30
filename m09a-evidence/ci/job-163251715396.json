@@ -1,0 +1,29 @@
+{
+  "id": 163251715396,
+  "run_id": 52746283207,
+  "workflow_name": "CI",
+  "head_branch": "muse/m09a-blocker-fixes",
+  "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+  "run_attempt": 1,
+  "node_id": "CR_kwDOVb30Is8AAAAmAo99RA",
+  "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+  "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163251715396",
+  "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163251715396",
+  "status": "completed",
+  "conclusion": "cancelled",
+  "created_at": "2026-12-30T12:05:15Z",
+  "started_at": "2026-12-30T12:05:15Z",
+  "completed_at": "2026-12-30T12:20:16Z",
+  "name": "browser-cookie-cross-platform (macos-15-intel / chromium)",
+  "steps": [
+
+  ],
+  "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163251715396",
+  "labels": [
+    "macos-15-intel"
+  ],
+  "runner_id": 0,
+  "runner_name": "",
+  "runner_group_id": 0,
+  "runner_group_name": ""
+}
