@@ -3,8 +3,19 @@
 作者：WorkBuddy
 授权来源：负责人《M09-A.2 技术缺陷收尾及新版首页验收》
 基线：PR #16 HEAD `04ff69680bf2c7f4399711d5dbf95dec04ae3cab`
-技术分支：`fix/m09a-album-version-scope`（独立 Draft PR，base 为 `muse/m09a-blocker-fixes`，与 Muse UI 分支完全分离）
-代码修复提交 SHA：`f7ebfb3f8ffe83d0ffb2d4645b9324d02f1fa736`（已在该 SHA 的 AppShell 构建产物上提交后重跑 `albums` 套件 8/8 通过；本报告与证据归档于分支顶端证据提交，Draft PR head SHA 为分支最新提交）
+技术分支（当前分支）：`fix/m09a-album-version-scope`（独立 Draft PR，base 为 `muse/m09a-blocker-fixes`，与 Muse UI 分支完全分离）
+**PR 编号**：**Draft PR #19**（https://github.com/XiaoJiao-07/FamilyVault/pull/19 ，base `muse/m09a-blocker-fixes`，状态 Draft/Open，未合并）
+**完整 Commit SHA**：
+- 基线 SHA（PR #16 HEAD）：`04ff69680bf2c7f4399711d5dbf95dec04ae3cab`
+- 代码修复提交完整 SHA：`f7ebfb3f8ffe83d0ffb2d4645b9324d02f1fa736`（已在该 SHA 的 AppShell 构建产物上提交后重跑 `albums` 套件 8/8 通过）
+- 首轮证据归档提交完整 SHA：`8e576126d595ad93f5da5cfd91e818e81e7fb28e`
+- 最新 PR head 完整 SHA：以 PR #19 页面 `head` 字段 / `git rev-parse origin/fix/m09a-album-version-scope` 实时值为准（每次追加报告或证据均产生新提交，不硬编码自引用哈希）
+
+### 未解决的问题（明确清单）
+1. **R51.2 / R51.3 适配新版 AppShell 未执行**：前置条件「Muse 完成安全退出入口及测试定位」未达成（PR #17 `f88d830` 仍无 `authAPI.logout()` 入口按钮）；默认构建下官方 R51.2 4/4、R51.3 11/11 均已通过，保留全部核心断言未改。
+2. **服务端纵深防御仅交兼容方案、未改接口契约**：`baseVersion` 省略与 `getAlbum` 家庭作用域可选校验按任务书要求仅出方案，未实施代码。
+3. **跨平台 CI 仍需闭环**：PR #19 首轮 CI（commit `8e576126`）有 2 项非客户端相册项失败（详见第 6 节，本报告更新推送会触发新一轮 CI 重跑核验）；macOS/iOS 等项须在可用 GitHub runner 全部通过，不关闭任何跨平台必测项。
+4. **整合顺序与联合回归未定**：按任务书由 ChatGPT 判断 PR #16/#19 与 PR #17 Muse UI 的整合顺序并安排联合回归；本分支未合并 main、未部署。
 
 ---
 
@@ -59,7 +70,10 @@
 - **本次未改任何服务端代码、路由或 API 封装，未改变任何接口契约。**
 
 ## 6. CI 跨平台说明与交付证据清单
-- PR #16 CI 失败系 2 个 macOS runner 排队 15 分钟未获分配被取消（非测试失败），本次不以此豁免或关闭任何跨平台必测项；本分支已在本机 Windows 环境补齐全部客户端/根单测、默认与 AppShell 构建、R51.2/R51.3 及 15 项浏览器实证。Linux 与 macOS 跨平台项仍需在 GitHub CI 可用环境中通过，本 Draft PR 将触发独立 CI 供核查。
+- PR #16 原 CI（Run `52746283207` attempt 1）失败系 2 个 macOS runner 排队 15 分钟未获分配被取消（非测试失败）。**补跑进展（attempt 2）**：已触发 `rerun-failed-jobs`（HTTP 201），两个原被取消任务均已分配到真实 runner 并 **success**：`browser-cookie-cross-platform (macos-15-intel / chromium)`（job `163295436500`，runner `GitHub Actions 1000002713`）与 `browser-cookie-cross-platform (macos-latest / webkit)`（job `163295515688`，runner `GitHub Actions 1000002614`）；仅剩 `ios-cookie-webview-acceptance`（job `163295436046`）在查询时仍为 `queued`（未分配 runner）。本次未豁免或关闭任何跨平台必测项。
+- **本 Draft PR #19 首轮 CI 如实记录**（head `8e576126d595ad93f5da5cfd91e818e81e7fb28e`，Run `52759236458`，原始 check-runs JSON 与注解已归档于 `m09a2-evidence/ci/`）：
+  - 大部分必测项已通过或运行中：包括 `browser-cookie-cross-platform`（windows chromium、`macos-15-intel/chromium` 本轮均 **success**）、`build-and-smoke`、`cookie-e2e-and-migration`、`docker-deploy-acceptance`、`node-runtime-compat`（Node 24/26）、`android-build-acceptance`、`android-cookie-webview-acceptance (API 26/36)` 等。
+  - 两项首轮 `failure`：`windows-ntfs-recovery (Windows NTFS)`（job `163295439331`，失败步骤 10「Windows 服务端自动化测试全量回归」，官方注解 `Process completed with exit code 1.`）与 `android-cookie-webview-acceptance (API 34)`（job `163295439306`，失败步骤 9 Cookie 真实生命周期，官方注解 `/usr/bin/sh failed with exit code 1`）。这两项在基线 `04ff696` 均为 `success`；二者均不读取或测试本次改动的 `client/src/yingqin/album/albumStore.js`（本机 Windows 根测试 37/37 通过，且代码 diff 不含 `server/` 与认证/Cookie 链路）。公开未认证接口无权下载 job 完整日志（403 `Must have admin rights`），故未臆断具体报错行；本次提交报告与 CI 证据归档将产生新 head 自动触发新一轮完整 CI 重跑验证，最新结果以 PR #19 Checks 为准。
 - 证据目录 `m09a2-evidence/`：
   - `logs/`：客户端全量单测、根测试、默认与验收构建、`verify-build`、R51.2/R51.3、浏览器 15 项全量日志。
   - `browser-all/`：提交前同源码树 15 项完整 JSON 与运行截图（含 `ALB-03` 重取成功、`ALB-06` 错误 id 保护等）。
