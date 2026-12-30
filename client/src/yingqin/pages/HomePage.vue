@@ -84,7 +84,7 @@
             <RouterLink v-for="a in albumsPreview" :key="a.id" class="album" :to="`/yingqin/albums/${a.id}`">
               <span class="ph">
                 <MediaImage v-if="albumCover(a)" :src="albumCover(a).src" :filename="albumCover(a).filename" :alt="a.name" />
-                <span v-else class="ph-empty">{{ coverState(a) === 'pending' ? t('home.coverPending') : t('home.coverEmpty') }}</span>
+                <span v-else class="ph-empty">{{ coverState(a) === 'pending' ? t('home.coverPending') : coverState(a) === 'unavailable' ? t('home.coverUnavailable') : t('home.coverEmpty') }}</span>
               </span>
               <b>{{ a.name }}</b>
               <span>{{ t('muse.albumMeta', { photos: a.itemCount || 0, members: members.length }) }}</span>
@@ -179,6 +179,7 @@ const error = ref('')
 const family = ref(null)
 const capsules = ref([])
 const viewer = reactive({ open: false, items: [], index: 0 })
+const coverSearchDone = ref(false)
 
 const currentUserId = computed(() => storage.currentUser()?.id ?? null)
 const userName = computed(() => {
@@ -241,7 +242,22 @@ function albumCover(album) {
 }
 /** 无封面占位区分：相册有照片但已加载页未含其照片=尚未加载；itemCount=0 才是真空相册 */
 function coverState(album) {
-  return Number(album?.itemCount || 0) > 0 ? 'pending' : 'empty'
+  if (Number(album?.itemCount || 0) <= 0) return 'empty'
+  // 已实际加载完全部照片仍无可用封面：明确不可用，不永久显示加载中
+  return coverSearchDone.value ? 'unavailable' : 'pending'
+}
+/** 有照片但首屏页未含其照片的相册：继续分页实际加载，直到找到封面或照片加载完 */
+async function ensureAlbumCovers() {
+  coverSearchDone.value = false
+  try {
+    while (albumsPreview.value.some((a) => Number(a?.itemCount || 0) > 0 && !albumCover(a)) &&
+           albumState.allPhotos.length < albumState.allPhotosTotal) {
+      const next = albumState.allPhotosPage + 1
+      const items = await loadAllPhotos(next)
+      if (!items || !items.length) break
+    }
+  } catch { /* 分页失败落到 unavailable 明确状态，不假装仍在加载 */ }
+  coverSearchDone.value = true
 }
 function formatDate(value) {
   const d = new Date(value)
@@ -261,6 +277,7 @@ async function reload() {
       loadAllPhotos(1)
     ])
     if (fam?.success) family.value = fam.family || null
+    await ensureAlbumCovers()
     // 胶囊为次要信息：失败只隐藏纪念日，不阻断首页
     try {
       const res = await dataAPI.getAll()

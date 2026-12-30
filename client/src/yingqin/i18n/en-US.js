@@ -119,6 +119,7 @@ export default {
   'home.albumsTitle': 'Shared albums',
   'home.coverPending': 'Cover loading',
   'home.coverEmpty': 'No photos yet',
+  'home.coverUnavailable': 'Cover unavailable',
   'home.albumsEmpty': 'No shared albums yet',
   'home.albumsEmptyDesc': 'Create an album to gather photos from one moment in time.',
   'home.albumsManage': 'All albums',

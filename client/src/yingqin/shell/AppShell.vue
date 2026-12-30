@@ -41,6 +41,9 @@
           <Icon name="search" :size="18" /><span>{{ t('search.placeholder') }}</span>
         </RouterLink>
         <span class="yq-topbar__spacer" />
+        <RouterLink to="/search" class="yq-icon-btn yq-search-icon" :aria-label="t('nav.openSearch')">
+          <Icon name="search" :size="20" />
+        </RouterLink>
         <button type="button" class="yq-icon-btn"
           :aria-label="theme === 'dark' ? t('nav.themeLight') : t('nav.themeDark')" @click="toggleTheme">
           <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="20" />
@@ -138,6 +141,7 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   .yq-nav--bottom{margin-top:auto;padding-top:16px;border-top:1px solid var(--c-line)}
   .yq-topbar{height:74px;min-height:74px;padding:0 44px;gap:18px}
   .yq-topbar__title{display:none}
+  .yq-search-icon{display:none}
   .yq-search{display:flex;align-items:center;gap:10px;flex:1;max-width:520px;
     background:var(--c-field);border-radius:999px;padding:11px 18px;color:var(--c-ink-3);
     font-size:14.5px;text-decoration:none;min-height:44px}

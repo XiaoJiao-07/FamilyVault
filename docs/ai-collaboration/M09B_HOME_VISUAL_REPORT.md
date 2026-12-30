@@ -64,3 +64,10 @@
 - 封面回退修复：全部照片按媒体去重、多相册关联在 albums[]，albumCover 改查主关联+albums[]；无封面占位区分 pending（itemCount>0 但已加载页未含）与 empty（真空相册），中英新键 home.coverPending/home.coverEmpty。
 - 旧验收定位兼容：问候标题保留 .home-greet__title 类（r50 脚本定位）。
 - 中英/深色/长文本：i18n 键一致性测试、深色令牌（--c-field 等）与省略号规则已补断言；真实浏览器截图对比待 WorkBuddy，未验证不宣称。
+
+## M09-B.2 小范围收尾
+- 手机端恢复顶部搜索图标（真实 /search 入口，44px 触控），电脑端保留原稿搜索胶囊，桌面隐藏图标避免重复。
+- scripts/m07-browser-acceptance.mjs 首页定位改为 `.muse-home, .yq-home` 兼容新旧类名。
+- 封面回退：首屏照片页未含某相册照片时继续分页实际加载（ensureAlbumCovers）直到找到封面或全部照片加载完；仍无可用封面显示「封面暂不可用」，不再永久「封面加载中」；真空相册仍「暂无照片」。
+- 新增 r64 测试 3 项（双端搜索可达、验收定位兼容、封面加载行为契约）。
+- 未验证：真实浏览器截图对比待 WorkBuddy；不改导航架构与 AI 采访逻辑。

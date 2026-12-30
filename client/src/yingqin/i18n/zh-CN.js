@@ -119,6 +119,7 @@ export default {
   'home.albumsTitle': '共享相册',
   'home.coverPending': '封面加载中',
   'home.coverEmpty': '暂无照片',
+  'home.coverUnavailable': '封面暂不可用',
   'home.albumsEmpty': '还没有共享相册',
   'home.albumsEmptyDesc': '创建一个相册，把同一段时光的照片收在一起。',
   'home.albumsManage': '全部相册',
