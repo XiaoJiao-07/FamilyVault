@@ -30,6 +30,10 @@ class AudioRecorder {
     }
 
     try {
+      // R51.2：上一次停止后可能遗留计时器/音频流，开始新录音前先清理，避免时长叠加
+      this.stopTimer()
+      if (this.stream) this.stopStream()
+
       // 请求麦克风权限
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -97,8 +101,15 @@ class AudioRecorder {
         const mime = (this.mediaRecorder && this.mediaRecorder.mimeType) || 'audio/webm'
         const audioBlob = new Blob(this.audioChunks, { type: mime })
 
-        const duration = this.duration
+        // R51.2（P2-01）：停止瞬间按真实经过时间收敛时长（计时器每秒才刷新一次，末秒不丢），
+        // 并在这里停掉计时器与音频流——原先该处理器覆盖了 start() 里的 onstop，
+        // 计时器/音频流不会释放，下一段 start() 会叠加第二个计时器。
+        const elapsed = this.startTime ? Math.floor((Date.now() - this.startTime) / 1000) : 0
+        const duration = Math.max(this.duration, elapsed)
+        this.duration = duration
         this.audioChunks = []
+        this.stopTimer()
+        this.stopStream()
 
         resolve({
           blob: audioBlob,
