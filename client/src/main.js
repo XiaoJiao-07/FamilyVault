@@ -13,6 +13,7 @@ import { handleCloudCallback, getCloudSession } from './services/cloud'
 import { startDemoCleanup } from './utils/cleanupDemo'
 import { rememberSharecode } from './utils/sharecode'
 import { showToast } from 'vant'
+import { installYingqinUi } from './yingqin/install.js'
 
 // 记住分享码：路由跳转会丢掉 query，语音识别拼外链时要用
 rememberSharecode()
@@ -36,6 +37,10 @@ const pinia = createPinia()
 
 app.use(pinia)
 app.use(router)
+
+// M05 新界面集成开关（默认关闭）：关闭时 no-op，现有行为/路由/页面不变；
+// 仅隔离开发/验收构建显式开启时加载 Yingqin 隔离样式与 $t。
+installYingqinUi(app).catch(() => {})
 
 // OAuth 回调必须在任何路由守卫之前处理：回调落在站点根路径，
 // 被守卫打断会让一次性 code 失效，用户无法重试。
