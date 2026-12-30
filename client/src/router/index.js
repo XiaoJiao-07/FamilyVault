@@ -15,7 +15,7 @@ const routes = [
   {
     path: '/login',
     name: 'Login',
-    component: () => import('@/pages/LoginPage.vue'),
+    component: isYingqinUiEnabled() ? () => import('@/yingqin/pages/LoginPage.vue') : () => import('@/pages/LoginPage.vue'),
     meta: { title: '登录', requiresAuth: false, hideTabbar: true }
   },
   {
@@ -113,6 +113,8 @@ if (isYingqinUiEnabled()) {
   routes.push(
     { path: '/yingqin/albums', name: 'YingqinAlbums', component: () => import('@/yingqin/pages/AlbumsPage.vue'), meta: { title: '家庭相册', requiresAuth: true, hideTabbar: true } },
     { path: '/yingqin/albums/trash', name: 'YingqinTrash', component: () => import('@/yingqin/pages/TrashPage.vue'), meta: { title: '回收站', requiresAuth: true, hideTabbar: true } },
+    { path: '/yingqin/memory', name: 'YingqinMemory', component: () => import('@/yingqin/pages/MemoryPage.vue'), meta: { title: '记忆', requiresAuth: true, hideTabbar: true } },
+    { path: '/yingqin/me', name: 'YingqinMe', component: () => import('@/yingqin/pages/MePage.vue'), meta: { title: '我的', requiresAuth: true, hideTabbar: true } },
     { path: '/yingqin/albums/:albumId', name: 'YingqinAlbumDetail', component: () => import('@/yingqin/pages/AlbumDetailPage.vue'), meta: { title: '相册详情', requiresAuth: true, hideTabbar: true } }
   )
 }
@@ -132,7 +134,7 @@ installSessionSync({
 })
 
 router.beforeEach(async (to, from, next) => {
-  document.title = `${to.meta.title || 'FamilyVault'} · 家史馆`
+  document.title = isYingqinUiEnabled() ? `${to.meta.title || 'Yingqin'} · Yingqin 映亲` : `${to.meta.title || 'FamilyVault'} · 家史馆`
 
   // 检查是否首次访问（隔离阻断页必须始终可进入，便于恢复操作）
   const welcomeShown = localStorage.getItem('welcomeShown')

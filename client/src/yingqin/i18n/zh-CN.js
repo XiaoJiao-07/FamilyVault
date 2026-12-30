@@ -97,6 +97,18 @@ export default {
   'auth.leftPoint3': '中英文双语，面向全球家庭',
   'auth.previewNote': '开发原型 · 暂定品牌，最终视觉以产品负责人评审为准',
   'auth.selectLanguage': '切换语言',
+  'auth.errLogin': '登录失败，请稍后重试',
+  'auth.errRegister': '注册失败，请稍后重试',
+  'memory.title': '记忆',
+  'memory.subtitle': '胶囊、图谱、地图与家庭故事，都在这里',
+  'memory.capsuleDesc': '写给未来的信，到时开启',
+  'memory.graphDesc': '家人关系与世代脉络',
+  'memory.mapDesc': '照片与故事发生的地方',
+  'memory.storiesDesc': '口述与文字记录的家庭故事',
+  'memory.archiveDesc': '成员档案与重要资料',
+  'memory.timelineDesc': '按年份回望家庭大事',
+  'memory.heirloomDesc': '传家物件与它的来历',
+  'memory.trashDesc': '移除的照片可在此恢复',
 
   /* ------------------------------ 首页 ------------------------------ */
   'home.greetingMorning': '早上好',

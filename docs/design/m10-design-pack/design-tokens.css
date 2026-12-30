@@ -1,0 +1,144 @@
+/* Yingqin 设计令牌（M05 正式客户端迁移）：全部隔离在 .yq-scope 下，不污染 Vant 与旧页面。
+   来源 client/prototype/styles/tokens.css，值保持一致；深色用 .yq-scope[data-theme=dark]。 */
+/* ==========================================================================
+   Yingqin Design Tokens · R50 Prototype
+   --------------------------------------------------------------------------
+   与 docs/design/KINVELIN_DESIGN_SYSTEM.md 一一对应。
+   品牌可替换字段集中在 client/prototype/brand.js；本文件只承载设计令牌。
+   ========================================================================== */
+
+.yq-scope {
+  /* ---------- Brand · Burgundy ---------- */
+  --c-burgundy-950: #351119;
+  --c-burgundy-900: #501A28;
+  --c-burgundy-800: #682337;
+  --c-burgundy-700: #823249;
+  --c-burgundy-100: #F3E8EC;
+  --c-burgundy-50: #FAF4F6;
+
+  /* ---------- Neutrals ---------- */
+  --c-bg: #FBFBFD;
+  --c-warm: #F8F8F7;
+  --c-sidebar: #FFFFFF;
+  --c-field: #F0F0F3;
+  --c-bg-sunken: #F2F2F0;
+  --c-surface: #FFFFFF;
+  --c-ink: #1D1D1F;
+  --c-ink-2: #4E4E52;
+  --c-ink-3: #737377;
+  --c-line: #ECECEF;
+  --c-line-strong: #D8D8D5;
+
+  /* ---------- Accent & Semantic ---------- */
+  --c-gold: #C5A675;
+  --c-success: #287A55;
+  --c-warning: #996115;
+  --c-danger: #B93838;
+  --c-success-bg: #EDF5F1;
+  --c-warning-bg: #F9F1E7;
+  --c-danger-bg: #F9EDED;
+
+  /* ---------- Overlay (photo surfaces) ---------- */
+  --c-overlay-strong: rgba(20, 12, 14, 0.94);
+  --c-overlay-soft: rgba(20, 12, 14, 0.55);
+  --c-on-dark: #FAF7F4;
+  --c-on-dark-2: rgba(250, 247, 244, 0.72);
+  --c-on-dark-line: rgba(250, 247, 244, 0.16);
+
+  /* ---------- Typography ---------- */
+  --font-sans: 'Manrope','Noto Sans SC', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', 'Helvetica Neue', Arial, sans-serif;
+  --fs-brand: 24px;
+  --fs-h1: 32px;
+  --fs-h2: 24px;
+  --fs-h3: 18px;
+  --fs-body: 15px;
+  --fs-aux: 13px;
+  --fs-nav: 16.5px;
+  --lh-tight: 1.25;
+  --lh-snug: 1.4;
+  --lh-base: 1.6;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --tracking-tight: -0.015em;
+
+  /* ---------- Spacing (4 → 64) ---------- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-7: 32px;
+  --s-8: 40px;
+  --s-9: 48px;
+  --s-10: 64px;
+
+  /* ---------- Radius ---------- */
+  --r-xs: 6px;
+  --r-btn: 10px;
+  --r-input: 10px;
+  --r-card: 20px;
+  --r-photo: 14px;
+  --r-lg: 16px;
+  --r-full: 999px;
+
+  /* ---------- Shadow (restrained) ---------- */
+  --shadow-1: 0 1px 2px rgba(29, 29, 31, 0.04), 0 1px 1px rgba(29, 29, 31, 0.03);
+  --shadow-2: 0 10px 28px rgba(29, 29, 31, 0.09), 0 2px 6px rgba(29, 29, 31, 0.04);
+  --shadow-3: 0 28px 72px rgba(29, 29, 31, 0.22);
+  --shadow-burgundy: 0 8px 20px rgba(80, 26, 40, 0.18);
+
+  /* ---------- Motion ---------- */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 320ms;
+
+  /* ---------- Z-index ---------- */
+  --z-sidebar: 30;
+  --z-topbar: 20;
+  --z-dock: 40;
+  --z-modal: 60;
+  --z-viewer: 70;
+  --z-toast: 90;
+
+  /* ---------- Layout ---------- */
+  --sidebar-w: 266px;
+  --topbar-h: 64px;
+  --tabbar-h: 58px;
+  --content-max: 1520px;
+
+  /* ---------- Breakpoints（供文档与媒体查询参考，CSS 变量不能用于 @media） ----------
+     sm: 640px   md: 768px   lg: 1024px   xl: 1280px   2xl: 1440px   3xl: 1920px
+  */
+}
+
+/* 移动端字号层级（< 768px） */
+@media (max-width: 767px) {
+  .yq-scope {
+    --fs-h1: 26px;
+    --fs-h2: 20px;
+    --fs-h3: 17px;
+    --fs-body: 16px;
+    --fs-aux: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yq-scope {
+    --dur-1: 0ms;
+    --dur-2: 0ms;
+    --dur-3: 0ms;
+  }
+}
+
+/* R51 Muse 设计稿深色主题（真实切换，非规划） */
+.yq-scope[data-theme="dark"]{
+  --c-bg:#171416; --c-warm:#171416; --c-bg-sunken:#1D191C; --c-surface:#211D20;
+  --c-sidebar:#1D191C; --c-field:#262126; --c-ink:#F5F0F2; --c-ink-2:#CFC4CA; --c-ink-3:#A99BA2;
+  --c-line:#332C31; --c-line-strong:#4A3540; --c-burgundy-100:#33222A; --c-burgundy-50:#2A1D23;
+  --c-burgundy-800:#D98AA0; --c-burgundy-700:#F0B9C8;
+  --shadow-1:0 1px 2px rgba(0,0,0,.35); --shadow-2:0 10px 28px rgba(0,0,0,.45); --shadow-3:0 28px 72px rgba(0,0,0,.6);
+}
