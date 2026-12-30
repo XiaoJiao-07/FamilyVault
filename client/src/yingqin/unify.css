@@ -72,3 +72,35 @@ html[data-yingqin="1"] .yq-shell .van-tag--primary{background:var(--fv-primary)}
   html[data-yingqin="1"] .yq-content>.map-page,html[data-yingqin="1"] .yq-content>.graph-page{max-width:none}
   html[data-yingqin="1"] .yq-content>.stories-page,html[data-yingqin="1"] .yq-content>.capsule-page{max-width:920px}
 }
+
+/* M11.2 AI 采访视觉深化（方案 B）：只改呈现，不改录音/转写/存储/退出保护逻辑 */
+html[data-yingqin="1"] .interview-page{background:var(--fv-paper);color:var(--fv-ink);padding:0 16px calc(96px + env(safe-area-inset-bottom))}
+html[data-yingqin="1"] .interview-head{display:flex;align-items:center;gap:12px;padding:18px 2px 14px}
+html[data-yingqin="1"] .interview-back{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;border:1px solid var(--fv-border);border-radius:50%;background:var(--fv-surface);color:var(--fv-ink-2);cursor:pointer}
+html[data-yingqin="1"] .interview-head-text{flex:1;min-width:0}
+html[data-yingqin="1"] .interview-head-text h1{margin:0;font-size:24px;letter-spacing:-.02em}
+html[data-yingqin="1"] .interview-head-text p{margin:2px 0 0;color:var(--fv-ink-3);font-size:13.5px}
+html[data-yingqin="1"] .interview-page .ai-banner{border:1px solid var(--fv-border-warm);background:var(--fv-primary-soft);color:var(--fv-primary-deep);border-radius:999px;padding:9px 14px}
+html[data-yingqin="1"] .interview-page .draft-banner{border:1px solid var(--fv-border-warm);background:var(--fv-surface);border-radius:18px;box-shadow:var(--fv-shadow-sm)}
+html[data-yingqin="1"] .interview-page .interviewee-card{background:var(--fv-surface);border:1px solid var(--fv-border);border-radius:20px}
+html[data-yingqin="1"] .interview-page .interviewee-card.active{border-color:var(--fv-primary);background:var(--fv-primary-soft)}
+html[data-yingqin="1"] .interview-page .question-card{background:var(--fv-surface);border:1px solid var(--fv-border-warm);border-radius:20px;box-shadow:var(--fv-shadow-sm)}
+html[data-yingqin="1"] .interview-page .question-label{color:var(--fv-primary)}
+html[data-yingqin="1"] .interview-page .message-bubble{border-radius:18px;line-height:1.65}
+html[data-yingqin="1"] .interview-page .message-bubble.user{background:var(--fv-primary);color:#FAF7F3}
+html[data-yingqin="1"] .interview-page .message-bubble.ai{background:var(--fv-surface);border:1px solid var(--fv-border);color:var(--fv-ink)}
+html[data-yingqin="1"] .interview-page .ai-avatar{background:var(--fv-primary);color:#FAF7F3}
+html[data-yingqin="1"] .interview-page .action-bar,html[data-yingqin="1"] .interview-page .manual-input{background:var(--fv-surface);border-top:1px solid var(--fv-border)}
+html[data-yingqin="1"] .interview-page .record-btn{background:var(--fv-primary);color:#FAF7F3;box-shadow:0 10px 24px rgba(80,26,40,.28)}
+html[data-yingqin="1"] .interview-page .history-card,html[data-yingqin="1"] .interview-page .finish-card{background:var(--fv-surface);border:1px solid var(--fv-border);border-radius:20px}
+html[data-yingqin="1"] .interview-page .finish-seal{background:var(--fv-primary);color:#FAF7F3}
+html[data-yingqin="1"] .interview-page .voice-audio{accent-color:var(--fv-primary)}
+@media (min-width:1024px){
+  html[data-yingqin="1"] .interview-page{padding:8px 32px 48px}
+  html[data-yingqin="1"] .interview-page .chat-area{max-width:760px;margin:0 auto;width:100%}
+}
+/* M11.2 内部页收尾：底栏遮挡/溢出/深色对比（语义色保留） */
+html[data-yingqin="1"] .yq-shell .yq-content>*{overflow-x:clip}
+@media (max-width:1023px){
+  html[data-yingqin="1"] .yq-shell .yq-content{padding-bottom:calc(var(--tabbar-h,64px) + env(safe-area-inset-bottom) + 16px)}
+}

@@ -27,9 +27,12 @@
           <figcaption>
             <div>
               <b>{{ hero.album.name }}</b>
-              <span>{{ t('muse.coverPrefix') }} · {{ t('home.heroPhotoCount', { count: hero.album.itemCount || 0 }) }}</span>
+              <span>{{ t('home.coverSource', { album: hero.album.name }) }} · {{ t('home.heroPhotoCount', { count: hero.album.itemCount || 0 }) }}</span>
             </div>
-            <RouterLink class="edit" :to="`/yingqin/albums/${hero.album.id}`">{{ t('home.heroOpenAlbum') }}</RouterLink>
+            <span class="cover-actions">
+              <RouterLink class="edit" :to="`/yingqin/albums/${hero.album.id}`">{{ t('home.coverSetAlbum') }}</RouterLink>
+              <RouterLink class="edit" :to="`/yingqin/albums/${hero.album.id}`">{{ t('home.heroOpenAlbum') }}</RouterLink>
+            </span>
           </figcaption>
         </figure>
         <figure v-else class="cover cover--empty">
@@ -308,7 +311,8 @@ onMounted(reload)
   background:linear-gradient(transparent,rgba(30,8,16,.72));display:flex;align-items:flex-end;gap:16px}
 .cover figcaption b{font-size:20px;display:block;overflow-wrap:anywhere}
 .cover figcaption span{font-size:13.5px;opacity:.88}
-.cover .edit{margin-left:auto;flex:none;background:rgba(255,255,255,.18);color:#fff;padding:8px 16px;
+.cover-actions{margin-left:auto;display:flex;gap:8px;flex:none}
+.cover .edit{flex:none;background:rgba(255,255,255,.18);color:#fff;padding:8px 16px;
   border-radius:999px;font-size:13px;font-weight:600;text-decoration:none;min-height:36px;
   display:inline-flex;align-items:center}
 .cover--empty{background:var(--tint)}

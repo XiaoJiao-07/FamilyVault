@@ -1,11 +1,12 @@
 <template>
-  <div class="interview-page yq-keep-nav">
-    <!-- 顶部导航 -->
-    <van-nav-bar title="采访" left-arrow @click-left="goHome">
-      <template #right>
-        <button type="button" class="yq-nav-action" data-testid="interview-history" aria-label="采访历史" @click="showHistory = true"><van-icon name="clock-o" size="20" /><span>历史</span></button>
-      </template>
-    </van-nav-bar>
+  <div class="interview-page">
+    <!-- M11.2 页内标题栏：替代旧 van-nav-bar，避免与 AppShell 顶栏双重标题；
+         返回与采访历史入口完整保留，不隐藏有业务功能的导航。 -->
+    <header class="interview-head">
+      <button type="button" class="interview-back" aria-label="返回" @click="goHome"><van-icon name="arrow-left" size="20" /></button>
+      <div class="interview-head-text"><h1>AI 采访</h1><p>把家人的原话，一段段收好</p></div>
+      <button type="button" class="yq-nav-action" data-testid="interview-history" aria-label="采访历史" @click="showHistory = true"><van-icon name="clock-o" size="20" /><span>历史</span></button>
+    </header>
 
     <!-- AI 能力状态 -->
     <div class="ai-banner" :class="aiMode">

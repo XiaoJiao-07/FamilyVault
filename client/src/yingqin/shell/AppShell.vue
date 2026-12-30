@@ -4,7 +4,7 @@
   <div class="yq-scope yq-shell" :data-theme="theme">
     <aside class="yq-side">
       <RouterLink to="/" class="yq-brand" :aria-label="BRAND.brandName">
-        <BrandMark variant="light" :size="34" />
+        <BrandMark variant="app" :size="38" />
         <span class="yq-wordmark">{{ BRAND.brandName }}<small>{{ BRAND.brandChineseName }}</small></span>
       </RouterLink>
       <nav class="yq-nav" :aria-label="t('nav.home')">
@@ -43,7 +43,19 @@
         <RouterLink to="/search" class="yq-search" :aria-label="t('nav.openSearch')">
           <Icon name="search" :size="18" /><span>{{ t('search.placeholder') }}</span>
         </RouterLink>
-        <RouterLink v-if="familyName" to="/about" class="yq-topbar__family" :aria-label="t('nav.switchFamily')">{{ familyName }}<Icon name="chevronDown" :size="14" /></RouterLink>
+        <div v-if="familyName" class="yq-family-switch">
+          <button type="button" class="yq-topbar__family" data-testid="yq-family-switch"
+            :aria-label="t('nav.switchFamily')" :aria-expanded="familyMenuOpen" @click="familyMenuOpen = !familyMenuOpen">
+            {{ familyName }}<Icon name="chevronDown" :size="14" />
+          </button>
+          <div v-if="familyMenuOpen" class="yq-family-menu" role="menu">
+            <p class="yq-family-menu__head"><b>{{ familyName }}</b><span>{{ roleLabel }}</span></p>
+            <RouterLink to="/about" role="menuitem" @click="familyMenuOpen = false">{{ t('settings.familyMembers') }}</RouterLink>
+            <RouterLink to="/about" role="menuitem" @click="familyMenuOpen = false">{{ t('settings.familyInvite') }}</RouterLink>
+            <RouterLink to="/about" role="menuitem" @click="familyMenuOpen = false">{{ t('settings.switchFamily') }}</RouterLink>
+            <RouterLink to="/yingqin/settings" role="menuitem" @click="familyMenuOpen = false">{{ t('nav.settings') }}</RouterLink>
+          </div>
+        </div>
         <span class="yq-topbar__spacer" />
         <RouterLink to="/search" class="yq-icon-btn yq-search-icon" :aria-label="t('nav.openSearch')">
           <Icon name="search" :size="20" />
@@ -75,7 +87,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BrandMark from '../components/BrandMark.vue'
 import Icon from '../components/Icon.vue'
@@ -101,6 +113,8 @@ const familyName = computed(() => idState.familyName)
 const userName = computed(() => idState.userName)
 const roleLabel = computed(() => (idState.role === 'owner' ? t('role.owner') : t('role.member')))
 const pageTitle = computed(() => route.meta?.title || t('nav.home'))
+const familyMenuOpen = ref(false)
+watch(() => route.path, () => { familyMenuOpen.value = false })
 const canGoBack = computed(() => !['/', '/yingqin/albums', '/yingqin/memory', '/yingqin/me'].includes(route.path))
 let unsubscribe = null
 onMounted(() => {
@@ -120,7 +134,13 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   border-bottom:1px solid var(--c-line)}
 .yq-topbar__title{font-weight:var(--fw-semibold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .yq-topbar__spacer{flex:1}
-.yq-topbar__family{color:var(--c-ink-2);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
+.yq-family-switch{position:relative;flex:none}
+.yq-topbar__family{display:inline-flex;align-items:center;gap:3px;border:0;background:transparent;cursor:pointer;color:var(--c-ink-2);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;min-height:44px;padding:0 6px}
+.yq-family-menu{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:248px;padding:8px;background:var(--c-surface);border:1px solid var(--c-line);border-radius:18px;box-shadow:0 18px 44px rgba(80,26,40,.16)}
+.yq-family-menu__head{display:flex;flex-direction:column;gap:2px;margin:0;padding:10px 12px;border-bottom:1px solid var(--c-line)}
+.yq-family-menu__head span{color:var(--c-ink-3);font-size:12.5px}
+.yq-family-menu a{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:12px;color:var(--c-ink);text-decoration:none;font-size:14.5px}
+.yq-family-menu a:hover{background:var(--c-burgundy-100);color:var(--c-burgundy-800)}
 .yq-search{display:none}
 .yq-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;
   border:0;border-radius:var(--r-btn);background:transparent;color:var(--c-ink-2);cursor:pointer;text-decoration:none}

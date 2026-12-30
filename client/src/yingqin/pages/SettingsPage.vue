@@ -18,7 +18,7 @@
       </button>
     </section>
     <nav class="yq-settings__card">
-      <RouterLink v-for="item in ENTRIES" :key="item.to" :to="item.to" class="yq-settings__row is-link">
+      <RouterLink v-for="item in ENTRIES" :key="item.key" :to="item.to" class="yq-settings__row is-link">
         <span>{{ t(item.label) }}</span><span class="yq-settings__chev">›</span>
       </RouterLink>
     </nav>
@@ -44,12 +44,13 @@ import storage from '@/utils/storage'
 import { authAPI, familyAPI } from '@/utils/api'
 
 const ENTRIES = Object.freeze([
-  { to: '/about', label: 'settings.familyMembers' },
-  { to: '/about', label: 'settings.familyInvite' },
-  { to: '/yingqin/memory', label: 'nav.mobileMemory' },
-  { to: '/yingqin/albums/trash', label: 'nav.trash' },
-  { to: '/archive', label: 'settings.dataArchive' },
-  { to: '/search', label: 'nav.search' }
+  { key: 'members', to: '/about', label: 'settings.familyMembers' },
+  { key: 'invite', to: '/about', label: 'settings.familyInvite' },
+  { key: 'memory', to: '/yingqin/memory', label: 'nav.mobileMemory' },
+  { key: 'trash', to: '/yingqin/albums/trash', label: 'nav.trash' },
+  { key: 'archive', to: '/archive', label: 'settings.dataArchive' },
+  { key: 'switch', to: '/about', label: 'settings.switchFamily' },
+  { key: 'search', to: '/search', label: 'nav.search' }
 ])
 const router = useRouter()
 const handleLogout = createLogoutHandler({
@@ -82,5 +83,5 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
 .yq-settings__chev{color:var(--c-ink-3)}
 .yq-settings__note{color:var(--c-ink-3);font-size:13.5px;line-height:1.6}
 .yq-settings__logout{width:100%;min-height:48px;margin:10px 0 14px;border:1px solid var(--c-burgundy-100);border-radius:999px;background:transparent;color:var(--c-burgundy-800);font-weight:var(--fw-semibold);cursor:pointer}
-@media (min-width:1024px){.yq-settings{padding:36px 44px}}
+@media (min-width:1024px){.yq-settings{padding:36px 44px;max-width:1080px;display:grid;grid-template-columns:280px 1fr;column-gap:28px;align-items:start}.yq-settings h1,.yq-settings__sub{grid-column:1/-1}.yq-settings__card{margin-bottom:20px}}
 </style>
