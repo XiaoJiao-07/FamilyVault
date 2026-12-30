@@ -29,6 +29,12 @@
           <Icon :name="item.icon" :size="21" /><span>{{ t(item.label) }}</span>
         </RouterLink>
       </nav>
+      <div v-if="userName" class="yq-user">
+        <span class="yq-avatar">{{ initials(userName) }}</span>
+        <span class="yq-user__name" data-testid="yq-current-user">{{ t('nav.currentUser', { name: userName }) }}</span>
+        <button type="button" class="yq-logout" data-testid="yq-logout"
+          :aria-label="t('settings.logout')" @click="handleLogout">{{ t('settings.logout') }}</button>
+      </div>
     </aside>
 
     <div class="yq-main">
@@ -37,15 +43,21 @@
           <BrandMark variant="app" :size="26" />
         </RouterLink>
         <span class="yq-topbar__title">{{ pageTitle }}</span>
+        <RouterLink to="/search" class="yq-search" :aria-label="t('nav.openSearch')">
+          <Icon name="search" :size="18" /><span>{{ t('search.placeholder') }}</span>
+        </RouterLink>
         <span class="yq-topbar__spacer" />
-        <RouterLink to="/search" class="yq-icon-btn" :aria-label="t('nav.openSearch')">
+        <RouterLink to="/search" class="yq-icon-btn yq-search-icon" :aria-label="t('nav.openSearch')">
           <Icon name="search" :size="20" />
         </RouterLink>
         <button type="button" class="yq-icon-btn"
           :aria-label="theme === 'dark' ? t('nav.themeLight') : t('nav.themeDark')" @click="toggleTheme">
           <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="20" />
         </button>
-        <RouterLink to="/about" class="yq-avatar" :aria-label="t('nav.account')">{{ initials(userName) }}</RouterLink>
+        <button v-if="userName" type="button" class="yq-logout yq-logout--top" data-testid="yq-logout"
+          :aria-label="t('settings.logout')" @click="handleLogout">{{ t('settings.logout') }}</button>
+        <RouterLink to="/about" class="yq-avatar" data-testid="yq-current-user"
+          :aria-label="userName ? t('nav.currentUser', { name: userName }) : t('nav.account')">{{ initials(userName) }}</RouterLink>
       </header>
       <main class="yq-content"><slot /></main>
     </div>
@@ -62,7 +74,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import BrandMark from '../components/BrandMark.vue'
 import Icon from '../components/Icon.vue'
 import BRAND from '../brand.js'
@@ -70,10 +82,17 @@ import { theme, toggleTheme } from '../theme.js'
 import { t } from '../i18n/index.js'
 import { PRIMARY_NAV, SECONDARY_NAV, PLANNED_NAV, MOBILE_TABS, isNavActive, initials } from './nav.js'
 import storage from '@/utils/storage'
-import { familyAPI } from '@/utils/api'
+import { authAPI, familyAPI } from '@/utils/api'
+import { createLogoutHandler } from './logout.js'
 import { createShellIdentity } from './shellIdentity.js'
 
 const route = useRoute()
+const router = useRouter()
+const handleLogout = createLogoutHandler({
+  logout: () => authAPI.logout(),
+  replace: (to) => router.replace(to),
+  push: (to) => router.push(to)
+})
 const idState = reactive({ familyName: '', role: '', userName: '' })
 const identity = createShellIdentity({ loadFamily: () => familyAPI.get(), currentUser: () => storage.currentUser(), state: idState })
 const familyName = computed(() => idState.familyName)
@@ -98,11 +117,15 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   border-bottom:1px solid var(--c-line)}
 .yq-topbar__title{font-weight:var(--fw-semibold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .yq-topbar__spacer{flex:1}
+.yq-search{display:none}
 .yq-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;
   border:0;border-radius:var(--r-btn);background:transparent;color:var(--c-ink-2);cursor:pointer;text-decoration:none}
 .yq-avatar{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:none;
   border-radius:50%;background:var(--c-burgundy-100);color:var(--c-burgundy-800);
   font-weight:var(--fw-semibold);text-decoration:none}
+.yq-logout{flex:none;border:1px solid var(--c-line);background:transparent;color:var(--c-burgundy-800);
+  border-radius:999px;padding:0 14px;min-height:44px;font-size:13.5px;font-weight:var(--fw-semibold);cursor:pointer}
+.yq-logout:hover{background:var(--c-burgundy-100)}
 .yq-content{flex:1;min-width:0;padding-bottom:calc(var(--tabbar-h) + env(safe-area-inset-bottom))}
 .yq-tabbar{position:fixed;left:0;right:0;bottom:0;z-index:var(--z-dock);display:flex;
   background:var(--c-surface);border-top:1px solid var(--c-line);
@@ -112,9 +135,9 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
 .yq-tab.is-active{color:var(--c-burgundy-800);font-weight:var(--fw-semibold)}
 @media (min-width:1024px){
   .yq-side{display:flex;flex-direction:column;width:var(--sidebar-w);flex:none;position:sticky;top:0;
-    height:100vh;overflow-y:auto;padding:22px 16px;background:var(--c-sidebar);
+    height:100vh;overflow-y:auto;padding:30px 18px 20px;background:var(--c-sidebar);
     border-right:1px solid var(--c-line)}
-  .yq-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--c-ink);padding:2px 8px 18px}
+  .yq-brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--c-ink);padding:0 6px;margin-bottom:38px;min-height:44px}
   .yq-wordmark{font-size:var(--fs-brand);font-weight:var(--fw-semibold);letter-spacing:var(--tracking-tight);
     display:flex;align-items:baseline;gap:8px}
   .yq-wordmark small{font-size:var(--fs-aux);color:var(--c-burgundy-700);font-weight:var(--fw-medium)}
@@ -126,8 +149,8 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   .yq-family__text strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .yq-family__text small{color:var(--c-ink-3)}
   .yq-nav{display:flex;flex-direction:column;gap:2px}
-  .yq-nav__link{display:flex;align-items:center;gap:12px;min-height:46px;padding:8px 12px;
-    border-radius:var(--r-btn);color:var(--c-ink-2);text-decoration:none;font-size:var(--fs-nav)}
+  .yq-nav__link{display:flex;align-items:center;gap:14px;min-height:46px;padding:13px 15px;
+    border-radius:14px;color:var(--c-ink-2);text-decoration:none;font-size:var(--fs-nav)}
   .yq-nav__link:hover{background:var(--c-field)}
   .yq-nav__link.is-active{background:var(--c-burgundy-100);color:var(--c-burgundy-800);font-weight:var(--fw-semibold)}
   .yq-nav__link.is-disabled{color:var(--c-ink-3);cursor:default}
@@ -135,8 +158,18 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   .yq-planned{margin-top:20px}
   .yq-planned p{margin:0 12px 6px;font-size:12px;letter-spacing:.12em;color:var(--c-ink-3)}
   .yq-nav--bottom{margin-top:auto;padding-top:16px;border-top:1px solid var(--c-line)}
-  .yq-topbar{min-height:var(--topbar-h);padding:0 28px}
+  .yq-topbar{height:74px;min-height:74px;padding:0 44px;gap:18px}
+  .yq-topbar__title{display:none}
+  .yq-search-icon{display:none}
+  .yq-search{display:flex;align-items:center;gap:10px;flex:1;max-width:520px;
+    background:var(--c-field);border-radius:999px;padding:11px 18px;color:var(--c-ink-3);
+    font-size:14.5px;text-decoration:none;min-height:44px}
+  .yq-search span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .yq-icon-btn{width:42px;height:42px;border-radius:50%}
   .yq-topbar__brand{display:none}
+  .yq-logout--top{display:none}
+  .yq-user{display:flex;align-items:center;gap:10px;margin-top:16px;padding:12px 6px 0;border-top:1px solid var(--c-line)}
+  .yq-user__name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--c-ink-2);font-size:13.5px}
   .yq-content{padding-bottom:0}
   .yq-tabbar{display:none}
 }

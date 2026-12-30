@@ -41,10 +41,10 @@ async function check(name, viewport, assertions) {
   await ctx.close()
 }
 await check('desktop', { width: 1440, height: 900 }, [
-  ['侧边栏', '.yq-side'], ['顶栏', '.yq-topbar'], ['新首页', '.yq-home']
+  ['侧边栏', '.yq-side'], ['顶栏', '.yq-topbar'], ['新首页', '.muse-home, .yq-home']
 ])
 await check('mobile', { width: 390, height: 844 }, [
-  ['手机底栏', '.yq-tabbar'], ['新首页', '.yq-home']
+  ['手机底栏', '.yq-tabbar'], ['新首页', '.muse-home, .yq-home']
 ])
 await browser.close()
 if (failures.length) { console.error(`[m07-acceptance] 失败: ${failures.join(', ')}`); process.exit(1) }
