@@ -15,14 +15,14 @@ import { albumsApi } from '@/services/albums.js'
 
 export { authAPI, familyAPI, mediaAPI, dataAPI, apiRequest, albumsApi }
 
-/** 签名 URL 过期时重新换取（与原型 refreshMediaUrl 同一正式接口） */
+/**
+ * 签名 URL 过期时重新换取（与原型 refreshMediaUrl 同一正式接口）。
+ * M06 补修 P2-01：失败抛错而非吞成 null，调用方（signedImage guard）
+ * 据此区分「刷新失败占位重试」与「旧请求失效静默丢弃」。
+ */
 export async function refreshMediaUrl(filename) {
-  if (!filename) return null
-  try {
-    const res = await mediaAPI.sign([filename])
-    if (res?.success && res.urls && res.urls[filename]) return res.urls[filename]
-  } catch {
-    /* ignore */
-  }
-  return null
+  if (!filename) throw new Error('signed-url-no-filename')
+  const res = await mediaAPI.sign([filename])
+  if (res?.success && res.urls && res.urls[filename]) return res.urls[filename]
+  throw new Error(res?.message || 'signed-url-refresh-failed')
 }

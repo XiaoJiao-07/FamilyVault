@@ -86,6 +86,8 @@ function pickPaging(params = {}) {
   const query = {}
   if (params.page !== undefined) query.page = params.page
   if (params.pageSize !== undefined) query.pageSize = params.pageSize
+  // M06 补修 P1-02：读接口同样透传 expectedFamilyId，服务端不一致时 409 拒绝
+  if (params.expectedFamilyId !== undefined) query.expectedFamilyId = params.expectedFamilyId
   return query
 }
 
@@ -131,9 +133,11 @@ export const albumsApi = {
     return request.delete(albumPath(albumId), { data: body })
   },
 
-  /** 6. 从回收站恢复相册（仅家庭拥有者） */
-  restoreAlbum(albumId) {
-    return request.post(`${albumPath(albumId)}/restore`, {})
+  /** 6. 从回收站恢复相册（仅家庭拥有者；expectedFamilyId 透传服务端作用域校验） */
+  restoreAlbum(albumId, payload = {}) {
+    const body = {}
+    if (payload.expectedFamilyId !== undefined) body.expectedFamilyId = payload.expectedFamilyId
+    return request.post(`${albumPath(albumId)}/restore`, body)
   },
 
   /** 7. 获取相册照片列表（分页 + sort: captured_desc|captured_asc|added_desc|added_asc） */
@@ -157,6 +161,7 @@ export const albumsApi = {
   addAlbumPhoto(albumId, payload = {}) {
     const body = { mediaId: payload.mediaId }
     if (payload.capturedAt !== undefined) body.capturedAt = payload.capturedAt
+    if (payload.expectedFamilyId !== undefined) body.expectedFamilyId = payload.expectedFamilyId
     return request.post(`${albumPath(albumId)}/photos`, body)
   },
 
@@ -164,20 +169,22 @@ export const albumsApi = {
   removeAlbumPhoto(albumId, itemId, payload = {}) {
     const body = {}
     if (payload.baseVersion !== undefined) body.baseVersion = payload.baseVersion
+    if (payload.expectedFamilyId !== undefined) body.expectedFamilyId = payload.expectedFamilyId
     return request.delete(itemPath(albumId, itemId), { data: body })
   },
 
-  /** 10. 恢复相册照片 */
-  restoreAlbumPhoto(albumId, itemId) {
-    return request.post(`${itemPath(albumId, itemId)}/restore`, {})
+  /** 10. 恢复相册照片（expectedFamilyId 透传服务端作用域校验） */
+  restoreAlbumPhoto(albumId, itemId, payload = {}) {
+    const body = {}
+    if (payload.expectedFamilyId !== undefined) body.expectedFamilyId = payload.expectedFamilyId
+    return request.post(`${itemPath(albumId, itemId)}/restore`, body)
   },
 
   /** 11. 设置/清空相册封面（mediaId=null 清空；必须携带 baseVersion） */
   setAlbumCover(albumId, payload = {}) {
-    return request.patch(`${albumPath(albumId)}/cover`, {
-      mediaId: payload.mediaId,
-      baseVersion: payload.baseVersion
-    })
+    const body = { mediaId: payload.mediaId, baseVersion: payload.baseVersion }
+    if (payload.expectedFamilyId !== undefined) body.expectedFamilyId = payload.expectedFamilyId
+    return request.patch(`${albumPath(albumId)}/cover`, body)
   },
 
   /** 12. 获取当前用户有权查看的回收站内容（owner 全部；普通成员仅自己创建/贡献的） */

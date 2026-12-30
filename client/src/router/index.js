@@ -3,6 +3,7 @@ import { authAPI } from '@/utils/api'
 import storage from '@/utils/storage'
 import { evaluateRouteAccess } from '@/utils/sessionGuard'
 import { installSessionSync } from '@/utils/sessionSync'
+import { isYingqinUiEnabled } from '@/yingqin/featureFlag.js'
 
 const routes = [
   {
@@ -101,6 +102,16 @@ const routes = [
     meta: { title: '家族档案', requiresAuth: true }
   }
 ]
+
+// M06：新相册体验路由仅在集成开关开启（隔离开发/验收构建）时注册；
+// 关闭时路由表与此前完全一致，不替换全站导航/首页。
+if (isYingqinUiEnabled()) {
+  routes.push(
+    { path: '/yingqin/albums', name: 'YingqinAlbums', component: () => import('@/yingqin/pages/AlbumsPage.vue'), meta: { title: '家庭相册', requiresAuth: true, hideTabbar: true } },
+    { path: '/yingqin/albums/trash', name: 'YingqinTrash', component: () => import('@/yingqin/pages/TrashPage.vue'), meta: { title: '回收站', requiresAuth: true, hideTabbar: true } },
+    { path: '/yingqin/albums/:albumId', name: 'YingqinAlbumDetail', component: () => import('@/yingqin/pages/AlbumDetailPage.vue'), meta: { title: '相册详情', requiresAuth: true, hideTabbar: true } }
+  )
+}
 
 const router = createRouter({
   history: createWebHistory(),

@@ -38,13 +38,39 @@ const pinia = createPinia()
 app.use(pinia)
 app.use(router)
 
-// M05 新界面集成开关（默认关闭）：关闭时 no-op，现有行为/路由/页面不变；
-// 仅隔离开发/验收构建显式开启时加载 Yingqin 隔离样式与 $t。
-installYingqinUi(app).catch(() => {})
+// M05/M06 新界面集成开关（默认关闭）：关闭时 no-op，现有行为/路由/页面不变。
+// 开启时在 bootstrap 内 await 初始化完成才 mount（见下），失败明确报错不进残缺界面。
 
 // OAuth 回调必须在任何路由守卫之前处理：回调落在站点根路径，
 // 被守卫打断会让一次性 code 失效，用户无法重试。
 async function bootstrap() {
+  try {
+    await installYingqinUi(app)
+  } catch (err) {
+    console.error('[yingqin] 新界面初始化失败:', err)
+    const el = document.getElementById('app')
+    if (el) {
+      // P2-02：不用内联 onclick/style（CSP 不放宽）；类名样式在既有 theme.css，
+      // 事件走 addEventListener，文案走 textContent。
+      const wrap = document.createElement('div')
+      wrap.className = 'fv-init-error'
+      const title = document.createElement('h1')
+      title.className = 'fv-init-error__title'
+      title.textContent = '新界面初始化失败'
+      const desc = document.createElement('p')
+      desc.className = 'fv-init-error__desc'
+      desc.textContent = '资源加载未完成，已停止进入不完整界面。请检查网络后重试。'
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'fv-init-error__button'
+      button.textContent = '重新加载'
+      button.addEventListener('click', () => location.reload())
+      wrap.append(title, desc, button)
+      el.textContent = '' // replaceChildren 需 Chrome 86+，下限 Chrome 69 不可用
+      el.appendChild(wrap)
+    }
+    return
+  }
   let backToAbout = false
   try {
     const res = await handleCloudCallback()

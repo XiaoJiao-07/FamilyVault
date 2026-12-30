@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div v-if="open" class="yq-scope yq-modal-backdrop" role="presentation" @click.self="onBackdrop">
+    <div v-if="open" class="yq-scope yq-modal-backdrop" :data-theme="theme" role="presentation" @click.self="onBackdrop">
       <div class="yq-modal" role="dialog" aria-modal="true" :aria-label="title">
         <div class="yq-modal__head">
           <div>
@@ -33,6 +33,7 @@
 <script setup>
 import Icon from './Icon.vue'
 import { t } from '../i18n/index.js'
+import { theme } from '../theme.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },

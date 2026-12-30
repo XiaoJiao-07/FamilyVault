@@ -8,6 +8,8 @@ import { isYingqinUiEnabled } from './featureFlag.js'
 
 export async function installYingqinUi(app, { enabled = isYingqinUiEnabled() } = {}) {
   if (!enabled) return false
+  // M06 初始化时序：开启时必须等样式/i18n/主题全部就绪才允许渲染新页面；
+  // 任一失败向上抛出，由 main 明确报错，绝不静默进入不完整界面。
   const [{ t, setLocale, detectLocale }, { initTheme }] = await Promise.all([
     import('./i18n/index.js'),
     import('./theme.js'),
