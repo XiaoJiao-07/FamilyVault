@@ -1,0 +1,147 @@
+<template>
+  <!-- M07 统一框架（方案 B）：仅集成开关开启时由 App.vue 挂载；
+       桌面白侧边栏+酒红点缀+顶栏，手机顶栏+既有五项底栏；主内容复用既有页面。 -->
+  <div class="yq-scope yq-shell" :data-theme="theme">
+    <aside class="yq-side">
+      <RouterLink to="/" class="yq-brand" :aria-label="BRAND.brandName">
+        <BrandMark variant="light" :size="34" />
+        <span class="yq-wordmark">{{ BRAND.brandName }}<small>{{ BRAND.brandChineseName }}</small></span>
+      </RouterLink>
+      <div v-if="familyName" class="yq-family">
+        <span class="yq-family__badge">{{ initials(familyName) }}</span>
+        <span class="yq-family__text"><strong>{{ familyName }}</strong><small>{{ roleLabel }}</small></span>
+      </div>
+      <nav class="yq-nav" :aria-label="t('nav.home')">
+        <RouterLink v-for="item in PRIMARY_NAV" :key="item.to" :to="item.to"
+          class="yq-nav__link" :class="{ 'is-active': isNavActive(item, route.path) }">
+          <Icon :name="item.icon" :size="21" /><span>{{ t(item.label) }}</span>
+        </RouterLink>
+      </nav>
+      <div class="yq-planned">
+        <p>{{ t('nav.futureTitle') }}</p>
+        <div v-for="item in PLANNED_NAV" :key="item.label" class="yq-nav__link is-disabled" aria-disabled="true">
+          <Icon :name="item.icon" :size="21" /><span>{{ t(item.label) }}</span><em>{{ t('nav.comingSoon') }}</em>
+        </div>
+      </div>
+      <nav class="yq-nav yq-nav--bottom">
+        <RouterLink v-for="item in SECONDARY_NAV" :key="item.to" :to="item.to"
+          class="yq-nav__link" :class="{ 'is-active': isNavActive(item, route.path) }">
+          <Icon :name="item.icon" :size="21" /><span>{{ t(item.label) }}</span>
+        </RouterLink>
+      </nav>
+    </aside>
+
+    <div class="yq-main">
+      <header class="yq-topbar">
+        <RouterLink to="/" class="yq-topbar__brand" :aria-label="BRAND.brandName">
+          <BrandMark variant="app" :size="26" />
+        </RouterLink>
+        <span class="yq-topbar__title">{{ pageTitle }}</span>
+        <span class="yq-topbar__spacer" />
+        <RouterLink to="/search" class="yq-icon-btn" :aria-label="t('nav.openSearch')">
+          <Icon name="search" :size="20" />
+        </RouterLink>
+        <button type="button" class="yq-icon-btn"
+          :aria-label="theme === 'dark' ? t('nav.themeLight') : t('nav.themeDark')" @click="toggleTheme">
+          <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="20" />
+        </button>
+        <RouterLink to="/about" class="yq-avatar" :aria-label="t('nav.account')">{{ initials(userName) }}</RouterLink>
+      </header>
+      <main class="yq-content"><slot /></main>
+    </div>
+
+    <!-- 手机底栏：已定架构五项不变，AI 采访入口保留可达 -->
+    <nav class="yq-tabbar" :aria-label="t('nav.home')">
+      <RouterLink v-for="tab in MOBILE_TABS" :key="tab.to" :to="tab.to"
+        class="yq-tab" :class="{ 'is-active': isNavActive(tab, route.path) }">
+        <Icon :name="tab.icon" :size="22" /><span>{{ t(tab.label) }}</span>
+      </RouterLink>
+    </nav>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import BrandMark from '../components/BrandMark.vue'
+import Icon from '../components/Icon.vue'
+import BRAND from '../brand.js'
+import { theme, toggleTheme } from '../theme.js'
+import { t } from '../i18n/index.js'
+import { PRIMARY_NAV, SECONDARY_NAV, PLANNED_NAV, MOBILE_TABS, isNavActive, initials } from './nav.js'
+import storage from '@/utils/storage'
+import { familyAPI } from '@/utils/api'
+
+const route = useRoute()
+const familyName = ref('')
+const role = ref('')
+const userName = computed(() => {
+  const u = storage.currentUser() || {}
+  return u.displayName || u.username || ''
+})
+const roleLabel = computed(() => (role.value === 'owner' ? t('role.owner') : t('role.member')))
+const pageTitle = computed(() => route.meta?.title || t('nav.home'))
+
+onMounted(async () => {
+  try {
+    const res = await familyAPI.get()
+    if (res?.success && res.family) {
+      familyName.value = res.family.name || ''
+      role.value = res.role || ''
+    }
+  } catch { /* 家庭名加载失败不阻断框架与页面 */ }
+})
+</script>
+
+<style scoped>
+.yq-shell{display:flex;min-height:100vh;background:var(--c-warm)}
+.yq-side{display:none}
+.yq-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.yq-topbar{position:sticky;top:0;z-index:var(--z-topbar);display:flex;align-items:center;gap:10px;
+  min-height:56px;padding:env(safe-area-inset-top) 16px 0;background:var(--c-surface);
+  border-bottom:1px solid var(--c-line)}
+.yq-topbar__title{font-weight:var(--fw-semibold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yq-topbar__spacer{flex:1}
+.yq-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;
+  border:0;border-radius:var(--r-btn);background:transparent;color:var(--c-ink-2);cursor:pointer;text-decoration:none}
+.yq-avatar{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:none;
+  border-radius:50%;background:var(--c-burgundy-100);color:var(--c-burgundy-800);
+  font-weight:var(--fw-semibold);text-decoration:none}
+.yq-content{flex:1;min-width:0;padding-bottom:calc(var(--tabbar-h) + env(safe-area-inset-bottom))}
+.yq-tabbar{position:fixed;left:0;right:0;bottom:0;z-index:var(--z-dock);display:flex;
+  background:var(--c-surface);border-top:1px solid var(--c-line);
+  padding-bottom:env(safe-area-inset-bottom)}
+.yq-tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  min-height:var(--tabbar-h);color:var(--c-ink-3);text-decoration:none;font-size:12px}
+.yq-tab.is-active{color:var(--c-burgundy-800);font-weight:var(--fw-semibold)}
+@media (min-width:1024px){
+  .yq-side{display:flex;flex-direction:column;width:var(--sidebar-w);flex:none;position:sticky;top:0;
+    height:100vh;overflow-y:auto;padding:22px 16px;background:var(--c-sidebar);
+    border-right:1px solid var(--c-line)}
+  .yq-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--c-ink);padding:2px 8px 18px}
+  .yq-wordmark{font-size:var(--fs-brand);font-weight:var(--fw-semibold);letter-spacing:var(--tracking-tight);
+    display:flex;align-items:baseline;gap:8px}
+  .yq-wordmark small{font-size:var(--fs-aux);color:var(--c-burgundy-700);font-weight:var(--fw-medium)}
+  .yq-family{display:flex;align-items:center;gap:10px;padding:12px;margin-bottom:16px;
+    background:var(--c-burgundy-50);border:1px solid var(--c-burgundy-100);border-radius:var(--r-card)}
+  .yq-family__badge{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;flex:none;
+    border-radius:12px;background:var(--c-burgundy-800);color:#FAF7F3;font-weight:var(--fw-semibold)}
+  .yq-family__text{display:flex;flex-direction:column;min-width:0}
+  .yq-family__text strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .yq-family__text small{color:var(--c-ink-3)}
+  .yq-nav{display:flex;flex-direction:column;gap:2px}
+  .yq-nav__link{display:flex;align-items:center;gap:12px;min-height:46px;padding:8px 12px;
+    border-radius:var(--r-btn);color:var(--c-ink-2);text-decoration:none;font-size:var(--fs-nav)}
+  .yq-nav__link:hover{background:var(--c-field)}
+  .yq-nav__link.is-active{background:var(--c-burgundy-100);color:var(--c-burgundy-800);font-weight:var(--fw-semibold)}
+  .yq-nav__link.is-disabled{color:var(--c-ink-3);cursor:default}
+  .yq-nav__link em{margin-left:auto;font-style:normal;font-size:12px;color:var(--c-gold)}
+  .yq-planned{margin-top:20px}
+  .yq-planned p{margin:0 12px 6px;font-size:12px;letter-spacing:.12em;color:var(--c-ink-3)}
+  .yq-nav--bottom{margin-top:auto;padding-top:16px;border-top:1px solid var(--c-line)}
+  .yq-topbar{min-height:var(--topbar-h);padding:0 28px}
+  .yq-topbar__brand{display:none}
+  .yq-content{padding-bottom:0}
+  .yq-tabbar{display:none}
+}
+</style>
