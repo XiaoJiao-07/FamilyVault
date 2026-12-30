@@ -258,19 +258,83 @@ export async function setCover(albumId, mediaId) {
  * 批量移除：逐项执行、失败不中断其余项，返回 { removed, failed } 供页面反馈（P2-02）。
  * 身份中途变化立即停手并标 stale，绝不把旧家庭的批量操作继续打到新工作区。
  */
+const validAlbumVersion = (v) => Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null
+
 export async function removePhotos(albumId, items) {
   const { id, gen } = guard()
   const result = { removed: 0, failed: [], stale: false }
-  for (const item of items || []) {
+  const list = items || []
+  if (!list.length) return result
+  /* M09-A.1 版本安全：删除前必须持有服务端真实相册版本（正整数）。
+   * 缺失/空值/非法时先重新获取，仍无效则整批不发删除请求；
+   * 成功后只用响应 album.version，响应缺版本时重新获取，绝不自行 +1 推算；
+   * 409 先确认冲突类型（reason=version-conflict），重取相册真实状态并验证
+   * 目标照片仍属于当前相册后最多重试一次；连续冲突记失败不循环。 */
+  const fetchVersion = async () => {
+    const detail = dataOf(await deps.albumsApi.getAlbum(albumId))
+    if (!fresh(gen)) return null
+    if (detail && Number(detail.id) === Number(albumId)) albumState.detail = detail
+    return validAlbumVersion(detail?.version)
+  }
+  let albumVersion = Number(albumState.detail?.id) === Number(albumId)
+    ? validAlbumVersion(albumState.detail?.version) : null
+  if (albumVersion == null) {
+    try { albumVersion = await fetchVersion() } catch { albumVersion = null }
     if (!fresh(gen)) { result.stale = true; return result }
-    try {
-      assertBody(await deps.albumsApi.removeAlbumPhoto(albumId, item.id, {
-        baseVersion: item.version, expectedFamilyId: expectedFamily(id)
-      }))
-      result.removed += 1
-    } catch (e) {
-      if (!fresh(gen)) { result.stale = true; return result }
-      result.failed.push({ id: item.id, error: e?.response?.data?.message || e?.message || 'remove-failed' })
+  }
+  if (albumVersion == null) {
+    for (const item of list) result.failed.push({ id: item.id, error: 'album-version-unavailable' })
+    return result
+  }
+  const photoStillInAlbum = async (itemId) => {
+    let page = 1
+    for (;;) {
+      const body = assertBody(await deps.albumsApi.listAlbumPhotos(albumId, { page, pageSize: 100 }))
+      if (!fresh(gen)) return false
+      const rows = Array.isArray(body.data) ? body.data : []
+      if (rows.some((r) => Number(r.id) === Number(itemId))) return true
+      const total = Number(body.pagination?.total)
+      if (!rows.length || !Number.isFinite(total) || page * 100 >= total) return false
+      page += 1
+    }
+  }
+  for (const item of list) {
+    if (!fresh(gen)) { result.stale = true; return result }
+    let retried = false
+    for (;;) {
+      if (albumVersion == null) {
+        result.failed.push({ id: item.id, error: 'album-version-unavailable' })
+        break
+      }
+      try {
+        const body = assertBody(await deps.albumsApi.removeAlbumPhoto(albumId, item.id, {
+          baseVersion: albumVersion, expectedFamilyId: expectedFamily(id)
+        }))
+        if (!fresh(gen)) { result.stale = true; return result }
+        result.removed += 1
+        albumVersion = validAlbumVersion(body.album?.version)
+        if (albumVersion == null) {
+          try { albumVersion = await fetchVersion() } catch { albumVersion = null }
+          if (!fresh(gen)) { result.stale = true; return result }
+        }
+        break
+      } catch (e) {
+        if (!fresh(gen)) { result.stale = true; return result }
+        const reason = e?.response?.data?.reason ?? e?.reason
+        const status = e?.response?.status ?? e?.status
+        const isVersionConflict = status === 409 && reason === 'version-conflict'
+        if (!retried && isVersionConflict) {
+          retried = true
+          try {
+            albumVersion = await fetchVersion()
+            if (!fresh(gen)) { result.stale = true; return result }
+            if (albumVersion != null && await photoStillInAlbum(item.id)) continue
+          } catch { /* 重取失败按冲突失败处理 */ }
+          if (!fresh(gen)) { result.stale = true; return result }
+        }
+        result.failed.push({ id: item.id, error: e?.response?.data?.message || e?.message || 'remove-failed' })
+        break
+      }
     }
   }
   if (!fresh(gen)) { result.stale = true; return result }
