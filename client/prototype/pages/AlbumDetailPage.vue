@@ -335,7 +335,7 @@ import {
 import { formatDate, formatMonth, initials, monthKey } from '../lib/format.js'
 import { errorText, t } from '../i18n/index.js'
 import { toast } from '../lib/toast.js'
-import { groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
+import { flattenPhotoGroups, groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
 
 const PAGE_SIZE = 48
 
@@ -439,6 +439,7 @@ function resetLocalState() {
   selectedIds.value = []
   viewerOpen.value = false
   viewerIndex.value = 0
+  viewerItems.value = []
   editOpen.value = false
   deleteOpen.value = false
   removeConfirmOpen.value = false
@@ -487,7 +488,7 @@ async function tryOpenFromQuery() {
   const targetId = Number(route.query.photo)
   if (!targetId || !photos.value.length) return
   const target = photos.value.find((item) => Number(item.id) === targetId)
-  const snapshot = target ? openViewerSnapshot(photos.value, target) : null
+  const snapshot = target ? openViewerSnapshot(flattenPhotoGroups(groups.value), target) : null
   if (!snapshot) return
   autoOpenedPhotoQuery = true
   viewerItems.value = snapshot.items
@@ -516,7 +517,7 @@ function onTileClick(item) {
     toggleSelect(item)
     return
   }
-  const snapshot = openViewerSnapshot(photos.value, item)
+  const snapshot = openViewerSnapshot(flattenPhotoGroups(groups.value), item) // 与分组展示同序
   if (!snapshot) return
   viewerItems.value = snapshot.items
   viewerIndex.value = snapshot.index

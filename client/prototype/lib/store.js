@@ -55,6 +55,7 @@ export const state = reactive({
   dataLoaded: false,
   trash: { albums: [], items: [], pagination: null, loaded: false, loading: false },
   albumRevision: 0,
+  workspaceEpoch: 0, // resetWorkspace 自增；AppShell 以此为 key 重挂载页面，清预览/搜索/选择等本地状态
   uploads: [],
   uploadTargetAlbumId: null,
   uploadPanelOpen: false,
@@ -220,7 +221,8 @@ export function cancelUploads({ silent = true } = {}) {
     }
   }
   state.uploads.splice(0, state.uploads.length)
-  activeUploads = 0
+  // M04：不把 activeUploads 清零——在途 runUpload 的 finally 还会递减，清零会变负数并突破并发上限。
+  // 计数只由 pumpUploads 的启动/finally 配对维护；取消仅靠代际作废迟到结果。
   touchedUploadAlbums.clear()
   if (!silent) toast(t('upload.finish'))
 }
@@ -229,6 +231,7 @@ export function cancelUploads({ silent = true } = {}) {
 export function resetWorkspace() {
   // 代际自增 + 中止在途请求 + 清空队列：旧家庭 / 旧账号的迟到响应一律作废
   workspaceGeneration += 1
+  state.workspaceEpoch += 1
   abortAlbums()
   abortPhotos()
   abortAlbumPhotoRequests()
@@ -849,6 +852,11 @@ async function contentHashOf(file) {
 }
 
 export async function enqueueUploads(fileList, albumId) {
+  // M04 隔离：入队开始即绑定工作区代际与家庭；异步哈希期间切家庭/退出/会话失效，
+  // 迟到文件一律丢弃，绝不把旧家庭选择的文件上传进新家庭。
+  const generation = workspaceGeneration
+  const familyId = state.family?.id ?? null
+  const stale = () => generation !== workspaceGeneration || Number(state.family?.id ?? NaN) !== Number(familyId ?? NaN)
   const targetId = Number(albumId || state.uploadTargetAlbumId)
   if (!targetId) {
     toast.error(t('upload.needTarget'))
@@ -862,6 +870,7 @@ export async function enqueueUploads(fileList, albumId) {
   let retriedLinks = 0
   for (const file of files) {
     const contentHash = await contentHashOf(file)
+    if (stale()) return { ok: false, reason: 'workspace-changed', added, skippedDuplicates, retriedLinks }
     const verdict = classifyUploadCandidate(state.uploads, { file, contentHash }, targetId)
     // P1-01：linkFailed 再次选同一文件 → 复用已有 mediaId 只重试关联，绝不重复上传
     if (verdict.action === 'retry-link' || verdict.action === 'retry-upload') {
@@ -897,6 +906,7 @@ export async function enqueueUploads(fileList, albumId) {
       type: file.type || '',
       previewUrl: URL.createObjectURL(file),
       albumId: targetId,
+      familyId,
       status: 'queued',
       progress: reuseMediaId ? 100 : 0,
       mediaId: reuseMediaId,
@@ -927,6 +937,7 @@ export async function enqueueUploads(fileList, albumId) {
     }
     state.uploads.push(entry)
   }
+  if (stale()) return { ok: false, reason: 'workspace-changed', added, skippedDuplicates, retriedLinks }
   pumpUploads()
   return { ok: true, added, skippedDuplicates, retriedLinks }
 }
@@ -939,7 +950,7 @@ function pumpUploads() {
     runUpload(next)
       .catch(() => {})
       .finally(() => {
-        activeUploads -= 1
+        activeUploads = Math.max(0, activeUploads - 1)
         pumpUploads()
         if (activeUploads === 0) settleUploads()
       })
@@ -948,6 +959,8 @@ function pumpUploads() {
 
 async function runUpload(entry) {
   const gen = uploadGeneration
+  // 条目所属家庭与当前家庭不一致（切家庭后残留/重试）直接作废，不上传不关联
+  if (entry.familyId != null && Number(entry.familyId) !== Number(state.family?.id ?? NaN)) return
   entry.error = null
   entry.errorStage = null
   entry.retryable = true
@@ -980,7 +993,7 @@ async function runUpload(entry) {
     entry.status = 'linking'
     const link = await albumsApi.addAlbumPhoto(entry.albumId, {
       mediaId: entry.mediaId,
-      expectedFamilyId: state.family?.id
+      expectedFamilyId: entry.familyId ?? state.family?.id
     })
     if (gen !== uploadGeneration) return
     entry.itemId = link?.data?.id ?? null
@@ -1078,6 +1091,7 @@ export function removeUpload(id) {
     try { URL.revokeObjectURL(entry.previewUrl) } catch { /* ignore */ }
   }
   state.uploads.splice(index, 1)
+  if (entry.status === 'queued') pumpUploads() // 取消排队项后立即补位，不等在途完成
   if (entry.status === 'done') settleAfterManualRemove()
 }
 

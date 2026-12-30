@@ -169,7 +169,8 @@
 
       <main class="content">
         <router-view v-slot="{ Component }">
-          <component :is="Component" />
+          <!-- workspaceEpoch 变化（切家庭/退出/会话失效）重挂载页面，彻底清旧预览/搜索/选择 -->
+          <component :is="Component" :key="`${state.workspaceEpoch}:${route.path}`" />
         </router-view>
       </main>
     </div>
@@ -358,7 +359,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', updateViewport)
 })
 
-watch(() => route.fullPath, () => {
+watch(() => route.path, () => {
   accountMenuOpen.value = false
 })
 </script>

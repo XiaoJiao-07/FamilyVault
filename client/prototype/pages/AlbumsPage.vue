@@ -238,7 +238,7 @@ import {
   loadTrash
 } from '../lib/store.js'
 import { formatMonth, formatRelative } from '../lib/format.js'
-import { filterAlbums, filterPhotos, groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
+import { filterAlbums, filterPhotos, flattenPhotoGroups, groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -314,7 +314,7 @@ async function onRetryPhotos() {
 
 function openViewer(photo) {
   // 搜索后预览只在当前可见结果集内切换；查询/分页变化不影响已打开的预览
-  const snapshot = openViewerSnapshot(visiblePhotos.value, photo)
+  const snapshot = openViewerSnapshot(flattenPhotoGroups(photoGroups.value), photo) // 与分组展示同序
   if (!snapshot) return
   viewerItems.value = snapshot.items
   viewerIndex.value = snapshot.index

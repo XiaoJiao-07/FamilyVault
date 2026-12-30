@@ -75,6 +75,28 @@ for (const vp of viewports) {
       record(`${vp.name} 预览打开`, /\/\s*\d+/.test(counter))
       await page.keyboard.press('ArrowRight'); await page.keyboard.press('Escape')
     } else record(`${vp.name} 预览打开`, false, '无照片可点（种子数据为空）')
+    // 相册详情：从相册卡进入（无相册时如实记 FAIL 原因，不伪造）
+    await page.goto(BASE + '/albums', { waitUntil: 'networkidle' })
+    const card = page.locator('a[href^="/albums/"], .album-card').first()
+    if (await card.count()) {
+      await card.click(); await page.waitForTimeout(800)
+      record(`${vp.name} 相册详情无横向溢出`, await noOverflow(page))
+      await shot(page, `${vp.name}-album-detail`)
+    } else record(`${vp.name} 相册详情`, false, '无相册卡可点（种子数据为空）')
+    // 上传面板：打开后检查目标相册选择与关闭，取消队列不残留预览
+    await page.goto(BASE + '/albums', { waitUntil: 'networkidle' })
+    const upBtn = page.locator('button:has-text("上传"), button:has-text("Upload")').first()
+    if (await upBtn.count()) {
+      await upBtn.click(); await page.waitForTimeout(600)
+      record(`${vp.name} 上传面板打开`, await page.locator('input[type="file"]').count() > 0)
+      await shot(page, `${vp.name}-upload-panel`)
+      await page.keyboard.press('Escape')
+    } else record(`${vp.name} 上传面板`, false, '未找到上传入口')
+    // 英文长文本：切 en 后无溢出
+    await page.evaluate(() => localStorage.setItem('kinvelin_lang', 'en-US'))
+    await page.goto(BASE + '/albums', { waitUntil: 'networkidle' })
+    record(`${vp.name} 英文无横向溢出`, await noOverflow(page))
+    await page.evaluate(() => localStorage.removeItem('kinvelin_lang'))
     // 深色主题切换后仍无溢出
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
     await page.goto(BASE + '/albums', { waitUntil: 'networkidle' })

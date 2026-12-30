@@ -12,11 +12,22 @@ function validTime(stamp) {
   return Number.isFinite(time) ? time : null
 }
 
-function photoIdentity(photo) {
-  // mediaId 优先：同一媒体在多个相册/分页重叠中只出现一次；无 mediaId 时退回条目 id。
-  if (photo?.mediaId != null) return `media:${photo.mediaId}`
+export function photoIdentity(photo) {
+  // 媒体身份优先且数值归一（'11' 与 11 同一媒体）：mediaId → media.id → media.filename；
+  // 都缺失才退回条目 id。往年今日/分组/预览共用，避免同媒体多条目重复展示。
+  const mediaId = photo?.mediaId ?? photo?.media?.id
+  if (mediaId != null && mediaId !== '') {
+    const n = Number(mediaId)
+    return `media:${Number.isFinite(n) ? n : mediaId}`
+  }
+  if (photo?.media?.filename) return `file:${photo.media.filename}`
   if (photo?.id != null) return `id:${photo.id}`
   return null
+}
+
+/** 分组展平：预览顺序必须与页面分组展示顺序完全一致（M04）。 */
+export function flattenPhotoGroups(groups) {
+  return (groups || []).flatMap((g) => g.items || [])
 }
 
 /**
