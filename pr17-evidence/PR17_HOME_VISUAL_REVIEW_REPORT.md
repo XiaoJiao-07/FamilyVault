@@ -6,7 +6,19 @@
 PR #17 远端分支最新复核：`git ls-remote origin refs/pull/17/head` 实测等于 `f88d830300ec2192bceaac5a172246fc536214ab`
 独立工作区：`C:\Users\16560\WorkBuddy\2026-12-26-16-02-12\FamilyVault-pr17-visual`（detached HEAD `f88d830...`，`git diff` 为空，零源码改动）
 隔离运行实例：独立临时数据库与媒体目录（工作区外 `pr17-data/`）、独立端口 `http://127.0.0.1:3197`（单端口生产模式托管 `VITE_YINGQIN_UI=1 VITE_YINGQIN_UI_ACCEPTANCE=1` 构建产物）；测试完成后已关闭，原 V0.1 预览 `5274`/`3101` 与 Muse 原稿 `5280` 全程未受影响。
-证据归档分支：`test/m09b-home-visual-review-f88d830`（基于 `f88d830` 建立，独立 Draft PR 目标分支为 `muse/m09b-visual-integration`，仅新增 `pr17-evidence/` 证据文件，0 产品代码改动）。
+证据归档分支（当前分支）：`test/m09b-home-visual-review-f88d830`（基于 `f88d830` 建立，独立 Draft PR 目标分支为 `muse/m09b-visual-integration`，仅新增 `pr17-evidence/` 证据文件，0 产品代码改动）。
+**PR 编号**：**Draft PR #20**（验收证据 PR：https://github.com/XiaoJiao-07/FamilyVault/pull/20 ；被测 PR 为 **PR #17**）
+**完整 Commit SHA**：
+- 被测提交 SHA（PR #17 HEAD）：`f88d830300ec2192bceaac5a172246fc536214ab`
+- 首轮证据提交完整 SHA：`d192563fc50377a5cec1f6427fee992c0f821544`
+- 最新 PR head 完整 SHA：以 PR #20 页面 `head` 字段 / `git rev-parse origin/test/m09b-home-visual-review-f88d830` 实时值为准（追加报告更新会产生新提交，不硬编码自引用哈希）
+**隐私与凭证合规声明**：全部截图仅使用 Muse 官方虚构演示种子（陈家、示例成员昵称与 `scripts/fixtures/muse-home/p01..p12.jpg`）与测试专用密码，不含真实家庭隐私、密钥或登录凭证；登录输入密码截图均遮蔽显示。
+
+### 未解决的问题（明确清单）
+1. **UI 安全退出入口缺失（唯一 FAIL：`UI-LOGOUT-ENTRY`）**：外壳与 `/about` 可见退出按钮均为 0，需 Muse 补齐按钮与测试定位（同时阻塞 R51.2/R51.3 适配 AppShell）；底层吊销链路 `FN-LOGOUT` 已通过。
+2. **D-01 首页纪念日区块恒为空（真实数据解析缺陷）**：`HomePage.vue:284` 未解包 `/api/data` 的 `{ value: [...], version }` 信封，需 Muse 修复。
+3. **D-02 ~ D-07 视觉/信息取舍差异待负责人裁定**：相册前 4 去重与封面重复、问候全名与副标题空格、74px 通栏顶栏搜索胶囊位置与长度、最近上传静态 caption、封面帧选取、往年今日文案与成员预览 5/6；英文手机底栏 `Time Capsule` 75.7px/78px 较拥挤。WorkBuddy 未代改任何视觉代码。
+4. **跨平台 CI 与整合回归待完成**：PR #20 证据分支触发的 CI 需在 GitHub 可用环境跑完；与 PR #16 / PR #19 的整合顺序及联合回归由 ChatGPT 决定。
 
 ---
 
@@ -81,7 +93,7 @@ PR #17 远端分支最新复核：`git ls-remote origin refs/pull/17/head` 实�
 ---
 
 ## 5. 跨平台 CI 与分支独立性声明
-- PR #16 的 CI 红叉已确认仅由 2 个 macOS runner 未分配取消造成；本次不以该取消豁免或关闭任何跨平台必测项。本报告全部浏览器测试在 Windows Edge（Chromium）本地隔离环境完成，未在 macOS / WebKit 实机运行；已同时触发 PR #16 被取消 macOS 任务的 GitHub 补跑尝试，本证据 PR 与 PR #19 的 CI 也应在可用环境独立跑完供 ChatGPT 核查。
+- PR #16 的 CI 红叉已确认仅由 2 个 macOS runner 未分配取消造成；本次不以该取消豁免或关闭任何跨平台必测项。本报告全部浏览器测试在 Windows Edge（Chromium）本地隔离环境完成，未在 macOS / WebKit 实机运行；已触发 PR #16 被取消 macOS 任务的 GitHub 补跑（attempt 2）：截至最新核查，`macos-15-intel/chromium`（job `163295436500`）与 `macos-latest/webkit`（job `163295515688`）均已分配 runner 并通过（success），`ios-cookie-webview-acceptance`（job `163295436046`）仍在排队；本证据 PR #20 与 PR #19 的 CI 也应在可用环境独立跑完供 ChatGPT 核查。
 - 技术修复分支 `fix/m09a-album-version-scope`（Draft PR #19）与 Muse UI 分支 `muse/m09b-visual-integration`（PR #17）完全独立；本证据分支 `test/m09b-home-visual-review-f88d830` 只新增 `pr17-evidence/` 文件。未合并任何分支、未部署、未修改任何 Muse 视觉设计文件。整合顺序与联合回归由 ChatGPT 决定。
 
 ## 6. 证据文件索引（`pr17-evidence/`）
