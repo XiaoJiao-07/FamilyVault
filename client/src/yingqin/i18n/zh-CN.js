@@ -134,6 +134,8 @@ export default {
   'home.datesUnlocked': '已解锁',
   'home.datesDaysLeft': '还有 {days} 天',
   'home.datesToday': '就在今天',
+  'home.funcUploadSub': '分享给家人',
+  'home.funcStorySub': '记录家族故事',
   'home.shortcutCreateAlbum': '创建第一个相册',
   'home.shortcutUploadFirst': '上传第一张照片',
 

@@ -134,6 +134,8 @@ export default {
   'home.datesUnlocked': 'Opened',
   'home.datesDaysLeft': 'in {days} days',
   'home.datesToday': 'Today',
+  'home.funcUploadSub': 'Share with family',
+  'home.funcStorySub': 'Family stories',
   'home.shortcutCreateAlbum': 'Create first album',
   'home.shortcutUploadFirst': 'Upload first photo',
 
