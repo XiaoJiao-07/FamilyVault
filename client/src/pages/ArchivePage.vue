@@ -4,7 +4,7 @@
 
     <!-- 说明 -->
     <div class="arch-hero">
-      <p class="arch-kicker">FAMILY VAULT · 家族档案</p>
+      <p class="arch-kicker">YINGQIN · 家庭档案</p>
       <h1 class="arch-title">{{ familyName }}档案</h1>
       <p class="arch-desc">
         把散在各处的记录装订成一份可以打印、可以发给家人的册子。原话照录，不改写。

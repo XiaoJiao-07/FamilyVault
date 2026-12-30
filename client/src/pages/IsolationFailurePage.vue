@@ -179,14 +179,14 @@ const goLogin = () => {
   align-items: center;
   justify-content: center;
   padding: 24px 18px;
-  background: linear-gradient(180deg, #fffaf2 0%, #f6efe4 100%);
+  background: linear-gradient(180deg, var(--fv-surface) 0%, #f6efe4 100%);
   color: #3e3024;
 }
 
 .isolation-card {
   width: 100%;
   max-width: 440px;
-  background: #fffdf8;
+  background: var(--fv-surface);
   border: 1px solid #eadfce;
   border-radius: 18px;
   padding: 28px 22px 22px;
@@ -201,7 +201,7 @@ const goLogin = () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #b4442e;
+  color: var(--fv-primary);
   background: #fbeee8;
 }
 
@@ -224,7 +224,7 @@ const goLogin = () => {
   margin: 0 0 10px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: #fbf1e8;
+  background: var(--fv-surface-soft);
   color: #8a4a32;
   font-size: 13px;
   line-height: 1.6;
@@ -233,7 +233,7 @@ const goLogin = () => {
 .meta {
   margin: 0 0 14px;
   font-size: 12px;
-  color: #9a8874;
+  color: var(--fv-ink-3);
 }
 
 .actions {
@@ -247,6 +247,6 @@ const goLogin = () => {
   margin: 16px 0 0;
   font-size: 12px;
   line-height: 1.65;
-  color: #9a8874;
+  color: var(--fv-ink-3);
 }
 </style>

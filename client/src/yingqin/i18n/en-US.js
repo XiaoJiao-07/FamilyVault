@@ -60,6 +60,7 @@ export default {
   'nav.places': 'Memory Places',
   'nav.search': 'Search',
   'nav.themeLight': 'Light theme',
+  'nav.notificationsPlanned': 'Notifications (not enabled yet)',
   'nav.themeDark': 'Dark theme',
 
   /* ------------------------------ Auth ------------------------------ */
@@ -493,6 +494,7 @@ export default {
   'settings.logoutConfirmTitle': 'Sign out?',
   'settings.logoutConfirmDesc': 'Signing out clears the local session and leaves the family space. Sign in again to return.',
   'settings.logoutDone': 'Signed out',
+  'settings.dataArchive': 'Data & archive',
   'settings.privacy': 'Data & privacy',
   'settings.privacyDesc': 'Family data is visible only inside this family space. The prototype does not write photos or family data to browser storage; signing out clears loaded data from memory.',
   'settings.about': 'About this prototype',

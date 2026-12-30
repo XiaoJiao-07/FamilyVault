@@ -44,9 +44,11 @@ import storage from '@/utils/storage'
 import { authAPI, familyAPI } from '@/utils/api'
 
 const ENTRIES = Object.freeze([
-  { to: '/about', label: 'nav.members' },
+  { to: '/about', label: 'settings.familyMembers' },
+  { to: '/about', label: 'settings.familyInvite' },
+  { to: '/yingqin/memory', label: 'nav.mobileMemory' },
   { to: '/yingqin/albums/trash', label: 'nav.trash' },
-  { to: '/archive', label: 'nav.archive' },
+  { to: '/archive', label: 'settings.dataArchive' },
   { to: '/search', label: 'nav.search' }
 ])
 const router = useRouter()

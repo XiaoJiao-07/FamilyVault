@@ -6,7 +6,7 @@
       <!-- Logo 和名称 -->
       <div class="app-header">
         <div class="app-icon">
-          <span class="icon-text">家</span>
+          <span class="icon-text">映</span>
         </div>
         <h1 class="app-name">Yingqin 映亲</h1>
         <p class="app-version">版本 1.1.0 · 家庭共享版</p>

@@ -60,6 +60,7 @@ export default {
   'nav.places': '记忆地点',
   'nav.search': '搜索',
   'nav.themeLight': '浅色主题',
+  'nav.notificationsPlanned': '消息通知（未启用）',
   'nav.themeDark': '深色主题',
 
   /* ------------------------------ 登录 ------------------------------ */
@@ -493,6 +494,7 @@ export default {
   'settings.logoutConfirmTitle': '退出登录？',
   'settings.logoutConfirmDesc': '退出后将清除本地登录状态并离开当前家庭空间，需要重新登录才能访问。',
   'settings.logoutDone': '已退出登录',
+  'settings.dataArchive': '数据与档案',
   'settings.privacy': '数据与隐私',
   'settings.privacyDesc': '家庭数据仅在当前家庭空间内可见；原型不把照片与家庭数据写入浏览器本地存储，退出登录即清理内存中的已加载数据。',
   'settings.about': '关于原型',

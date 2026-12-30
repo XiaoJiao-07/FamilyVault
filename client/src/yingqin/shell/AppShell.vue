@@ -43,11 +43,13 @@
         <RouterLink to="/search" class="yq-search" :aria-label="t('nav.openSearch')">
           <Icon name="search" :size="18" /><span>{{ t('search.placeholder') }}</span>
         </RouterLink>
-        <span v-if="familyName" class="yq-topbar__family">{{ familyName }}</span>
+        <RouterLink v-if="familyName" to="/about" class="yq-topbar__family" :aria-label="t('nav.switchFamily')">{{ familyName }}<Icon name="chevronDown" :size="14" /></RouterLink>
         <span class="yq-topbar__spacer" />
         <RouterLink to="/search" class="yq-icon-btn yq-search-icon" :aria-label="t('nav.openSearch')">
           <Icon name="search" :size="20" />
         </RouterLink>
+        <button type="button" class="yq-icon-btn is-disabled" disabled
+          :aria-label="t('nav.notificationsPlanned')" :title="t('nav.notificationsPlanned')"><Icon name="bell" :size="20" /></button>
         <button type="button" class="yq-icon-btn"
           :aria-label="theme === 'dark' ? t('nav.themeLight') : t('nav.themeDark')" @click="toggleTheme">
           <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="20" />

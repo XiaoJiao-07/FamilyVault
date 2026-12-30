@@ -54,3 +54,21 @@ html[data-yingqin="1"] .yq-shell .van-nav-bar{display:none}
 @media (min-width:1024px){
   html[data-yingqin="1"] .yq-content>*{max-width:1180px;margin-left:auto;margin-right:auto}
 }
+
+/* M11.1 入口恢复：带操作按钮的旧标题栏保留并按方案 B 呈现 */
+html[data-yingqin="1"] .yq-shell .yq-keep-nav .van-nav-bar{display:flex;background:var(--fv-surface);border-bottom:1px solid var(--fv-border)}
+html[data-yingqin="1"] .yq-nav-action{display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:6px 12px;border:1px solid var(--fv-border-warm);border-radius:999px;background:var(--fv-primary-soft);color:var(--fv-primary);font-size:14px;cursor:pointer}
+html[data-yingqin="1"] .yq-icon-btn.is-disabled{opacity:.45;cursor:not-allowed}
+html[data-yingqin="1"] .yq-topbar__family{display:inline-flex;align-items:center;gap:3px;text-decoration:none}
+/* M11.1 内部页深化：卡片/表单/弹窗/标签统一（令牌级+组件级） */
+html[data-yingqin="1"] .yq-shell .van-cell-group,html[data-yingqin="1"] .yq-shell .van-popup{border-radius:18px}
+html[data-yingqin="1"] .yq-shell .van-button--primary{background:var(--fv-primary);border-color:var(--fv-primary);border-radius:999px}
+html[data-yingqin="1"] .yq-shell .van-button--default{border-radius:999px;border-color:var(--fv-border)}
+html[data-yingqin="1"] .yq-shell .van-field,html[data-yingqin="1"] .yq-shell .van-search__content{border-radius:14px}
+html[data-yingqin="1"] .yq-shell .van-tabs__line{background:var(--fv-primary)}
+html[data-yingqin="1"] .yq-shell .van-tag--primary{background:var(--fv-primary)}
+@media (min-width:1024px){
+  html[data-yingqin="1"] .yq-content>.interview-page{max-width:920px}
+  html[data-yingqin="1"] .yq-content>.map-page,html[data-yingqin="1"] .yq-content>.graph-page{max-width:none}
+  html[data-yingqin="1"] .yq-content>.stories-page,html[data-yingqin="1"] .yq-content>.capsule-page{max-width:920px}
+}

@@ -741,7 +741,7 @@ const drawMigrationRoute = () => {
   if (valid.length < 2) return
   const latlngs = valid.map((loc) => [Number(loc.latitude), Number(loc.longitude)])
   routeLine = L.polyline(latlngs, {
-    color: '#b4442e',
+    color: 'var(--fv-primary)',
     weight: 3,
     opacity: 0.55,
     dashArray: '8, 8'
@@ -840,7 +840,7 @@ const deleteLocation = (loc) => {
     title: '删除地点',
     message: `确定删除「${loc.name}」吗？删掉后不能恢复。`,
     confirmButtonText: '删除',
-    confirmButtonColor: '#B4442E'
+    confirmButtonColor: 'var(--fv-primary)'
   })
     .then(() => {
       removeLocation(loc)
@@ -1011,7 +1011,7 @@ const onAddLocation = async () => {
       message: warning.message,
       confirmButtonText: isDupe ? '再记一条' : '就这样存',
       cancelButtonText: isDupe ? '那就不存' : '我重新点一下',
-      confirmButtonColor: '#B4442E'
+      confirmButtonColor: 'var(--fv-primary)'
     })
     persistLocation(payload)
   } catch {
@@ -1331,7 +1331,7 @@ onUnmounted(() => {
 }
 
 .loc-detail__danger {
-  color: #b4442e;
+  color: var(--fv-primary);
   border-color: rgba(180, 68, 46, 0.35);
 }
 
@@ -1576,7 +1576,7 @@ onUnmounted(() => {
 .fv-map-popup__meta {
   margin: 0;
   font-size: 12px;
-  color: #8e7c69;
+  color: var(--fv-ink-3);
 }
 
 .fv-map-picked {
@@ -1602,7 +1602,7 @@ onUnmounted(() => {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: #b4442e;
+  background: var(--fv-primary);
   border: 3px solid #fff;
   box-sizing: border-box;
 }
@@ -1612,7 +1612,7 @@ onUnmounted(() => {
   height: 0;
   border-left: 6px solid transparent;
   border-right: 6px solid transparent;
-  border-top: 9px solid #b4442e;
+  border-top: 9px solid var(--fv-primary);
   margin-top: -4px;
 }
 </style>

@@ -50,7 +50,7 @@ defineEmits(['action'])
   align-items: center;
   justify-content: center;
   margin-bottom: 18px;
-  background: var(--fv-paper-glow, radial-gradient(circle at 50% 40%, #fbf3e6, #f3e9d8));
+  background: var(--fv-paper-glow, radial-gradient(circle at 50% 40%, var(--fv-surface-soft), #f3e9d8));
   border: 1px solid var(--fv-border-cream);
 }
 

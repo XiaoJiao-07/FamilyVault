@@ -1,8 +1,8 @@
 <template>
-  <div class="places-page">
+  <div class="places-page yq-keep-nav">
     <van-nav-bar title="记忆地点" left-arrow @click-left="goHome">
       <template #right>
-        <span class="nav-add" @click="goMap">＋ 添加</span>
+        <button type="button" class="yq-nav-action" data-testid="places-add" @click="goMap">＋ 添加</button>
       </template>
     </van-nav-bar>
 
@@ -167,7 +167,7 @@ const applyMerge = async () => {
       title: '合并重复地点',
       message: `将把 ${groups} 组共 ${dupeRemovable.value} 条重复记录并掉，只留每条里信息最全的那一份。此操作不能撤销。`,
       confirmButtonText: '合并',
-      confirmButtonColor: '#B4442E'
+      confirmButtonColor: 'var(--fv-primary)'
     })
   } catch {
     return
@@ -207,7 +207,7 @@ const confirmDelete = () => {
     title: '删除地点',
     message: `确定删除「${p.name}」吗？删掉后不能恢复。`,
     confirmButtonText: '删除',
-    confirmButtonColor: '#B4442E'
+    confirmButtonColor: 'var(--fv-primary)'
   })
     .then(() => {
       const next = places.value.filter((x) => String(x.id) !== String(p.id))
@@ -364,7 +364,7 @@ const confirmDelete = () => {
 }
 
 .pd-danger {
-  color: #b4442e;
+  color: var(--fv-primary);
   border-color: rgba(180, 68, 46, 0.35);
 }
 
