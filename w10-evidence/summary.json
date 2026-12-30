@@ -1,0 +1,64 @@
+{
+  "stage": "W10",
+  "baseMerge": {
+    "pr17Head": "dc4fa3f2fd168ae700067b752647146b890a30d6",
+    "pr19Head": "1421c2e86a641df7229092cfda79b51e0dde56fa",
+    "mergeCommit": "b4f8a751d8e61cee0ad30a484567b2a11c9a4007"
+  },
+  "frontendFlags": {
+    "VITE_YINGQIN_UI": "1",
+    "VITE_YINGQIN_UI_ACCEPTANCE": "1",
+    "verifiedBy": "AppShell .yq-shell and Muse HomePage .muse-home rendered on http://127.0.0.1:3290/"
+  },
+  "testResults": {
+    "exitGuardBeforeFix": {
+      "pass": 1,
+      "fail": 2,
+      "total": 3,
+      "testedMergeSha": "b4f8a751d8e61cee0ad30a484567b2a11c9a4007"
+    },
+    "exitGuardAfterFix": {
+      "pass": 3,
+      "fail": 0,
+      "total": 3
+    },
+    "exitGuardUnit": {
+      "pass": 25,
+      "fail": 0,
+      "note": "w10-session-exit-guard + r65-m09b-home-final + auth-401-session-race-r39"
+    },
+    "affectedUnit": {
+      "pass": 69,
+      "fail": 0,
+      "note": "exit guard, Muse home/logout, M09A.2 album scope, auth-401 race r39, auth transport r40, logout failure r36, interview text-only m01"
+    },
+    "homeUnit": {
+      "pass": 14,
+      "fail": 0,
+      "note": "r62, r63, r64, r65 home tests after 1-line envelope fix"
+    },
+    "r51_2AppShell": {
+      "pass": 4,
+      "fail": 0,
+      "exitCode": 0
+    },
+    "r51_3AppShell": {
+      "pass": 11,
+      "fail": 0,
+      "exitCode": 0
+    },
+    "chainAndRestartPersistence": {
+      "pass": 10,
+      "fail": 0,
+      "pageErrors": []
+    },
+    "anniversaryVisibleAfterEnvelopeFix": true
+  },
+  "experienceEnvironment": {
+    "url": "http://127.0.0.1:3290/",
+    "port": 3290,
+    "dataDir": ".w10-experience/data (gitignored, persistent)",
+    "seed": "scripts/r51-muse-seed.mjs (Muse p01..p12 real photos, fictional family 陈家)",
+    "restartPersistenceVerifiedWithCmdScripts": true
+  }
+}

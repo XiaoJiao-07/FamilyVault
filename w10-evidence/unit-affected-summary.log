@@ -1,0 +1,76 @@
+ok 1 - 1. A 请求发出后切换到 B，A 返回 401 不清除 B 的 Token/USER/活动家庭/归档
+ok 2 - 2. A 的显式 Token 撤销请求返回 401，B 已登录时不得清除 B 会话
+ok 3 - 3. 两个标签页并发登录不同账号：两种完成顺序最终本地身份与服务端会话保持一致
+ok 4 - 4. 旧账号请求晚于新账号登录完成并返回 401：不得污染 B Token/USER/家庭/同步元数据
+ok 5 - 5. 当前有效账号请求返回 401：清理本地会话并安全归档旧家庭数据
+ok 6 - 6. 当前 Token 被服务端撤销：401 清理会话并归档，checkAuth 返回未登录
+ok 7 - 7. 账号切换时多个旧请求同时返回 401：B 会话与同步元数据不受影响且只归档一次
+ok 8 - 8. 401 到达时 localStorage 清理失败：fail-closed 阻断、保留归档并重定向隔离页
+ok 9 - 9. 请求取消与 401 同时发生：返回 session-invalidated 且不误清当前新账号会话
+ok 10 - 10. 登录失败 401 不能清除已有有效会话
+ok 11 - 附加 1. checkAuth 旧响应晚于 B 登录：路由守卫不得用旧账号覆盖 B 身份
+ok 12 - 附加 2. logout 请求期间另一标签页登录 B：旧 logout 完成后不得清除 B 会话
+ok 13 - 附加 3. syncAPI.downloadData 元数据写入失败必须明确返回 meta-write-failed
+ok 14 - 附加 4. 旧 Token 撤销遇网络异常不得冒充成功，阻断态保留且联网后重试可撤销服务端会话
+ok 15 - 附加 5. 导出备份统一走受保护 dataAPI：旧账号迟到成功响应被丢弃且不污染 B 数据
+ok 16 - 附加 6. 恢复联网时自动撤销阻断态下残留的旧 Token，撤销失败保持阻断可重试
+ok 17 - 1. 默认 Bearer 模式完全兼容：token 存 localStorage、请求头携带、无需 CSRF、退出清理
+ok 18 - 2. Cookie 模式登录：凭据只存在 HttpOnly Cookie，JS 可读存储仅保存非凭据会话标记与 CSRF 令牌
+ok 19 - 3. Cookie 模式退出：携带 Cookie+CSRF+会话标签撤销服务端会话并清除 Cookie；旧 Cookie 失效
+ok 20 - 4. Cookie 模式 401 清理与归档：服务端会话失效后 checkAuth 返回未登录且不留可读凭据
+ok 21 - 5. Cookie 模式注册与已有会话保护：登录失败不得清除已有 Cookie 会话或本地状态
+ok 22 - 6. 双轨模式 both：返回 token 并设置 Cookie；Bearer 路径兼容、退出同时清理两种凭据
+ok 23 - 7. 双轨/Android WebView 协议层兼容：WebView UA 下 Cookie 登录、CSRF 写入与退出清理正常，真实设备验收另行标记
+ok 24 - 8. Cookie 被系统清理：路由守卫优雅回到登录页、清理本地标记/归档/旧 CSRF 元数据，且不产生 401 循环
+ok 25 - 9. Cookie 模式多标签页/多 WebView：旧页面迟到 401 不得清理已切换的新账号与会话元数据
+ok 26 - 10. Cookie 模式账号切换：旧账号数据归档隔离，新账号不继承旧数据与旧 CSRF 元数据
+ok 27 - 11. Cookie 模式网络中断/恢复与后台唤醒：离线不误清会话，恢复后复核有效；会话被撤销时唤醒回到登录页且无循环
+ok 28 - M01-1 仅保留文字时草稿写入失败：不提交、不清理、原状态保留
+ok 29 - M01-2 写入失败后原声仍然可恢复
+ok 30 - M01-3 仅保留文字成功后顺序为持久化→提交→清理，缓存正确清理
+ok 31 - M01-4 多段原声部分保存失败：首失败即停，失败段与后续段原声保留
+ok 32 - M01-5 退出页面时写入失败：批量返回失败，调用方据此留在本页
+ok 33 - M01-6 重试不重复创建记录：成功后再次执行幂等，失败后重试只成功一次
+ok 34 - M01补修-1 uploaded_pending_save 且仅内存暂存时退出：识别为风险并先重试保存引用
+ok 35 - M01补修-2 风险任务有1条但消息集合为空：计数与处理目标一致且阻止退出
+ok 36 - M01补修-3 服务器上传成功但草稿写入失败：不丢弃、不退出
+ok 37 - M01补修-4 未关联消息的 pendingJob（即使已落本机）阻止退出
+ok 38 - M01补修-5 多种风险状态同时存在：逐类处理，未解决的阻止退出
+ok 39 - M01补修-6 保存关联引用成功后允许退出（已落本机介质同样覆盖）
+ok 40 - M01补修-7 持久化失败时不允许退出（仅保留文字写入失败）
+ok 41 - M01补修-8 重试时不重复上传服务器已有音频
+ok 42 - M01补修-9 处理前后风险任务数量一致性：initial = handled + remaining
+ok 43 - M01补修-10 结束采访与路由退出行为一致（同一决策函数、同一结果）
+ok 44 - 正常退出：旧作用域归档、活动指针/token/user 清理且无隔离阻断
+ok 45 - 归档异常：onSessionCleared 抛异常仍清除 Token，保留旧家庭数据与阻断态
+ok 46 - localStorage 配额耗尽：归档写入失败不删旧数据、清除 Token 并阻断
+ok 47 - Token 清理失败：返回结构化 session-clear-failed，不清除阻断标记、不伪装成功
+ok 48 - 用户信息清理失败：Token 已清但返回结构化错误并保持隔离阻断
+ok 49 - 退出期间存在未完成上传：中止在途请求并标记 session-invalidated
+ok 50 - 退出之后后台任务尝试继续上传：不再使用旧 Token 发起网络请求
+ok 51 - F-01 冲突重取照片列表每页都携带 expectedFamilyId（含跨页查找）
+ok 52 - F-01 冲突重取列表途中切换家庭：请求携带原家庭 expectedFamilyId，结果到达后停手不重试、不碰新家庭
+ok 53 - F-02 getAlbum 返回错误相册 ID：不更新 albumState.detail、不采信其 987654 版本，0 个 DELETE 请求
+ok 54 - F-02 DELETE 200 响应塞入其他相册 id/version：下一项不采用 555555，重新 getAlbum 核对目标 id 后取真实版本
+ok 55 - F-02 DELETE 响应版本无效但相册 id 匹配：重新 getAlbum 获取有效版本（沿用 r61 契约并覆盖错误 id 回退失败）
+ok 56 - F-02 DELETE 返回外部 album.id 且重取 getAlbum 也为错误 id：后续项 fail-closed 不发删除请求
+ok 57 - F-02 初始无有效缓存版本且 getAlbum 抛异常：整批 0 个 DELETE 请求
+ok 58 - F-02 冲突后重取 getAlbum 返回错误相册 id：该项不重试删除，记录失败且不循环
+ok 59 - 组合：外部 getAlbum 返回版本 0/负数/浮点/字符串时一律判无效
+ok 60 - 组合：多个连续 409 版本冲突 + 每轮响应混入外部 id，最多 1+1 次尝试且冲突重取始终带 expectedFamilyId
+ok 61 - 退出成功回登录页，归档失败阻断隔离失败页
+ok 62 - 退出在途防重复点击，只调用一次 authAPI.logout 逻辑
+ok 63 - AppShell 稳定测试定位：当前用户与双端退出入口
+ok 64 - 封面回退有上限按需非阻塞，不遍历全部照片分页
+ok 65 - W10-G1 未注册守卫时退出守卫直接放行
+ok 66 - W10-G2 守卫返回 false/ok:false 时拦截退出，注销后恢复放行
+ok 67 - W10-G3 守卫抛异常时 fail-closed 拦截，绝不静默放行退出
+ok 68 - W10-G4 用户取消退出（cancelled）时 createLogoutHandler 原地停留、不跳隔离失败页也不跳登录页
+ok 69 - W10-G5 原有归档失败跳隔离页、成功跳登录页契约不变
+# tests 69
+# suites 0
+# pass 69
+# fail 0
+# cancelled 0
+# skipped 0
+UNIT_AFFECTED_EXIT=0

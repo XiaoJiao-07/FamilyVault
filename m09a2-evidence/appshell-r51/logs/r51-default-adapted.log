@@ -1,0 +1,43 @@
+TAP version 13
+# {"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\\\Users\\\\16560\\\\AppData\\\\Local\\\\Temp\\\\fv-interview-r51-l2lyt2\\\\.familyvault-instance.lock","pid":45380,"noncePrefix":"89ccf007","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+# ✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+# 🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+# ✅ Database initialized successfully
+# ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节
+# {"level":"info","scope":"single-instance-lock","event":"instance_lock_held","lockDir":"C:\\\\Users\\\\16560\\\\AppData\\\\Local\\\\Temp\\\\fv-interview-r51-l2lyt2\\\\.familyvault-instance.lock","pid":45380,"noncePrefix":"89ccf007","acquiredAt":"2026-12-30T13:39:10.253Z","recoveredStale":false}
+# 🚀 FamilyVault Server running on http://localhost:0
+# 📝 Environment: production
+# Subtest: P0-01 + P2-01：三段录音采访，最后一段上传/转写中点击结束 → 最后一段保留、时长累计正确、刷新后三段原声可回放
+ok 1 - P0-01 + P2-01：三段录音采访，最后一段上传/转写中点击结束 → 最后一段保留、时长累计正确、刷新后三段原声可回放
+  ---
+  duration_ms: 13868.5879
+  type: 'test'
+  ...
+# Subtest: P0-02：本地保存失败不显示成功、不清空、不增加次数；重试/双击不重复创建记录
+ok 2 - P0-02：本地保存失败不显示成功、不清空、不增加次数；重试/双击不重复创建记录
+  ---
+  duration_ms: 4387.7675
+  type: 'test'
+  ...
+# Subtest: P1-01 + P1-02：原声上传失败保留本机并可重试；刷新后草稿与待上传原声可恢复
+ok 3 - P1-01 + P1-02：原声上传失败保留本机并可重试；刷新后草稿与待上传原声可恢复
+  ---
+  duration_ms: 3701.9991
+  type: 'test'
+  ...
+# Subtest: 隔离：切换账号/家庭后，采访记录与草稿不串家庭
+ok 4 - 隔离：切换账号/家庭后，采访记录与草稿不串家庭
+  ---
+  duration_ms: 9190.2641
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 31970.5373
+R51_DEFAULT=0

@@ -1,0 +1,2395 @@
+{
+  "total_count": 19,
+  "jobs": [
+    {
+      "id": 163295436046,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSqdDg",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295436046",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295436046",
+      "status": "queued",
+      "conclusion": null,
+      "created_at": "2026-12-30T13:24:38Z",
+      "started_at": "2026-12-30T13:24:38Z",
+      "completed_at": null,
+      "name": "ios-cookie-webview-acceptance (iOS Simulator / WKWebView)",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295436046",
+      "labels": [
+        "macos-latest"
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 163295436500,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSqe1A",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295436500",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295436500",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:38Z",
+      "started_at": "2026-12-30T13:24:43Z",
+      "completed_at": "2026-12-30T13:26:44Z",
+      "name": "browser-cookie-cross-platform (macos-15-intel / chromium)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T13:24:44Z",
+          "completed_at": "2026-12-30T13:24:46Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T13:24:46Z",
+          "completed_at": "2026-12-30T13:24:51Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T13:24:51Z",
+          "completed_at": "2026-12-30T13:24:59Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T13:24:59Z",
+          "completed_at": "2026-12-30T13:25:35Z"
+        },
+        {
+          "name": "构建前端",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T13:25:35Z",
+          "completed_at": "2026-12-30T13:25:45Z"
+        },
+        {
+          "name": "安装 Playwright 浏览器（chromium）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T13:25:45Z",
+          "completed_at": "2026-12-30T13:26:20Z"
+        },
+        {
+          "name": "真实浏览器 Cookie 生命周期/多标签页/CSRF（macos-15-intel / chromium；WebKit 不等同原生 Safari）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T13:26:20Z",
+          "completed_at": "2026-12-30T13:26:37Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T13:26:37Z",
+          "completed_at": "2026-12-30T13:26:38Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-30T13:26:38Z",
+          "completed_at": "2026-12-30T13:26:39Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-30T13:26:39Z",
+          "completed_at": "2026-12-30T13:26:42Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295436500",
+      "labels": [
+        "macos-15-intel"
+      ],
+      "runner_id": 1000002713,
+      "runner_name": "GitHub Actions 1000002713",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295438666,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSqnSg",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295438666",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295438666",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:38Z",
+      "started_at": "2026-12-30T12:05:33Z",
+      "completed_at": "2026-12-30T12:06:40Z",
+      "name": "android-api24-feasibility（独立工作树真实构建）",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:34Z",
+          "completed_at": "2026-12-30T12:05:37Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:37Z",
+          "completed_at": "2026-12-30T12:05:40Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:40Z",
+          "completed_at": "2026-12-30T12:05:49Z"
+        },
+        {
+          "name": "Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:49Z",
+          "completed_at": "2026-12-30T12:05:56Z"
+        },
+        {
+          "name": "验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:56Z",
+          "completed_at": "2026-12-30T12:05:57Z"
+        },
+        {
+          "name": "安装依赖并构建前端与 Android 工程（独立工作树）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:57Z",
+          "completed_at": "2026-12-30T12:06:06Z"
+        },
+        {
+          "name": "API 24 独立可行性验证（临时 minSdk 24 真实构建，finally 恢复）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:06:06Z",
+          "completed_at": "2026-12-30T12:06:35Z"
+        },
+        {
+          "name": "上传 API 24 可行性证据",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:06:35Z",
+          "completed_at": "2026-12-30T12:06:36Z"
+        },
+        {
+          "name": "上传 API 24 APK（仅构建成功时供模拟器 Job 使用）",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:36Z",
+          "completed_at": "2026-12-30T12:06:36Z"
+        },
+        {
+          "name": "Post Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 16,
+          "started_at": "2026-12-30T12:06:36Z",
+          "completed_at": "2026-12-30T12:06:36Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 17,
+          "started_at": "2026-12-30T12:06:36Z",
+          "completed_at": "2026-12-30T12:06:36Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:06:36Z",
+          "completed_at": "2026-12-30T12:06:36Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:06:36Z",
+          "completed_at": "2026-12-30T12:06:37Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295438666",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002612,
+      "runner_name": "GitHub Actions 1000002612",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295439258,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSqpmg",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295439258",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295439258",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:38Z",
+      "started_at": "2026-12-30T12:05:21Z",
+      "completed_at": "2026-12-30T12:09:26Z",
+      "name": "android-cookie-webview-acceptance (API 26)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:22Z",
+          "completed_at": "2026-12-30T12:05:24Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:24Z",
+          "completed_at": "2026-12-30T12:05:25Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:25Z",
+          "completed_at": "2026-12-30T12:05:27Z"
+        },
+        {
+          "name": "Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:27Z",
+          "completed_at": "2026-12-30T12:05:32Z"
+        },
+        {
+          "name": "验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:32Z",
+          "completed_at": "2026-12-30T12:05:32Z"
+        },
+        {
+          "name": "启用 KVM 硬件加速（Android 模拟器）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:32Z",
+          "completed_at": "2026-12-30T12:05:33Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:33Z",
+          "completed_at": "2026-12-30T12:05:38Z"
+        },
+        {
+          "name": "构建 Cookie 模式专用验收 APK（隔离 HTTPS localhost:3101 + 测试 CA 仅注入验收构建，构建后还原）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:05:38Z",
+          "completed_at": "2026-12-30T12:06:25Z"
+        },
+        {
+          "name": "Android WebView Cookie 真实生命周期验收（API 26：Secure Cookie/强杀重启/退出不复活/旧 Cookie 401）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:25Z",
+          "completed_at": "2026-12-30T12:09:22Z"
+        },
+        {
+          "name": "上传 Cookie WebView 验收证据（覆盖矩阵 / 截图 / logcat / Cookie 收发记录）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:09:22Z",
+          "completed_at": "2026-12-30T12:09:23Z"
+        },
+        {
+          "name": "Post Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:09:23Z",
+          "completed_at": "2026-12-30T12:09:23Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:09:23Z",
+          "completed_at": "2026-12-30T12:09:23Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:09:23Z",
+          "completed_at": "2026-12-30T12:09:23Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:09:23Z",
+          "completed_at": "2026-12-30T12:09:23Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295439258",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002618,
+      "runner_name": "GitHub Actions 1000002618",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295440063,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSqsvw",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295440063",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295440063",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-30T13:24:38Z",
+      "started_at": "2026-12-30T13:24:38Z",
+      "completed_at": "2026-12-30T12:06:40Z",
+      "name": "android-api24-emulator（仅可行性通过时执行；当前官方下限 API 26 故按设计跳...",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295440063",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 163295440124,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSqs_A",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295440124",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295440124",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:38Z",
+      "started_at": "2026-12-30T12:05:35Z",
+      "completed_at": "2026-12-30T12:09:12Z",
+      "name": "android-cookie-webview-acceptance (API 36)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:36Z",
+          "completed_at": "2026-12-30T12:05:38Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:38Z",
+          "completed_at": "2026-12-30T12:05:40Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:40Z",
+          "completed_at": "2026-12-30T12:05:45Z"
+        },
+        {
+          "name": "Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:45Z",
+          "completed_at": "2026-12-30T12:05:48Z"
+        },
+        {
+          "name": "验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:48Z",
+          "completed_at": "2026-12-30T12:05:48Z"
+        },
+        {
+          "name": "启用 KVM 硬件加速（Android 模拟器）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:48Z",
+          "completed_at": "2026-12-30T12:05:48Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:48Z",
+          "completed_at": "2026-12-30T12:05:53Z"
+        },
+        {
+          "name": "构建 Cookie 模式专用验收 APK（隔离 HTTPS localhost:3101 + 测试 CA 仅注入验收构建，构建后还原）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:05:53Z",
+          "completed_at": "2026-12-30T12:06:38Z"
+        },
+        {
+          "name": "Android WebView Cookie 真实生命周期验收（API 36：Secure Cookie/强杀重启/退出不复活/旧 Cookie 401）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:38Z",
+          "completed_at": "2026-12-30T12:09:09Z"
+        },
+        {
+          "name": "上传 Cookie WebView 验收证据（覆盖矩阵 / 截图 / logcat / Cookie 收发记录）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:09:09Z",
+          "completed_at": "2026-12-30T12:09:10Z"
+        },
+        {
+          "name": "Post Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:09:10Z",
+          "completed_at": "2026-12-30T12:09:10Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:09:10Z",
+          "completed_at": "2026-12-30T12:09:11Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:09:11Z",
+          "completed_at": "2026-12-30T12:09:11Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:09:11Z",
+          "completed_at": "2026-12-30T12:09:11Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295440124",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002613,
+      "runner_name": "GitHub Actions 1000002613",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295488183,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBStotw",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295488183",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295488183",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:43Z",
+      "started_at": "2026-12-30T12:05:22Z",
+      "completed_at": "2026-12-30T12:07:16Z",
+      "name": "docker-deploy-acceptance",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:22Z",
+          "completed_at": "2026-12-30T12:05:23Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:23Z",
+          "completed_at": "2026-12-30T12:05:24Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:24Z",
+          "completed_at": "2026-12-30T12:05:25Z"
+        },
+        {
+          "name": "检查 Docker 与 Docker Compose",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:25Z",
+          "completed_at": "2026-12-30T12:05:25Z"
+        },
+        {
+          "name": "Docker 真实部署验收（镜像构建/启动/持久化/密钥门禁/清理）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:25Z",
+          "completed_at": "2026-12-30T12:07:13Z"
+        },
+        {
+          "name": "Docker 资源兜底清理（仅本次唯一 project）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:07:13Z",
+          "completed_at": "2026-12-30T12:07:14Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-12-30T12:07:14Z",
+          "completed_at": "2026-12-30T12:07:14Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-30T12:07:14Z",
+          "completed_at": "2026-12-30T12:07:14Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T12:07:14Z",
+          "completed_at": "2026-12-30T12:07:14Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295488183",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002623,
+      "runner_name": "GitHub Actions 1000002623",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295494393,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSuA-Q",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295494393",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295494393",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:44Z",
+      "started_at": "2026-12-30T12:05:21Z",
+      "completed_at": "2026-12-30T12:09:35Z",
+      "name": "build-and-smoke",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:22Z",
+          "completed_at": "2026-12-30T12:05:23Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:23Z",
+          "completed_at": "2026-12-30T12:05:24Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:24Z",
+          "completed_at": "2026-12-30T12:05:26Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:26Z",
+          "completed_at": "2026-12-30T12:05:35Z"
+        },
+        {
+          "name": "依赖安全门禁（server 生产依赖 Critical/High 阻断 + 全量漏洞处置记录 + 锁文件一致性 + Docker 隔离）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:35Z",
+          "completed_at": "2026-12-30T12:05:36Z"
+        },
+        {
+          "name": "运行自动化测试",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:36Z",
+          "completed_at": "2026-12-30T12:06:45Z"
+        },
+        {
+          "name": "根目录契约与安全边界测试（第三十四阶段：真实 HTTP 集成，Node 24）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:06:45Z",
+          "completed_at": "2026-12-30T12:06:48Z"
+        },
+        {
+          "name": "数据卷迁移权限元数据、回滚与标记清理严格持久化专项测试（第三十一阶段 / Linux 真实文件系统）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:06:48Z",
+          "completed_at": "2026-12-30T12:06:48Z"
+        },
+        {
+          "name": "媒体备份与恢复严格持久化与句柄/符号链接安全专项测试（第二十五/二十六阶段）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:48Z",
+          "completed_at": "2026-12-30T12:06:50Z"
+        },
+        {
+          "name": "历史媒体哈希回填专项测试与维护脚本冒烟",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:06:50Z",
+          "completed_at": "2026-12-30T12:06:50Z"
+        },
+        {
+          "name": "构建前端",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-12-30T12:06:50Z",
+          "completed_at": "2026-12-30T12:06:54Z"
+        },
+        {
+          "name": "安装浏览器 E2E 依赖（Playwright Chromium）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-30T12:06:54Z",
+          "completed_at": "2026-12-30T12:07:11Z"
+        },
+        {
+          "name": "真实浏览器端到端验收（发布前验收）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T12:07:11Z",
+          "completed_at": "2026-12-30T12:07:37Z"
+        },
+        {
+          "name": "PWA 离线缓存与网络恢复端到端验收（第十七阶段）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-30T12:07:37Z",
+          "completed_at": "2026-12-30T12:07:40Z"
+        },
+        {
+          "name": "媒体缓存撤销端到端验收（第十九阶段：跨账号/家庭切换/退出/签名过期）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-30T12:07:40Z",
+          "completed_at": "2026-12-30T12:07:55Z"
+        },
+        {
+          "name": "多标签页会话同步与 CSP 端到端验收（第三十六阶段：真实双页面/策略拦截/兼容）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 16,
+          "started_at": "2026-12-30T12:07:55Z",
+          "completed_at": "2026-12-30T12:08:24Z"
+        },
+        {
+          "name": "双标签页复合场景端到端验收（第三十七阶段：归档失败/阻断同步/上传硬门禁/恢复）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 17,
+          "started_at": "2026-12-30T12:08:24Z",
+          "completed_at": "2026-12-30T12:08:36Z"
+        },
+        {
+          "name": "跨标签页极端故障与严格样式 CSP 端到端验收（第三十八阶段）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:08:36Z",
+          "completed_at": "2026-12-30T12:08:57Z"
+        },
+        {
+          "name": "Staging 部署验收（隔离环境）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:08:57Z",
+          "completed_at": "2026-12-30T12:09:01Z"
+        },
+        {
+          "name": "跨版本 Schema 升级验收（旧版本数据库 fixture）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:09:01Z",
+          "completed_at": "2026-12-30T12:09:22Z"
+        },
+        {
+          "name": "Staging 进程身份安全测试",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:09:22Z",
+          "completed_at": "2026-12-30T12:09:27Z"
+        },
+        {
+          "name": "启动服务端",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 22,
+          "started_at": "2026-12-30T12:09:27Z",
+          "completed_at": "2026-12-30T12:09:33Z"
+        },
+        {
+          "name": "API 冒烟测试",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 23,
+          "started_at": "2026-12-30T12:09:33Z",
+          "completed_at": "2026-12-30T12:09:33Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 45,
+          "started_at": "2026-12-30T12:09:33Z",
+          "completed_at": "2026-12-30T12:09:33Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 46,
+          "started_at": "2026-12-30T12:09:33Z",
+          "completed_at": "2026-12-30T12:09:33Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 47,
+          "started_at": "2026-12-30T12:09:33Z",
+          "completed_at": "2026-12-30T12:09:33Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295494393",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002607,
+      "runner_name": "GitHub Actions 1000002607",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295496966,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSuLBg",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295496966",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295496966",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:44Z",
+      "started_at": "2026-12-30T12:05:21Z",
+      "completed_at": "2026-12-30T12:09:06Z",
+      "name": "android-cookie-webview-acceptance (API 34)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:22Z",
+          "completed_at": "2026-12-30T12:05:24Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:24Z",
+          "completed_at": "2026-12-30T12:05:25Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:25Z",
+          "completed_at": "2026-12-30T12:05:28Z"
+        },
+        {
+          "name": "Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:28Z",
+          "completed_at": "2026-12-30T12:05:35Z"
+        },
+        {
+          "name": "验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:35Z",
+          "completed_at": "2026-12-30T12:05:35Z"
+        },
+        {
+          "name": "启用 KVM 硬件加速（Android 模拟器）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:35Z",
+          "completed_at": "2026-12-30T12:05:35Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:35Z",
+          "completed_at": "2026-12-30T12:05:42Z"
+        },
+        {
+          "name": "构建 Cookie 模式专用验收 APK（隔离 HTTPS localhost:3101 + 测试 CA 仅注入验收构建，构建后还原）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:05:42Z",
+          "completed_at": "2026-12-30T12:06:30Z"
+        },
+        {
+          "name": "Android WebView Cookie 真实生命周期验收（API 34：Secure Cookie/强杀重启/退出不复活/旧 Cookie 401）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:30Z",
+          "completed_at": "2026-12-30T12:09:00Z"
+        },
+        {
+          "name": "上传 Cookie WebView 验收证据（覆盖矩阵 / 截图 / logcat / Cookie 收发记录）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:09:00Z",
+          "completed_at": "2026-12-30T12:09:02Z"
+        },
+        {
+          "name": "Post Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:09:02Z",
+          "completed_at": "2026-12-30T12:09:02Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:09:02Z",
+          "completed_at": "2026-12-30T12:09:02Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:09:02Z",
+          "completed_at": "2026-12-30T12:09:03Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:09:03Z",
+          "completed_at": "2026-12-30T12:09:03Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295496966",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002617,
+      "runner_name": "GitHub Actions 1000002617",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295498526,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSuRHg",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295498526",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295498526",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:45Z",
+      "started_at": "2026-12-30T12:05:20Z",
+      "completed_at": "2026-12-30T12:06:45Z",
+      "name": "node-runtime-compat (Node 26)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:21Z",
+          "completed_at": "2026-12-30T12:05:22Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:22Z",
+          "completed_at": "2026-12-30T12:05:24Z"
+        },
+        {
+          "name": "配置 Node 26",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:24Z",
+          "completed_at": "2026-12-30T12:05:29Z"
+        },
+        {
+          "name": "打印运行时版本",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:29Z",
+          "completed_at": "2026-12-30T12:05:29Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:29Z",
+          "completed_at": "2026-12-30T12:05:34Z"
+        },
+        {
+          "name": "依赖安全门禁",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:34Z",
+          "completed_at": "2026-12-30T12:05:35Z"
+        },
+        {
+          "name": "服务端自动化测试（Express / sql.js / 认证与媒体完整性）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:35Z",
+          "completed_at": "2026-12-30T12:06:36Z"
+        },
+        {
+          "name": "客户端自动化测试",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:06:36Z",
+          "completed_at": "2026-12-30T12:06:37Z"
+        },
+        {
+          "name": "根目录契约与安全边界测试（Node 26）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:37Z",
+          "completed_at": "2026-12-30T12:06:39Z"
+        },
+        {
+          "name": "前端构建与 PWA 产物校验（Vite 8 / vite-plugin-pwa）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:06:39Z",
+          "completed_at": "2026-12-30T12:06:42Z"
+        },
+        {
+          "name": "Capacitor 9 工具链同步校验（配置加载 / Gradle 工程接线 / Web 产物拷贝）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-12-30T12:06:42Z",
+          "completed_at": "2026-12-30T12:06:42Z"
+        },
+        {
+          "name": "Post 配置 Node 26",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:06:42Z",
+          "completed_at": "2026-12-30T12:06:42Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 22,
+          "started_at": "2026-12-30T12:06:42Z",
+          "completed_at": "2026-12-30T12:06:42Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 23,
+          "started_at": "2026-12-30T12:06:42Z",
+          "completed_at": "2026-12-30T12:06:42Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295498526",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002620,
+      "runner_name": "GitHub Actions 1000002620",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295503645,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSulHQ",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295503645",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295503645",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:45Z",
+      "started_at": "2026-12-30T12:05:21Z",
+      "completed_at": "2026-12-30T12:10:16Z",
+      "name": "android-emulator-acceptance (API 36)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:21Z",
+          "completed_at": "2026-12-30T12:05:23Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:23Z",
+          "completed_at": "2026-12-30T12:05:25Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:25Z",
+          "completed_at": "2026-12-30T12:05:27Z"
+        },
+        {
+          "name": "Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:27Z",
+          "completed_at": "2026-12-30T12:05:32Z"
+        },
+        {
+          "name": "验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:32Z",
+          "completed_at": "2026-12-30T12:05:32Z"
+        },
+        {
+          "name": "启用 KVM 硬件加速（Android 模拟器）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:32Z",
+          "completed_at": "2026-12-30T12:05:32Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:32Z",
+          "completed_at": "2026-12-30T12:05:39Z"
+        },
+        {
+          "name": "构建前端、Android 验收 APK（仅验收使用 http://localhost:3100，经 adb reverse 映射隔离测试服务器，不改变默认生产配置）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:05:39Z",
+          "completed_at": "2026-12-30T12:06:23Z"
+        },
+        {
+          "name": "Android 模拟器真实安装与功能验收（API 36）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:23Z",
+          "completed_at": "2026-12-30T12:10:13Z"
+        },
+        {
+          "name": "上传模拟器验收证据（覆盖矩阵 / 截图 / logcat）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:10:13Z",
+          "completed_at": "2026-12-30T12:10:14Z"
+        },
+        {
+          "name": "Post Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:10:14Z",
+          "completed_at": "2026-12-30T12:10:14Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:10:14Z",
+          "completed_at": "2026-12-30T12:10:14Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:10:14Z",
+          "completed_at": "2026-12-30T12:10:15Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:10:15Z",
+          "completed_at": "2026-12-30T12:10:15Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295503645",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002621,
+      "runner_name": "GitHub Actions 1000002621",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295505149,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSuq_Q",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295505149",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295505149",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:45Z",
+      "started_at": "2026-12-30T12:05:21Z",
+      "completed_at": "2026-12-30T12:11:53Z",
+      "name": "android-emulator-acceptance (API 26)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:22Z",
+          "completed_at": "2026-12-30T12:05:23Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:23Z",
+          "completed_at": "2026-12-30T12:05:25Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:25Z",
+          "completed_at": "2026-12-30T12:05:29Z"
+        },
+        {
+          "name": "Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:29Z",
+          "completed_at": "2026-12-30T12:05:34Z"
+        },
+        {
+          "name": "验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:34Z",
+          "completed_at": "2026-12-30T12:05:34Z"
+        },
+        {
+          "name": "启用 KVM 硬件加速（Android 模拟器）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:34Z",
+          "completed_at": "2026-12-30T12:05:34Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:34Z",
+          "completed_at": "2026-12-30T12:05:43Z"
+        },
+        {
+          "name": "构建前端、Android 验收 APK（仅验收使用 http://localhost:3100，经 adb reverse 映射隔离测试服务器，不改变默认生产配置）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:05:43Z",
+          "completed_at": "2026-12-30T12:06:42Z"
+        },
+        {
+          "name": "Android 模拟器真实安装与功能验收（API 26）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:42Z",
+          "completed_at": "2026-12-30T12:11:50Z"
+        },
+        {
+          "name": "上传模拟器验收证据（覆盖矩阵 / 截图 / logcat）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:11:50Z",
+          "completed_at": "2026-12-30T12:11:51Z"
+        },
+        {
+          "name": "Post Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:11:51Z",
+          "completed_at": "2026-12-30T12:11:51Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:11:51Z",
+          "completed_at": "2026-12-30T12:11:51Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:11:51Z",
+          "completed_at": "2026-12-30T12:11:51Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:11:51Z",
+          "completed_at": "2026-12-30T12:11:51Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295505149",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002611,
+      "runner_name": "GitHub Actions 1000002611",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295507937,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSu14Q",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295507937",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295507937",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:46Z",
+      "started_at": "2026-12-30T12:05:22Z",
+      "completed_at": "2026-12-30T12:09:53Z",
+      "name": "cookie-e2e-and-migration (both/cookie E2E + multipart + SW + CSRF + 迁移回滚演练)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:23Z",
+          "completed_at": "2026-12-30T12:05:24Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:24Z",
+          "completed_at": "2026-12-30T12:05:26Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:26Z",
+          "completed_at": "2026-12-30T12:05:28Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:28Z",
+          "completed_at": "2026-12-30T12:05:36Z"
+        },
+        {
+          "name": "构建前端并校验 PWA 构建产物",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:36Z",
+          "completed_at": "2026-12-30T12:05:40Z"
+        },
+        {
+          "name": "安装浏览器 E2E 依赖（Playwright Chromium）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:40Z",
+          "completed_at": "2026-12-30T12:07:47Z"
+        },
+        {
+          "name": "both/cookie 真实浏览器 E2E（16 项：Cookie-only 独立流程/双凭据/多标签页/迟到 401）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:07:47Z",
+          "completed_at": "2026-12-30T12:08:17Z"
+        },
+        {
+          "name": "Cookie 模式 mediaAPI multipart 专项（图片/音频/CSRF/boundary/跨家庭/SHA256）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:08:17Z",
+          "completed_at": "2026-12-30T12:08:35Z"
+        },
+        {
+          "name": "Cookie 模式 Service Worker 离线恢复（不缓存 HttpOnly Cookie/离线不伪造登录/退出队列不上传）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:08:35Z",
+          "completed_at": "2026-12-30T12:09:10Z"
+        },
+        {
+          "name": "CSRF 轮换与多标签页并发（旧令牌失效/并发写不串家庭/迟到响应不覆盖新会话）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:09:10Z",
+          "completed_at": "2026-12-30T12:09:31Z"
+        },
+        {
+          "name": "Cookie 模式认证异常恢复（系统清理 Cookie/后台唤醒/账号切换数据隔离/离线恢复/无 401 循环）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-12-30T12:09:31Z",
+          "completed_at": "2026-12-30T12:09:50Z"
+        },
+        {
+          "name": "both → cookie 迁移与回滚隔离演练（不修改生产配置、不撤销真实会话）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-30T12:09:50Z",
+          "completed_at": "2026-12-30T12:09:51Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 23,
+          "started_at": "2026-12-30T12:09:51Z",
+          "completed_at": "2026-12-30T12:09:51Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 24,
+          "started_at": "2026-12-30T12:09:51Z",
+          "completed_at": "2026-12-30T12:09:51Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 25,
+          "started_at": "2026-12-30T12:09:51Z",
+          "completed_at": "2026-12-30T12:09:51Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295507937",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002619,
+      "runner_name": "GitHub Actions 1000002619",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295510419,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSu_kw",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295510419",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295510419",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:46Z",
+      "started_at": "2026-12-30T12:05:25Z",
+      "completed_at": "2026-12-30T12:10:04Z",
+      "name": "android-build-acceptance",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:26Z",
+          "completed_at": "2026-12-30T12:05:29Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:29Z",
+          "completed_at": "2026-12-30T12:05:31Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:31Z",
+          "completed_at": "2026-12-30T12:05:36Z"
+        },
+        {
+          "name": "Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:36Z",
+          "completed_at": "2026-12-30T12:05:42Z"
+        },
+        {
+          "name": "验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:42Z",
+          "completed_at": "2026-12-30T12:05:42Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:42Z",
+          "completed_at": "2026-12-30T12:05:50Z"
+        },
+        {
+          "name": "构建前端并校验 PWA 构建产物",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:50Z",
+          "completed_at": "2026-12-30T12:05:53Z"
+        },
+        {
+          "name": "Capacitor Android 同步、Debug APK 与 Release APK/AAB（仅 CI 临时测试签名）构建验收，含验收 Cookie 桥构建边界反向验证",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:05:53Z",
+          "completed_at": "2026-12-30T12:09:59Z"
+        },
+        {
+          "name": "上传验收 Cookie 桥构建边界证据（Release 阻断失败证据 / 验收 Debug 桥标记 / 普通 Debug/Release/AAB 不含桥）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:09:59Z",
+          "completed_at": "2026-12-30T12:10:00Z"
+        },
+        {
+          "name": "检查未提交签名密钥或生产签名引用",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:10:00Z",
+          "completed_at": "2026-12-30T12:10:00Z"
+        },
+        {
+          "name": "Post Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:10:00Z",
+          "completed_at": "2026-12-30T12:10:01Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:10:01Z",
+          "completed_at": "2026-12-30T12:10:01Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:10:01Z",
+          "completed_at": "2026-12-30T12:10:01Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:10:01Z",
+          "completed_at": "2026-12-30T12:10:01Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295510419",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002622,
+      "runner_name": "GitHub Actions 1000002622",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295515688,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSvUKA",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295515688",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295515688",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:46Z",
+      "started_at": "2026-12-30T12:05:18Z",
+      "completed_at": "2026-12-30T12:06:26Z",
+      "name": "browser-cookie-cross-platform (macos-latest / webkit)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:19Z",
+          "completed_at": "2026-12-30T12:05:21Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:21Z",
+          "completed_at": "2026-12-30T12:05:25Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:25Z",
+          "completed_at": "2026-12-30T12:05:27Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:27Z",
+          "completed_at": "2026-12-30T12:05:39Z"
+        },
+        {
+          "name": "构建前端",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:39Z",
+          "completed_at": "2026-12-30T12:05:44Z"
+        },
+        {
+          "name": "安装 Playwright 浏览器（webkit）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:44Z",
+          "completed_at": "2026-12-30T12:05:57Z"
+        },
+        {
+          "name": "真实浏览器 Cookie 生命周期/多标签页/CSRF（macos-latest / webkit；WebKit 不等同原生 Safari）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:57Z",
+          "completed_at": "2026-12-30T12:06:16Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T12:06:16Z",
+          "completed_at": "2026-12-30T12:06:22Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-30T12:06:22Z",
+          "completed_at": "2026-12-30T12:06:23Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-30T12:06:23Z",
+          "completed_at": "2026-12-30T12:06:23Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295515688",
+      "labels": [
+        "macos-latest"
+      ],
+      "runner_id": 1000002614,
+      "runner_name": "GitHub Actions 1000002614",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295516722,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSvYMg",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295516722",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295516722",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:46Z",
+      "started_at": "2026-12-30T12:05:17Z",
+      "completed_at": "2026-12-30T12:06:41Z",
+      "name": "browser-cookie-cross-platform (windows-latest / chromium)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:18Z",
+          "completed_at": "2026-12-30T12:05:19Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:20Z",
+          "completed_at": "2026-12-30T12:05:26Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:26Z",
+          "completed_at": "2026-12-30T12:05:35Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:35Z",
+          "completed_at": "2026-12-30T12:05:53Z"
+        },
+        {
+          "name": "构建前端",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:53Z",
+          "completed_at": "2026-12-30T12:06:00Z"
+        },
+        {
+          "name": "安装 Playwright 浏览器（chromium）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:06:00Z",
+          "completed_at": "2026-12-30T12:06:21Z"
+        },
+        {
+          "name": "真实浏览器 Cookie 生命周期/多标签页/CSRF（windows-latest / chromium；WebKit 不等同原生 Safari）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:06:21Z",
+          "completed_at": "2026-12-30T12:06:37Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T12:06:37Z",
+          "completed_at": "2026-12-30T12:06:37Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-30T12:06:37Z",
+          "completed_at": "2026-12-30T12:06:39Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-30T12:06:39Z",
+          "completed_at": "2026-12-30T12:06:39Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295516722",
+      "labels": [
+        "windows-latest"
+      ],
+      "runner_id": 1000002624,
+      "runner_name": "GitHub Actions 1000002624",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295528738,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSwHIg",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295528738",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295528738",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:48Z",
+      "started_at": "2026-12-30T12:05:17Z",
+      "completed_at": "2026-12-30T12:08:34Z",
+      "name": "windows-ntfs-recovery (Windows NTFS)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:18Z",
+          "completed_at": "2026-12-30T12:05:19Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:19Z",
+          "completed_at": "2026-12-30T12:05:26Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:26Z",
+          "completed_at": "2026-12-30T12:05:37Z"
+        },
+        {
+          "name": "确认 Windows 运行环境与真实 NTFS 文件系统",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:37Z",
+          "completed_at": "2026-12-30T12:05:41Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:41Z",
+          "completed_at": "2026-12-30T12:06:00Z"
+        },
+        {
+          "name": "根目录契约与安全边界测试（第三十四阶段：真实 HTTP 集成，Windows NTFS）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:06:00Z",
+          "completed_at": "2026-12-30T12:06:04Z"
+        },
+        {
+          "name": "Windows NTFS 恢复标记持久化专项测试（真实目录 fsync / FlushFileBuffers）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:06:04Z",
+          "completed_at": "2026-12-30T12:06:54Z"
+        },
+        {
+          "name": "Windows NTFS 媒体备份与恢复严格持久化及句柄/符号链接安全专项测试（硬链接 / 目录项持久化 / FlushFileBuffers）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:06:54Z",
+          "completed_at": "2026-12-30T12:06:56Z"
+        },
+        {
+          "name": "Windows NTFS 数据卷迁移权限元数据、回滚与标记清理严格持久化专项测试（第三十一阶段 / 真实 NTFS 目录 fsync）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:56Z",
+          "completed_at": "2026-12-30T12:07:00Z"
+        },
+        {
+          "name": "Windows 服务端自动化测试全量回归",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:07:00Z",
+          "completed_at": "2026-12-30T12:08:29Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:08:29Z",
+          "completed_at": "2026-12-30T12:08:30Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:08:30Z",
+          "completed_at": "2026-12-30T12:08:32Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:08:32Z",
+          "completed_at": "2026-12-30T12:08:32Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295528738",
+      "labels": [
+        "windows-latest"
+      ],
+      "runner_id": 1000002608,
+      "runner_name": "GitHub Actions 1000002608",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295531032,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSwQGA",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295531032",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295531032",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:48Z",
+      "started_at": "2026-12-30T12:05:21Z",
+      "completed_at": "2026-12-30T12:06:47Z",
+      "name": "node-runtime-compat (Node 24)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:22Z",
+          "completed_at": "2026-12-30T12:05:22Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:22Z",
+          "completed_at": "2026-12-30T12:05:24Z"
+        },
+        {
+          "name": "配置 Node 24",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:24Z",
+          "completed_at": "2026-12-30T12:05:25Z"
+        },
+        {
+          "name": "打印运行时版本",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:25Z",
+          "completed_at": "2026-12-30T12:05:26Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:26Z",
+          "completed_at": "2026-12-30T12:05:32Z"
+        },
+        {
+          "name": "依赖安全门禁",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:32Z",
+          "completed_at": "2026-12-30T12:05:33Z"
+        },
+        {
+          "name": "服务端自动化测试（Express / sql.js / 认证与媒体完整性）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:33Z",
+          "completed_at": "2026-12-30T12:06:38Z"
+        },
+        {
+          "name": "客户端自动化测试",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:06:38Z",
+          "completed_at": "2026-12-30T12:06:40Z"
+        },
+        {
+          "name": "根目录契约与安全边界测试（Node 24）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:40Z",
+          "completed_at": "2026-12-30T12:06:43Z"
+        },
+        {
+          "name": "前端构建与 PWA 产物校验（Vite 8 / vite-plugin-pwa）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:06:43Z",
+          "completed_at": "2026-12-30T12:06:46Z"
+        },
+        {
+          "name": "Capacitor 9 工具链同步校验（配置加载 / Gradle 工程接线 / Web 产物拷贝）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-12-30T12:06:46Z",
+          "completed_at": "2026-12-30T12:06:46Z"
+        },
+        {
+          "name": "Post 配置 Node 24",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:06:46Z",
+          "completed_at": "2026-12-30T12:06:46Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 22,
+          "started_at": "2026-12-30T12:06:46Z",
+          "completed_at": "2026-12-30T12:06:46Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 23,
+          "started_at": "2026-12-30T12:06:46Z",
+          "completed_at": "2026-12-30T12:06:46Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295531032",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002609,
+      "runner_name": "GitHub Actions 1000002609",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163295531920,
+      "run_id": 52746283207,
+      "workflow_name": "CI",
+      "head_branch": "muse/m09a-blocker-fixes",
+      "run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/runs/52746283207",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOVb30Is8AAAAmBSwTkA",
+      "head_sha": "04ff69680bf2c7f4399711d5dbf95dec04ae3cab",
+      "url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/actions/jobs/163295531920",
+      "html_url": "https://github.com/XiaoJiao-07/FamilyVault/actions/runs/52746283207/job/163295531920",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T13:24:48Z",
+      "started_at": "2026-12-30T12:05:20Z",
+      "completed_at": "2026-12-30T12:09:19Z",
+      "name": "android-emulator-acceptance (API 34)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T12:05:21Z",
+          "completed_at": "2026-12-30T12:05:23Z"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T12:05:23Z",
+          "completed_at": "2026-12-30T12:05:24Z"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T12:05:24Z",
+          "completed_at": "2026-12-30T12:05:26Z"
+        },
+        {
+          "name": "Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T12:05:26Z",
+          "completed_at": "2026-12-30T12:05:30Z"
+        },
+        {
+          "name": "验证 Android SDK（Platform 37.x / Build-Tools 37.0.0）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T12:05:30Z",
+          "completed_at": "2026-12-30T12:05:31Z"
+        },
+        {
+          "name": "启用 KVM 硬件加速（Android 模拟器）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T12:05:31Z",
+          "completed_at": "2026-12-30T12:05:31Z"
+        },
+        {
+          "name": "安装依赖",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T12:05:31Z",
+          "completed_at": "2026-12-30T12:05:36Z"
+        },
+        {
+          "name": "构建前端、Android 验收 APK（仅验收使用 http://localhost:3100，经 adb reverse 映射隔离测试服务器，不改变默认生产配置）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T12:05:36Z",
+          "completed_at": "2026-12-30T12:06:11Z"
+        },
+        {
+          "name": "Android 模拟器真实安装与功能验收（API 34）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T12:06:11Z",
+          "completed_at": "2026-12-30T12:09:15Z"
+        },
+        {
+          "name": "上传模拟器验收证据（覆盖矩阵 / 截图 / logcat）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T12:09:15Z",
+          "completed_at": "2026-12-30T12:09:17Z"
+        },
+        {
+          "name": "Post Run actions/setup-java@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-30T12:09:17Z",
+          "completed_at": "2026-12-30T12:09:17Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-30T12:09:17Z",
+          "completed_at": "2026-12-30T12:09:17Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-30T12:09:17Z",
+          "completed_at": "2026-12-30T12:09:17Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-30T12:09:17Z",
+          "completed_at": "2026-12-30T12:09:17Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/XiaoJiao-07/FamilyVault/check-runs/163295531920",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000002610,
+      "runner_name": "GitHub Actions 1000002610",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}
