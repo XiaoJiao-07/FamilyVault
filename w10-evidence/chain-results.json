@@ -1,0 +1,188 @@
+{
+  "stage": "W10-CHAIN-AND-PERSISTENCE",
+  "base": "http://127.0.0.1:3290",
+  "timestamp": "2026-12-30T13:57:36.485Z",
+  "total": 10,
+  "pass": 10,
+  "pageErrors": [],
+  "results": [
+    {
+      "id": "CHAIN-LOGIN-HOME",
+      "pass": true,
+      "durationMs": 2911,
+      "detail": {
+        "ok": true,
+        "hasShell": true,
+        "hasMuseHome": true,
+        "userText": "当前用户：陈小觉",
+        "aiStatus": {
+          "success": false,
+          "message": "请先登录"
+        },
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\01-desktop-home.png"
+      }
+    },
+    {
+      "id": "CHAIN-ALBUMS",
+      "pass": true,
+      "durationMs": 1362,
+      "detail": {
+        "ok": true,
+        "pathname": "/yingqin/albums",
+        "cards": 5,
+        "imgs": [
+          {
+            "ok": true,
+            "w": 1024,
+            "h": 682
+          },
+          {
+            "ok": true,
+            "w": 725,
+            "h": 484
+          },
+          {
+            "ok": true,
+            "w": 725,
+            "h": 484
+          },
+          {
+            "ok": true,
+            "w": 725,
+            "h": 484
+          },
+          {
+            "ok": true,
+            "w": 725,
+            "h": 483
+          }
+        ],
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\02-desktop-albums.png"
+      }
+    },
+    {
+      "id": "CHAIN-UPLOAD-PHOTO",
+      "pass": true,
+      "durationMs": 1744,
+      "detail": {
+        "ok": true,
+        "targetAlbumId": "1",
+        "photoCountBeforeUpload": 5,
+        "photoCountAfterUpload": 6,
+        "uploadedFixture": "p02.jpg (Muse 真实照片)",
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\03-desktop-album-uploaded.png"
+      }
+    },
+    {
+      "id": "CHAIN-VIEW-PHOTO",
+      "pass": true,
+      "durationMs": 1516,
+      "detail": {
+        "ok": true,
+        "imgNaturalLoaded": true,
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\04-desktop-photo-viewer.png"
+      }
+    },
+    {
+      "id": "CHAIN-MOBILE-HOME-ALBUMS",
+      "pass": true,
+      "durationMs": 4197,
+      "detail": {
+        "ok": true,
+        "shotHome": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\05-mobile-home.png",
+        "shotAlbums": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\06-mobile-albums.png",
+        "horizontalOverflow": false
+      }
+    },
+    {
+      "id": "CHAIN-AI-INTERVIEW-SAVE",
+      "pass": true,
+      "durationMs": 9727,
+      "detail": {
+        "ok": true,
+        "bannerText": "提纲模式：没连接 AI，按问题一问一答记录就好",
+        "voiceMsgCount": 2,
+        "voiceLabels": [
+          "语音留言 0:01",
+          "语音留言 0:01"
+        ],
+        "manualTextSaved": true,
+        "sessionsCountAfter": 1,
+        "shots": [
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\07-desktop-interview-ai-banner.png",
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\08-desktop-interview-recorded.png",
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\09-desktop-interview-finished.png"
+        ]
+      }
+    },
+    {
+      "id": "CHAIN-HISTORY-AND-STORIES",
+      "pass": true,
+      "durationMs": 3698,
+      "detail": {
+        "ok": true,
+        "historyCards": 1,
+        "audioPlay": {
+          "audioCount": 2,
+          "src": "http://127.0.0.1:3290/api/upload/1798639027356-47ed330c-0102",
+          "fetchStatus": 200,
+          "readyState": 4,
+          "currentTime": 0.660581,
+          "paused": false,
+          "duration": 1.501
+        },
+        "storyCards": 1,
+        "storyDetailBubbles": 7,
+        "shots": [
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\10-desktop-history-audio.png",
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\11-desktop-stories.png",
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\12-desktop-story-detail.png"
+        ]
+      }
+    },
+    {
+      "id": "PERSIST-RESTART-SCRIPTS",
+      "pass": true,
+      "durationMs": 10177,
+      "detail": {
+        "ok": true,
+        "stopExit": 0,
+        "downAfterStop": true,
+        "startExit": 0,
+        "startStdoutTail": "[w10] 前端产物已就绪且新版开关已启用，跳过重新构建\n[w10] 检测到已有体验数据标记，跳过种子灌入，完整保留既有体验数据。\n\n[w10] 启动成功！访问地址：http://127.0.0.1:3290/\n[w10] 体验账号与使用说明（本地文件，不入库）：C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\FamilyVault-w10-integration\\.w10-experience\\START-INFO.txt\n\r\nIf you need the local demo login details, open .w10-experience\\START-INFO.txt\r\n"
+      }
+    },
+    {
+      "id": "PERSIST-AFTER-RESTART-PHOTO",
+      "pass": true,
+      "durationMs": 4143,
+      "detail": {
+        "ok": true,
+        "photoCountBeforeUpload": 5,
+        "photoCountAfterUpload": 6,
+        "photoCountAfterRestart": 6,
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\13-after-restart-album.png"
+      }
+    },
+    {
+      "id": "PERSIST-AFTER-RESTART-HISTORY-AUDIO",
+      "pass": true,
+      "durationMs": 1851,
+      "detail": {
+        "ok": true,
+        "historyCardsAfterRestart": 1,
+        "audioPlayAfterRestart": {
+          "audioCount": 2,
+          "src": "http://127.0.0.1:3290/api/upload/1798639027356-47ed330c-0102",
+          "fetchStatus": 200,
+          "readyState": 4,
+          "currentTime": 0.659214,
+          "paused": false,
+          "duration": 1.501
+        },
+        "storiesAfterRestart": 1,
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\w10-evidence-tmp\\shots\\14-after-restart-history-audio.png"
+      }
+    }
+  ]
+}

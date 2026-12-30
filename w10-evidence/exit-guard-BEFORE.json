@@ -1,0 +1,58 @@
+{
+  "stage": "W10-EXIT-GUARD-CHECK",
+  "testedSha": "b4f8a751d8e61cee0ad30a484567b2a11c9a4007",
+  "distFlag": "VITE_YINGQIN_UI=1, VITE_YINGQIN_UI_ACCEPTANCE=1",
+  "timestamp": "2026-12-30T13:51:50.322Z",
+  "total": 3,
+  "pass": 1,
+  "results": [
+    {
+      "id": "W10-LOGOUT-MEMORY-UNSAFE",
+      "pass": false,
+      "detail": {
+        "ok": false,
+        "meBefore": 200,
+        "afterClickUrl": "http://127.0.0.1:64584/login",
+        "dialogVisible": true,
+        "dialogText": "有原声尚未可靠保存\n有 1 段原声只暂存在本页内存，离开页面可能丢失。可先点「先去处理」，重试保存到本机或重新上传；若仍要离开，将只保留文字并丢弃这些原声。\n留在本页\n仅保留文字并离开",
+        "meAfterClickStatus": 0,
+        "unsafeRowAfterClick": 0,
+        "cancelResult": null,
+        "confirmResult": null,
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "W10-LOGOUT-UPLOAD-INFLIGHT",
+      "pass": false,
+      "detail": {
+        "ok": false,
+        "meBefore": 200,
+        "during": {
+          "pathname": "/login",
+          "meStatus": 0,
+          "unsafeOrUploadingText": false
+        },
+        "afterRelease": {
+          "pathname": "/login",
+          "meStatus": 0,
+          "toastOrBanner": []
+        },
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "W10-SIDEBAR-NAV-UNSAFE",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "navCount": 1,
+        "dialogVisible": true,
+        "pathnameAfterCancel": "/interview",
+        "unsafeVisible": true,
+        "meStatus": 200,
+        "pageErrors": []
+      }
+    }
+  ]
+}
