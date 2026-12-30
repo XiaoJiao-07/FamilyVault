@@ -1,0 +1,1289 @@
+TAP version 13
+# Subtest: 1. A 请求发出后切换到 B，A 返回 401 不清除 B 的 Token/USER/活动家庭/归档
+ok 1 - 1. A 请求发出后切换到 B，A 返回 401 不清除 B 的 Token/USER/活动家庭/归档
+  ---
+  duration_ms: 96.7456
+  type: 'test'
+  ...
+# Subtest: 2. A 的显式 Token 撤销请求返回 401，B 已登录时不得清除 B 会话
+ok 2 - 2. A 的显式 Token 撤销请求返回 401，B 已登录时不得清除 B 会话
+  ---
+  duration_ms: 46.6341
+  type: 'test'
+  ...
+# Subtest: 3. 两个标签页并发登录不同账号：两种完成顺序最终本地身份与服务端会话保持一致
+ok 3 - 3. 两个标签页并发登录不同账号：两种完成顺序最终本地身份与服务端会话保持一致
+  ---
+  duration_ms: 69.114
+  type: 'test'
+  ...
+# Subtest: 4. 旧账号请求晚于新账号登录完成并返回 401：不得污染 B Token/USER/家庭/同步元数据
+ok 4 - 4. 旧账号请求晚于新账号登录完成并返回 401：不得污染 B Token/USER/家庭/同步元数据
+  ---
+  duration_ms: 31.6739
+  type: 'test'
+  ...
+# Subtest: 5. 当前有效账号请求返回 401：清理本地会话并安全归档旧家庭数据
+ok 5 - 5. 当前有效账号请求返回 401：清理本地会话并安全归档旧家庭数据
+  ---
+  duration_ms: 32.1931
+  type: 'test'
+  ...
+# Subtest: 6. 当前 Token 被服务端撤销：401 清理会话并归档，checkAuth 返回未登录
+ok 6 - 6. 当前 Token 被服务端撤销：401 清理会话并归档，checkAuth 返回未登录
+  ---
+  duration_ms: 31.4337
+  type: 'test'
+  ...
+# Subtest: 7. 账号切换时多个旧请求同时返回 401：B 会话与同步元数据不受影响且只归档一次
+ok 7 - 7. 账号切换时多个旧请求同时返回 401：B 会话与同步元数据不受影响且只归档一次
+  ---
+  duration_ms: 45.3341
+  type: 'test'
+  ...
+# Subtest: 8. 401 到达时 localStorage 清理失败：fail-closed 阻断、保留归档并重定向隔离页
+ok 8 - 8. 401 到达时 localStorage 清理失败：fail-closed 阻断、保留归档并重定向隔离页
+  ---
+  duration_ms: 31.7226
+  type: 'test'
+  ...
+# Subtest: 9. 请求取消与 401 同时发生：返回 session-invalidated 且不误清当前新账号会话
+ok 9 - 9. 请求取消与 401 同时发生：返回 session-invalidated 且不误清当前新账号会话
+  ---
+  duration_ms: 26.5255
+  type: 'test'
+  ...
+# Subtest: 10. 登录失败 401 不能清除已有有效会话
+ok 10 - 10. 登录失败 401 不能清除已有有效会话
+  ---
+  duration_ms: 34.95
+  type: 'test'
+  ...
+# Subtest: 附加 1. checkAuth 旧响应晚于 B 登录：路由守卫不得用旧账号覆盖 B 身份
+ok 11 - 附加 1. checkAuth 旧响应晚于 B 登录：路由守卫不得用旧账号覆盖 B 身份
+  ---
+  duration_ms: 32.0217
+  type: 'test'
+  ...
+# Subtest: 附加 2. logout 请求期间另一标签页登录 B：旧 logout 完成后不得清除 B 会话
+ok 12 - 附加 2. logout 请求期间另一标签页登录 B：旧 logout 完成后不得清除 B 会话
+  ---
+  duration_ms: 34.2652
+  type: 'test'
+  ...
+# Subtest: 附加 3. syncAPI.downloadData 元数据写入失败必须明确返回 meta-write-failed
+ok 13 - 附加 3. syncAPI.downloadData 元数据写入失败必须明确返回 meta-write-failed
+  ---
+  duration_ms: 2.6567
+  type: 'test'
+  ...
+# Subtest: 附加 4. 旧 Token 撤销遇网络异常不得冒充成功，阻断态保留且联网后重试可撤销服务端会话
+ok 14 - 附加 4. 旧 Token 撤销遇网络异常不得冒充成功，阻断态保留且联网后重试可撤销服务端会话
+  ---
+  duration_ms: 4.5549
+  type: 'test'
+  ...
+# Subtest: 附加 5. 导出备份统一走受保护 dataAPI：旧账号迟到成功响应被丢弃且不污染 B 数据
+ok 15 - 附加 5. 导出备份统一走受保护 dataAPI：旧账号迟到成功响应被丢弃且不污染 B 数据
+  ---
+  duration_ms: 32.0117
+  type: 'test'
+  ...
+# Subtest: 附加 6. 恢复联网时自动撤销阻断态下残留的旧 Token，撤销失败保持阻断可重试
+ok 16 - 附加 6. 恢复联网时自动撤销阻断态下残留的旧 Token，撤销失败保持阻断可重试
+  ---
+  duration_ms: 65.427
+  type: 'test'
+  ...
+# Subtest: 1. 默认 Bearer 模式完全兼容：token 存 localStorage、请求头携带、无需 CSRF、退出清理
+ok 17 - 1. 默认 Bearer 模式完全兼容：token 存 localStorage、请求头携带、无需 CSRF、退出清理
+  ---
+  duration_ms: 53.6642
+  type: 'test'
+  ...
+# Subtest: 2. Cookie 模式登录：凭据只存在 HttpOnly Cookie，JS 可读存储仅保存非凭据会话标记与 CSRF 令牌
+ok 18 - 2. Cookie 模式登录：凭据只存在 HttpOnly Cookie，JS 可读存储仅保存非凭据会话标记与 CSRF 令牌
+  ---
+  duration_ms: 8.987
+  type: 'test'
+  ...
+# Subtest: 3. Cookie 模式退出：携带 Cookie+CSRF+会话标签撤销服务端会话并清除 Cookie；旧 Cookie 失效
+ok 19 - 3. Cookie 模式退出：携带 Cookie+CSRF+会话标签撤销服务端会话并清除 Cookie；旧 Cookie 失效
+  ---
+  duration_ms: 8.9659
+  type: 'test'
+  ...
+# Subtest: 4. Cookie 模式 401 清理与归档：服务端会话失效后 checkAuth 返回未登录且不留可读凭据
+ok 20 - 4. Cookie 模式 401 清理与归档：服务端会话失效后 checkAuth 返回未登录且不留可读凭据
+  ---
+  duration_ms: 6.9315
+  type: 'test'
+  ...
+# Subtest: 5. Cookie 模式注册与已有会话保护：登录失败不得清除已有 Cookie 会话或本地状态
+ok 21 - 5. Cookie 模式注册与已有会话保护：登录失败不得清除已有 Cookie 会话或本地状态
+  ---
+  duration_ms: 5.2818
+  type: 'test'
+  ...
+# Subtest: 6. 双轨模式 both：返回 token 并设置 Cookie；Bearer 路径兼容、退出同时清理两种凭据
+ok 22 - 6. 双轨模式 both：返回 token 并设置 Cookie；Bearer 路径兼容、退出同时清理两种凭据
+  ---
+  duration_ms: 5.6346
+  type: 'test'
+  ...
+# Subtest: 7. 双轨/Android WebView 协议层兼容：WebView UA 下 Cookie 登录、CSRF 写入与退出清理正常，真实设备验收另行标记
+ok 23 - 7. 双轨/Android WebView 协议层兼容：WebView UA 下 Cookie 登录、CSRF 写入与退出清理正常，真实设备验收另行标记
+  ---
+  duration_ms: 11.3725
+  type: 'test'
+  ...
+# Subtest: 8. Cookie 被系统清理：路由守卫优雅回到登录页、清理本地标记/归档/旧 CSRF 元数据，且不产生 401 循环
+ok 24 - 8. Cookie 被系统清理：路由守卫优雅回到登录页、清理本地标记/归档/旧 CSRF 元数据，且不产生 401 循环
+  ---
+  duration_ms: 11.5756
+  type: 'test'
+  ...
+# Subtest: 9. Cookie 模式多标签页/多 WebView：旧页面迟到 401 不得清理已切换的新账号与会话元数据
+ok 25 - 9. Cookie 模式多标签页/多 WebView：旧页面迟到 401 不得清理已切换的新账号与会话元数据
+  ---
+  duration_ms: 20.6038
+  type: 'test'
+  ...
+# Subtest: 10. Cookie 模式账号切换：旧账号数据归档隔离，新账号不继承旧数据与旧 CSRF 元数据
+ok 26 - 10. Cookie 模式账号切换：旧账号数据归档隔离，新账号不继承旧数据与旧 CSRF 元数据
+  ---
+  duration_ms: 7.9914
+  type: 'test'
+  ...
+# Subtest: 11. Cookie 模式网络中断/恢复与后台唤醒：离线不误清会话，恢复后复核有效；会话被撤销时唤醒回到登录页且无循环
+ok 27 - 11. Cookie 模式网络中断/恢复与后台唤醒：离线不误清会话，恢复后复核有效；会话被撤销时唤醒回到登录页且无循环
+  ---
+  duration_ms: 398.7449
+  type: 'test'
+  ...
+# Subtest: 作用域键按 familyId 隔离，不同家庭的数据键互不重叠
+ok 28 - 作用域键按 familyId 隔离，不同家庭的数据键互不重叠
+  ---
+  duration_ms: 1.1856
+  type: 'test'
+  ...
+# Subtest: PUT handler 集成：已存在数据但缺少 baseVersion 返回 409
+ok 29 - PUT handler 集成：已存在数据但缺少 baseVersion 返回 409
+  ---
+  duration_ms: 0.6157
+  type: 'test'
+  ...
+# Subtest: PUT handler 集成：baseVersion 正确允许更新
+ok 30 - PUT handler 集成：baseVersion 正确允许更新
+  ---
+  duration_ms: 0.5346
+  type: 'test'
+  ...
+# Subtest: PUT handler 集成：baseVersion 过期返回 409
+ok 31 - PUT handler 集成：baseVersion 过期返回 409
+  ---
+  duration_ms: 0.3911
+  type: 'test'
+  ...
+# Subtest: PUT handler 集成：首次写入允许
+ok 32 - PUT handler 集成：首次写入允许
+  ---
+  duration_ms: 0.256
+  type: 'test'
+  ...
+# Subtest: PUT handler 集成：缺少 expectedFamilyId 返回 409 family-scope-mismatch 且不写入
+ok 33 - PUT handler 集成：缺少 expectedFamilyId 返回 409 family-scope-mismatch 且不写入
+  ---
+  duration_ms: 0.2097
+  type: 'test'
+  ...
+# Subtest: PUT handler 集成：expectedFamilyId 与真实家庭不匹配返回 409 family-scope-mismatch，双方数据均不变
+ok 34 - PUT handler 集成：expectedFamilyId 与真实家庭不匹配返回 409 family-scope-mismatch，双方数据均不变
+  ---
+  duration_ms: 0.2812
+  type: 'test'
+  ...
+# Subtest: 场景1：家庭 A 有独有数据，家庭 B 没有这些数据
+ok 35 - 场景1：家庭 A 有独有数据，家庭 B 没有这些数据
+  ---
+  duration_ms: 1.0121
+  type: 'test'
+  ...
+# Subtest: 场景2：A 的成员加入 B 后，B 不得收到 A 的独有数据
+ok 36 - 场景2：A 的成员加入 B 后，B 不得收到 A 的独有数据
+  ---
+  duration_ms: 3.9856
+  type: 'test'
+  ...
+# Subtest: 场景3：A 的本地数据不得在加入 B 后自动上传
+ok 37 - 场景3：A 的本地数据不得在加入 B 后自动上传
+  ---
+  duration_ms: 0.8223
+  type: 'test'
+  ...
+# Subtest: 场景4：B 原有数据正常保留
+ok 38 - 场景4：B 原有数据正常保留
+  ---
+  duration_ms: 0.6858
+  type: 'test'
+  ...
+# Subtest: 场景5：旧家庭数据归档完整，包含数据、版本元数据与身份/家庭归属
+ok 39 - 场景5：旧家庭数据归档完整，包含数据、版本元数据与身份/家庭归属
+  ---
+  duration_ms: 0.6884
+  type: 'test'
+  ...
+# Subtest: 场景6：退出 A 账号后登录 B 账号，不得显示或上传 A 的数据
+ok 40 - 场景6：退出 A 账号后登录 B 账号，不得显示或上传 A 的数据
+  ---
+  duration_ms: 1.2178
+  type: 'test'
+  ...
+# Subtest: 场景7：家庭切换后刷新页面，数据归属仍正确
+ok 41 - 场景7：家庭切换后刷新页面，数据归属仍正确
+  ---
+  duration_ms: 0.5762
+  type: 'test'
+  ...
+# Subtest: 附加：同家庭内正常编辑仍可同步，携带 baseVersion 与 expectedFamilyId
+ok 42 - 附加：同家庭内正常编辑仍可同步，携带 baseVersion 与 expectedFamilyId
+  ---
+  duration_ms: 1.1442
+  type: 'test'
+  ...
+# Subtest: 故障1：A 有未上传修改，冲刷成功后才加入 B，A 收到改动且 B 不收到 A 数据
+ok 43 - 故障1：A 有未上传修改，冲刷成功后才加入 B，A 收到改动且 B 不收到 A 数据
+  ---
+  duration_ms: 0.506
+  type: 'test'
+  ...
+# Subtest: 故障2：A 有未上传修改但冲刷失败，不允许加入 B
+ok 44 - 故障2：A 有未上传修改但冲刷失败，不允许加入 B
+  ---
+  duration_ms: 0.5027
+  type: 'test'
+  ...
+# Subtest: 故障3：归档写入失败，不允许切换，旧数据仍可读取
+ok 45 - 故障3：归档写入失败，不允许切换，旧数据仍可读取
+  ---
+  duration_ms: 0.275
+  type: 'test'
+  ...
+# Subtest: 故障4：409 冲突未解决时，冲刷失败并阻止加入
+ok 46 - 故障4：409 冲突未解决时，冲刷失败并阻止加入
+  ---
+  duration_ms: 0.6475
+  type: 'test'
+  ...
+# Subtest: 故障5：多个待同步任务时逐项报告，任一失败即阻止加入且无跨家庭写入
+ok 47 - 故障5：多个待同步任务时逐项报告，任一失败即阻止加入且无跨家庭写入
+  ---
+  duration_ms: 0.5398
+  type: 'test'
+  ...
+# Subtest: 故障6：重复归档不会覆盖已有快照
+ok 48 - 故障6：重复归档不会覆盖已有快照
+  ---
+  duration_ms: 9.8447
+  type: 'test'
+  ...
+# Subtest: 并发1：上传请求已发出但尚未完成时，flushPending 必须等待该请求
+ok 49 - 并发1：上传请求已发出但尚未完成时，flushPending 必须等待该请求
+  ---
+  duration_ms: 33.8614
+  type: 'test'
+  ...
+# Subtest: 并发2：在途上传失败时必须禁止加入新家庭
+ok 50 - 并发2：在途上传失败时必须禁止加入新家庭
+  ---
+  duration_ms: 15.1727
+  type: 'test'
+  ...
+# Subtest: 并发3：多个上传同时进行时，所有请求完成后才允许切换
+ok 51 - 并发3：多个上传同时进行时，所有请求完成后才允许切换
+  ---
+  duration_ms: 31.7206
+  type: 'test'
+  ...
+# Subtest: 并发4：A 家庭上传延迟，用户已加入 B 后旧请求到达服务端必须被拒绝且不写入 B
+ok 52 - 并发4：A 家庭上传延迟，用户已加入 B 后旧请求到达服务端必须被拒绝且不写入 B
+  ---
+  duration_ms: 15.4396
+  type: 'test'
+  ...
+# Subtest: 并发5：同一 key 连续编辑两次，不会漏掉最后一次修改
+ok 53 - 并发5：同一 key 连续编辑两次，不会漏掉最后一次修改
+  ---
+  duration_ms: 16.2706
+  type: 'test'
+  ...
+# Subtest: 并发6：多次重复 flushPending 不会重复上传且都返回成功
+ok 54 - 并发6：多次重复 flushPending 不会重复上传且都返回成功
+  ---
+  duration_ms: 0.631
+  type: 'test'
+  ...
+# Subtest: 并发7：上传超时必须按失败返回并阻止加入
+ok 55 - 并发7：上传超时必须按失败返回并阻止加入
+  ---
+  duration_ms: 46.5101
+  type: 'test'
+  ...
+# Subtest: 并发8：切换期间（join 尚未返回）的新编辑不进入旧家庭上传队列，且被完整归档
+ok 56 - 并发8：切换期间（join 尚未返回）的新编辑不进入旧家庭上传队列，且被完整归档
+  ---
+  duration_ms: 2.8822
+  type: 'test'
+  ...
+# Subtest: 并发9：切换期间（指针已到 B、hydrate 未返回）的新编辑进入新家庭而非旧家庭
+ok 57 - 并发9：切换期间（指针已到 B、hydrate 未返回）的新编辑进入新家庭而非旧家庭
+  ---
+  duration_ms: 45.4434
+  type: 'test'
+  ...
+# Subtest: M01-1 仅保留文字时草稿写入失败：不提交、不清理、原状态保留
+ok 58 - M01-1 仅保留文字时草稿写入失败：不提交、不清理、原状态保留
+  ---
+  duration_ms: 2.7777
+  type: 'test'
+  ...
+# Subtest: M01-2 写入失败后原声仍然可恢复
+ok 59 - M01-2 写入失败后原声仍然可恢复
+  ---
+  duration_ms: 0.1765
+  type: 'test'
+  ...
+# Subtest: M01-3 仅保留文字成功后顺序为持久化→提交→清理，缓存正确清理
+ok 60 - M01-3 仅保留文字成功后顺序为持久化→提交→清理，缓存正确清理
+  ---
+  duration_ms: 0.2574
+  type: 'test'
+  ...
+# Subtest: M01-4 多段原声部分保存失败：首失败即停，失败段与后续段原声保留
+ok 61 - M01-4 多段原声部分保存失败：首失败即停，失败段与后续段原声保留
+  ---
+  duration_ms: 0.2813
+  type: 'test'
+  ...
+# Subtest: M01-5 退出页面时写入失败：批量返回失败，调用方据此留在本页
+ok 62 - M01-5 退出页面时写入失败：批量返回失败，调用方据此留在本页
+  ---
+  duration_ms: 0.1611
+  type: 'test'
+  ...
+# Subtest: M01-6 重试不重复创建记录：成功后再次执行幂等，失败后重试只成功一次
+ok 63 - M01-6 重试不重复创建记录：成功后再次执行幂等，失败后重试只成功一次
+  ---
+  duration_ms: 0.3099
+  type: 'test'
+  ...
+# Subtest: M01补修-1 uploaded_pending_save 且仅内存暂存时退出：识别为风险并先重试保存引用
+ok 64 - M01补修-1 uploaded_pending_save 且仅内存暂存时退出：识别为风险并先重试保存引用
+  ---
+  duration_ms: 0.831
+  type: 'test'
+  ...
+# Subtest: M01补修-2 风险任务有1条但消息集合为空：计数与处理目标一致且阻止退出
+ok 65 - M01补修-2 风险任务有1条但消息集合为空：计数与处理目标一致且阻止退出
+  ---
+  duration_ms: 0.3063
+  type: 'test'
+  ...
+# Subtest: M01补修-3 服务器上传成功但草稿写入失败：不丢弃、不退出
+ok 66 - M01补修-3 服务器上传成功但草稿写入失败：不丢弃、不退出
+  ---
+  duration_ms: 0.494
+  type: 'test'
+  ...
+# Subtest: M01补修-4 未关联消息的 pendingJob（即使已落本机）阻止退出
+ok 67 - M01补修-4 未关联消息的 pendingJob（即使已落本机）阻止退出
+  ---
+  duration_ms: 0.4112
+  type: 'test'
+  ...
+# Subtest: M01补修-5 多种风险状态同时存在：逐类处理，未解决的阻止退出
+ok 68 - M01补修-5 多种风险状态同时存在：逐类处理，未解决的阻止退出
+  ---
+  duration_ms: 0.4436
+  type: 'test'
+  ...
+# Subtest: M01补修-6 保存关联引用成功后允许退出（已落本机介质同样覆盖）
+ok 69 - M01补修-6 保存关联引用成功后允许退出（已落本机介质同样覆盖）
+  ---
+  duration_ms: 0.1674
+  type: 'test'
+  ...
+# Subtest: M01补修-7 持久化失败时不允许退出（仅保留文字写入失败）
+ok 70 - M01补修-7 持久化失败时不允许退出（仅保留文字写入失败）
+  ---
+  duration_ms: 0.1842
+  type: 'test'
+  ...
+# Subtest: M01补修-8 重试时不重复上传服务器已有音频
+ok 71 - M01补修-8 重试时不重复上传服务器已有音频
+  ---
+  duration_ms: 0.2996
+  type: 'test'
+  ...
+# Subtest: M01补修-9 处理前后风险任务数量一致性：initial = handled + remaining
+ok 72 - M01补修-9 处理前后风险任务数量一致性：initial = handled + remaining
+  ---
+  duration_ms: 0.1844
+  type: 'test'
+  ...
+# Subtest: M01补修-10 结束采访与路由退出行为一致（同一决策函数、同一结果）
+ok 73 - M01补修-10 结束采访与路由退出行为一致（同一决策函数、同一结果）
+  ---
+  duration_ms: 0.2616
+  type: 'test'
+  ...
+# Subtest: 正常退出：旧作用域归档、活动指针/token/user 清理且无隔离阻断
+ok 74 - 正常退出：旧作用域归档、活动指针/token/user 清理且无隔离阻断
+  ---
+  duration_ms: 2.8606
+  type: 'test'
+  ...
+# Subtest: 归档异常：onSessionCleared 抛异常仍清除 Token，保留旧家庭数据与阻断态
+ok 75 - 归档异常：onSessionCleared 抛异常仍清除 Token，保留旧家庭数据与阻断态
+  ---
+  duration_ms: 1.0969
+  type: 'test'
+  ...
+# Subtest: localStorage 配额耗尽：归档写入失败不删旧数据、清除 Token 并阻断
+ok 76 - localStorage 配额耗尽：归档写入失败不删旧数据、清除 Token 并阻断
+  ---
+  duration_ms: 0.9772
+  type: 'test'
+  ...
+# Subtest: Token 清理失败：返回结构化 session-clear-failed，不清除阻断标记、不伪装成功
+ok 77 - Token 清理失败：返回结构化 session-clear-failed，不清除阻断标记、不伪装成功
+  ---
+  duration_ms: 0.2925
+  type: 'test'
+  ...
+# Subtest: 用户信息清理失败：Token 已清但返回结构化错误并保持隔离阻断
+ok 78 - 用户信息清理失败：Token 已清但返回结构化错误并保持隔离阻断
+  ---
+  duration_ms: 0.3993
+  type: 'test'
+  ...
+# Subtest: 退出期间存在未完成上传：中止在途请求并标记 session-invalidated
+ok 79 - 退出期间存在未完成上传：中止在途请求并标记 session-invalidated
+  ---
+  duration_ms: 1.4752
+  type: 'test'
+  ...
+# Subtest: 退出之后后台任务尝试继续上传：不再使用旧 Token 发起网络请求
+ok 80 - 退出之后后台任务尝试继续上传：不再使用旧 Token 发起网络请求
+  ---
+  duration_ms: 0.8292
+  type: 'test'
+  ...
+# Subtest: R52-1 全部照片按拍摄/添加时间分组，未知时间单独一组
+ok 81 - R52-1 全部照片按拍摄/添加时间分组，未知时间单独一组
+  ---
+  duration_ms: 4.294
+  type: 'test'
+  ...
+# Subtest: R52-2 搜索只筛已加载相册/照片，空查询不筛
+ok 82 - R52-2 搜索只筛已加载相册/照片，空查询不筛
+  ---
+  duration_ms: 0.3545
+  type: 'test'
+  ...
+# Subtest: R52-3 上传防重复：同相册同文件在队列中拦截，完成后可再传
+ok 83 - R52-3 上传防重复：同相册同文件在队列中拦截，完成后可再传
+  ---
+  duration_ms: 0.2712
+  type: 'test'
+  ...
+# Subtest: M02补修 P1 linkFailed同内容重选只重试关联不重复上传
+ok 84 - M02补修 P1 linkFailed同内容重选只重试关联不重复上传
+  ---
+  duration_ms: 0.2751
+  type: 'test'
+  ...
+# Subtest: M02补修 P1 元数据相同内容不同不误过滤
+ok 85 - M02补修 P1 元数据相同内容不同不误过滤
+  ---
+  duration_ms: 0.2016
+  type: 'test'
+  ...
+# Subtest: M02补修 P1 已完成跳过/失败重传/跨相册复用媒体
+ok 86 - M02补修 P1 已完成跳过/失败重传/跨相册复用媒体
+  ---
+  duration_ms: 0.2098
+  type: 'test'
+  ...
+# Subtest: M02补修 P2 搜索预览快照只含可见结果集且冻结
+ok 87 - M02补修 P2 搜索预览快照只含可见结果集且冻结
+  ---
+  duration_ms: 0.2674
+  type: 'test'
+  ...
+# Subtest: M02补修 P2 分组乱序/跨月分页/未知无效/重复
+ok 88 - M02补修 P2 分组乱序/跨月分页/未知无效/重复
+  ---
+  duration_ms: 0.5486
+  type: 'test'
+  ...
+# Subtest: M03-05 往年今日只取真实同月日旧照片并去重排序
+ok 89 - M03-05 往年今日只取真实同月日旧照片并去重排序
+  ---
+  duration_ms: 4.1581
+  type: 'test'
+  ...
+# Subtest: M03-08 手机预览快照关闭后列表状态可恢复
+ok 90 - M03-08 手机预览快照关闭后列表状态可恢复
+  ---
+  duration_ms: 0.3763
+  type: 'test'
+  ...
+# Subtest: M03-09 手机上传重复提交防护与 linkFailed 复用
+ok 91 - M03-09 手机上传重复提交防护与 linkFailed 复用
+  ---
+  duration_ms: 0.4254
+  type: 'test'
+  ...
+# Subtest: M03-06/07 手机相册分组与详情口径一致
+ok 92 - M03-06/07 手机相册分组与详情口径一致
+  ---
+  duration_ms: 0.5292
+  type: 'test'
+  ...
+# Subtest: M03 组件移动布局契约：390/430 断点、安全区、触控目标
+ok 93 - M03 组件移动布局契约：390/430 断点、安全区、触控目标
+  ---
+  duration_ms: 5.7236
+  type: 'test'
+  ...
+# Subtest: M04-4 往年今日媒体身份归一去重（字符串/数字/media.id/filename）
+ok 94 - M04-4 往年今日媒体身份归一去重（字符串/数字/media.id/filename）
+  ---
+  duration_ms: 4.6836
+  type: 'test'
+  ...
+# Subtest: M04-5 分组展平顺序即预览顺序（乱序/未知时间最后）
+ok 95 - M04-5 分组展平顺序即预览顺序（乱序/未知时间最后）
+  ---
+  duration_ms: 0.7056
+  type: 'test'
+  ...
+# Subtest: M04-1 异步哈希期间切家庭丢弃迟到文件（源码契约）
+ok 96 - M04-1 异步哈希期间切家庭丢弃迟到文件（源码契约）
+  ---
+  duration_ms: 1.8532
+  type: 'test'
+  ...
+# Subtest: M04-2 取消队列不把并发计数清零变负（源码契约）
+ok 97 - M04-2 取消队列不把并发计数清零变负（源码契约）
+  ---
+  duration_ms: 2.3785
+  type: 'test'
+  ...
+# Subtest: M04-3 切家庭/退出重挂载页面清预览（源码契约）
+ok 98 - M04-3 切家庭/退出重挂载页面清预览（源码契约）
+  ---
+  duration_ms: 2.2484
+  type: 'test'
+  ...
+# Subtest: M05-1 校验前置：空/非图片/超限文件不读取内容计算哈希（实际异步）
+ok 99 - M05-1 校验前置：空/非图片/超限文件不读取内容计算哈希（实际异步）
+  ---
+  duration_ms: 3.9702
+  type: 'test'
+  ...
+# Subtest: M05-1/3 哈希期间切家庭：迟到结果绑定失效可判定丢弃（实际异步）
+ok 100 - M05-1/3 哈希期间切家庭：迟到结果绑定失效可判定丢弃（实际异步）
+  ---
+  duration_ms: 14.6789
+  type: 'test'
+  ...
+# Subtest: M05-2 家庭不匹配排队条目被终止且不再被 pump 重复调度（实际行为）
+ok 101 - M05-2 家庭不匹配排队条目被终止且不再被 pump 重复调度（实际行为）
+  ---
+  duration_ms: 0.4714
+  type: 'test'
+  ...
+# Subtest: M05-3 绑定四要素任一变化即失效
+ok 102 - M05-3 绑定四要素任一变化即失效
+  ---
+  duration_ms: 0.2302
+  type: 'test'
+  ...
+# Subtest: M05-4 媒体身份与相册条目身份区分：同媒体两相册条目互不影响
+ok 103 - M05-4 媒体身份与相册条目身份区分：同媒体两相册条目互不影响
+  ---
+  duration_ms: 0.2334
+  type: 'test'
+  ...
+# Subtest: M05-2 已终止条目不参与判重，同文件可在新家庭正常入队
+ok 104 - M05-2 已终止条目不参与判重，同文件可在新家庭正常入队
+  ---
+  duration_ms: 0.279
+  type: 'test'
+  ...
+# Subtest: M05 开关默认关闭：无显式构建标志一律关，生产不自动开
+ok 105 - M05 开关默认关闭：无显式构建标志一律关，生产不自动开
+  ---
+  duration_ms: 0.9362
+  type: 'test'
+  ...
+# Subtest: M05 开关关闭时 install 严格 no-op（旧行为回归）
+ok 106 - M05 开关关闭时 install 严格 no-op（旧行为回归）
+  ---
+  duration_ms: 1.1618
+  type: 'test'
+  ...
+# Subtest: M05 样式隔离：令牌与基础样式只在 .yq-scope 下，无全局 :root/元素污染
+ok 107 - M05 样式隔离：令牌与基础样式只在 .yq-scope 下，无全局 :root/元素污染
+  ---
+  duration_ms: 0.7806
+  type: 'test'
+  ...
+# Subtest: M05 品牌与业务层：Logo B 并肩、复用正式认证不建第二套
+ok 108 - M05 品牌与业务层：Logo B 并肩、复用正式认证不建第二套
+  ---
+  duration_ms: 0.7241
+  type: 'test'
+  ...
+# Subtest: M05 公共组件齐备且中英语言资源键一致
+ok 109 - M05 公共组件齐备且中英语言资源键一致
+  ---
+  duration_ms: 3.8829
+  type: 'test'
+  ...
+# Subtest: M06 签名刷新三态：失效静默丢弃、成功回新链接（结构化结果）
+ok 110 - M06 签名刷新三态：失效静默丢弃、成功回新链接（结构化结果）
+  ---
+  duration_ms: 2.0827
+  type: 'test'
+  ...
+# Subtest: M06 签名刷新失败态：抛错/空链接都返回 failed 供占位重试，失效后失败仍是 stale
+ok 111 - M06 签名刷新失败态：抛错/空链接都返回 failed 供占位重试，失效后失败仍是 stale
+  ---
+  duration_ms: 1.0179
+  type: 'test'
+  ...
+# Subtest: M06 组件销毁后签名回写被阻断
+ok 112 - M06 组件销毁后签名回写被阻断
+  ---
+  duration_ms: 4.7811
+  type: 'test'
+  ...
+# Subtest: M06 搜索结果与预览顺序一致：分组展平快照
+ok 113 - M06 搜索结果与预览顺序一致：分组展平快照
+  ---
+  duration_ms: 2.7199
+  type: 'test'
+  ...
+# Subtest: M06 上传关联失败重试不重复上传；家庭不匹配终止不被调度
+ok 114 - M06 上传关联失败重试不重复上传；家庭不匹配终止不被调度
+  ---
+  duration_ms: 0.5103
+  type: 'test'
+  ...
+# Subtest: M06 开关关闭旧行为：路由条件注册、初始化 await 后才 mount、失败明确报错
+ok 115 - M06 开关关闭旧行为：路由条件注册、初始化 await 后才 mount、失败明确报错
+  ---
+  duration_ms: 0.8959
+  type: 'test'
+  ...
+# Subtest: M06 正式业务层唯一身份与清空：storage 来源、会话失效订阅、代际守卫
+ok 116 - M06 正式业务层唯一身份与清空：storage 来源、会话失效订阅、代际守卫
+  ---
+  duration_ms: 1.1748
+  type: 'test'
+  ...
+# Subtest: M06 Chrome69 兼容：新代码无 :has/structuredClone/Array.at/replaceAll
+ok 117 - M06 Chrome69 兼容：新代码无 :has/structuredClone/Array.at/replaceAll
+  ---
+  duration_ms: 1.8595
+  type: 'test'
+  ...
+# Subtest: P1-01 列表/全部照片/详情直读 body.data 与 pagination，不再重复剥层
+ok 118 - P1-01 列表/全部照片/详情直读 body.data 与 pagination，不再重复剥层
+  ---
+  duration_ms: 4.2312
+  type: 'test'
+  ...
+# Subtest: P1-01 创建/修改/封面/回收站直读 body.data，写操作带 expectedFamilyId
+ok 119 - P1-01 创建/修改/封面/回收站直读 body.data，写操作带 expectedFamilyId
+  ---
+  duration_ms: 1.3966
+  type: 'test'
+  ...
+# Subtest: P2-02 分页失败保留已加载列表、记录 pageErrors 且页码不前进，重试同页成功
+ok 120 - P2-02 分页失败保留已加载列表、记录 pageErrors 且页码不前进，重试同页成功
+  ---
+  duration_ms: 1.0424
+  type: 'test'
+  ...
+# Subtest: P2-02 详情快速切换：旧相册迟到返回不覆盖新相册
+ok 121 - P2-02 详情快速切换：旧相册迟到返回不覆盖新相册
+  ---
+  duration_ms: 5.1696
+  type: 'test'
+  ...
+# Subtest: P2-02 批量移除部分失败：其余照常、返回 removed/failed、带 expectedFamilyId
+ok 122 - P2-02 批量移除部分失败：其余照常、返回 removed/failed、带 expectedFamilyId
+  ---
+  duration_ms: 1.0044
+  type: 'test'
+  ...
+# Subtest: P1-02 入队哈希期间切家庭：完整身份复验丢弃迟到文件，不上传不入队
+ok 123 - P1-02 入队哈希期间切家庭：完整身份复验丢弃迟到文件，不上传不入队
+  ---
+  duration_ms: 8.6111
+  type: 'test'
+  ...
+# Subtest: P1-02 上传成功全链路：绑定当前家庭，关联带 expectedFamilyId
+ok 124 - P1-02 上传成功全链路：绑定当前家庭，关联带 expectedFamilyId
+  ---
+  duration_ms: 21.553
+  type: 'test'
+  ...
+# Subtest: P1-02 关联失败同工作区重试：只重关联不重复上传
+ok 125 - P1-02 关联失败同工作区重试：只重关联不重复上传
+  ---
+  duration_ms: 31.837
+  type: 'test'
+  ...
+# Subtest: P1-02 重试失效旧任务：切家庭后不重绑、不再上传关联
+ok 126 - P1-02 重试失效旧任务：切家庭后不重绑、不再上传关联
+  ---
+  duration_ms: 47.0874
+  type: 'test'
+  ...
+# Subtest: P1-02 队列内绑定失效条目重试：终止且不调度
+ok 127 - P1-02 队列内绑定失效条目重试：终止且不调度
+  ---
+  duration_ms: 29.7101
+  type: 'test'
+  ...
+# Subtest: P1-02 再次选同文件遇旧工作区失败条目：终止旧条目并按新文件入队
+ok 128 - P1-02 再次选同文件遇旧工作区失败条目：终止旧条目并按新文件入队
+  ---
+  duration_ms: 15.5656
+  type: 'test'
+  ...
+# Subtest: P1-02 上传中会话失效 401：清理状态与队列
+ok 129 - P1-02 上传中会话失效 401：清理状态与队列
+  ---
+  duration_ms: 15.9877
+  type: 'test'
+  ...
+# Subtest: P1-02 会话失效后旧列表请求迟到：不覆盖已清空状态
+ok 130 - P1-02 会话失效后旧列表请求迟到：不覆盖已清空状态
+  ---
+  duration_ms: 15.2996
+  type: 'test'
+  ...
+# Subtest: P2-02 不合法/重复文件逐项提示：校验失败入队不可重试，重复跳过有 notice
+ok 131 - P2-02 不合法/重复文件逐项提示：校验失败入队不可重试，重复跳过有 notice
+  ---
+  duration_ms: 8.1017
+  type: 'test'
+  ...
+# Subtest: P1-02 服务层 expectedFamilyId 透传：封面/移除/恢复/读列表（静态核对）
+ok 132 - P1-02 服务层 expectedFamilyId 透传：封面/移除/恢复/读列表（静态核对）
+  ---
+  duration_ms: 0.5612
+  type: 'test'
+  ...
+# Subtest: P2-02 main.js 初始化错误页无内联 onclick/style，类名样式在既有 CSS
+ok 133 - P2-02 main.js 初始化错误页无内联 onclick/style，类名样式在既有 CSS
+  ---
+  duration_ms: 0.4797
+  type: 'test'
+  ...
+# Subtest: M07 桌面导航覆盖全部既有功能且复用既有路由
+ok 134 - M07 桌面导航覆盖全部既有功能且复用既有路由
+  ---
+  duration_ms: 2.6637
+  type: 'test'
+  ...
+# Subtest: M07 手机底栏保持已定五项、AI 采访入口保留可达不重组
+ok 135 - M07 手机底栏保持已定五项、AI 采访入口保留可达不重组
+  ---
+  duration_ms: 0.8103
+  type: 'test'
+  ...
+# Subtest: M07 开关关=旧版不变：旧首页/旧 tabbar、无 shell；开=新首页+shell
+ok 136 - M07 开关关=旧版不变：旧首页/旧 tabbar、无 shell；开=新首页+shell
+  ---
+  duration_ms: 0.8863
+  type: 'test'
+  ...
+# Subtest: M07 导航高亮：相册子路由/回收站/首页精确匹配
+ok 137 - M07 导航高亮：相册子路由/回收站/首页精确匹配
+  ---
+  duration_ms: 0.3476
+  type: 'test'
+  ...
+# Subtest: M07 首页真实数据派生：封面/情境快捷/胶囊无假数据
+ok 138 - M07 首页真实数据派生：封面/情境快捷/胶囊无假数据
+  ---
+  duration_ms: 0.5131
+  type: 'test'
+  ...
+# Subtest: M07 首页/AppShell 结构：真实接口、规划标记、触控与安全区
+ok 139 - M07 首页/AppShell 结构：真实接口、规划标记、触控与安全区
+  ---
+  duration_ms: 1.0588
+  type: 'test'
+  ...
+# Subtest: M07 i18n 新增键中英一致
+ok 140 - M07 i18n 新增键中英一致
+  ---
+  duration_ms: 4.3711
+  type: 'test'
+  ...
+# Subtest: M07 V0.1 隔离启动脚本：参数/生产目录拒绝/隔离 env
+ok 141 - M07 V0.1 隔离启动脚本：参数/生产目录拒绝/隔离 env
+  ---
+  duration_ms: 1.0752
+  type: 'test'
+  ...
+# Subtest: M08 切家庭后旧家庭名角色头像立即清空并重载新家庭
+ok 142 - M08 切家庭后旧家庭名角色头像立即清空并重载新家庭
+  ---
+  duration_ms: 0.9689
+  type: 'test'
+  ...
+# Subtest: M08 迟到旧请求不覆盖新家庭
+ok 143 - M08 迟到旧请求不覆盖新家庭
+  ---
+  duration_ms: 2.3248
+  type: 'test'
+  ...
+# Subtest: M08 退出后加载失败不残留
+ok 144 - M08 退出后加载失败不残留
+  ---
+  duration_ms: 0.865
+  type: 'test'
+  ...
+# Subtest: A1 单张移除：baseVersion 用相册 version(7) 而非条目 version(1)
+ok 145 - A1 单张移除：baseVersion 用相册 version(7) 而非条目 version(1)
+  ---
+  duration_ms: 2.2935
+  type: 'test'
+  ...
+# Subtest: A1 多张移除：每次成功后版本递进 7→8→9，不拿过期版本连打
+ok 146 - A1 多张移除：每次成功后版本递进 7→8→9，不拿过期版本连打
+  ---
+  duration_ms: 0.485
+  type: 'test'
+  ...
+# Subtest: A1 并发冲突：409 带 currentVersion 时刷新版本重试一次并成功
+ok 147 - A1 并发冲突：409 带 currentVersion 时刷新版本重试一次并成功
+  ---
+  duration_ms: 0.6415
+  type: 'test'
+  ...
+# Subtest: A1 部分失败：权限失败项记 failed，其余照常且版本继续递进
+ok 148 - A1 部分失败：权限失败项记 failed，其余照常且版本继续递进
+  ---
+  duration_ms: 0.4537
+  type: 'test'
+  ...
+# Subtest: A1 回收站恢复：移除后可在回收站恢复，带 expectedFamilyId
+ok 149 - A1 回收站恢复：移除后可在回收站恢复，带 expectedFamilyId
+  ---
+  duration_ms: 0.6669
+  type: 'test'
+  ...
+# Subtest: A2 预览契约：图片 flex 可收缩、手机导航左右锚定、完整显示 contain
+ok 150 - A2 预览契约：图片 flex 可收缩、手机导航左右锚定、完整显示 contain
+  ---
+  duration_ms: 0.5473
+  type: 'test'
+  ...
+# Subtest: A3 上传进行中退出守卫：阻止离开且不弹仅保留文字确认
+ok 151 - A3 上传进行中退出守卫：阻止离开且不弹仅保留文字确认
+  ---
+  duration_ms: 0.5999
+  type: 'test'
+  ...
+# Subtest: A3 迟到任务/切换隔离：处理中状态被清空后复检以新作用域为准，不误放行旧风险
+ok 152 - A3 迟到任务/切换隔离：处理中状态被清空后复检以新作用域为准，不误放行旧风险
+  ---
+  duration_ms: 0.1829
+  type: 'test'
+  ...
+# Subtest: A3 已上传待保存：先重试保存引用，失败阻止退出不走文字丢弃
+ok 153 - A3 已上传待保存：先重试保存引用，失败阻止退出不走文字丢弃
+  ---
+  duration_ms: 0.5028
+  type: 'test'
+  ...
+# Subtest: A1.1 版本缺失/非法：重新获取仍无效时不发送删除请求
+ok 154 - A1.1 版本缺失/非法：重新获取仍无效时不发送删除请求
+  ---
+  duration_ms: 1.0224
+  type: 'test'
+  ...
+# Subtest: A1.1 响应缺版本：重新获取真实版本后才继续下一项，不自行推算
+ok 155 - A1.1 响应缺版本：重新获取真实版本后才继续下一项，不自行推算
+  ---
+  duration_ms: 0.5676
+  type: 'test'
+  ...
+# Subtest: A1.1 连续409冲突：确认类型重取状态验证归属后最多重试一次
+ok 156 - A1.1 连续409冲突：确认类型重取状态验证归属后最多重试一次
+  ---
+  duration_ms: 0.5371
+  type: 'test'
+  ...
+# Subtest: A1.1 409但照片已不在相册：不重试删除
+ok 157 - A1.1 409但照片已不在相册：不重试删除
+  ---
+  duration_ms: 0.4975
+  type: 'test'
+  ...
+# Subtest: A1.1 非版本冲突409/异常响应：不重试、记失败
+ok 158 - A1.1 非版本冲突409/异常响应：不重试、记失败
+  ---
+  duration_ms: 0.6507
+  type: 'test'
+  ...
+# Subtest: A1.1 删除中切换家庭：立即停手标 stale，不向新家庭继续删除
+ok 159 - A1.1 删除中切换家庭：立即停手标 stale，不向新家庭继续删除
+  ---
+  duration_ms: 0.3584
+  type: 'test'
+  ...
+# Subtest: M09-B 电脑首页：原稿 DOM 结构与参数（右栏/封面/行高）
+ok 160 - M09-B 电脑首页：原稿 DOM 结构与参数（右栏/封面/行高）
+  ---
+  duration_ms: 1.0247
+  type: 'test'
+  ...
+# Subtest: M09-B 手机首页：原稿 m-cover/m-func 与重排顺序
+ok 161 - M09-B 手机首页：原稿 m-cover/m-func 与重排顺序
+  ---
+  duration_ms: 0.2786
+  type: 'test'
+  ...
+# Subtest: M09-B 首页真实数据与规划标注：无假数据/假入口
+ok 162 - M09-B 首页真实数据与规划标注：无假数据/假入口
+  ---
+  duration_ms: 0.4551
+  type: 'test'
+  ...
+# Subtest: M09-B i18n 新增键中英一致
+ok 163 - M09-B i18n 新增键中英一致
+  ---
+  duration_ms: 8.5593
+  type: 'test'
+  ...
+# Subtest: M09-B.1 框架视觉：原稿顶栏搜索/侧边栏间距/品牌
+ok 164 - M09-B.1 框架视觉：原稿顶栏搜索/侧边栏间距/品牌
+  ---
+  duration_ms: 1.5495
+  type: 'test'
+  ...
+# Subtest: M09-B.1 封面回退：多相册关联 + 未加载/真空区分
+ok 165 - M09-B.1 封面回退：多相册关联 + 未加载/真空区分
+  ---
+  duration_ms: 0.2959
+  type: 'test'
+  ...
+# Subtest: M09-B.1 旧验收定位兼容 + 中英深色长文本
+ok 166 - M09-B.1 旧验收定位兼容 + 中英深色长文本
+  ---
+  duration_ms: 6.9283
+  type: 'test'
+  ...
+# Subtest: 双端搜索可达：手机图标入口与电脑胶囊并存
+ok 167 - 双端搜索可达：手机图标入口与电脑胶囊并存
+  ---
+  duration_ms: 1.167
+  type: 'test'
+  ...
+# Subtest: m07 验收脚本首页定位兼容新旧类名
+ok 168 - m07 验收脚本首页定位兼容新旧类名
+  ---
+  duration_ms: 0.15
+  type: 'test'
+  ...
+# Subtest: 封面未取得时有上限按需查询，查完明确不可用不永久 pending
+ok 169 - 封面未取得时有上限按需查询，查完明确不可用不永久 pending
+  ---
+  duration_ms: 0.1903
+  type: 'test'
+  ...
+# Subtest: 退出成功回登录页，归档失败阻断隔离失败页
+ok 170 - 退出成功回登录页，归档失败阻断隔离失败页
+  ---
+  duration_ms: 1.5705
+  type: 'test'
+  ...
+# Subtest: 退出在途防重复点击，只调用一次 authAPI.logout 逻辑
+ok 171 - 退出在途防重复点击，只调用一次 authAPI.logout 逻辑
+  ---
+  duration_ms: 0.2057
+  type: 'test'
+  ...
+# Subtest: AppShell 稳定测试定位：当前用户与双端退出入口
+ok 172 - AppShell 稳定测试定位：当前用户与双端退出入口
+  ---
+  duration_ms: 0.3087
+  type: 'test'
+  ...
+# Subtest: 封面回退有上限按需非阻塞，不遍历全部照片分页
+ok 173 - 封面回退有上限按需非阻塞，不遍历全部照片分页
+  ---
+  duration_ms: 0.346
+  type: 'test'
+  ...
+# Subtest: 复合场景 1-5：A 登录态切换 B 且 A 归档写入失败 → 旧 Token 清除、B Token 不写入、A 数据完整保留、阻断页可达
+ok 174 - 复合场景 1-5：A 登录态切换 B 且 A 归档写入失败 → 旧 Token 清除、B Token 不写入、A 数据完整保留、阻断页可达
+  ---
+  duration_ms: 4.2017
+  type: 'test'
+  ...
+# Subtest: 账号切换时 onSessionCleared 抛异常 → 清理旧 Token、保留 A 数据与阻断态、拒绝 B Token
+ok 175 - 账号切换时 onSessionCleared 抛异常 → 清理旧 Token、保留 A 数据与阻断态、拒绝 B Token
+  ---
+  duration_ms: 0.2528
+  type: 'test'
+  ...
+# Subtest: 阻断状态下调用 storage.set()：拒绝写入本地数据且不创建上传任务
+ok 176 - 阻断状态下调用 storage.set()：拒绝写入本地数据且不创建上传任务
+  ---
+  duration_ms: 0.247
+  type: 'test'
+  ...
+# Subtest: 阻断状态下调用 schedule()：不创建定时上传、不进入 deferredWrites
+ok 177 - 阻断状态下调用 schedule()：不创建定时上传、不进入 deferredWrites
+  ---
+  duration_ms: 602.695
+  type: 'test'
+  ...
+# Subtest: 阻断状态下调用 push()：数据层直接拒绝，不发起网络请求
+ok 178 - 阻断状态下调用 push()：数据层直接拒绝，不发起网络请求
+  ---
+  duration_ms: 0.8478
+  type: 'test'
+  ...
+# Subtest: 阻断状态下调用 hydrate()：数据层 fail-closed，不发起 GET /api/data
+ok 179 - 阻断状态下调用 hydrate()：数据层 fail-closed，不发起 GET /api/data
+  ---
+  duration_ms: 0.4089
+  type: 'test'
+  ...
+# Subtest: 阻断状态下调用 flushPending()：取消既有定时任务且不补发旧上传
+ok 180 - 阻断状态下调用 flushPending()：取消既有定时任务且不补发旧上传
+  ---
+  duration_ms: 0.4344
+  type: 'test'
+  ...
+# Subtest: 旧页面异步回调在阻断后尝试上传：在途请求中止、后续 set/push/syncAPI 均被阻止
+ok 181 - 旧页面异步回调在阻断后尝试上传：在途请求中止、后续 set/push/syncAPI 均被阻止
+  ---
+  duration_ms: 30.095
+  type: 'test'
+  ...
+# Subtest: Token 清理失败时仍返回结构化错误，且后台任何上传路径均被阻止
+ok 182 - Token 清理失败时仍返回结构化错误，且后台任何上传路径均被阻止
+  ---
+  duration_ms: 0.4941
+  type: 'test'
+  ...
+# Subtest: localStorage 配额耗尽：阻断标记无法落盘时仍保持内存阻断，禁止一切上传
+ok 183 - localStorage 配额耗尽：阻断标记无法落盘时仍保持内存阻断，禁止一切上传
+  ---
+  duration_ms: 0.4791
+  type: 'test'
+  ...
+# Subtest: syncAPI 硬门禁：阻断后 uploadData/syncAllData/downloadData 全部拒绝且不发请求
+ok 184 - syncAPI 硬门禁：阻断后 uploadData/syncAllData/downloadData 全部拒绝且不发请求
+  ---
+  duration_ms: 0.4011
+  type: 'test'
+  ...
+# Subtest: 隔离恢复成功后重新登录：B 会话 hydrate 与正常上传恢复
+ok 185 - 隔离恢复成功后重新登录：B 会话 hydrate 与正常上传恢复
+  ---
+  duration_ms: 1.251
+  type: 'test'
+  ...
+# Subtest: 401 / 退出 / 注册登录 / 路由守卫在阻断态下行为一致
+ok 186 - 401 / 退出 / 注册登录 / 路由守卫在阻断态下行为一致
+  ---
+  duration_ms: 0.5541
+  type: 'test'
+  ...
+# Subtest: 切换屏障期间：已发出的旧家庭在途上传允许完成并被 flushPending 等待，新上传入口仍被拒绝
+ok 187 - 切换屏障期间：已发出的旧家庭在途上传允许完成并被 flushPending 等待，新上传入口仍被拒绝
+  ---
+  duration_ms: 11.9473
+  type: 'test'
+  ...
+# Subtest: 极端场景 1：归档失败 + Token 移除失败 + 阻断标记写入失败，本标签页仍以内存阻断保持 fail-closed
+ok 188 - 极端场景 1：归档失败 + Token 移除失败 + 阻断标记写入失败，本标签页仍以内存阻断保持 fail-closed
+  ---
+  duration_ms: 4.294
+  type: 'test'
+  ...
+# Subtest: 极端场景 2：阻断标记无法持久化且 Token 残留时，BroadcastChannel 使另一标签页立即进入阻断态并拒绝写数据
+ok 189 - 极端场景 2：阻断标记无法持久化且 Token 残留时，BroadcastChannel 使另一标签页立即进入阻断态并拒绝写数据
+  ---
+  duration_ms: 15.7863
+  type: 'test'
+  ...
+# Subtest: 极端场景 3：标签页休眠漏收 storage 事件，恢复可见时比对待共享存储并失效旧页面
+ok 190 - 极端场景 3：标签页休眠漏收 storage 事件，恢复可见时比对待共享存储并失效旧页面
+  ---
+  duration_ms: 0.518
+  type: 'test'
+  ...
+# Subtest: 极端场景 4：恢复可见时服务端会话复核发现旧 Token 已撤销 → 离开旧业务页面
+ok 191 - 极端场景 4：恢复可见时服务端会话复核发现旧 Token 已撤销 → 离开旧业务页面
+  ---
+  duration_ms: 15.1079
+  type: 'test'
+  ...
+# Subtest: 极端场景 5：广播不盲信——接收方最终以本地持久化阻断状态为准，广播失败时仍由恢复复核兜底
+ok 192 - 极端场景 5：广播不盲信——接收方最终以本地持久化阻断状态为准，广播失败时仍由恢复复核兜底
+  ---
+  duration_ms: 30.4879
+  type: 'test'
+  ...
+# Subtest: A 退出归档成功 → B 登录 → 只读取 B 数据，A 数据保留在归档中
+ok 193 - A 退出归档成功 → B 登录 → 只读取 B 数据，A 数据保留在归档中
+  ---
+  duration_ms: 5.2809
+  type: 'test'
+  ...
+# Subtest: A 退出归档失败 → onSessionCleared 返回失败、旧数据不删、B 登录被拒且刷新仍阻断业务页
+ok 194 - A 退出归档失败 → onSessionCleared 返回失败、旧数据不删、B 登录被拒且刷新仍阻断业务页
+  ---
+  duration_ms: 0.9851
+  type: 'test'
+  ...
+# Subtest: hydrate 失败（网络错误）不得放行旧活动作用域，刷新后进入安全阻断页
+ok 195 - hydrate 失败（网络错误）不得放行旧活动作用域，刷新后进入安全阻断页
+  ---
+  duration_ms: 0.5397
+  type: 'test'
+  ...
+# Subtest: hydrate 发现家庭变化但归档失败：不放行、不写入新家庭数据，保留旧作用域与阻断态
+ok 196 - hydrate 发现家庭变化但归档失败：不放行、不写入新家庭数据，保留旧作用域与阻断态
+  ---
+  duration_ms: 0.3865
+  type: 'test'
+  ...
+# Subtest: localStorage 配额异常（归档与阻断标记都写失败）仍不能绕过隔离检查
+ok 197 - localStorage 配额异常（归档与阻断标记都写失败）仍不能绕过隔离检查
+  ---
+  duration_ms: 1.025
+  type: 'test'
+  ...
+# Subtest: 401/认证检查失败若归档失败，checkAuth 结果必须标记 isolationBlocked 并转阻断页
+ok 198 - 401/认证检查失败若归档失败，checkAuth 结果必须标记 isolationBlocked 并转阻断页
+  ---
+  duration_ms: 0.2026
+  type: 'test'
+  ...
+# Subtest: 路由与 API 接线核查：守卫检查 evaluateRouteAccess 与 hydrate 结果，页面具备恢复入口
+ok 199 - 路由与 API 接线核查：守卫检查 evaluateRouteAccess 与 hydrate 结果，页面具备恢复入口
+  ---
+  duration_ms: 1.0704
+  type: 'test'
+  ...
+# Subtest: storage 监听只注册一次，页面卸载后完整移除；普通数据键变化不打断正常编辑
+ok 200 - storage 监听只注册一次，页面卸载后完整移除；普通数据键变化不打断正常编辑
+  ---
+  duration_ms: 4.0923
+  type: 'test'
+  ...
+# Subtest: 其他标签页删除 Token：立即终止旧会话上传并跳转登录，不循环跳转
+ok 201 - 其他标签页删除 Token：立即终止旧会话上传并跳转登录，不循环跳转
+  ---
+  duration_ms: 0.8224
+  type: 'test'
+  ...
+# Subtest: 其他标签页替换 Token：禁止继续使用旧账号缓存并取消上传
+ok 202 - 其他标签页替换 Token：禁止继续使用旧账号缓存并取消上传
+  ---
+  duration_ms: 0.565
+  type: 'test'
+  ...
+# Subtest: 活动家庭指针变化：旧家庭页面失效、上传取消、本地编辑数据保留
+ok 203 - 活动家庭指针变化：旧家庭页面失效、上传取消、本地编辑数据保留
+  ---
+  duration_ms: 0.5587
+  type: 'test'
+  ...
+# Subtest: 当前标签页自身会话变化：退出跳登录、账号切换成功不踢出、隔离阻断跳阻断页
+ok 204 - 当前标签页自身会话变化：退出跳登录、账号切换成功不踢出、隔离阻断跳阻断页
+  ---
+  duration_ms: 3.5823
+  type: 'test'
+  ...
+# Subtest: uploadData 携带 expectedFamilyId 与 baseVersion 并更新元数据（符合服务端写入契约）
+ok 205 - uploadData 携带 expectedFamilyId 与 baseVersion 并更新元数据（符合服务端写入契约）
+  ---
+  duration_ms: 3.8525
+  type: 'test'
+  ...
+# Subtest: syncAllData 逐键携带 baseVersion 与 expectedFamilyId，任一键失败如实返回
+ok 206 - syncAllData 逐键携带 baseVersion 与 expectedFamilyId，任一键失败如实返回
+  ---
+  duration_ms: 1.6611
+  type: 'test'
+  ...
+# Subtest: downloadData 返回服务端 data.data 并同步 version 元数据
+ok 207 - downloadData 返回服务端 data.data 并同步 version 元数据
+  ---
+  duration_ms: 0.5516
+  type: 'test'
+  ...
+# Subtest: 在途 syncAPI 请求纳入会话失效取消机制：退出/阻断时中止并返回 session-invalidated
+ok 208 - 在途 syncAPI 请求纳入会话失效取消机制：退出/阻断时中止并返回 session-invalidated
+  ---
+  duration_ms: 0.7127
+  type: 'test'
+  ...
+# Subtest: 服务端 409 family-scope-mismatch 拒绝时返回失败且不污染元数据
+ok 209 - 服务端 409 family-scope-mismatch 拒绝时返回失败且不污染元数据
+  ---
+  duration_ms: 0.6648
+  type: 'test'
+  ...
+# Subtest: 隔离阻断态下 syncAPI 不发出任何请求
+ok 210 - 隔离阻断态下 syncAPI 不发出任何请求
+  ---
+  duration_ms: 0.1447
+  type: 'test'
+  ...
+# Subtest: 退出登录彻底清理本地认证状态：token/user/活动家庭指针清除、旧作用域归档、后续请求无令牌
+ok 211 - 退出登录彻底清理本地认证状态：token/user/活动家庭指针清除、旧作用域归档、后续请求无令牌
+  ---
+  duration_ms: 5.6381
+  type: 'test'
+  ...
+# Subtest: 多标签页共享存储：A 标签退出后 B 标签令牌/数据立即不可用，下一次鉴权路由必须回登录页
+ok 212 - 多标签页共享存储：A 标签退出后 B 标签令牌/数据立即不可用，下一次鉴权路由必须回登录页
+  ---
+  duration_ms: 0.8944
+  type: 'test'
+  ...
+# Subtest: 客户端值大小预检：超过 2 MiB 的数据不发起网络请求并返回 payload-too-large；正常值可上传
+ok 213 - 客户端值大小预检：超过 2 MiB 的数据不发起网络请求并返回 payload-too-large；正常值可上传
+  ---
+  duration_ms: 8.8637
+  type: 'test'
+  ...
+1..213
+# tests 213
+# suites 0
+# pass 213
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1181.178
+PR17_DC4_CLIENT_EXIT=0

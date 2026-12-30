@@ -14,8 +14,10 @@ PR #17 远端分支最新复核：`git ls-remote origin refs/pull/17/head` 实�
 - 最新 PR head 完整 SHA：以 PR #20 页面 `head` 字段 / `git rev-parse origin/test/m09b-home-visual-review-f88d830` 实时值为准（追加报告更新会产生新提交，不硬编码自引用哈希）
 **隐私与凭证合规声明**：全部截图仅使用 Muse 官方虚构演示种子（陈家、示例成员昵称与 `scripts/fixtures/muse-home/p01..p12.jpg`）与测试专用密码，不含真实家庭隐私、密钥或登录凭证；登录输入密码截图均遮蔽显示。
 
-### 未解决的问题（明确清单）
-1. **UI 安全退出入口缺失（唯一 FAIL：`UI-LOGOUT-ENTRY`）**：外壳与 `/about` 可见退出按钮均为 0，需 Muse 补齐按钮与测试定位（同时阻塞 R51.2/R51.3 适配 AppShell）；底层吊销链路 `FN-LOGOUT` 已通过。
+> **两轮复验与体积压缩说明**：本报告第 1～6 节记录 PR #17 首轮交付 `f88d830` 的实测结果；Muse 随后推送 `dc4fa3f`（补齐真实退出入口与 `data-testid` 定位、封面非阻塞有上限回退），第 **7** 节为针对该最新提交的完整复验。按统一交付规范二.3，本目录 `screens/` 与 `compare/` 截图已统一压缩为 JPEG（quality=85），`muse/` 原稿基准保留无损 PNG；首轮原始 PNG 仍完整保留在 Git 历史中，符合按阶段保留历史要求。
+
+### 未解决的问题（首轮 `f88d830` 清单；最新 `dc4fa3f` 遗留问题见第 7.4 节）
+1. **UI 安全退出入口缺失（`f88d830` 唯一 FAIL：`UI-LOGOUT-ENTRY`；在 `dc4fa3f` 已由 Muse 交付并实测通过）**：`f88d830` 外壳与 `/about` 可见退出按钮均为 0；`dc4fa3f` 已补齐并双端点击实测通过（见第 7 节）。
 2. **D-01 首页纪念日区块恒为空（真实数据解析缺陷）**：`HomePage.vue:284` 未解包 `/api/data` 的 `{ value: [...], version }` 信封，需 Muse 修复。
 3. **D-02 ~ D-07 视觉/信息取舍差异待负责人裁定**：相册前 4 去重与封面重复、问候全名与副标题空格、74px 通栏顶栏搜索胶囊位置与长度、最近上传静态 caption、封面帧选取、往年今日文案与成员预览 5/6；英文手机底栏 `Time Capsule` 75.7px/78px 较拥挤。WorkBuddy 未代改任何视觉代码。
 4. **跨平台 CI 与整合回归待完成**：PR #20 证据分支触发的 CI 需在 GitHub 可用环境跑完；与 PR #16 / PR #19 的整合顺序及联合回归由 ChatGPT 决定。
@@ -32,9 +34,9 @@ PR #17 远端分支最新复核：`git ls-remote origin refs/pull/17/head` 实�
   - 登录：`chenxiaojue` / `Kinvelin2026`（真实 `/login` 表单 UI 登录，首次访问 `/login` 被产品守卫导向 `/welcome` 后点「开始使用 FamilyVault」走真实流程）。
 - **语言与视口**：中文模式显式设 `localStorage.yingqin_lang='zh-CN'`，浏览器 `locale='zh-CN'`；浅色 `yingqin_theme='light'`。桌面 `1440×1024`、手机 `390×844`（`isMobile:true, hasTouch:true`），两者均 `deviceScaleFactor:1`，因此运行截图文件像素严格为 **1440×1024** 与 **390×844**（已核验 PNG 头）。
 - **并排对照图**（左原稿、右实际运行，1:1 无缩放并排，`compare/` 目录）：
-  1. `compare/compare-desktop-home-muse-vs-runtime.png`（电脑端首页对照）
-  2. `compare/compare-mobile-home-muse-vs-runtime.png`（手机端首页对照）
-  3. `compare/compare-desktop-home-light-vs-dark.png`（电脑端浅色 vs 深色实测对照）
+  1. `compare/compare-desktop-home-muse-vs-runtime.jpg`（电脑端首页对照）
+  2. `compare/compare-mobile-home-muse-vs-runtime.jpg`（手机端首页对照）
+  3. `compare/compare-desktop-home-light-vs-dark.jpg`（电脑端浅色 vs 深色实测对照）
 
 ---
 
@@ -51,12 +53,12 @@ PR #17 远端分支最新复核：`git ls-remote origin refs/pull/17/head` 实�
 
 | 项目 | 电脑端 1440×1024 结果 | 手机端 390×844 结果 | 证据截图（`screens/`） |
 |---|---|---|---|
-| **搜索** | **PASS**：真实点击顶栏 `.yq-search` 搜索胶囊进入 `/search`，输入「团圆」后页面展示**真实匹配结果「除夕 · 陈家团圆」**（给 全家 · 2027-02-06 解锁，标签「胶囊」），无页面错误。未发 `/api/*search*` 请求（走本地已同步数据检索过滤）。 | **PASS**：桌面搜索胶囊 `.yq-search` 正确隐藏，手机搜索图标 `.yq-search-icon` 可见并真实 `tap` 进入 `/search`，输入「团圆」正常。 | `desktop-search-results.png`、`mobile-search-results.png` |
-| **相册入口** | **PASS**：① 侧栏「家庭相册」点击进 `/yingqin/albums`；② 封面「打开相册」按钮点击进 `/yingqin/albums/5`；③ 共享相册首卡点击进 `/yingqin/albums/5`，相册详情正常加载。 | **PASS**：① 共享相册卡真实 `tap` 进 `/yingqin/albums/5`；② 手机三快捷首卡点击进 `/yingqin/albums`。**注意 UX 语义**：三快捷首格文案与图标是「上传照片 / 分享给家人」（upload 图标），但 `to="/yingqin/albums"` 跳的是相册列表页而非上传界面——已如实记录交 Muse/负责人确认是否预期（非脚本误判）。 | `desktop-albums-list.png`、`desktop-cover-open-album.png`、`desktop-album-card-open.png`、`mobile-album-card-open.png`、`mobile-quick-albums.png` |
-| **AI 采访入口** | **PASS**：侧栏「AI 采访」（`a[href="/interview"]`）点击进 `/interview` 并正常渲染采访界面、未跳回登录。首页右下 `.ai-card` 为 Muse 设计的「后续规划」卡（`aria-disabled="true"`、带「后续规划」标签，文字说明 AI 回忆整理仍在规划中），与正式 AI 采访导航入口是两回事，不做假按钮点击误判。 | **PASS**：底部 tab「AI 采访」（`.yq-tab[href="/interview"]`）真实 `tap` 进 `/interview`。 | `desktop-interview-entry.png`、`mobile-interview-entry.png` |
-| **深色模式** | **PASS**：点击顶栏月亮按钮 → `.yq-shell` 与 `.muse-home` 的 `data-theme` 均变为 `dark`、`localStorage.yingqin_theme='dark'`，**刷新后仍保持 dark**，再点切回 `light`；深色下无横向溢出。目视并排图：背景、卡片、文字对比清晰可读，照片保持原色。 | **PASS**：顶栏主题按钮真实 `tap` 切换 dark、切回 light 正常，深色下 `scrollWidth` 无溢出。 | `desktop-home-dark-1440x1024.png`、`mobile-home-dark-390x844.png`、`compare-desktop-home-light-vs-dark.png` |
-| **英文长文本** | **PASS（有拥挤观察项）**：切换 `en-US` 后导航显示英文（Home / Photos / AI Interview / Family Stories…），`Good evening, 陈小觉`（displayName 为中文真实姓名正常保留），页面级 `horizontalOverflow=false`，全部 10 张可见图片正常加载。额外做**临时 DOM 超长英文压力测试**（向相册名注入 110+ 字符英文标题、问候语注入长英文，不写入任何数据）页面仍无横向溢出（省略/截断生效）。 | **PASS（底栏标签拥挤）**：`en-US` 下页面无横向溢出，三快捷英文正常。**底栏几何实测**：5 个 tab 各宽 `78px`，英文 `Time Capsule` 标签宽 **75.69px**（左右各仅 1.16px 余量），与相邻 `Memory Map`（宽 72.63px）的标签净间隙仅 **3.8px**（相邻无重叠但非常拥挤）；`AI Interview` 宽 66.13px、`Family Tree` 宽 63.98px。建议 Muse 评估手机英文底栏短标签或字号策略（WorkBuddy 不改 CSS）。 | `desktop-home-en-1440x1024.png`、`desktop-home-en-longstress-1440x1024.png`、`mobile-home-en-390x844.png`、`mobile-home-en-fullpage.png` |
-| **退出登录** | **底层链路 PASS / UI 入口 FAIL（未交付）**：AppShell 外壳内可见退出控件 **0 个**，`/about`（我的/账户页）可见退出按钮也 **0 个**（`/about` 截图为证，i18n 仅有 `settings.logout` 文案未被组件引用）。底层真实会话测试全部通过：用当前浏览器 token 调 `POST /api/auth/logout` 返回 **200**；同一旧 token 再请求 `/api/auth/me` 返回 **401**（服务端已吊销）；随后访问 `/` 被守卫送至 `/login`；再用 UI 表单重新登录成功回到 `/`。 | 同上（手机端外壳同样无退出按钮）。 | `desktop-about-page.png`、`desktop-after-logout-redirect.png` |
+| **搜索** | **PASS**：真实点击顶栏 `.yq-search` 搜索胶囊进入 `/search`，输入「团圆」后页面展示**真实匹配结果「除夕 · 陈家团圆」**（给 全家 · 2027-02-06 解锁，标签「胶囊」），无页面错误。未发 `/api/*search*` 请求（走本地已同步数据检索过滤）。 | **PASS**：桌面搜索胶囊 `.yq-search` 正确隐藏，手机搜索图标 `.yq-search-icon` 可见并真实 `tap` 进入 `/search`，输入「团圆」正常。 | `desktop-search-results.jpg`、`mobile-search-results.jpg` |
+| **相册入口** | **PASS**：① 侧栏「家庭相册」点击进 `/yingqin/albums`；② 封面「打开相册」按钮点击进 `/yingqin/albums/5`；③ 共享相册首卡点击进 `/yingqin/albums/5`，相册详情正常加载。 | **PASS**：① 共享相册卡真实 `tap` 进 `/yingqin/albums/5`；② 手机三快捷首卡点击进 `/yingqin/albums`。**注意 UX 语义**：三快捷首格文案与图标是「上传照片 / 分享给家人」（upload 图标），但 `to="/yingqin/albums"` 跳的是相册列表页而非上传界面——已如实记录交 Muse/负责人确认是否预期（非脚本误判）。 | `desktop-albums-list.jpg`、`desktop-cover-open-album.jpg`、`desktop-album-card-open.jpg`、`mobile-album-card-open.jpg`、`mobile-quick-albums.jpg` |
+| **AI 采访入口** | **PASS**：侧栏「AI 采访」（`a[href="/interview"]`）点击进 `/interview` 并正常渲染采访界面、未跳回登录。首页右下 `.ai-card` 为 Muse 设计的「后续规划」卡（`aria-disabled="true"`、带「后续规划」标签，文字说明 AI 回忆整理仍在规划中），与正式 AI 采访导航入口是两回事，不做假按钮点击误判。 | **PASS**：底部 tab「AI 采访」（`.yq-tab[href="/interview"]`）真实 `tap` 进 `/interview`。 | `desktop-interview-entry.jpg`、`mobile-interview-entry.jpg` |
+| **深色模式** | **PASS**：点击顶栏月亮按钮 → `.yq-shell` 与 `.muse-home` 的 `data-theme` 均变为 `dark`、`localStorage.yingqin_theme='dark'`，**刷新后仍保持 dark**，再点切回 `light`；深色下无横向溢出。目视并排图：背景、卡片、文字对比清晰可读，照片保持原色。 | **PASS**：顶栏主题按钮真实 `tap` 切换 dark、切回 light 正常，深色下 `scrollWidth` 无溢出。 | `desktop-home-dark-1440x1024.jpg`、`mobile-home-dark-390x844.jpg`、`compare-desktop-home-light-vs-dark.jpg` |
+| **英文长文本** | **PASS（有拥挤观察项）**：切换 `en-US` 后导航显示英文（Home / Photos / AI Interview / Family Stories…），`Good evening, 陈小觉`（displayName 为中文真实姓名正常保留），页面级 `horizontalOverflow=false`，全部 10 张可见图片正常加载。额外做**临时 DOM 超长英文压力测试**（向相册名注入 110+ 字符英文标题、问候语注入长英文，不写入任何数据）页面仍无横向溢出（省略/截断生效）。 | **PASS（底栏标签拥挤）**：`en-US` 下页面无横向溢出，三快捷英文正常。**底栏几何实测**：5 个 tab 各宽 `78px`，英文 `Time Capsule` 标签宽 **75.69px**（左右各仅 1.16px 余量），与相邻 `Memory Map`（宽 72.63px）的标签净间隙仅 **3.8px**（相邻无重叠但非常拥挤）；`AI Interview` 宽 66.13px、`Family Tree` 宽 63.98px。建议 Muse 评估手机英文底栏短标签或字号策略（WorkBuddy 不改 CSS）。 | `desktop-home-en-1440x1024.jpg`、`desktop-home-en-longstress-1440x1024.jpg`、`mobile-home-en-390x844.jpg`、`mobile-home-en-fullpage.jpg` |
+| **退出登录** | **底层链路 PASS / UI 入口 FAIL（未交付）**：AppShell 外壳内可见退出控件 **0 个**，`/about`（我的/账户页）可见退出按钮也 **0 个**（`/about` 截图为证，i18n 仅有 `settings.logout` 文案未被组件引用）。底层真实会话测试全部通过：用当前浏览器 token 调 `POST /api/auth/logout` 返回 **200**；同一旧 token 再请求 `/api/auth/me` 返回 **401**（服务端已吊销）；随后访问 `/` 被守卫送至 `/login`；再用 UI 表单重新登录成功回到 `/`。 | 同上（手机端外壳同样无退出按钮）。 | `desktop-about-page.jpg`、`desktop-after-logout-redirect.jpg` |
 
 ---
 
@@ -82,7 +84,7 @@ PR #17 远端分支最新复核：`git ls-remote origin refs/pull/17/head` 实�
    - 问候：原稿「晚上好，小觉」，运行「晚上好，陈小觉」（直接取完整 `displayName`）。
    - 副标题：原稿「12 月 29 日，星期二 · 陈家有 3 张新照片，奶奶刚刚来过。」；运行「12月30日星期三 · 陈家有 12 张新照片，陈秀兰 刚刚上传。」（日期数字间无空格符合紧凑格式，但把全部 12 张照片计作「新照片」，且人名后「陈秀兰 刚刚上传」多一个空格）。
 4. **D-04【桌面搜索框位置】74px 通栏顶栏 vs 原稿右上内容区搜索胶囊**
-   - 原稿 `view-dhome` 没有通栏 74px 顶栏，搜索胶囊位于右侧内容区顶部 slogan 上方；PR #17（M09-B.1）为框架还原在 AppShell 加了 74px 通栏顶栏并把搜索胶囊放在其左侧（宽 max 520px，实测渲染宽度因 flex:1 拉满中间区域，实测顶栏搜索胶囊明显比原稿长）。目视见 `compare-desktop-home-muse-vs-runtime.png` 顶部。Muse 报告将此项描述为「框架视觉按原稿还原」，与画板实际位置有出入，请负责人确认采用哪种。
+   - 原稿 `view-dhome` 没有通栏 74px 顶栏，搜索胶囊位于右侧内容区顶部 slogan 上方；PR #17（M09-B.1）为框架还原在 AppShell 加了 74px 通栏顶栏并把搜索胶囊放在其左侧（宽 max 520px，实测渲染宽度因 flex:1 拉满中间区域，实测顶栏搜索胶囊明显比原稿长）。目视见 `compare-desktop-home-muse-vs-runtime.jpg` 顶部。Muse 报告将此项描述为「框架视觉按原稿还原」，与画板实际位置有出入，请负责人确认采用哪种。
 5. **D-05【最近上传说明文字】静态 caption 与原稿差异**
    - 原稿静态态照片下方即显示说明（如「奶奶的厨房 · 2 小时前」），运行版 `.cap` 静态隐藏（Muse 报告注明为 hover 说明，但当前数据只有相册名·上传人而非照片标签+相对时间，因种子未写 label 字段走 `originalName`）。属于信息呈现取舍，供负责人确认。
 6. **D-06【封面照片帧】**
@@ -104,3 +106,34 @@ PR #17 远端分支最新复核：`git ls-remote origin refs/pull/17/head` 实�
 - `muse/`：原稿 1:1 导出 2 张（严格 1440×1024、390×844）
 - `compare/`：3 张并排对照合成图
 - `screens/`：运行实拍与交互截图（首页中/英/深/浅、搜索、相册、AI 采访、`/about` 等）
+
+---
+
+## 7. 第二轮复验：PR #17 最新交付提交 `dc4fa3f`（含 Muse 交付的真实退出入口）
+
+### 7.1 交付元数据
+- **阶段编号**：M09-A.2 第二部分（新版首页视觉与交互验收·第二轮最新提交复验）
+- **被测 PR 编号**：PR #17（分支 `muse/m09b-visual-integration`）
+- **本证据 PR 编号**：**Draft PR #20**（分支 `test/m09b-home-visual-review-f88d830`，base `muse/m09b-visual-integration`）
+- **被测完整 Commit SHA**：`dc4fa3f2fd168ae700067b752647146b890a30d6`（提交标题：`fix(m09b): AppShell真实退出入口/稳定测试定位/封面有上限非阻塞回退`）
+- **本证据首轮归档完整 SHA**：`d192563fc50377a5cec1f6427fee992c0f821544`；首轮元数据补充提交 `c4dc912973d1d9c3989a67d5f0fa58457909e36c`；本轮最新 head 以 PR #20 页面 `head` / `git rev-parse origin/test/m09b-home-visual-review-f88d830` 为准。
+- **独立测试工作区**：`FamilyVault-pr17-visual`（detached HEAD 切至 `dc4fa3f...`，`git diff` 为 0 行，**未修改 Muse 任何源码**），重新构建 `VITE_YINGQIN_UI=1 VITE_YINGQIN_UI_ACCEPTANCE=1` 产物。
+- **隔离环境**：全新临时数据库与媒体目录（`pr17-data-dc4/`）、端口 `3197`、Muse 官方种子 `scripts/r51-muse-seed.mjs`（`SEED_EXIT=0`，素材 p01..p12、5 相册、2 条未来胶囊、演示账号 `chenxiaojue`）。测试结束已停止 `3197` 服务（原预览 `5274`/`3101` 与 Muse 原稿 `5280` 未受影响）。
+- **证据位置**：`pr17-evidence/dc4fa3f/`（原稿 `muse/` 2 张无损 PNG；并排对照 `compare/` 3 张 JPG；运行与退出实测截图 `screens/` 25 张 JPG；结构化结果 `pr17-visual-results.json`；`run.log`、`client-unit-all.log`、`seed.log`、`run-review.mjs`）。所有截图均为虚构种子数据，不含真实家庭隐私、真实密码或 Token。
+
+### 7.2 总体结果
+- 客户端全量单测：**213 / 213 通过**（`PR17_DC4_CLIENT_EXIT=0`，含 Muse 新增 `r65-m09b-home-final.test.mjs` 4 项退出/定位/封面测试）。
+- 浏览器视觉与交互验收：**15 项全部 PASS（15 PASS / 0 FAIL，`PR17_DC4_REVIEW_EXIT=0`）**：
+  - `MUSE-BOARDS`、`VIS-D-MAIN`、`VIS-M-MAIN`、搜索/相册/AI 采访/深色/英文六项补充功能全部通过。
+  - **`UI-LOGOUT-ENTRY` 由 FAIL 转为 PASS**：实测 `[data-testid="yq-logout"]:visible` 桌面侧边栏 = 1、手机顶栏 = 1、`/about` 页可见 = 1；`data-testid="yq-current-user"` 桌面文本「当前用户：陈小觉」、手机头像 `aria-label="当前用户：陈小觉"` 均正确。
+  - **`FN-LOGOUT` 用真实 UI 按钮点击实测双端通过**（不再是仅接口模拟）：电脑端点击 `[data-testid="yq-logout"]:visible` → 跳转 `/login` → 退出前旧 token 请求 `/api/auth/me` 返回 **401** → `localStorage` token 已清空 → UI 重新登录回到 `/`；手机端同样点击可见顶栏退出按钮完整走通 `/login` + 旧 token **401** + 本地清理 + 重登录成功。证据截图：`screens/desktop-ui-after-logout.jpg`、`screens/mobile-ui-after-logout.jpg`、`screens/mobile-home-with-logout.jpg`。
+
+### 7.3 首页几何与素材复核（`dc4fa3f`）
+- 桌面 `1440×1024`（截图 PNG 原始像素核验 `[1440,1024]`）：封面 `w=706, h=304`、标题「陈家 · 三代同堂」、CTA `/yingqin/albums/5`；最近上传 DOM 4 / 可见 4；相册预览卡 4 张；图片 `imgsLoaded=10 / imgsTotal=10`；`sloganVisible=true`；无横向溢出（`horizontalOverflow=false`）。
+- 手机 `390×844`：封面 `w=342, h=238`；最近上传可见 3；相册卡 4 张；图片 `9 / 9` 加载；手机三快捷入口文本正常；无横向溢出。Muse 新改的有上限非阻塞封面回退（`COVER_FALLBACK_LIMIT=4`）在真实构建下未造成封面卡「加载中」或图片加载失败。
+
+### 7.4 `dc4fa3f` 遗留 / 未解决的问题（交 Muse 与负责人裁定）
+1. **D-01 纪念日区块仍为空（代码缺陷，建议 Muse 修复）**：`dc4fa3f` 中 `client/src/yingqin/pages/HomePage.vue:294` 仍为 `Array.isArray(res.data?.time_capsules)`，未解包 `/api/data` 版本信封 `time_capsules: { value: [...], version, updatedAt }`；本轮实测 `anniTexts: []`（种子已确认写入 2 条未解锁未来胶囊）。建议改为 `const raw = res?.data?.time_capsules; capsules.value = res?.success && Array.isArray(raw?.value ?? raw) ? (raw?.value ?? raw) : []`。
+2. **D-02 相册预览取舍**：预览相册名仍为 `['陈家 · 三代同堂', '团圆饭', '老照片修复', '爷爷奶奶']`（4 张），「日常大笑」仍未进入前 4（与封面 `陈家 · 三代同堂` 占位及排序策略相关），属负责人/Muse 取舍范围。
+3. **D-03 ~ D-07 文案与视觉差异保持原状**：问候全名「晚上好，陈小觉」（原稿「小觉」）、副标题「12月30日星期三 · 陈家有 12 张新照片，陈秀兰 刚刚上传。」（人名后空格与「12 张新照片」统计口径）、74px 通栏顶栏搜索位置与原稿右上搜索胶囊差异、静态 caption、往年今日文案、成员预览 5/6。均记录未代改，最终裁定权属负责人。
+4. **跨平台与整合**：本 PR #20 触发的 GitHub CI 需在可用环境跑完供 ChatGPT 核查；R51.2/R51.3 适配 AppShell 已在 PR #19 侧完成（与本提交 `dc4fa3f` 在本地一次性合并环境实测 R51.2 4/4、R51.3 11/11 通过，详见 Draft PR #19 报告与证据）。未合并 main、未部署。

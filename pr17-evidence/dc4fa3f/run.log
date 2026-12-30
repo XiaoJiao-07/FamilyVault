@@ -1,0 +1,17 @@
+[PASS] MUSE-BOARDS Muse 原稿 view-dhome / view-mhome 严格 1:1 导出 — 桌面 1440x1024，手机 390x844
+[PASS] VIS-D-MAIN 电脑端 1440×1024 中文浅色首页截图与几何/素材核对
+[PASS] FN-SEARCH-D 电脑端顶栏搜索胶囊真实点击进 /search 并输入搜索
+[PASS] FN-ALBUM-D 电脑端相册入口（侧栏相册、封面打开相册、共享相册卡）真实点击
+[PASS] FN-AI-D 电脑端侧栏 AI 采访入口点击进 /interview（区分首页规划 AI 卡）
+[PASS] FN-DARK-D 电脑端顶栏深色模式切换、刷新持久化与恢复浅色
+[PASS] FN-EN-D 电脑端英文语言与长文本溢出检查（含临时 DOM 超长文本压力测试）
+[PASS] VIS-M-MAIN 手机端 390×844 中文浅色首页截图与几何/素材核对
+[PASS] FN-SEARCH-M 手机端顶栏搜索图标真实 tap 进 /search 并输入搜索
+[PASS] FN-ALBUM-M 手机端相册入口（首页共享相册卡 tap 与三快捷首卡 tap）
+[PASS] FN-AI-M 手机端底部 tab「采访」真实 tap 进 /interview
+[PASS] FN-DARK-M 手机端顶栏深色模式切换与无横向溢出验证
+[PASS] FN-EN-M 手机端英文语言与长文本无横向溢出检查
+[PASS] UI-LOGOUT-ENTRY Muse 新版外壳双端退出登录按钮可见性检查（data-testid="yq-logout"） — 双端均发现可见退出按钮（桌面=1，手机顶栏=1，/about=1）
+[PASS] FN-LOGOUT 退出登录实测：真实 UI 点击退出→/login、旧 token 401、本地清理与重登录（电脑+手机双端） — UI 真实点击退出：桌面 landed=/login, oldTokenMe=401, relogin=http://127.0.0.1:3197/; 手机 landed=/login, oldTokenMe=401, relogin=http://127.0.0.1:3197/
+SUMMARY {"total":15,"pass":15,"fail":0}
+PR17_DC4_REVIEW_EXIT=0

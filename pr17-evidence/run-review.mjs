@@ -13,7 +13,7 @@ for (const d of [OUT, SHOTS, MUSED, CMP]) fs.mkdirSync(d, { recursive: true })
 const BROWSER = process.env.E2E_BROWSER_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 const LOGIN = { user: 'chenxiaojue', pass: 'Kinvelin2026' }
 
-const report = { startedAt: new Date().toISOString(), pr17Sha: 'f88d830300ec2192bceaac5a172246fc536214ab', base: BASE, museUrl: MUSE_URL, results: [], summary: {} }
+const report = { startedAt: new Date().toISOString(), pr17Sha: process.env.PR17_SHA || 'f88d830300ec2192bceaac5a172246fc536214ab', base: BASE, museUrl: MUSE_URL, results: [], summary: {} }
 const save = () => fs.writeFileSync(path.join(OUT, 'pr17-visual-results.json'), JSON.stringify(report, null, 2))
 function record(id, name, ok, detail = {}, notes = '') {
   report.results.push({ id, name, ok: !!ok, notes, detail })
@@ -353,64 +353,69 @@ try {
     return { ok: m.langStored === 'en-US' && !m.horizontalOverflow, detail: { enTitle: m.title, mFuncTexts: m.mFuncTexts, enOverflow: m.horizontalOverflow, shot } }
   })
 
-  // ---------- D. 退出登录验证（两视口合并查 UI 入口 + 桌面实测会话吊销） ----------
-  await runCase('UI-LOGOUT-ENTRY', 'Muse 新版外壳/首页/我的页退出登录按钮可见性检查（如实单列）', async () => {
-    await goHome(dp)
-    const shellLogoutCount = await dp.locator('.yq-shell button:has-text("退出"), .yq-shell a:has-text("退出"), .yq-shell [class*="logout"]').count()
-    await dp.goto(BASE + '/about', { waitUntil: 'networkidle' })
+  // ---------- D. 退出登录验证（优先实测 Muse 交付的真实 UI 退出按钮 + 底层吊销） ----------
+  async function uiLogoutFlow(page, tag) {
+    await goHome(page)
+    const tokenBefore = await page.evaluate(() => localStorage.getItem('familyvault_auth_token'))
+    const btn = page.locator('[data-testid="yq-logout"]:visible').first()
+    await btn.click()
+    await page.waitForURL((u) => u.pathname === '/login' || u.pathname === '/welcome', { timeout: 15000 })
     await sleep(1000)
-    const aboutLogoutCount = await dp.locator('button:has-text("退出"), a:has-text("退出"), [class*="logout"]:visible').count()
-    const aboutTextExcerpt = (await dp.locator('main, .yq-content, body').first().innerText()).slice(0, 600)
+    const landedPath = new URL(page.url()).pathname
+    const shot = path.join(SHOTS, `${tag}-ui-after-logout.png`)
+    await page.screenshot({ path: shot })
+    const meStatus = tokenBefore ? await page.evaluate(async (t) => (await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${t}`, 'X-Auth-Token': t } })).status, tokenBefore) : null
+    const localTokenCleared = await page.evaluate(() => !localStorage.getItem('familyvault_auth_token'))
+    await loginAndHome(page)
+    return { landedPath, meStatusWithOldToken: meStatus, localTokenCleared, reloginUrl: page.url(), shot }
+  }
+
+  await runCase('UI-LOGOUT-ENTRY', 'Muse 新版外壳双端退出登录按钮可见性检查（data-testid="yq-logout"）', async () => {
+    await goHome(dp)
+    const dBtns = await dp.locator('[data-testid="yq-logout"]:visible').count()
+    const dUser = await dp.locator('[data-testid="yq-current-user"]:visible').evaluateAll((els) => els.map((e) => ({ text: (e.innerText || '').trim(), aria: e.getAttribute('aria-label') })))
+    await dp.goto(BASE + '/about', { waitUntil: 'networkidle' })
+    await sleep(800)
+    const aboutBtns = await dp.locator('[data-testid="yq-logout"]:visible').count()
     const aboutShot = path.join(SHOTS, 'desktop-about-page.png')
     await dp.screenshot({ path: aboutShot })
-    const uiEntryFound = shellLogoutCount > 0 || aboutLogoutCount > 0
-    return { ok: uiEntryFound, notes: uiEntryFound ? '发现可见退出入口' : `外壳退出控件=${shellLogoutCount}、/about 页退出控件=${aboutLogoutCount}：Muse 安全退出 UI 入口未在 PR #17 交付（i18n 仅有 settings.logout 文案）`,
-      detail: { uiEntryFound, shellLogoutCount, aboutLogoutCount, aboutTextExcerpt, aboutShot } }
+
+    await goHome(mp2)
+    const mBtns = await mp2.locator('[data-testid="yq-logout"]:visible').count()
+    const mUser = await mp2.locator('[data-testid="yq-current-user"]:visible').evaluateAll((els) => els.map((e) => ({ text: (e.innerText || '').trim(), aria: e.getAttribute('aria-label') })))
+    const mShot = path.join(SHOTS, 'mobile-home-with-logout.png')
+    await mp2.screenshot({ path: mShot })
+
+    const uiEntryFound = dBtns > 0 && mBtns > 0
+    return { ok: uiEntryFound, notes: uiEntryFound ? `双端均发现可见退出按钮（桌面=${dBtns}，手机顶栏=${mBtns}，/about=${aboutBtns}）` : `退出按钮缺失：桌面=${dBtns}、手机=${mBtns}`,
+      detail: { uiEntryFound, desktopVisible: dBtns, mobileVisible: mBtns, aboutVisible: aboutBtns, dUser, mUser, aboutShot, mobileShot: mShot } }
   })
 
-  await runCase('FN-LOGOUT', '退出登录底层链路：会话 token 吊销、SPA 守卫跳 /login 与重新登录实测', async () => {
+  await runCase('FN-LOGOUT', '退出登录实测：真实 UI 点击退出→/login、旧 token 401、本地清理与重登录（电脑+手机双端）', async () => {
+    const uiReady = await dp.locator('[data-testid="yq-logout"]:visible').count().catch(() => 0)
     await goHome(dp)
-    const shellLogoutCount = await dp.locator('.yq-shell button:has-text("退出"), .yq-shell a:has-text("退出"), .yq-shell [class*="logout"]').count()
-    await dp.goto(BASE + '/about', { waitUntil: 'networkidle' })
-    await sleep(1000)
-    const aboutLogoutCount = await dp.locator('button:has-text("退出"), a:has-text("退出"), [class*="logout"]:visible').count()
-    const aboutTextExcerpt = (await dp.locator('main, .yq-content, body').first().innerText()).slice(0, 600)
-    const aboutShot = path.join(SHOTS, 'desktop-about-page.png')
-    await dp.screenshot({ path: aboutShot })
-
-    // 底层真实退出接口：使用当前浏览器会话 token 调用 /api/auth/logout，再验证旧 token 失效与 SPA 守卫跳转
-    const apiCheck = await dp.evaluate(async () => {
-      const token = localStorage.getItem('familyvault_auth_token')
-      const headers = { Authorization: `Bearer ${token}`, 'X-Auth-Token': token }
-      const meBefore = await fetch('/api/auth/me', { headers })
-      const logout = await fetch('/api/auth/logout', { method: 'POST', headers })
-      const logoutBody = await logout.json().catch(() => null)
-      const meAfterOld = await fetch('/api/auth/me', { headers })
-      return { meBeforeStatus: meBefore.status, logoutStatus: logout.status, logoutBody, meAfterOldStatus: meAfterOld.status }
-    })
-    await dp.goto(BASE + '/', { waitUntil: 'networkidle' })
-    await sleep(1200)
-    const urlAfterOldSession = dp.url()
-    const redirectShot = path.join(SHOTS, 'desktop-after-logout-redirect.png')
-    await dp.screenshot({ path: redirectShot })
-
-    // 重新 UI 登录验证账号可正常再用
-    if (!new URL(dp.url()).pathname.includes('/login')) await dp.goto(BASE + '/login', { waitUntil: 'networkidle' })
-    await dp.locator('input[name="username"]').first().waitFor({ state: 'visible', timeout: 15000 })
-    await dp.fill('input[name="username"]', LOGIN.user)
-    await dp.fill('input[name="password"]', LOGIN.pass)
-    await dp.locator('button[type="submit"]').first().click()
-    await dp.waitForURL((u) => !u.pathname.includes('/login'), { timeout: 15000 })
-    const reloginUrl = dp.url()
-
-    const uiEntryFound = shellLogoutCount > 0 || aboutLogoutCount > 0
-    const apiLogoutOk = apiCheck.meBeforeStatus === 200 && apiCheck.logoutStatus === 200 && apiCheck.meAfterOldStatus === 401 &&
-      new URL(urlAfterOldSession).pathname === '/login' && !new URL(reloginUrl).pathname.includes('/login')
-    return {
-      ok: apiLogoutOk,
-      notes: uiEntryFound ? 'UI 退出入口已存在且底层吊销链路通过' : '底层退出接口吊销 token、SPA 回 /login 与重登录全部通过；但 Muse AppShell/首页/我的页 UI 退出按钮尚未交付（0 个可见入口）',
-      detail: { uiEntryFound, shellLogoutCount, aboutLogoutCount, aboutTextExcerpt, apiCheck, urlAfterOldSession, reloginUrl, shots: [aboutShot, redirectShot] }
+    let d, m, mode
+    if (await dp.locator('[data-testid="yq-logout"]:visible').count() > 0) {
+      mode = 'ui-click'
+      d = await uiLogoutFlow(dp, 'desktop')
+      m = await uiLogoutFlow(mp2, 'mobile')
+    } else {
+      mode = 'api-fallback'
+      const apiCheck = await dp.evaluate(async () => {
+        const token = localStorage.getItem('familyvault_auth_token')
+        const headers = { Authorization: `Bearer ${token}`, 'X-Auth-Token': token }
+        const before = (await fetch('/api/auth/me', { headers })).status
+        const lo = (await fetch('/api/auth/logout', { method: 'POST', headers })).status
+        const after = (await fetch('/api/auth/me', { headers })).status
+        return { before, lo, after }
+      })
+      await loginAndHome(dp)
+      return { ok: apiCheck.lo === 200 && apiCheck.after === 401, notes: '未找到 UI 按钮，回退接口吊销测试', detail: { mode, apiCheck } }
     }
+    const dOk = d.landedPath === '/login' && d.meStatusWithOldToken === 401 && d.localTokenCleared && !new URL(d.reloginUrl).pathname.includes('/login')
+    const mOk = m.landedPath === '/login' && m.meStatusWithOldToken === 401 && m.localTokenCleared && !new URL(m.reloginUrl).pathname.includes('/login')
+    return { ok: dOk && mOk, notes: `UI 真实点击退出：桌面 landed=${d.landedPath}, oldTokenMe=${d.meStatusWithOldToken}, relogin=${d.reloginUrl}; 手机 landed=${m.landedPath}, oldTokenMe=${m.meStatusWithOldToken}, relogin=${m.reloginUrl}`,
+      detail: { mode, desktop: d, mobile: m } }
   })
   await mCtx.close()
   await dCtx.close()
@@ -437,7 +442,7 @@ try {
     await cmpPage.screenshot({ path: p })
     return p
   }
-  const cmpDesktop = await composeDesktop(mkData(museBoards.dhome.file), mkData(dShot), 'Muse 原稿 view-dhome（基准·已通过）', 'PR #17 实际运行 f88d830（中文浅色）', 'compare-desktop-home-muse-vs-runtime.png')
+  const cmpDesktop = await composeDesktop(mkData(museBoards.dhome.file), mkData(dShot), 'Muse 原稿 view-dhome（基准·已通过）', 'PR #17 实际运行 ${report.pr17Sha.slice(0, 7)}（中文浅色）', 'compare-desktop-home-muse-vs-runtime.png')
   const cmpDark = await composeDesktop(mkData(dShot), mkData(dDark), 'PR #17 电脑端浅色首页', 'PR #17 电脑端深色首页（切换后实测）', 'compare-desktop-home-light-vs-dark.png')
 
   await cmpPage.setViewportSize({ width: 390 * 2 + 48, height: 844 + 96 })
@@ -448,7 +453,7 @@ try {
     img{display:block;width:390px;height:844px;border:1px solid #d8d2ce;background:#fff}
   </style></head><body><div class="row">
     <div class="col"><div class="h">Muse 原稿 view-mhome（390×844）</div><img src="${mkData(museBoards.mhome.file)}"></div>
-    <div class="col"><div class="h">PR #17 实际运行 f88d830（390×844）</div><img src="${mkData(mShot)}"></div>
+    <div class="col"><div class="h">PR #17 实际运行 ${report.pr17Sha.slice(0, 7)}（390×844）</div><img src="${mkData(mShot)}"></div>
   </div></body></html>`)
   const cmpMobile = path.join(CMP, 'compare-mobile-home-muse-vs-runtime.png')
   await cmpPage.screenshot({ path: cmpMobile })
