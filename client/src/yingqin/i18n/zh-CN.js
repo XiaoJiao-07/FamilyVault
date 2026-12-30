@@ -117,6 +117,8 @@ export default {
   'home.recentEmpty': '还没有最近上传的照片',
   'home.recentEmptyDesc': '上传后，新加入的照片会出现在这里。',
   'home.albumsTitle': '共享相册',
+  'home.coverPending': '封面加载中',
+  'home.coverEmpty': '暂无照片',
   'home.albumsEmpty': '还没有共享相册',
   'home.albumsEmptyDesc': '创建一个相册，把同一段时光的照片收在一起。',
   'home.albumsManage': '全部相册',

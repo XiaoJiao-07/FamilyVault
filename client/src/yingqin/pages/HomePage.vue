@@ -8,7 +8,7 @@
   <div class="yq-scope muse-home" :data-theme="theme">
     <div class="greet">
       <div>
-        <h1>{{ greetingLine }}</h1>
+        <h1 class="home-greet__title">{{ greetingLine }}</h1>
         <p v-if="family">{{ subtitleLine }}</p>
       </div>
       <div class="slogan-en">
@@ -84,6 +84,7 @@
             <RouterLink v-for="a in albumsPreview" :key="a.id" class="album" :to="`/yingqin/albums/${a.id}`">
               <span class="ph">
                 <MediaImage v-if="albumCover(a)" :src="albumCover(a).src" :filename="albumCover(a).filename" :alt="a.name" />
+                <span v-else class="ph-empty">{{ coverState(a) === 'pending' ? t('home.coverPending') : t('home.coverEmpty') }}</span>
               </span>
               <b>{{ a.name }}</b>
               <span>{{ t('muse.albumMeta', { photos: a.itemCount || 0, members: members.length }) }}</span>
@@ -227,11 +228,20 @@ const anniversaries = computed(() => upcomingCapsules(capsules.value, Date.now()
 }))
 
 /** 相册封面：手动封面优先，无封面用该相册真实照片回退（不造假图） */
+/** 照片是否关联该相册：全部照片按媒体去重，多相册关联在 albums[]，主关联在 albumId */
+function photoInAlbum(photo, albumId) {
+  if (Number(photo?.albumId) === Number(albumId)) return true
+  return Array.isArray(photo?.albums) &&
+    photo.albums.some((link) => Number(link?.albumId) === Number(albumId))
+}
 function albumCover(album) {
   if (album?.cover?.url) return { src: album.cover.url, filename: album.cover.filename || '' }
-  const photo = albumState.allPhotos.find(
-    (p) => Number(p.albumId) === Number(album.id) && p.media?.url)
+  const photo = albumState.allPhotos.find((p) => photoInAlbum(p, album.id) && p.media?.url)
   return photo ? { src: photo.media.url, filename: photo.media.filename || '' } : null
+}
+/** 无封面占位区分：相册有照片但已加载页未含其照片=尚未加载；itemCount=0 才是真空相册 */
+function coverState(album) {
+  return Number(album?.itemCount || 0) > 0 ? 'pending' : 'empty'
 }
 function formatDate(value) {
   const d = new Date(value)
@@ -296,7 +306,7 @@ onMounted(reload)
 .sec{margin-top:22px}
 .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:15px}
 .sec-head h2{font-size:19px;font-weight:800;margin:0}
-.sec-head span{color:var(--sub);font-size:13.5px}
+.sec-head span{color:var(--sub);font-size:13.5px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sec-head a{margin-left:auto;color:var(--primary);font-size:14px;font-weight:700;text-decoration:none;
   display:flex;align-items:center;gap:2px;min-height:44px}
 .photo-row{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
@@ -314,6 +324,7 @@ onMounted(reload)
 .album{cursor:pointer;text-decoration:none;color:var(--c-ink);min-width:0}
 .album b{display:block;font-size:15.5px;margin:11px 2px 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .album>span:last-child{color:var(--sub);font-size:13px;margin:0 2px}
+.ph-empty{display:grid;place-items:center;height:100%;color:var(--sub);font-size:12.5px;padding:8px;text-align:center;overflow-wrap:anywhere}
 .rail .block{padding:15px 0;border-top:1px solid var(--hair)}
 .rail .block:first-child{padding-top:2px;border-top:0}
 .rail h3{font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;margin:0 0 12px;color:var(--c-ink)}

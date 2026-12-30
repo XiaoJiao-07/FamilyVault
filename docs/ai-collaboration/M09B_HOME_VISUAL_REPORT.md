@@ -58,3 +58,9 @@
 
 关闭本 Draft PR 即回退，基线 PR #16 不受影响；无数据迁移、后端零改动、
 未改导航/采访逻辑/权限。集成开关关闭时旧版首页完全不变。
+
+## M09-B.1 首页视觉补充（小范围）
+- 框架视觉按原稿还原：桌面顶栏 74px/0 44px、搜索胶囊（max 520px、999px、11px 18px，链 /search 真实入口）、侧边栏 30px 18px 20px、品牌区 margin-bottom 38px、导航项 gap14/13px 15px/14px 圆角、图标钮 42px 圆形；导航结构与业务入口不变，AI 采访入口保留、逻辑未改。
+- 封面回退修复：全部照片按媒体去重、多相册关联在 albums[]，albumCover 改查主关联+albums[]；无封面占位区分 pending（itemCount>0 但已加载页未含）与 empty（真空相册），中英新键 home.coverPending/home.coverEmpty。
+- 旧验收定位兼容：问候标题保留 .home-greet__title 类（r50 脚本定位）。
+- 中英/深色/长文本：i18n 键一致性测试、深色令牌（--c-field 等）与省略号规则已补断言；真实浏览器截图对比待 WorkBuddy，未验证不宣称。

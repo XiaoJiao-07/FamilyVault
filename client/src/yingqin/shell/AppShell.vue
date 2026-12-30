@@ -37,10 +37,10 @@
           <BrandMark variant="app" :size="26" />
         </RouterLink>
         <span class="yq-topbar__title">{{ pageTitle }}</span>
-        <span class="yq-topbar__spacer" />
-        <RouterLink to="/search" class="yq-icon-btn" :aria-label="t('nav.openSearch')">
-          <Icon name="search" :size="20" />
+        <RouterLink to="/search" class="yq-search" :aria-label="t('nav.openSearch')">
+          <Icon name="search" :size="18" /><span>{{ t('search.placeholder') }}</span>
         </RouterLink>
+        <span class="yq-topbar__spacer" />
         <button type="button" class="yq-icon-btn"
           :aria-label="theme === 'dark' ? t('nav.themeLight') : t('nav.themeDark')" @click="toggleTheme">
           <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="20" />
@@ -98,6 +98,7 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   border-bottom:1px solid var(--c-line)}
 .yq-topbar__title{font-weight:var(--fw-semibold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .yq-topbar__spacer{flex:1}
+.yq-search{display:none}
 .yq-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;
   border:0;border-radius:var(--r-btn);background:transparent;color:var(--c-ink-2);cursor:pointer;text-decoration:none}
 .yq-avatar{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:none;
@@ -112,9 +113,9 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
 .yq-tab.is-active{color:var(--c-burgundy-800);font-weight:var(--fw-semibold)}
 @media (min-width:1024px){
   .yq-side{display:flex;flex-direction:column;width:var(--sidebar-w);flex:none;position:sticky;top:0;
-    height:100vh;overflow-y:auto;padding:22px 16px;background:var(--c-sidebar);
+    height:100vh;overflow-y:auto;padding:30px 18px 20px;background:var(--c-sidebar);
     border-right:1px solid var(--c-line)}
-  .yq-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--c-ink);padding:2px 8px 18px}
+  .yq-brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--c-ink);padding:0 6px;margin-bottom:38px;min-height:44px}
   .yq-wordmark{font-size:var(--fs-brand);font-weight:var(--fw-semibold);letter-spacing:var(--tracking-tight);
     display:flex;align-items:baseline;gap:8px}
   .yq-wordmark small{font-size:var(--fs-aux);color:var(--c-burgundy-700);font-weight:var(--fw-medium)}
@@ -126,8 +127,8 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   .yq-family__text strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .yq-family__text small{color:var(--c-ink-3)}
   .yq-nav{display:flex;flex-direction:column;gap:2px}
-  .yq-nav__link{display:flex;align-items:center;gap:12px;min-height:46px;padding:8px 12px;
-    border-radius:var(--r-btn);color:var(--c-ink-2);text-decoration:none;font-size:var(--fs-nav)}
+  .yq-nav__link{display:flex;align-items:center;gap:14px;min-height:46px;padding:13px 15px;
+    border-radius:14px;color:var(--c-ink-2);text-decoration:none;font-size:var(--fs-nav)}
   .yq-nav__link:hover{background:var(--c-field)}
   .yq-nav__link.is-active{background:var(--c-burgundy-100);color:var(--c-burgundy-800);font-weight:var(--fw-semibold)}
   .yq-nav__link.is-disabled{color:var(--c-ink-3);cursor:default}
@@ -135,7 +136,13 @@ onUnmounted(() => { if (unsubscribe) unsubscribe() })
   .yq-planned{margin-top:20px}
   .yq-planned p{margin:0 12px 6px;font-size:12px;letter-spacing:.12em;color:var(--c-ink-3)}
   .yq-nav--bottom{margin-top:auto;padding-top:16px;border-top:1px solid var(--c-line)}
-  .yq-topbar{min-height:var(--topbar-h);padding:0 28px}
+  .yq-topbar{height:74px;min-height:74px;padding:0 44px;gap:18px}
+  .yq-topbar__title{display:none}
+  .yq-search{display:flex;align-items:center;gap:10px;flex:1;max-width:520px;
+    background:var(--c-field);border-radius:999px;padding:11px 18px;color:var(--c-ink-3);
+    font-size:14.5px;text-decoration:none;min-height:44px}
+  .yq-search span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .yq-icon-btn{width:42px;height:42px;border-radius:50%}
   .yq-topbar__brand{display:none}
   .yq-content{padding-bottom:0}
   .yq-tabbar{display:none}

@@ -117,6 +117,8 @@ export default {
   'home.recentEmpty': 'Nothing uploaded yet',
   'home.recentEmptyDesc': 'New photos will show up here as soon as they are added.',
   'home.albumsTitle': 'Shared albums',
+  'home.coverPending': 'Cover loading',
+  'home.coverEmpty': 'No photos yet',
   'home.albumsEmpty': 'No shared albums yet',
   'home.albumsEmptyDesc': 'Create an album to gather photos from one moment in time.',
   'home.albumsManage': 'All albums',
