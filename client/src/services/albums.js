@@ -157,6 +157,7 @@ export const albumsApi = {
   addAlbumPhoto(albumId, payload = {}) {
     const body = { mediaId: payload.mediaId }
     if (payload.capturedAt !== undefined) body.capturedAt = payload.capturedAt
+    if (payload.expectedFamilyId !== undefined) body.expectedFamilyId = payload.expectedFamilyId
     return request.post(`${albumPath(albumId)}/photos`, body)
   },
 

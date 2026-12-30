@@ -38,13 +38,25 @@ const pinia = createPinia()
 app.use(pinia)
 app.use(router)
 
-// M05 新界面集成开关（默认关闭）：关闭时 no-op，现有行为/路由/页面不变；
-// 仅隔离开发/验收构建显式开启时加载 Yingqin 隔离样式与 $t。
-installYingqinUi(app).catch(() => {})
+// M05/M06 新界面集成开关（默认关闭）：关闭时 no-op，现有行为/路由/页面不变。
+// 开启时在 bootstrap 内 await 初始化完成才 mount（见下），失败明确报错不进残缺界面。
 
 // OAuth 回调必须在任何路由守卫之前处理：回调落在站点根路径，
 // 被守卫打断会让一次性 code 失效，用户无法重试。
 async function bootstrap() {
+  try {
+    await installYingqinUi(app)
+  } catch (err) {
+    console.error('[yingqin] 新界面初始化失败:', err)
+    const el = document.getElementById('app')
+    if (el) {
+      el.innerHTML = '<div style="padding:48px 24px;font-family:system-ui,sans-serif;text-align:center">'
+        + '<h1 style="font-size:20px">新界面初始化失败</h1>'
+        + '<p style="color:#666">资源加载未完成，已停止进入不完整界面。请检查网络后重试。</p>'
+        + '<button onclick="location.reload()" style="min-height:44px;padding:8px 24px;border:0;border-radius:10px;background:#682337;color:#fff;cursor:pointer">重新加载</button></div>'
+    }
+    return
+  }
   let backToAbout = false
   try {
     const res = await handleCloudCallback()

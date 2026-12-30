@@ -283,6 +283,7 @@ export default {
   'upload.footerDone': '{done} of {total} done',
   'upload.retryAll': 'Retry failed',
   'upload.finish': 'Done',
+  'upload.duplicateSkipped': 'Skipped {count} identical photo(s)',
   'upload.needTarget': 'Choose an album first',
   'upload.notImage': '“{name}” is not an image and was skipped',
   'upload.emptyFile': '“{name}” is empty and was skipped',

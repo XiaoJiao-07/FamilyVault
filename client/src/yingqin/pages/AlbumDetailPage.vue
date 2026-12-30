@@ -1,0 +1,155 @@
+<template>
+  <main class="yq-scope yq-page" :data-theme="theme">
+    <RouterLink class="yq-back" to="/yingqin/albums">‹ {{ t('album.backToAlbums') }}</RouterLink>
+    <LoadingState v-if="loading" />
+    <ErrorState v-else-if="error" :title="t('album.notFoundTitle')" :desc="error" :retry-text="t('common.retry')" @retry="reload" />
+    <template v-else-if="album">
+      <header class="yq-detail__head">
+        <MediaImage v-if="album.cover" class="yq-detail__cover" :src="album.cover.url || ''"
+          :filename="album.cover.filename || ''" :alt="album.name" />
+        <div>
+          <h1>{{ album.name }}</h1>
+          <p v-if="album.description">{{ album.description }}</p>
+          <p class="yq-detail__meta">
+            {{ t('album.metaPhotos', { count: albumState.detailTotal }) }} ·
+            {{ t('album.metaCreatedBy', { name: album.createdBy?.displayName || album.createdBy?.username || '—' }) }}
+          </p>
+          <p v-if="contributors.length" class="yq-detail__meta">
+            {{ t('album.contributors') }}：{{ contributors.join('、') }}
+          </p>
+          <div v-if="canManage" class="yq-detail__actions">
+            <button type="button" class="yq-btn" @click="editing = !editing">{{ t('album.edit') }}</button>
+          </div>
+        </div>
+      </header>
+
+      <form v-if="editing && canManage" class="yq-edit" @submit.prevent="submitEdit">
+        <input v-model.trim="editName" required maxlength="60" />
+        <input v-model.trim="editDesc" maxlength="200" />
+        <button type="submit" class="yq-btn yq-btn--primary" :disabled="busy">{{ t('common.save') }}</button>
+      </form>
+
+      <div v-if="selected.length" class="yq-batch" role="toolbar">
+        <span>{{ selected.length }}</span>
+        <button v-if="canManage && selected.length === 1" type="button" class="yq-btn" @click="coverSelected">
+          {{ t('album.setCover') }}
+        </button>
+        <button v-if="canRemoveSelected" type="button" class="yq-btn yq-btn--danger" @click="confirmRemove = true">
+          {{ t('common.delete') }}
+        </button>
+        <button type="button" class="yq-btn" @click="selected = []">{{ t('common.cancel') }}</button>
+      </div>
+
+      <EmptyState v-if="!albumState.detailPhotos.length" :title="t('albums.allEmptyTitle')" :desc="t('albums.allEmptyDesc')" />
+      <section v-for="g in groups" :key="g.key">
+        <h2 class="yq-group">{{ g.key === 'unknown' ? t('album.groupUnknown') : g.key }}</h2>
+        <div class="yq-grid">
+          <div v-for="p in g.items" :key="albumItemIdentity(p)" class="yq-photo-wrap">
+            <button type="button" class="yq-photo" @click="openViewer(p)">
+              <MediaImage :src="p.media?.url || ''" :filename="p.media?.filename || ''" :alt="p.media?.originalName || ''" />
+            </button>
+            <label class="yq-check">
+              <input type="checkbox" :checked="selectedIds.has(p.id)" @change="toggleSelect(p)" />
+            </label>
+          </div>
+        </div>
+      </section>
+      <button v-if="albumState.detailPhotos.length < albumState.detailTotal" type="button" class="yq-btn" @click="more">
+        {{ t('albums.loadMore') }}
+      </button>
+      <UploadPanel :album-id="albumId" @settled="reload" />
+    </template>
+
+    <ConfirmDialog :open="confirmRemove" :title="t('common.confirmDelete')" tone="danger"
+      @cancel="confirmRemove = false" @confirm="doRemove" />
+    <PhotoViewer :open="viewer.open" :items="viewer.items" :start-index="viewer.index" @close="viewer.open = false" />
+  </main>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import MediaImage from '../components/MediaImage.vue'
+import LoadingState from '../components/LoadingState.vue'
+import EmptyState from '../components/EmptyState.vue'
+import ErrorState from '../components/ErrorState.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
+import PhotoViewer from '../album/PhotoViewer.vue'
+import UploadPanel from '../album/UploadPanel.vue'
+import { albumState, loadDetail, loadAlbums, loadRole, updateAlbum, setCover, removePhotos, isOwner } from '../album/albumStore.js'
+import { groupPhotosByMonth, flattenPhotoGroups, openViewerSnapshot, albumItemIdentity } from '../album/albumView.js'
+import { theme } from '../theme.js'
+import { t } from '../i18n/index.js'
+
+const route = useRoute()
+const albumId = computed(() => Number(route.params.albumId))
+const album = computed(() => albumState.detail)
+const loading = ref(true); const error = ref(''); const busy = ref(false)
+const editing = ref(false); const editName = ref(''); const editDesc = ref('')
+const selected = ref([]); const confirmRemove = ref(false)
+const viewer = reactive({ open: false, items: [], index: 0 })
+const selectedIds = computed(() => new Set(selected.value.map((p) => p.id)))
+const groups = computed(() => groupPhotosByMonth(albumState.detailPhotos))
+const contributors = computed(() => [...new Set(albumState.detailPhotos
+  .map((p) => p.uploadedBy?.displayName || p.uploadedBy?.username).filter(Boolean))])
+const canManage = computed(() => isOwner()
+  || Number(album.value?.createdBy?.id) === Number(albumState.identity?.userId))
+const canRemoveSelected = computed(() => selected.value.every((p) => isOwner()
+  || Number(p.uploadedBy?.id) === Number(albumState.identity?.userId)))
+
+async function reload() {
+  loading.value = true; error.value = ''; selected.value = []
+  try {
+    await loadRole(); await loadAlbums(1); await loadDetail(albumId.value, 1)
+    editName.value = album.value?.name || ''; editDesc.value = album.value?.description || ''
+  } catch (e) { error.value = e?.message || 'load-failed' }
+  finally { loading.value = false }
+}
+async function more() { await loadDetail(albumId.value, albumState.detailPage + 1) }
+async function submitEdit() {
+  busy.value = true
+  try { await updateAlbum(albumId.value, { name: editName.value, description: editDesc.value }); editing.value = false }
+  catch (e) { error.value = e?.message || 'save-failed' }
+  finally { busy.value = false }
+}
+function toggleSelect(p) {
+  selected.value = selectedIds.value.has(p.id)
+    ? selected.value.filter((x) => x.id !== p.id) : [...selected.value, p]
+}
+async function coverSelected() {
+  const p = selected.value[0]
+  if (p) { await setCover(albumId.value, p.mediaId ?? p.media?.id); selected.value = [] }
+}
+async function doRemove() {
+  confirmRemove.value = false
+  await removePhotos(albumId.value, selected.value); selected.value = []
+}
+function openViewer(photo) {
+  const snap = openViewerSnapshot(flattenPhotoGroups(groups.value), photo)
+  if (snap) Object.assign(viewer, { open: true, items: snap.items, index: snap.index })
+}
+watch(albumId, reload)
+onMounted(reload)
+</script>
+
+<style scoped>
+.yq-page{max-width:var(--content-max);margin:0 auto;padding:32px;min-height:100vh}
+.yq-back{color:var(--c-burgundy-800);text-decoration:none}
+.yq-detail__head{display:flex;gap:28px;margin:20px 0;flex-wrap:wrap}
+.yq-detail__cover{width:min(480px,100%);aspect-ratio:16/10;border-radius:var(--r-card);overflow:hidden}
+.yq-detail__head h1{font-size:var(--fs-h1);margin:0 0 8px}
+.yq-detail__meta{color:var(--c-ink-2)}
+.yq-btn{min-height:44px;border:1px solid var(--c-line-strong);border-radius:var(--r-btn);background:var(--c-surface);color:var(--c-ink);padding:8px 18px;cursor:pointer}
+.yq-btn--primary{background:var(--c-burgundy-800);color:#FAF7F3;border-color:var(--c-burgundy-800)}
+.yq-btn--danger{background:var(--c-danger);color:#fff;border-color:var(--c-danger)}
+.yq-edit{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+.yq-edit input{min-height:44px;border:1px solid var(--c-line-strong);border-radius:var(--r-input);background:var(--c-surface);color:var(--c-ink);padding:0 14px;font-size:16px}
+.yq-batch{position:sticky;bottom:16px;z-index:5;display:flex;gap:10px;align-items:center;background:var(--c-surface);border:1px solid var(--c-line);border-radius:var(--r-lg);padding:12px 16px;box-shadow:var(--shadow-2)}
+.yq-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+.yq-photo-wrap{position:relative}
+.yq-photo{border:0;padding:0;background:none;cursor:pointer;width:100%;aspect-ratio:1;border-radius:var(--r-photo);overflow:hidden;display:block}
+.yq-check{position:absolute;top:8px;left:8px;background:rgba(255,255,255,.9);border-radius:8px;padding:6px;line-height:0}
+.yq-check input{width:20px;height:20px}
+.yq-group{font-size:var(--fs-h3);margin:28px 0 14px}
+@media (max-width:767px){.yq-page{padding:20px 16px}.yq-grid{grid-template-columns:repeat(3,1fr);gap:6px}}
+</style>

@@ -283,6 +283,7 @@ export default {
   'upload.footerDone': '已完成 {done} / {total}',
   'upload.retryAll': '重试全部失败项',
   'upload.finish': '完成',
+  'upload.duplicateSkipped': '已跳过 {count} 张内容相同的照片',
   'upload.needTarget': '请先选择目标相册',
   'upload.notImage': '「{name}」不是图片文件，已跳过',
   'upload.emptyFile': '「{name}」是空文件，已跳过',
