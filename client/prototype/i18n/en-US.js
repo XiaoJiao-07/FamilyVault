@@ -293,6 +293,13 @@ export default {
   'upload.close': 'Close upload panel',
   'upload.linkRetryHint': 'The photo is saved in the family library; retrying only adds it to the album again',
   'upload.emptyState': 'Choose photos and each file’s progress will appear here.',
+  'upload.duplicateRetryLink': '"{name}" was already uploaded; retrying adding it to the album without re-uploading',
+  'upload.duplicateRetryUpload': '"{name}" is already in the failed queue; uploading again',
+  'upload.duplicateActive': '"{name}" has identical content and is already uploading; duplicate skipped',
+  'upload.duplicateDone': '"{name}" has identical content and is already in the album; skipped',
+  'upload.duplicateReuseMedia': '"{name}" is already in the family library and will be added directly',
+  'upload.similarMetadataKept': '"{name}" shares a name but has different content; kept as a new photo',
+  'upload.unverifiedMetadataKept': '"{name}" shares a name with a queued file and content could not be verified; kept for your review',
   'upload.skipRetry': 'Remove failed',
 
   /* ------------------------------ Members ------------------------------ */

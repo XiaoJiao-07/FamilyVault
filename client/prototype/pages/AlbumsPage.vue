@@ -142,7 +142,7 @@
             type="button"
             class="photo-tile"
             :aria-label="photo.media?.originalName || photo.albumName"
-            @click="openViewer(state.allPhotos.indexOf(photo))"
+            @click="openViewer(photo)"
           >
             <MediaImage
               :src="photo.media?.url"
@@ -205,7 +205,7 @@
 
     <PhotoViewer
       :open="viewerOpen"
-      :items="state.allPhotos"
+      :items="viewerItems"
       :index="viewerIndex"
       :album-title="viewerAlbumTitle"
       @update:index="viewerIndex = $event"
@@ -238,7 +238,7 @@ import {
   loadTrash
 } from '../lib/store.js'
 import { formatMonth, formatRelative } from '../lib/format.js'
-import { filterAlbums, filterPhotos, groupPhotosByMonth } from '../lib/albumView.js'
+import { filterAlbums, filterPhotos, groupPhotosByMonth, openViewerSnapshot } from '../lib/albumView.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -250,6 +250,7 @@ const visiblePhotos = computed(() => filterPhotos(state.allPhotos, query.value))
 const photoGroups = computed(() => groupPhotosByMonth(visiblePhotos.value))
 const viewerOpen = ref(false)
 const viewerIndex = ref(0)
+const viewerItems = ref([]) // 打开时冻结的可见结果集快照（P2-01）
 const albumsSentinelRef = ref(null)
 const photosSentinelRef = ref(null)
 
@@ -273,7 +274,7 @@ const photoTotal = computed(() => {
 })
 
 const viewerAlbumTitle = computed(() => {
-  const photo = state.allPhotos[viewerIndex.value]
+  const photo = viewerItems.value[viewerIndex.value]
   return photo?.albumName || ''
 })
 
@@ -311,8 +312,12 @@ async function onRetryPhotos() {
   await retryPhotos()
 }
 
-function openViewer(index) {
-  viewerIndex.value = index
+function openViewer(photo) {
+  // 搜索后预览只在当前可见结果集内切换；查询/分页变化不影响已打开的预览
+  const snapshot = openViewerSnapshot(visiblePhotos.value, photo)
+  if (!snapshot) return
+  viewerItems.value = snapshot.items
+  viewerIndex.value = snapshot.index
   viewerOpen.value = true
 }
 
