@@ -293,3 +293,72 @@ export async function clearPendingAudioForScope() {
     /* 忽略清理失败 */
   }
 }
+
+/* --------------------------- M01「仅保留文字」事务 --------------------------- */
+// 数据保护原则：先构建仅保留文字后的待保存记录并持久化，检查结果；
+// 成功后才提交内存状态并清理原声缓存；失败时原声与原始状态完整保留，
+// 调用方不得继续退出/结束，也不得显示完成。
+
+/** 构建一条消息「仅保留文字」后的副本（不修改原消息） */
+export function textOnlyMessageCopy(message, placeholderText) {
+  const copy = { ...message }
+  copy.audioStatus = 'text_only'
+  copy.audioPersist = PERSISTENCE.NONE
+  copy.audioDropped = true
+  delete copy.audioRecordSaved
+  delete copy.audioUploaded
+  if (placeholderText && String(copy.text || '').includes('（原声待上传）')) {
+    copy.text = placeholderText
+  }
+  return copy
+}
+
+/** 构建待保存候选：目标消息转为仅文字、对应待处理任务移除，其余原样复制 */
+export function buildTextOnlyCandidate(messages, pendingJobs, target, placeholderText) {
+  const jobId = target && target.audioJobId
+  return {
+    messages: (messages || []).map((m) => (m === target ? textOnlyMessageCopy(m, placeholderText) : { ...m })),
+    pendingJobs: (pendingJobs || []).filter((j) => !jobId || !j || j.id !== jobId).map((j) => ({ ...j }))
+  }
+}
+
+/**
+ * 执行一次「仅保留文字」事务。
+ * persist(candidate) -> boolean：持久化候选记录并返回是否真的写入成功；
+ * commit()：持久化成功后把内存状态切换为仅文字；
+ * cleanup()：提交后清理原声缓存（内存记录 + IndexedDB）。
+ * 已是仅文字且原声已丢弃时幂等返回，不重复持久化/清理、不重复创建记录。
+ */
+export async function runTextOnlyTransaction({ target, candidate, persist, commit, cleanup }) {
+  if (!target) return { ok: false, reason: 'no-target' }
+  if (target.audioStatus === 'text_only' && target.audioDropped) {
+    return { ok: true, alreadyApplied: true }
+  }
+  let saved = false
+  try {
+    saved = await persist(candidate)
+  } catch {
+    saved = false
+  }
+  if (!saved) return { ok: false, reason: 'persist-failed' }
+  if (commit) commit()
+  if (cleanup) await cleanup()
+  return { ok: true }
+}
+
+/**
+ * 批量「仅保留文字」（结束采访/离开页面/多段待处理共用）：
+ * 逐段执行，首段失败立即停止，后续段不处理；已成功的段保持仅文字，
+ * 失败段原声保留。返回 ok=false 时调用方必须留在本页、不得显示完成。
+ */
+export async function runTextOnlyBatch(targets, applyOne) {
+  const completed = []
+  for (const target of targets || []) {
+    const result = await applyOne(target)
+    if (!result || !result.ok) {
+      return { ok: false, completed, failedTarget: target, reason: (result && result.reason) || 'persist-failed' }
+    }
+    completed.push(target)
+  }
+  return { ok: true, completed }
+}

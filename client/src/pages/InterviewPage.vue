@@ -527,6 +527,9 @@ import {
   clearPendingAudioForScope,
   currentScope,
   scopeMatches,
+  buildTextOnlyCandidate,
+  runTextOnlyTransaction,
+  runTextOnlyBatch,
   PERSISTENCE
 } from '@/utils/interviewDraft'
 import { interviewAPI } from '@/utils/api'
@@ -712,12 +715,14 @@ const removePendingJob = (jobId) => {
 
 // 把当前未完成的采访写入本机草稿（仅本机、按家庭 + 用户隔离；不参与云端同步）
 // 返回是否真的写入成功；scopeAtStart 用于阻止切换账号/家庭后的旧异步任务写错作用域
-const persistDraft = (scopeAtStart) => {
+const persistDraft = (scopeAtStart, snapshot = null) => {
   if (scopeAtStart && !isSameActiveScope(scopeAtStart)) return false
   if (finishedInfo.value) return false
   if (!currentSessionId || !selectedInterviewee.value) return false
-  if (!Array.isArray(messages.value) || messages.value.length === 0) return false
-  const pending = pendingJobs.value.map((j) => ({
+  const snapshotMessages = snapshot ? snapshot.messages : messages.value
+  const snapshotPending = snapshot ? snapshot.pendingJobs : pendingJobs.value
+  if (!Array.isArray(snapshotMessages) || snapshotMessages.length === 0) return false
+  const pending = snapshotPending.map((j) => ({
     id: j.id,
     filename: j.filename || '',
     duration: j.duration || 0,
@@ -730,7 +735,7 @@ const persistDraft = (scopeAtStart) => {
     sessionId: currentSessionId,
     startedAt: draftStartedAt || Date.now(),
     interviewee: { ...selectedInterviewee.value },
-    messages: messages.value.map((m) => ({ ...m })),
+    messages: snapshotMessages.map((m) => ({ ...m })),
     totalDuration: totalDuration.value,
     pendingJobs: pending
   })
@@ -1486,26 +1491,52 @@ const retryLocalSave = async (message) => {
   }
 }
 
-// 用户明确选择「仅保留文字」后才允许丢弃唯一原声副本
-const applyTextOnly = async (message, { silent = false } = {}) => {
-  if (!message) return
-  const jobId = message.audioJobId
-  const dur = Number(message.audioDuration) || 0
-  message.audioStatus = 'text_only'
-  message.audioPersist = PERSISTENCE.NONE
-  message.audioDropped = true
-  delete message.audioRecordSaved
-  delete message.audioUploaded
-  if (String(message.text || '').includes('（原声待上传）')) {
-    message.text = `语音留言 ${formatDuration(dur)}（原声未保留）`
-  }
-  if (jobId) {
-    jobRecords.delete(jobId)
-    removePendingJob(jobId)
-    await removePendingAudio(jobId)
-  }
-  persistDraft(currentScope())
-  if (!silent) showToast('已仅保留文字，原声已丢弃')
+// 用户明确选择「仅保留文字」后才允许丢弃唯一原声副本。
+// M01 事务顺序：构建待保存记录 → 先持久化并检查结果 → 成功后才提交状态并清理原声缓存；
+// 失败时保留原声与原始状态、明确提示，返回 false，调用方不得继续退出/结束或显示完成。
+const textOnlyInFlight = new Map() // 防重复操作：同一段原声同时只允许一个事务
+const applyTextOnly = (message, { silent = false } = {}) => {
+  if (!message) return Promise.resolve(false)
+  const lockKey = message.audioJobId || message
+  if (textOnlyInFlight.has(lockKey)) return textOnlyInFlight.get(lockKey)
+  const run = (async () => {
+    const jobId = message.audioJobId
+    const dur = Number(message.audioDuration) || 0
+    const scopeStart = currentScope()
+    const candidate = buildTextOnlyCandidate(
+      messages.value,
+      pendingJobs.value,
+      message,
+      `语音留言 ${formatDuration(dur)}（原声未保留）`
+    )
+    const result = await runTextOnlyTransaction({
+      target: message,
+      candidate,
+      persist: (cand) => persistDraft(scopeStart, cand),
+      commit: () => {
+        const copy = candidate.messages[messages.value.indexOf(message)]
+        if (copy) Object.assign(message, copy)
+        delete message.audioRecordSaved
+        delete message.audioUploaded
+        if (jobId) {
+          jobRecords.delete(jobId)
+          removePendingJob(jobId)
+        }
+      },
+      cleanup: async () => {
+        if (jobId) await removePendingAudio(jobId)
+      }
+    })
+    if (!result.ok) {
+      if (!silent) showToast('保存失败：原声仍保留，请检查存储空间后重试')
+      return false
+    }
+    if (!silent && !result.alreadyApplied) showToast('已仅保留文字，原声已丢弃')
+    return true
+  })()
+  textOnlyInFlight.set(lockKey, run)
+  run.finally(() => textOnlyInFlight.delete(lockKey))
+  return run
 }
 
 const keepTextOnly = async (message) => {
@@ -1709,8 +1740,12 @@ const endInterview = async () => {
         return
       }
       if (!isSameActiveScope(scopeStart)) return
-      for (const m of unsafeAudio) {
-        await applyTextOnly(m, { silent: true })
+      const batch = await runTextOnlyBatch(unsafeAudio, (m) => applyTextOnly(m, { silent: true }).then((ok) => ({ ok })))
+      if (!batch.ok) {
+        // 任一段持久化失败：原声保留、不继续结束流程、不显示完成
+        savingError.value = '保存失败：仍有原声未丢弃、内容保留在本页，请检查存储空间后重试'
+        showToast('保存失败，原声仍保留，请重试')
+        return
       }
       savingError.value = ''
       showToast('已按你的选择仅保留文字')
@@ -2084,6 +2119,11 @@ const onBeforeUnload = (event) => {
 
 // R51.3：站内路由离开（如左上角返回首页）同样不得静默丢弃仅内存的原声
 onBeforeRouteLeave(async () => {
+  // 上传/转写进行中离开会中断任务且可能丢弃仅内存原声：先留在本页等它完成
+  if (activeTask || stopping.value || isRecording.value) {
+    showToast('录音正在上传处理中，请等它完成后再离开')
+    return false
+  }
   if (unsafeAudioCount.value <= 0) return true
   try {
     await showConfirmDialog({
@@ -2095,8 +2135,11 @@ onBeforeRouteLeave(async () => {
   } catch {
     return false
   }
-  for (const m of unsafeAudioMessages.value) {
-    await applyTextOnly(m, { silent: true })
+  const batch = await runTextOnlyBatch(unsafeAudioMessages.value, (m) => applyTextOnly(m, { silent: true }).then((ok) => ({ ok })))
+  if (!batch.ok) {
+    // 持久化失败：留在本页，原声保留，不得继续离开
+    showToast('保存失败，原声仍保留，已留在本页，请重试')
+    return false
   }
   return true
 })
