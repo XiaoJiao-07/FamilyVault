@@ -1,0 +1,11 @@
+[r51-muse-seed] 隔离演示后端：http://127.0.0.1:3197
+[r51-muse-seed] 家庭「陈家」id=2，owner=陈小觉
+[r51-muse-seed] 家庭成员：6 位（owner + 5 位成员）
+[r51-muse-seed] 上传 Muse 演示素材 p01..p12（真实 /api/upload/image）…
+[r51-muse-seed] 上传完成：12 张
+[r51-muse-seed] 相册已创建：日常大笑 / 爷爷奶奶 / 老照片修复 / 团圆饭 / 陈家 · 三代同堂
+[r51-muse-seed] 照片已按 Muse 顺序加入相册（含同一照片关联多个相册）
+[r51-muse-seed] 相册封面已设置
+[r51-muse-seed] 纪念日（time_capsules）已写入
+[r51-muse-seed] 登录方式：chenxiaojue / Kinvelin2026（陈小觉 · 陈家）
+[r51-muse-seed] 完成

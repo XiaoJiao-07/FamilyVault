@@ -1,0 +1,637 @@
+{
+  "startedAt": "2026-12-30T13:37:05.108Z",
+  "pr17Sha": "dc4fa3f2fd168ae700067b752647146b890a30d6",
+  "base": "http://127.0.0.1:3197",
+  "museUrl": "http://localhost:5280/ying-qin-kinvelin-uishe-ji.html",
+  "results": [
+    {
+      "id": "MUSE-BOARDS",
+      "name": "Muse 原稿 view-dhome / view-mhome 严格 1:1 导出",
+      "ok": true,
+      "notes": "桌面 1440x1024，手机 390x844",
+      "detail": {
+        "dhome": {
+          "w": 1440,
+          "h": 1024,
+          "sloganVisible": true
+        },
+        "mhome": {
+          "w": 390,
+          "h": 844
+        }
+      }
+    },
+    {
+      "id": "VIS-D-MAIN",
+      "name": "电脑端 1440×1024 中文浅色首页截图与几何/素材核对",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "metrics": {
+          "title": "晚上好，陈小觉",
+          "subtitle": "12月30日星期三 · 陈家有 12 张新照片，陈秀兰 刚刚上传。",
+          "sloganVisible": true,
+          "coverBox": {
+            "x": 314,
+            "y": 194,
+            "w": 706,
+            "h": 304
+          },
+          "coverTitle": "陈家 · 三代同堂",
+          "coverCtaText": "打开相册",
+          "coverCtaHref": "/yingqin/albums/5",
+          "recentDomCount": 4,
+          "recentVisibleCount": 4,
+          "albumCardCount": 4,
+          "albumNames": [
+            "陈家 · 三代同堂",
+            "团圆饭",
+            "老照片修复",
+            "爷爷奶奶"
+          ],
+          "albumMeta": [
+            "陈家 · 三代同堂 / 5 张 · 6 位成员",
+            "团圆饭 / 3 张 · 6 位成员",
+            "老照片修复 / 2 张 · 6 位成员",
+            "爷爷奶奶 / 2 张 · 6 位成员"
+          ],
+          "mFuncCount": 0,
+          "mFuncTexts": [],
+          "todayText": "往年今日 3 年前的今天 2023/12/30 · 陈家 · 三代同堂",
+          "anniTexts": [],
+          "memberItems": 5,
+          "aiCardSoon": "后续规划",
+          "aiCardDisabled": "true",
+          "tabbarVisible": false,
+          "searchCapsuleVisible": true,
+          "searchIconVisible": false,
+          "theme": "light",
+          "langStored": "zh-CN",
+          "imgsTotal": 10,
+          "imgsLoaded": 10,
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "horizontalOverflow": false,
+          "navLinks": [
+            {
+              "text": "首页",
+              "href": "/"
+            },
+            {
+              "text": "家庭相册",
+              "href": "/yingqin/albums"
+            },
+            {
+              "text": "AI 采访",
+              "href": "/interview"
+            },
+            {
+              "text": "家庭故事",
+              "href": "/stories"
+            },
+            {
+              "text": "家族图谱",
+              "href": "/graph"
+            },
+            {
+              "text": "记忆地图",
+              "href": "/map"
+            },
+            {
+              "text": "时光胶囊",
+              "href": "/capsule"
+            },
+            {
+              "text": "家族年轮",
+              "href": "/timeline"
+            },
+            {
+              "text": "传家宝",
+              "href": "/heirloom"
+            },
+            {
+              "text": "家庭档案",
+              "href": "/archive"
+            },
+            {
+              "text": "记忆地点",
+              "href": "/places"
+            },
+            {
+              "text": "家庭成员",
+              "href": "/about"
+            },
+            {
+              "text": "回收站",
+              "href": "/yingqin/albums/trash"
+            },
+            {
+              "text": "搜索",
+              "href": "/search"
+            },
+            {
+              "text": "首页",
+              "href": "/"
+            },
+            {
+              "text": "AI 采访",
+              "href": "/interview"
+            },
+            {
+              "text": "家族图谱",
+              "href": "/graph"
+            },
+            {
+              "text": "记忆地图",
+              "href": "/map"
+            },
+            {
+              "text": "时光胶囊",
+              "href": "/capsule"
+            }
+          ]
+        },
+        "shotSize": [
+          1440,
+          1024
+        ],
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-home-zh-light-1440x1024.png",
+        "full": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-home-zh-light-fullpage.png",
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "FN-SEARCH-D",
+      "name": "电脑端顶栏搜索胶囊真实点击进 /search 并输入搜索",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "url": "http://127.0.0.1:3197/search",
+        "inputValue": "团圆",
+        "searchApiStatus": null,
+        "bodyExcerpt": "Yingqin\n映亲\n陈\n陈家\n家庭创建者\n首页\n家庭相册\nAI 采访\n家庭故事\n家族图谱\n记忆地图\n时光胶囊\n家族年轮\n传家宝\n家庭档案\n记忆地点\n家庭成员\n\n即将推出\n\n智能回忆\n规划中\n回收站\n搜索\n陈\n当前用户：陈小觉\n退出登录\n搜索相册、照片或成员\n陈\n搜索\n⏳\n除夕 · 陈家团圆\n给 全家 · 2027-02-06T12:00:00+08:00 解锁\n胶囊",
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-search-results.png"
+      }
+    },
+    {
+      "id": "FN-ALBUM-D",
+      "name": "电脑端相册入口（侧栏相册、封面打开相册、共享相册卡）真实点击",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "listUrlOk": true,
+        "coverHref": "/yingqin/albums/5",
+        "coverUrlAfterClick": true,
+        "cardHref": "/yingqin/albums/5",
+        "finalUrl": "http://127.0.0.1:3197/yingqin/albums/5",
+        "shots": [
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-albums-list.png",
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-cover-open-album.png",
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-album-card-open.png"
+        ]
+      }
+    },
+    {
+      "id": "FN-AI-D",
+      "name": "电脑端侧栏 AI 采访入口点击进 /interview（区分首页规划 AI 卡）",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "url": "http://127.0.0.1:3197/interview",
+        "homeAiCard": {
+          "ariaDisabled": "true",
+          "text": "Yingqin AI 回忆 后续规划 AI 回忆整理仍在规划中：上线后会在这里为家人把照片与时光整理成故事。"
+        },
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-interview-entry.png"
+      }
+    },
+    {
+      "id": "FN-DARK-D",
+      "name": "电脑端顶栏深色模式切换、刷新持久化与恢复浅色",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "afterClickTheme": "dark",
+        "afterReloadTheme": "dark",
+        "backTo": "light",
+        "darkOverflow": false,
+        "shotDark": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-home-dark-1440x1024.png"
+      }
+    },
+    {
+      "id": "FN-EN-D",
+      "name": "电脑端英文语言与长文本溢出检查（含临时 DOM 超长文本压力测试）",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "enTitle": "Good evening, 陈小觉",
+        "navSample": [
+          {
+            "text": "Home",
+            "href": "/"
+          },
+          {
+            "text": "Photos",
+            "href": "/yingqin/albums"
+          },
+          {
+            "text": "AI Interview",
+            "href": "/interview"
+          },
+          {
+            "text": "Family Stories",
+            "href": "/stories"
+          }
+        ],
+        "enOverflow": false,
+        "imgsLoaded": "10/10",
+        "stressOverflow": false,
+        "shots": [
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-home-en-1440x1024.png",
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-home-en-longstress-1440x1024.png"
+        ]
+      }
+    },
+    {
+      "id": "VIS-M-MAIN",
+      "name": "手机端 390×844 中文浅色首页截图与几何/素材核对",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "metrics": {
+          "title": "晚上好，陈小觉",
+          "subtitle": "12月30日星期三 · 陈家有 12 张新照片，陈秀兰 刚刚上传。",
+          "sloganVisible": false,
+          "coverBox": {
+            "x": 24,
+            "y": 173,
+            "w": 342,
+            "h": 238
+          },
+          "coverTitle": "陈家 · 三代同堂",
+          "coverCtaText": "打开相册",
+          "coverCtaHref": "/yingqin/albums/5",
+          "recentDomCount": 4,
+          "recentVisibleCount": 3,
+          "albumCardCount": 4,
+          "albumNames": [
+            "陈家 · 三代同堂",
+            "团圆饭",
+            "老照片修复",
+            "爷爷奶奶"
+          ],
+          "albumMeta": [
+            "陈家 · 三代同堂 / 5 张 · 6 位成员",
+            "团圆饭 / 3 张 · 6 位成员",
+            "老照片修复 / 2 张 · 6 位成员",
+            "爷爷奶奶 / 2 张 · 6 位成员"
+          ],
+          "mFuncCount": 3,
+          "mFuncTexts": [
+            "上传照片 / 分享给家人",
+            "家庭成员 / 6 位家人",
+            "家庭故事 / 记录家族故事"
+          ],
+          "todayText": "往年今日 3 年前的今天 2023/12/30 · 陈家 · 三代同堂",
+          "anniTexts": [],
+          "memberItems": 5,
+          "aiCardSoon": "后续规划",
+          "aiCardDisabled": "true",
+          "tabbarVisible": true,
+          "searchCapsuleVisible": false,
+          "searchIconVisible": true,
+          "theme": "light",
+          "langStored": "zh-CN",
+          "imgsTotal": 9,
+          "imgsLoaded": 9,
+          "scrollWidth": 390,
+          "clientWidth": 390,
+          "horizontalOverflow": false,
+          "navLinks": [
+            {
+              "text": "首页",
+              "href": "/"
+            },
+            {
+              "text": "家庭相册",
+              "href": "/yingqin/albums"
+            },
+            {
+              "text": "AI 采访",
+              "href": "/interview"
+            },
+            {
+              "text": "家庭故事",
+              "href": "/stories"
+            },
+            {
+              "text": "家族图谱",
+              "href": "/graph"
+            },
+            {
+              "text": "记忆地图",
+              "href": "/map"
+            },
+            {
+              "text": "时光胶囊",
+              "href": "/capsule"
+            },
+            {
+              "text": "家族年轮",
+              "href": "/timeline"
+            },
+            {
+              "text": "传家宝",
+              "href": "/heirloom"
+            },
+            {
+              "text": "家庭档案",
+              "href": "/archive"
+            },
+            {
+              "text": "记忆地点",
+              "href": "/places"
+            },
+            {
+              "text": "家庭成员",
+              "href": "/about"
+            },
+            {
+              "text": "回收站",
+              "href": "/yingqin/albums/trash"
+            },
+            {
+              "text": "搜索",
+              "href": "/search"
+            },
+            {
+              "text": "首页",
+              "href": "/"
+            },
+            {
+              "text": "AI 采访",
+              "href": "/interview"
+            },
+            {
+              "text": "家族图谱",
+              "href": "/graph"
+            },
+            {
+              "text": "记忆地图",
+              "href": "/map"
+            },
+            {
+              "text": "时光胶囊",
+              "href": "/capsule"
+            }
+          ]
+        },
+        "shotSize": [
+          390,
+          844
+        ],
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-home-zh-light-390x844.png",
+        "full": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-home-zh-light-fullpage.png",
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "FN-SEARCH-M",
+      "name": "手机端顶栏搜索图标真实 tap 进 /search 并输入搜索",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "url": "http://127.0.0.1:3197/search",
+        "inputValue": "团圆",
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-search-results.png"
+      }
+    },
+    {
+      "id": "FN-ALBUM-M",
+      "name": "手机端相册入口（首页共享相册卡 tap 与三快捷首卡 tap）",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "cardHref": "/yingqin/albums/5",
+        "finalUrl": "http://127.0.0.1:3197/yingqin/albums",
+        "shots": [
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-album-card-open.png",
+          "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-quick-albums.png"
+        ]
+      }
+    },
+    {
+      "id": "FN-AI-M",
+      "name": "手机端底部 tab「采访」真实 tap 进 /interview",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "url": "http://127.0.0.1:3197/interview",
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-interview-entry.png"
+      }
+    },
+    {
+      "id": "FN-DARK-M",
+      "name": "手机端顶栏深色模式切换与无横向溢出验证",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "darkTheme": "dark",
+        "darkOverflow": false,
+        "backTo": "light",
+        "shotDark": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-home-dark-390x844.png"
+      }
+    },
+    {
+      "id": "FN-EN-M",
+      "name": "手机端英文语言与长文本无横向溢出检查",
+      "ok": true,
+      "notes": "",
+      "detail": {
+        "enTitle": "Good evening, 陈小觉",
+        "mFuncTexts": [
+          "Upload photos / Share with family",
+          "Family members / 6 family members",
+          "Family Stories / Family stories"
+        ],
+        "enOverflow": false,
+        "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-home-en-390x844.png"
+      }
+    },
+    {
+      "id": "UI-LOGOUT-ENTRY",
+      "name": "Muse 新版外壳双端退出登录按钮可见性检查（data-testid=\"yq-logout\"）",
+      "ok": true,
+      "notes": "双端均发现可见退出按钮（桌面=1，手机顶栏=1，/about=1）",
+      "detail": {
+        "uiEntryFound": true,
+        "desktopVisible": 1,
+        "mobileVisible": 1,
+        "aboutVisible": 1,
+        "dUser": [
+          {
+            "text": "当前用户：陈小觉",
+            "aria": null
+          },
+          {
+            "text": "陈",
+            "aria": "当前用户：陈小觉"
+          }
+        ],
+        "mUser": [
+          {
+            "text": "陈",
+            "aria": "当前用户：陈小觉"
+          }
+        ],
+        "aboutShot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-about-page.png",
+        "mobileShot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-home-with-logout.png"
+      }
+    },
+    {
+      "id": "FN-LOGOUT",
+      "name": "退出登录实测：真实 UI 点击退出→/login、旧 token 401、本地清理与重登录（电脑+手机双端）",
+      "ok": true,
+      "notes": "UI 真实点击退出：桌面 landed=/login, oldTokenMe=401, relogin=http://127.0.0.1:3197/; 手机 landed=/login, oldTokenMe=401, relogin=http://127.0.0.1:3197/",
+      "detail": {
+        "mode": "ui-click",
+        "desktop": {
+          "landedPath": "/login",
+          "meStatusWithOldToken": 401,
+          "localTokenCleared": true,
+          "reloginUrl": "http://127.0.0.1:3197/",
+          "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\desktop-ui-after-logout.png"
+        },
+        "mobile": {
+          "landedPath": "/login",
+          "meStatusWithOldToken": 401,
+          "localTokenCleared": true,
+          "reloginUrl": "http://127.0.0.1:3197/",
+          "shot": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\screens\\mobile-ui-after-logout.png"
+        }
+      }
+    }
+  ],
+  "summary": {
+    "total": 15,
+    "pass": 15,
+    "fail": 0
+  },
+  "museBoards": {
+    "dhome": {
+      "file": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\muse\\muse-dhome-1440x1024.png",
+      "width": 1440,
+      "height": 1024,
+      "exact": true,
+      "textLines": [
+        "Yingqin",
+        "映亲",
+        "首页",
+        "家庭相册",
+        "家庭成员",
+        "家族图谱",
+        "记忆地图",
+        "规划",
+        "时光胶囊",
+        "家庭档案",
+        "家庭故事",
+        "Yingqin AI",
+        "后续",
+        "回收站",
+        "设置",
+        "觉",
+        "陈小觉",
+        "家庭管理员",
+        "搜索照片、成员、故事",
+        "陈家",
+        "觉",
+        "晚上好，小觉",
+        "12 月 29 日，星期二 · 陈家有 3 张新照片，奶奶刚刚来过。",
+        "Every generation. One story.",
+        "每一代人，共同书写一个故事",
+        "陈家 · 三代同堂",
+        "家庭封面 · 2026 年中秋摄于老家客厅",
+        "更换封面",
+        "最近上传",
+        "家人刚刚分享的瞬间",
+        "查看全部",
+        "奶奶的厨房 · 2 小时前",
+        "后院的傍晚 · 昨天",
+        "小雨七岁生日 · 周日",
+        "冬日野餐 · 上周六",
+        "共享相册",
+        "全家人共同维护",
+        "进入相册",
+        "团圆饭",
+        "128 张 · 6 位成员",
+        "老照片修复",
+        "86 张 · 4 位成员",
+        "爷爷奶奶",
+        "214 张 · 6 位成员",
+        "日常大笑",
+        "342 张 · 6 位成员",
+        "往年今日",
+        "三年前的今天，奶奶第一次讲起老宅的故事",
+        "2023 年 12 月 29 日 · 已整理为家庭故事",
+        "即将到来的纪念日",
+        "18",
+        "1 月",
+        "奶奶八十岁生日",
+        "还有 20 天 · 已创建时光胶囊",
+        "5",
+        "2 月",
+        "除夕 · 陈家团圆",
+        "还有 38 天 · 记得拍全家福",
+        "Yingqin AI 回忆",
+        "后续规划",
+        "为你整理了「爷爷奶奶的五十年」：42 张照片、3 段录音，已按年代排好。想看看吗？",
+        "查看这段回忆"
+      ],
+      "sloganVisible": true
+    },
+    "mhome": {
+      "file": "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\muse\\muse-mhome-390x844.png",
+      "width": 390,
+      "height": 844,
+      "exact": true,
+      "textLines": [
+        "20:52",
+        "Yingqin",
+        "映亲 · 陈家",
+        "晚上好，小觉",
+        "奶奶刚刚分享了 3 张照片。",
+        "陈家 · 三代同堂",
+        "2026 年中秋 · 老家客厅",
+        "上传照片",
+        "分享给家人",
+        "家庭成员",
+        "7 位家人",
+        "家庭故事",
+        "老宅的故事",
+        "往年今日",
+        "看故事",
+        "三年前的今天，奶奶讲起老宅的故事",
+        "2023 年 12 月 29 日 · 录音 12 分钟",
+        "最近上传",
+        "全部照片",
+        "今天下午 · 奶奶上传",
+        "18",
+        "1 月",
+        "奶奶八十岁生日",
+        "还有 20 天 · 全家写给她的信将在那天开启",
+        "首页",
+        "相册",
+        "AI",
+        "记忆",
+        "我的"
+      ],
+      "sloganVisible": null
+    }
+  },
+  "composites": [
+    "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\compare\\compare-desktop-home-muse-vs-runtime.png",
+    "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\compare\\compare-mobile-home-muse-vs-runtime.png",
+    "C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence-dc4\\compare\\compare-desktop-home-light-vs-dark.png"
+  ],
+  "finishedAt": "2026-12-30T13:38:23.685Z"
+}
