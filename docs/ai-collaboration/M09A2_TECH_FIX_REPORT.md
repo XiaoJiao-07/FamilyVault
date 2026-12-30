@@ -4,7 +4,7 @@
 授权来源：负责人《M09-A.2 技术缺陷收尾及新版首页验收》
 基线：PR #16 HEAD `04ff69680bf2c7f4399711d5dbf95dec04ae3cab`
 技术分支：`fix/m09a-album-version-scope`（独立 Draft PR，base 为 `muse/m09a-blocker-fixes`，与 Muse UI 分支完全分离）
-代码修复提交 SHA：`__CODE_COMMIT_SHA__`（随后在其上进行提交后浏览器复验；本报告与证据归档于分支顶端提交，以 Draft PR 页面 head SHA 为准）
+代码修复提交 SHA：`f7ebfb3f8ffe83d0ffb2d4645b9324d02f1fa736`（已在该 SHA 的 AppShell 构建产物上提交后重跑 `albums` 套件 8/8 通过；本报告与证据归档于分支顶端证据提交，Draft PR head SHA 为分支最新提交）
 
 ---
 
@@ -50,7 +50,7 @@
 - 在 AppShell 验收构建下全量实跑 **15 / 15 通过**（`BROWSER_ALL_EXIT=0`，日志 `logs/browser-all.log`，完整 JSON `m09a2-evidence/browser-all/m09a-custom-results.json`）：
   - **修复验证**：`ALB-03` 由 FAIL 转 PASS（真实 409→重试 200 恢复成功，**冲突重取列表带 `expectedFamilyId=true`**）；`ALB-06` 由 FAIL 转 PASS（**错误 id 详情响应版本用于 DELETE=false、错误 id 删除响应版本用于下一项=false**）。
   - **保留通过的隔离用例**：`GUARD-01`（上传守卫）与 `ISO-01`（真实迟到 200）、`ISO-02`（服务端撤销后真实 401 迟到不伤 B 会话）、`ISO-03`（迟到 500 真实投递无污染）、`ISO-04`（同账号 About 真实切家庭 F1→F2 后 200 迟到隔离）全部通过，均以网络 `requestfinished`/`response`/`fulfillDone` 事件确认真实返回，无固定 sleep 判定。
-  - **说明**：全量 15 项脚本运行于上述代码提交前同一工作区构建产物（当时工作区即修复后源码，`git` HEAD 字段显示基线 `04ff696`）；提交后已额外重跑 `albums` 套件复核提交源码（结果见第 6 节交付清单 `post-commit-albums`）。
+  - **说明**：全量 15 项脚本运行于代码提交前同一修复源码树的构建产物（脚本 `testedSha` 字段因 git HEAD 尚未提交而记为基线 `04ff696`）；代码提交 `f7ebfb3f8ffe83d0ffb2d4645b9324d02f1fa736` 后已重跑 AppShell 下 `albums` 套件复核提交源码，**8/8 全部通过（退出码 0），JSON 内 `testedSha` 精确等于 `f7ebfb3f8ffe83d0ffb2d4645b9324d02f1fa736`**（见 `post-commit-albums/`）。
 
 ## 5. 第 4 项：服务端纵深防御兼容性方案（不改接口契约）
 完整方案见同目录 `M09A2_SERVER_COMPATIBILITY_PLAN.md`，要点：
