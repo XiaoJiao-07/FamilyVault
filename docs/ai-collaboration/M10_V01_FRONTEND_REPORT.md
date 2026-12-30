@@ -43,3 +43,7 @@
 ## 本地体验
 
 Windows：Node 24，仓库根 `npm ci` 后 `node scripts/v01-experience.mjs`，打开 http://127.0.0.1:5274/ ，首次自己注册体验账号并创建家庭（无预置密码）。
+
+## 分工调整（2026-12-30）
+
+Muse 全权 UI/UX，交付重心为设计资产包（`docs/design/m10-design-pack/`：令牌/图标/Logo/缺失页设计/视觉清单）+ 已完成 Vue 页面；工程接入与本地截图验收交 WorkBuddy，不重复开发。
