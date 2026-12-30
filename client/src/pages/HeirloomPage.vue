@@ -298,7 +298,7 @@ const onDelete = () => {
     title: '删除传家宝',
     message: `确定删除「${item.title}」吗？删除后无法恢复。`,
     confirmButtonText: '删除',
-    confirmButtonColor: '#B4442E'
+    confirmButtonColor: 'var(--fv-primary)'
   })
     .then(() => {
       heirlooms.value = heirlooms.value.filter(h => h.id !== item.id)
@@ -473,7 +473,7 @@ const onDelete = () => {
 .detail-delete {
   width: 100%;
   margin-bottom: 10px;
-  color: #b4442e;
+  color: var(--fv-primary);
   border-color: rgba(180, 68, 46, 0.35);
 }
 

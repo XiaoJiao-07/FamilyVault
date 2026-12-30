@@ -60,6 +60,7 @@ export default {
   'nav.places': 'Memory Places',
   'nav.search': 'Search',
   'nav.themeLight': 'Light theme',
+  'nav.notificationsPlanned': 'Notifications (not enabled yet)',
   'nav.themeDark': 'Dark theme',
 
   /* ------------------------------ Auth ------------------------------ */
@@ -130,6 +131,8 @@ export default {
   'home.recentEmpty': 'Nothing uploaded yet',
   'home.recentEmptyDesc': 'New photos will show up here as soon as they are added.',
   'home.albumsTitle': 'Shared albums',
+  'home.coverSource': 'Family cover from album “{album}”',
+  'home.coverSetAlbum': 'Set album cover',
   'home.coverPending': 'Cover loading',
   'home.coverEmpty': 'No photos yet',
   'home.coverUnavailable': 'Cover unavailable',
@@ -456,7 +459,6 @@ export default {
 
   /* ------------------------------ Memories (mobile) ------------------------------ */
   'memory.title': 'Memories',
-  'memory.subtitle': '{family} · a family story written together',
   'memory.membersDesc': 'See everyone and what they have contributed',
   'memory.graphDesc': 'Family members and relationships',
   'memory.capsuleDesc': 'Letters to the future and important dates',
@@ -494,8 +496,9 @@ export default {
   'settings.logoutConfirmTitle': 'Sign out?',
   'settings.logoutConfirmDesc': 'Signing out clears the local session and leaves the family space. Sign in again to return.',
   'settings.logoutDone': 'Signed out',
+  'settings.dataArchive': 'Data & archive',
   'settings.privacy': 'Data & privacy',
-  'settings.privacyDesc': 'Family data is visible only inside this family space. The prototype does not write photos or family data to browser storage; signing out clears loaded data from memory.',
+  'settings.privacyDesc': 'Family data is visible only inside this family space. To protect interview drafts and original audio, the app keeps necessary local drafts, data cache and temporary recordings (IndexedDB), isolated by account and family. Signing out clears the session and loaded data; retention of un-uploaded audio follows the explicit prompts on the interview page.',
   'settings.about': 'About this prototype',
   'settings.aboutDesc': '{brand} · {stage}. The brand and visual direction are provisional for review; the engineering codename remains FamilyVault.',
   'settings.unchangedNote': 'Membership, payments, phone sign-in and third-party login are not available; the prototype shows no fake entry points.',

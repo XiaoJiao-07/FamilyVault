@@ -8,22 +8,19 @@
 export const PRIMARY_NAV = Object.freeze([
   { to: '/', icon: 'home', label: 'nav.home' },
   { to: '/yingqin/albums', icon: 'photos', label: 'nav.albums', match: ['/yingqin/albums'] },
-  { to: '/interview', icon: 'sparkle', label: 'nav.interview' },
-  { to: '/stories', icon: 'edit', label: 'nav.stories' },
+  { to: '/about', icon: 'users', label: 'nav.members' },
   { to: '/graph', icon: 'tree', label: 'nav.graph' },
   { to: '/map', icon: 'image', label: 'nav.map' },
   { to: '/capsule', icon: 'hourglass', label: 'nav.capsule' },
-  { to: '/timeline', icon: 'refresh', label: 'nav.timeline' },
-  { to: '/heirloom', icon: 'archive', label: 'nav.heirloom' },
   { to: '/archive', icon: 'archive', label: 'nav.archive' },
-  { to: '/places', icon: 'info', label: 'nav.places' },
-  { to: '/about', icon: 'users', label: 'nav.members' }
+  { to: '/stories', icon: 'edit', label: 'nav.stories' },
+  { to: '/interview', icon: 'sparkle', label: 'nav.futureAi' }
 ])
 
-/** 桌面侧边栏底部：回收站（新界面）+ 搜索/关于（既有页） */
+/** 桌面侧边栏底部：回收站 + 设置（原稿） */
 export const SECONDARY_NAV = Object.freeze([
   { to: '/yingqin/albums/trash', icon: 'trash', label: 'nav.trash' },
-  { to: '/search', icon: 'search', label: 'nav.search' }
+  { to: '/yingqin/settings', icon: 'archive', label: 'nav.settings' }
 ])
 
 /** 未实现能力：仅展示规划标记，不可点击、不冒充已上线 */

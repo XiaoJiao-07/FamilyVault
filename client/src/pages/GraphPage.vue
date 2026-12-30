@@ -543,7 +543,7 @@ const renderGraph = () => {
   node.append('circle')
     .attr('r', 32)
     .attr('fill', d => d.gender === '男' ? '#4A6B7C' : '#9C5B6B')
-    .attr('stroke', '#FFFDF8')
+    .attr('stroke', 'var(--fv-surface)')
     .attr('stroke-width', 3)
     .attr('filter', 'drop-shadow(0 2px 4px rgba(0,0,0,0.1))')
 
@@ -563,7 +563,7 @@ const renderGraph = () => {
     .attr('dy', 50)
     .attr('font-size', '12px')
     .attr('font-weight', '500')
-    .attr('fill', '#2B2119')
+    .attr('fill', 'var(--fv-ink)')
 
   // 连线标签
   const linkLabel = root.append('g')
@@ -573,7 +573,7 @@ const renderGraph = () => {
     .append('text')
     .text(d => d.label)
     .attr('font-size', '10px')
-    .attr('fill', '#8E7C69')
+    .attr('fill', 'var(--fv-ink-3)')
     .attr('text-anchor', 'middle')
     .attr('dy', -5)
 
@@ -803,7 +803,7 @@ function renderLooseMembers(container, width) {
     .attr('width', cardW)
     .attr('height', cardH)
     .attr('rx', 14)
-    .attr('fill', '#FFFDF8')
+    .attr('fill', 'var(--fv-surface)')
     .attr('stroke', '#E8DCC8')
     .attr('stroke-width', 1)
 
@@ -828,14 +828,14 @@ function renderLooseMembers(container, width) {
     .attr('y', cardH / 2 - 4)
     .attr('font-size', '14px')
     .attr('font-weight', '600')
-    .attr('fill', '#2B2119')
+    .attr('fill', 'var(--fv-ink)')
 
   row.append('text')
     .text(d => [d.birthYear ? `${d.birthYear} 年生` : '', d.hometown || ''].filter(Boolean).join(' · ') || '点一下，写上谁是谁的谁')
     .attr('x', 66)
     .attr('y', cardH / 2 + 15)
     .attr('font-size', '11.5px')
-    .attr('fill', '#8E7C69')
+    .attr('fill', 'var(--fv-ink-3)')
 
   row.append('text')
     .text('›')
@@ -843,7 +843,7 @@ function renderLooseMembers(container, width) {
     .attr('y', cardH / 2 + 5)
     .attr('text-anchor', 'middle')
     .attr('font-size', '18px')
-    .attr('fill', '#C9BCA8')
+    .attr('fill', 'var(--fv-border)')
 }
 
 // 渲染家谱树（家庭组卡片式：夫妻并排，子代干线垂下）
@@ -908,7 +908,7 @@ const renderTree = () => {
       return `M${px},${py} L${px},${by} L${d.target.x},${by} L${d.target.x},${cy}`
     })
     .attr('fill', 'none')
-    .attr('stroke', '#C9BCA8')
+    .attr('stroke', 'var(--fv-border)')
     .attr('stroke-width', 1.8)
     .attr('opacity', 0.85)
 
@@ -925,8 +925,8 @@ const renderTree = () => {
   virtualRoot.append('circle')
     .attr('r', 22)
     .attr('cy', CARD_H / 2)
-    .attr('fill', '#8E7C69')
-    .attr('stroke', '#FFFDF8')
+    .attr('fill', 'var(--fv-ink-3)')
+    .attr('stroke', 'var(--fv-surface)')
     .attr('stroke-width', 3)
   virtualRoot.append('text')
     .text('族')
@@ -973,7 +973,7 @@ const renderTree = () => {
     .attr('y', 32)
     .attr('font-size', '13px')
     .attr('font-weight', '600')
-    .attr('fill', '#B4442E')
+    .attr('fill', 'var(--fv-primary)')
 
   // 姓名
   card.append('text')
@@ -983,7 +983,7 @@ const renderTree = () => {
     .attr('y', 60)
     .attr('font-size', '12.5px')
     .attr('font-weight', '500')
-    .attr('fill', '#2B2119')
+    .attr('fill', 'var(--fv-ink)')
 
   // 出生年
   card.append('text')
@@ -1002,7 +1002,7 @@ const renderTree = () => {
       return `M-8,${wy} q4,-4 8,0 q4,4 8,0`
     })
     .attr('fill', 'none')
-    .attr('stroke', '#B4442E')
+    .attr('stroke', 'var(--fv-primary)')
     .attr('stroke-width', 1.6)
     .attr('stroke-linecap', 'round')
     .attr('opacity', 0.75)
@@ -1223,7 +1223,7 @@ const onDeleteMember = () => {
       ? `确定删除「${m.name}」吗？\n与 TA 相关的 ${relCount} 条关系也会一并删除。`
       : `确定删除「${m.name}」吗？`,
     confirmButtonText: '删除',
-    confirmButtonColor: '#B4442E'
+    confirmButtonColor: 'var(--fv-primary)'
   })
     .then(() => {
       graphData.value.nodes = graphData.value.nodes.filter(n => n.id !== m.id)
@@ -1302,7 +1302,7 @@ const confirmRemovePhoto = (ph) => {
     title: '删除照片',
     message: '确定从这位成员的相册中移除这张照片吗？',
     confirmButtonText: '删除',
-    confirmButtonColor: '#B4442E'
+    confirmButtonColor: 'var(--fv-primary)'
   })
     .then(() => {
       m.photos = (m.photos || []).filter(f => f !== ph.filename)

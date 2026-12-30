@@ -21,7 +21,7 @@
               </defs>
               <!-- 玉环：外圆 + 内孔 -->
               <circle cx="50" cy="50" r="33" fill="url(#jade-plate-welcome)" stroke="#608270" stroke-width="2.5" />
-              <circle cx="50" cy="50" r="13" fill="#fffdf8" stroke="#608270" stroke-width="2" />
+              <circle cx="50" cy="50" r="13" fill="var(--fv-surface)" stroke="#608270" stroke-width="2" />
               <!-- 乳钉纹 -->
               <g fill="#D8E6DC">
                 <circle cx="69.9" cy="61.5" r="3.2" />
@@ -32,17 +32,17 @@
                 <circle cx="69.9" cy="38.5" r="3.2" />
               </g>
               <!-- 红绳：穿孔 + 结 + 双股穗 -->
-              <line x1="50" y1="6" x2="50" y2="65" stroke="#B4442E" stroke-width="4.5" stroke-linecap="round" />
-              <circle cx="50" cy="69" r="5" fill="#9E3626" />
-              <circle cx="50" cy="67.5" r="2" fill="#B4442E" />
-              <line x1="50" y1="73" x2="45.5" y2="88" stroke="#B4442E" stroke-width="2.5" stroke-linecap="round" />
-              <line x1="50" y1="73" x2="54.5" y2="88" stroke="#B4442E" stroke-width="2.5" stroke-linecap="round" />
-              <circle cx="45.5" cy="88.5" r="1.8" fill="#9E3626" />
-              <circle cx="54.5" cy="88.5" r="1.8" fill="#9E3626" />
+              <line x1="50" y1="6" x2="50" y2="65" stroke="var(--fv-primary)" stroke-width="4.5" stroke-linecap="round" />
+              <circle cx="50" cy="69" r="5" fill="var(--fv-primary-deep)" />
+              <circle cx="50" cy="67.5" r="2" fill="var(--fv-primary)" />
+              <line x1="50" y1="73" x2="45.5" y2="88" stroke="var(--fv-primary)" stroke-width="2.5" stroke-linecap="round" />
+              <line x1="50" y1="73" x2="54.5" y2="88" stroke="var(--fv-primary)" stroke-width="2.5" stroke-linecap="round" />
+              <circle cx="45.5" cy="88.5" r="1.8" fill="var(--fv-primary-deep)" />
+              <circle cx="54.5" cy="88.5" r="1.8" fill="var(--fv-primary-deep)" />
             </svg>
           </div>
-          <h1 class="welcome-title">FamilyVault</h1>
-          <h2 class="welcome-subtitle">家史馆</h2>
+          <h1 class="welcome-title">Yingqin</h1>
+          <h2 class="welcome-subtitle">映亲</h2>
           <p class="welcome-desc">
             趁老人还能说<br>
             把家族故事永久保存
@@ -134,7 +134,7 @@
             让我们开始吧！
           </p>
           <van-button type="primary" block round size="large" @click="startUsing">
-            开始使用 FamilyVault
+            开始使用映亲
           </van-button>
         </div>
       </van-swipe-item>

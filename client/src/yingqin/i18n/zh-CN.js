@@ -60,6 +60,7 @@ export default {
   'nav.places': '记忆地点',
   'nav.search': '搜索',
   'nav.themeLight': '浅色主题',
+  'nav.notificationsPlanned': '消息通知（未启用）',
   'nav.themeDark': '深色主题',
 
   /* ------------------------------ 登录 ------------------------------ */
@@ -130,6 +131,8 @@ export default {
   'home.recentEmpty': '还没有最近上传的照片',
   'home.recentEmptyDesc': '上传后，新加入的照片会出现在这里。',
   'home.albumsTitle': '共享相册',
+  'home.coverSource': '家庭封面来自相册《{album}》',
+  'home.coverSetAlbum': '设置相册封面',
   'home.coverPending': '封面加载中',
   'home.coverEmpty': '暂无照片',
   'home.coverUnavailable': '封面暂不可用',
@@ -456,7 +459,6 @@ export default {
 
   /* ------------------------------ 记忆（移动端） ------------------------------ */
   'memory.title': '记忆',
-  'memory.subtitle': '{family} · 共同书写的家庭记忆',
   'memory.membersDesc': '查看家庭成员与每个人的贡献',
   'memory.graphDesc': '家族成员与关系图谱',
   'memory.capsuleDesc': '写给未来的信与重要日子',
@@ -494,8 +496,9 @@ export default {
   'settings.logoutConfirmTitle': '退出登录？',
   'settings.logoutConfirmDesc': '退出后将清除本地登录状态并离开当前家庭空间，需要重新登录才能访问。',
   'settings.logoutDone': '已退出登录',
+  'settings.dataArchive': '数据与档案',
   'settings.privacy': '数据与隐私',
-  'settings.privacyDesc': '家庭数据仅在当前家庭空间内可见；原型不把照片与家庭数据写入浏览器本地存储，退出登录即清理内存中的已加载数据。',
+  'settings.privacyDesc': '家庭数据仅在当前家庭空间内可见。为保证采访草稿与原声不丢失，应用会在本机保存必要的草稿、数据缓存与录音暂存（IndexedDB），并按账号与家庭隔离；退出登录会清理会话与已加载数据，未上传原声的保留与清理遵循采访页的明确提示。',
   'settings.about': '关于原型',
   'settings.aboutDesc': '{brand} · {stage}。品牌与视觉为评审用暂定方案，工程代号仍为 FamilyVault。',
   'settings.unchangedNote': '会员与支付、手机号登录、第三方登录尚未开放，原型不提供虚假入口。',

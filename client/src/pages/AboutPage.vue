@@ -6,9 +6,9 @@
       <!-- Logo 和名称 -->
       <div class="app-header">
         <div class="app-icon">
-          <span class="icon-text">家</span>
+          <span class="icon-text">映</span>
         </div>
-        <h1 class="app-name">FamilyVault</h1>
+        <h1 class="app-name">Yingqin 映亲</h1>
         <p class="app-version">版本 1.1.0 · 家庭共享版</p>
       </div>
 
@@ -116,7 +116,7 @@
       <div class="section">
         <h3 class="section-title">关于应用</h3>
         <p class="section-desc">
-          FamilyVault 是一款开源的家庭记忆操作系统，帮助家庭记录和保存珍贵的家族故事、采访录音、家族图谱、记忆地图和传家宝。
+          映亲 Yingqin 是 AI 家庭记忆与传承平台，帮助家庭记录和保存珍贵的家族故事、采访录音、家族图谱、记忆地图和传家宝。
         </p>
       </div>
 
@@ -152,7 +152,7 @@
           <van-cell title="GitHub" value="XiaoJiao-07" is-link url="https://github.com/xiaoJiao-07" />
           <van-cell title="项目仓库" is-link url="https://github.com/xiaoJiao-07/FamilyVault">
             <template #label>
-              <span class="repo-link">FamilyVault</span>
+              <span class="repo-link">Yingqin 映亲</span>
             </template>
           </van-cell>
         </van-cell-group>
@@ -233,7 +233,7 @@
 
       <!-- 版权信息 -->
       <div class="footer">
-        <p>© 2026 FamilyVault. All rights reserved.</p>
+        <p>© 2026 Yingqin 映亲. All rights reserved.</p>
         <p class="license">MIT License</p>
       </div>
     </div>

@@ -31,6 +31,7 @@ const ENTRIES = Object.freeze([
   { to: '/archive', icon: 'archive', label: 'nav.archive', desc: 'memory.archiveDesc' },
   { to: '/timeline', icon: 'refresh', label: 'nav.timeline', desc: 'memory.timelineDesc' },
   { to: '/heirloom', icon: 'archive', label: 'nav.heirloom', desc: 'memory.heirloomDesc' },
+  { to: '/places', icon: 'image', label: 'nav.places', desc: 'memory.mapDesc' },
   { to: '/yingqin/albums/trash', icon: 'trash', label: 'nav.trash', desc: 'memory.trashDesc' }
 ])
 </script>

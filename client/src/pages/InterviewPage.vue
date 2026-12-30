@@ -1,11 +1,12 @@
 <template>
   <div class="interview-page">
-    <!-- 顶部导航 -->
-    <van-nav-bar title="采访" left-arrow @click-left="goHome">
-      <template #right>
-        <van-icon name="clock-o" size="20" @click="showHistory = true" />
-      </template>
-    </van-nav-bar>
+    <!-- M11.2 页内标题栏：替代旧 van-nav-bar，避免与 AppShell 顶栏双重标题；
+         返回与采访历史入口完整保留，不隐藏有业务功能的导航。 -->
+    <header class="interview-head">
+      <button type="button" class="interview-back" aria-label="返回" @click="goHome"><van-icon name="arrow-left" size="20" /></button>
+      <div class="interview-head-text"><h1>AI 采访</h1><p>把家人的原话，一段段收好</p></div>
+      <button type="button" class="yq-nav-action" data-testid="interview-history" aria-label="采访历史" @click="showHistory = true"><van-icon name="clock-o" size="20" /><span>历史</span></button>
+    </header>
 
     <!-- AI 能力状态 -->
     <div class="ai-banner" :class="aiMode">
@@ -21,7 +22,7 @@
     <!-- 采访完成页：先让人看到「已经收好了」，再问年份 -->
     <div v-if="finishedInfo" class="finish-section">
       <div class="finish-seal">收</div>
-      <h2 class="finish-title">这段，收进家史馆了</h2>
+      <h2 class="finish-title">这段，收进映亲了</h2>
       <p class="finish-sub">已经存进「故事记录」，家人打开就能读到原话。</p>
       <p class="finish-save" :class="{ 'is-warn': syncFailed }">
         <van-icon name="passed" />
@@ -795,7 +796,7 @@ const removeInterviewee = (person) => {
       ? `确定删除「${person.name}」吗？\nTA 的 ${related.length} 条采访记录也会一并删除。`
       : `确定删除「${person.name}」吗？`,
     confirmButtonText: '删除',
-    confirmButtonColor: '#B4442E'
+    confirmButtonColor: 'var(--fv-primary)'
   })
     .then(() => {
       interviewees.value = interviewees.value.filter(p => p.id !== person.id)
@@ -2103,10 +2104,10 @@ const shareSession = () => {
   if (!currentSession.value) return
   const session = currentSession.value
 
-  const text = `我刚完成了对${session.interviewee.name}的采访，记录了${session.messages.length}条对话，快来 FamilyVault 看看！`
+  const text = `我刚完成了对${session.interviewee.name}的采访，记录了${session.messages.length}条对话，快来映亲看看！`
 
   if (navigator.share) {
-    navigator.share({ title: 'FamilyVault 采访记录', text })
+    navigator.share({ title: '映亲采访记录', text })
   } else {
     navigator.clipboard.writeText(text)
     showToast('已复制到剪贴板')
@@ -2456,7 +2457,7 @@ onUnmounted(() => {
    左对齐、米色纸底、左边一道朱线，读起来像引文而不是聊天 */
 .message-bubble.user {
   display: block;
-  background: var(--fv-surface-cream, #fdf7ec);
+  background: var(--fv-surface-cream, var(--fv-surface-soft));
   color: var(--fv-ink);
   border-left: 3px solid var(--fv-primary);
   border-radius: 4px 12px 12px 4px;
@@ -2493,7 +2494,7 @@ onUnmounted(() => {
 }
 
 .question-card {
-  background: var(--fv-surface-cream, #fdf7ec);
+  background: var(--fv-surface-cream, var(--fv-surface-soft));
   border: 1px solid var(--fv-border-cream);
   border-radius: 14px;
   padding: 12px 14px;
@@ -2798,7 +2799,7 @@ onUnmounted(() => {
 }
 
 .ai-banner.demo {
-  background: #fdf3e6;
+  background: var(--fv-surface-soft);
   color: #8a5a2b;
 }
 
@@ -2835,7 +2836,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 4px;
   padding: 12px 14px;
-  background: var(--fv-surface-cream, #fdf7ec);
+  background: var(--fv-surface-cream, var(--fv-surface-soft));
   border: 1px solid var(--fv-border-cream);
 }
 
@@ -3119,11 +3120,11 @@ onUnmounted(() => {
 }
 
 .finish-save.is-warn {
-  color: #b4442e;
+  color: var(--fv-primary);
 }
 
 .finish-save.is-warn .van-icon {
-  color: #b4442e;
+  color: var(--fv-primary);
 }
 
 .finish-sync-retry {
@@ -3141,7 +3142,7 @@ onUnmounted(() => {
   margin: 8px 0 0;
   font-size: 12.5px;
   line-height: 1.5;
-  color: #b4442e;
+  color: var(--fv-primary);
   text-align: center;
 }
 
@@ -3153,7 +3154,7 @@ onUnmounted(() => {
   padding: 12px 14px;
   margin-bottom: 14px;
   border-radius: 14px;
-  background: #FDF6E9;
+  background: var(--fv-surface-soft);
   border: 1px solid #F0DDB6;
 }
 
@@ -3189,14 +3190,14 @@ onUnmounted(() => {
   margin: 0 12px 8px;
   padding: 9px 12px;
   border-radius: 12px;
-  background: #FDEDEA;
+  background: var(--fv-primary-soft);
   border: 1px solid #F3C9C0;
 }
 
 .save-error-text {
   font-size: 12.5px;
   line-height: 1.5;
-  color: #b4442e;
+  color: var(--fv-primary);
 }
 
 .audio-retry-row {
@@ -3209,13 +3210,13 @@ onUnmounted(() => {
 
 .audio-retry-text {
   font-size: 12px;
-  color: #b4442e;
+  color: var(--fv-primary);
 }
 
 .audio-retry-btn {
-  border: 1px solid #b4442e;
+  border: 1px solid var(--fv-primary);
   background: transparent;
-  color: #b4442e;
+  color: var(--fv-primary);
   border-radius: 999px;
   font-size: 12px;
   padding: 3px 12px;
@@ -3229,7 +3230,7 @@ onUnmounted(() => {
 }
 
 .history-pending {
-  color: #b4442e;
+  color: var(--fv-primary);
 }
 
 /* ---------- R51.3 原声持久化状态：内存暂存警示、重试保存、仅保留文字 ---------- */
@@ -3238,9 +3239,9 @@ onUnmounted(() => {
   align-items: flex-start;
   width: 100%;
   padding: 8px 10px;
-  border: 1px dashed #b4442e;
+  border: 1px dashed var(--fv-primary);
   border-radius: 10px;
-  background: #fdf1ec;
+  background: var(--fv-primary-soft);
   box-sizing: border-box;
 }
 
@@ -3271,8 +3272,8 @@ onUnmounted(() => {
 }
 
 .audio-text-only-btn {
-  border-color: #b4442e;
-  color: #b4442e;
+  border-color: var(--fv-primary);
+  color: var(--fv-primary);
 }
 
 .audio-save-row {
@@ -3282,9 +3283,9 @@ onUnmounted(() => {
   gap: 8px;
   margin-top: 6px;
   padding: 7px 10px;
-  border: 1px dashed #b4442e;
+  border: 1px dashed var(--fv-primary);
   border-radius: 10px;
-  background: #fdf6e9;
+  background: var(--fv-surface-soft);
 }
 
 .audio-save-text {

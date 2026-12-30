@@ -1,0 +1,106 @@
+/* M11 全应用视觉统一：仅集成开关开启时由 install.js 加载。
+   把旧业务页的 --fv-* / --van-* 令牌整体映射到方案 B 设计令牌，
+   消除米黄纸面/橘红按钮/复古渐变，不改任何业务逻辑与 DOM 结构。
+   作用域 html[data-yingqin="1"]，开关关闭时本文件不加载、旧版不变。 */
+html[data-yingqin="1"]{
+  --fv-paper:#F8F8F7; --fv-paper-deep:#F2F2F0; --fv-surface:#FFFFFF; --fv-surface-soft:#FFFFFF;
+  --fv-surface-cream:#FFFFFF; --fv-paper-glow:#FFFFFF;
+  --fv-ink:#1D1D1F; --fv-ink-2:#4E4E52; --fv-ink-3:#737377; --fv-ink-4:#9A9AA0; --fv-ink-soft:#4E4E52;
+  --fv-border:#ECECEF; --fv-border-soft:#F0F0F3; --fv-border-cream:#ECECEF; --fv-border-warm:#F3E8EC;
+  --fv-primary:#682337; --fv-primary-deep:#501A28; --fv-primary-soft:#F3E8EC;
+  --fv-brass:#C5A675; --fv-brass-soft:#F3E8EC; --fv-success:#287A55;
+  --fv-interview:#682337; --fv-interview-soft:#F3E8EC;
+  --fv-graph:#682337; --fv-graph-soft:#F3E8EC;
+  --fv-map:#682337; --fv-map-soft:#F3E8EC;
+  --fv-capsule:#682337; --fv-capsule-soft:#F3E8EC;
+  --fv-heirloom:#682337; --fv-heirloom-soft:#F3E8EC;
+  --fv-timeline:#682337; --fv-timeline-soft:#F3E8EC;
+  --fv-gradient-banner:linear-gradient(160deg,#682337 0%,#501A28 100%);
+  --fv-gradient-cta:linear-gradient(135deg,#823249 0%,#682337 100%);
+  --fv-gradient-quote:linear-gradient(140deg,#FAF4F6 0%,#F3E8EC 100%);
+  --fv-shadow:0 10px 28px rgba(29,29,31,.09),0 2px 6px rgba(29,29,31,.04);
+  --fv-shadow-sm:0 1px 2px rgba(29,29,31,.04);
+  --fv-font-serif:'Noto Sans SC',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
+  --van-primary-color:#682337; --van-background:#F8F8F7; --van-background-2:#FFFFFF; --van-background-3:#FFFFFF;
+  --van-text-color:#1D1D1F; --van-text-color-2:#737377; --van-text-color-3:#9A9AA0;
+  --van-border-color:#ECECEF; --van-active-color:rgba(104,35,55,.06);
+  --van-cell-background:#FFFFFF; --van-cell-text-color:#1D1D1F;
+  --van-button-primary-background:#682337; --van-button-primary-border-color:#682337;
+  --van-tabbar-background:#FFFFFF; --van-tabbar-item-active-color:#682337;
+  --van-nav-bar-background:#FFFFFF; --van-nav-bar-title-text-color:#1D1D1F;
+  --van-nav-bar-icon-color:#4E4E52; --van-nav-bar-text-color:#682337;
+  --van-tabs-bottom-bar-color:#682337; --van-tag-primary-color:#682337;
+  --van-loading-spinner-color:#682337; --van-popup-background:#FFFFFF;
+  --van-overlay-background:rgba(20,12,14,.55); --van-toast-background:rgba(29,29,31,.9);
+}
+html[data-yingqin="1"][data-theme="dark"]{
+  --fv-paper:#171416; --fv-paper-deep:#1D191C; --fv-surface:#211D20; --fv-surface-soft:#211D20;
+  --fv-surface-cream:#211D20; --fv-paper-glow:#211D20;
+  --fv-ink:#F5F0F2; --fv-ink-2:#CFC4CA; --fv-ink-3:#A99BA2; --fv-ink-4:#8A7B83; --fv-ink-soft:#CFC4CA;
+  --fv-border:#332C31; --fv-border-soft:#2A2328; --fv-border-cream:#332C31; --fv-border-warm:#4A3540;
+  --fv-primary:#D98AA0; --fv-primary-deep:#F0B9C8; --fv-primary-soft:#33222A;
+  --fv-gradient-quote:linear-gradient(140deg,#2A1D23 0%,#33222A 100%);
+  --van-background:#171416; --van-background-2:#211D20; --van-background-3:#211D20;
+  --van-text-color:#F5F0F2; --van-text-color-2:#A99BA2; --van-border-color:#332C31;
+  --van-cell-background:#211D20; --van-cell-text-color:#F5F0F2;
+  --van-button-primary-background:#823249; --van-button-primary-border-color:#823249;
+  --van-tabbar-background:#1D191C; --van-nav-bar-background:#1D191C;
+  --van-nav-bar-title-text-color:#F5F0F2; --van-popup-background:#211D20;
+}
+html[data-yingqin="1"] body{background:var(--fv-paper);color:var(--fv-ink)}
+/* 统一框架内旧页自带标题栏与顶栏重复：隐藏旧 nav-bar，返回由 AppShell 顶栏承担 */
+html[data-yingqin="1"] .yq-shell .van-nav-bar{display:none}
+/* 旧页内容宽度：桌面不拉满、不贴边 */
+@media (min-width:1024px){
+  html[data-yingqin="1"] .yq-content>*{max-width:1180px;margin-left:auto;margin-right:auto}
+}
+
+/* M11.1 入口恢复：带操作按钮的旧标题栏保留并按方案 B 呈现 */
+html[data-yingqin="1"] .yq-shell .yq-keep-nav .van-nav-bar{display:flex;background:var(--fv-surface);border-bottom:1px solid var(--fv-border)}
+html[data-yingqin="1"] .yq-nav-action{display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:6px 12px;border:1px solid var(--fv-border-warm);border-radius:999px;background:var(--fv-primary-soft);color:var(--fv-primary);font-size:14px;cursor:pointer}
+html[data-yingqin="1"] .yq-icon-btn.is-disabled{opacity:.45;cursor:not-allowed}
+html[data-yingqin="1"] .yq-topbar__family{display:inline-flex;align-items:center;gap:3px;text-decoration:none}
+/* M11.1 内部页深化：卡片/表单/弹窗/标签统一（令牌级+组件级） */
+html[data-yingqin="1"] .yq-shell .van-cell-group,html[data-yingqin="1"] .yq-shell .van-popup{border-radius:18px}
+html[data-yingqin="1"] .yq-shell .van-button--primary{background:var(--fv-primary);border-color:var(--fv-primary);border-radius:999px}
+html[data-yingqin="1"] .yq-shell .van-button--default{border-radius:999px;border-color:var(--fv-border)}
+html[data-yingqin="1"] .yq-shell .van-field,html[data-yingqin="1"] .yq-shell .van-search__content{border-radius:14px}
+html[data-yingqin="1"] .yq-shell .van-tabs__line{background:var(--fv-primary)}
+html[data-yingqin="1"] .yq-shell .van-tag--primary{background:var(--fv-primary)}
+@media (min-width:1024px){
+  html[data-yingqin="1"] .yq-content>.interview-page{max-width:920px}
+  html[data-yingqin="1"] .yq-content>.map-page,html[data-yingqin="1"] .yq-content>.graph-page{max-width:none}
+  html[data-yingqin="1"] .yq-content>.stories-page,html[data-yingqin="1"] .yq-content>.capsule-page{max-width:920px}
+}
+
+/* M11.2 AI 采访视觉深化（方案 B）：只改呈现，不改录音/转写/存储/退出保护逻辑 */
+html[data-yingqin="1"] .interview-page{background:var(--fv-paper);color:var(--fv-ink);padding:0 16px calc(96px + env(safe-area-inset-bottom))}
+html[data-yingqin="1"] .interview-head{display:flex;align-items:center;gap:12px;padding:18px 2px 14px}
+html[data-yingqin="1"] .interview-back{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;border:1px solid var(--fv-border);border-radius:50%;background:var(--fv-surface);color:var(--fv-ink-2);cursor:pointer}
+html[data-yingqin="1"] .interview-head-text{flex:1;min-width:0}
+html[data-yingqin="1"] .interview-head-text h1{margin:0;font-size:24px;letter-spacing:-.02em}
+html[data-yingqin="1"] .interview-head-text p{margin:2px 0 0;color:var(--fv-ink-3);font-size:13.5px}
+html[data-yingqin="1"] .interview-page .ai-banner{border:1px solid var(--fv-border-warm);background:var(--fv-primary-soft);color:var(--fv-primary-deep);border-radius:999px;padding:9px 14px}
+html[data-yingqin="1"] .interview-page .draft-banner{border:1px solid var(--fv-border-warm);background:var(--fv-surface);border-radius:18px;box-shadow:var(--fv-shadow-sm)}
+html[data-yingqin="1"] .interview-page .interviewee-card{background:var(--fv-surface);border:1px solid var(--fv-border);border-radius:20px}
+html[data-yingqin="1"] .interview-page .interviewee-card.active{border-color:var(--fv-primary);background:var(--fv-primary-soft)}
+html[data-yingqin="1"] .interview-page .question-card{background:var(--fv-surface);border:1px solid var(--fv-border-warm);border-radius:20px;box-shadow:var(--fv-shadow-sm)}
+html[data-yingqin="1"] .interview-page .question-label{color:var(--fv-primary)}
+html[data-yingqin="1"] .interview-page .message-bubble{border-radius:18px;line-height:1.65}
+html[data-yingqin="1"] .interview-page .message-bubble.user{background:var(--fv-primary);color:#FAF7F3}
+html[data-yingqin="1"] .interview-page .message-bubble.ai{background:var(--fv-surface);border:1px solid var(--fv-border);color:var(--fv-ink)}
+html[data-yingqin="1"] .interview-page .ai-avatar{background:var(--fv-primary);color:#FAF7F3}
+html[data-yingqin="1"] .interview-page .action-bar,html[data-yingqin="1"] .interview-page .manual-input{background:var(--fv-surface);border-top:1px solid var(--fv-border)}
+html[data-yingqin="1"] .interview-page .record-btn{background:var(--fv-primary);color:#FAF7F3;box-shadow:0 10px 24px rgba(80,26,40,.28)}
+html[data-yingqin="1"] .interview-page .history-card,html[data-yingqin="1"] .interview-page .finish-card{background:var(--fv-surface);border:1px solid var(--fv-border);border-radius:20px}
+html[data-yingqin="1"] .interview-page .finish-seal{background:var(--fv-primary);color:#FAF7F3}
+html[data-yingqin="1"] .interview-page .voice-audio{accent-color:var(--fv-primary)}
+@media (min-width:1024px){
+  html[data-yingqin="1"] .interview-page{padding:8px 32px 48px}
+  html[data-yingqin="1"] .interview-page .chat-area{max-width:760px;margin:0 auto;width:100%}
+}
+/* M11.2 内部页收尾：底栏遮挡/溢出/深色对比（语义色保留） */
+html[data-yingqin="1"] .yq-shell .yq-content>*{overflow-x:clip}
+@media (max-width:1023px){
+  html[data-yingqin="1"] .yq-shell .yq-content{padding-bottom:calc(var(--tabbar-h,64px) + env(safe-area-inset-bottom) + 16px)}
+}

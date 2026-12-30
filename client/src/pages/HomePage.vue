@@ -4,7 +4,7 @@
     <div class="banner">
       <div class="banner-content">
         <div class="banner-header">
-          <h1 class="banner-title">FamilyVault</h1>
+          <h1 class="banner-title">Yingqin 映亲</h1>
           <div class="banner-actions">
             <van-icon name="search" class="action-icon" @click="$router.push('/search')" />
           </div>
@@ -148,13 +148,13 @@
     <div class="section">
       <van-button class="share-btn" plain type="default" block round @click="shareApp">
         <van-icon name="share-o" class="fv-icon-gap" />
-        分享 FamilyVault
+        分享映亲
       </van-button>
     </div>
 
     <!-- 关于 -->
     <div class="section">
-      <van-cell title="关于 FamilyVault" is-link @click="$router.push('/about')" />
+      <van-cell title="关于映亲" is-link @click="$router.push('/about')" />
     </div>
 
     <!-- 用户信息 -->
@@ -255,7 +255,7 @@ const copyCode = () => {
 
 const shareApp = async () => {
   const shareData = {
-    title: 'FamilyVault - 家庭记忆操作系统',
+    title: 'Yingqin 映亲 - 家庭记忆与传承平台',
     text: '快来和我一起记录家族故事，保存珍贵回忆！',
     url: window.location.origin
   }

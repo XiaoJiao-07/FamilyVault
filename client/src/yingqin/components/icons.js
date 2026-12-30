@@ -7,6 +7,7 @@ const R = (x, y, width, height, rx) => ['rect', { x, y, width, height, rx }]
 const DOT = (cx, cy, r = 1.3) => ['circle', { cx, cy, r, fill: 'currentColor', stroke: 'none' }]
 
 export const ICONS = {
+  bell: [P('M6 16v-5a6 6 0 1 1 12 0v5l1.5 3h-15L6 16Z'),P('M10 21a2.2 2.2 0 0 0 4 0')],
   sun: [C(12,12,4),P('M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4')],
   moon: [P('M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z')],
   home: [

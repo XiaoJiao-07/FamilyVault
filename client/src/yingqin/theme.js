@@ -11,6 +11,7 @@ export function initTheme() {
     const v = localStorage.getItem(THEME_STORAGE_KEY)
     if (v === 'dark' || v === 'light') theme.value = v
   } catch { /* 存储不可读时用浅色 */ }
+  try { document.documentElement.dataset.theme = theme.value } catch { /* ignore */ }
   return theme.value
 }
 
@@ -20,6 +21,6 @@ export function applyThemeTo(el) {
 
 export function toggleTheme() {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
-  try { localStorage.setItem(THEME_STORAGE_KEY, theme.value) } catch { /* ignore */ }
+  try { localStorage.setItem(THEME_STORAGE_KEY, theme.value); document.documentElement.dataset.theme = theme.value } catch { /* ignore */ }
   return theme.value
 }
