@@ -362,3 +362,225 @@ export async function runTextOnlyBatch(targets, applyOne) {
   }
   return { ok: true, completed }
 }
+
+/* ---------------- M01 补修：退出风险识别与处理目标统一 ---------------- */
+// 根因（ChatGPT 复核 P1）：旧 unsafeAudioCount 同时统计消息与额外 pendingJobs，
+// 但退出处理只用 unsafeAudioMessages 执行 runTextOnlyBatch。已上传待保存
+// （done + audioRecordSaved=false + uploaded_pending_save）不在消息集合里，
+// 于是 count=1、处理目标=0、路由却允许离开。
+// 修复：风险识别、计数、退出处理、结束采访、单段操作共用 collectAudioRisks
+// 这一个数据源；处理后必须用同一函数复检，仍有风险不得退出。
+
+const RISK_JOB_STATUSES = new Set(['failed', 'uploading', 'uploaded_pending_save'])
+
+function normalizeRecords(records) {
+  const map = new Map()
+  if (!records) return map
+  if (records instanceof Map) {
+    for (const [id, rec] of records) if (id && rec) map.set(String(id), rec)
+  } else if (Array.isArray(records)) {
+    for (const rec of records) if (rec && rec.id) map.set(String(rec.id), rec)
+  } else if (typeof records === 'object') {
+    for (const [id, rec] of Object.entries(records)) if (rec) map.set(String(id), rec)
+  }
+  return map
+}
+
+/**
+ * 收集全部未可靠保存的录音风险（消息 + pendingJobs + 内存记录三方合并去重）。
+ * 覆盖：failed、uploading、uploaded_pending_save、memory/none 暂存、
+ * 尚未建立消息关联的 pendingJob。
+ * 已可靠落本机（IndexedDB）且有消息关联的 failed 任务可恢复，不算退出风险；
+ * 已上传但关联记录未保存的无论暂存介质都算风险，必须先重试保存媒体引用。
+ * 每条风险的 action：
+ *  - retry-save-reference：已上传，只补保存关联引用，绝不重复上传、不当文字丢弃
+ *  - text-only：未上传且有消息关联，用户明确确认后才可仅保留文字
+ *  - blocked：无消息关联或无法可靠处理，必须阻止退出并提示恢复
+ */
+export function collectAudioRisks(messages = [], pendingJobs = [], records = null) {
+  const recordMap = normalizeRecords(records)
+  const messageByJobId = new Map()
+  for (const m of messages || []) {
+    if (m && m.audioJobId && m.audioStatus !== 'text_only' && !m.audioDropped) {
+      messageByJobId.set(String(m.audioJobId), m)
+    }
+  }
+  const jobById = new Map()
+  for (const j of pendingJobs || []) {
+    if (j && j.id) jobById.set(String(j.id), j)
+  }
+
+  const ids = []
+  const seen = new Set()
+  const addId = (id) => {
+    const key = String(id)
+    if (!seen.has(key)) { seen.add(key); ids.push(key) }
+  }
+  for (const m of messages || []) if (m && m.audioJobId) addId(m.audioJobId)
+  for (const j of pendingJobs || []) if (j && j.id) addId(j.id)
+  for (const id of recordMap.keys()) addId(id)
+
+  const risks = []
+  for (const id of ids) {
+    const message = messageByJobId.get(id) || null
+    const job = jobById.get(id) || null
+    const record = recordMap.get(id) || null
+    const uploadedFilename =
+      (record && record.uploaded && record.uploaded.filename) ||
+      (message && message.audioStatus === 'done' && message.audio) ||
+      ''
+    const uploaded = Boolean(
+      uploadedFilename ||
+      (job && job.status === 'uploaded_pending_save') ||
+      (message && message.audioUploaded)
+    )
+    const persistence =
+      (job && job.persistence) ||
+      (message && message.audioPersist) ||
+      (record && record.persistence) ||
+      PERSISTENCE.NONE
+    const durable = persistence === PERSISTENCE.INDEXEDDB
+
+    const messageRisk = Boolean(message) && (
+      (message.audioStatus === 'failed' && message.audioPersist !== PERSISTENCE.INDEXEDDB) ||
+      (message.audioStatus === 'done' && message.audioRecordSaved === false) ||
+      message.audioStatus === 'uploading'
+    )
+    const jobRisk = Boolean(job) && RISK_JOB_STATUSES.has(job.status) && (
+      !durable ||
+      job.status === 'uploaded_pending_save' ||
+      !message
+    )
+    const recordRisk = Boolean(record) && !message && !job && Boolean(record.blob || uploaded)
+    if (!messageRisk && !jobRisk && !recordRisk) continue
+
+    const status = (job && job.status) ||
+      (uploaded ? 'uploaded_pending_save' : (message && message.audioStatus) || 'failed')
+    let action
+    let reason
+    if (uploaded && message) {
+      action = 'retry-save-reference'
+      reason = 'uploaded-pending-save'
+    } else if (!message) {
+      action = 'blocked'
+      reason = uploaded ? 'uploaded-without-message' : 'unlinked-pending-job'
+    } else {
+      action = 'text-only'
+      reason = status === 'uploading' ? 'uploading-not-durable' : 'not-durably-saved'
+    }
+    risks.push({
+      id,
+      message,
+      job,
+      record,
+      status,
+      persistence,
+      durable,
+      uploaded,
+      uploadedFilename,
+      linked: Boolean(message),
+      action,
+      reason
+    })
+  }
+  return risks
+}
+
+/**
+ * 统一退出决策：结束采访与路由离开共用。
+ * 顺序：已上传的先重试保存媒体引用（不重复上传、不丢弃）→ 未上传且有消息
+ * 关联的须用户明确确认才仅保留文字（先持久化再删原声，由 applyTextOnly 保证）
+ * → 无消息关联/上传进行中/任一步失败都阻止退出。
+ * 处理后用 collectAudioRisks 复检；仍有风险一律 ok=false。
+ * confirmTextOnly(risks) -> boolean；不提供时视为未确认，不丢弃任何原声。
+ */
+export async function resolveAudioExit({
+  getState,
+  retrySaveReference,
+  applyTextOnly,
+  confirmTextOnly,
+  isUploadActive
+} = {}) {
+  const state = () => {
+    const s = (typeof getState === 'function' && getState()) || {}
+    return collectAudioRisks(s.messages || [], s.pendingJobs || [], s.records || null)
+  }
+  const initial = state()
+  const handled = []
+  const blocked = []
+  if (!initial.length) {
+    return { ok: true, initialCount: 0, handled, remaining: [], blocked }
+  }
+
+  // 1) 已上传待保存：优先重试保存媒体引用，失败即阻止，不进入文字丢弃
+  for (const risk of initial.filter((r) => r.action === 'retry-save-reference')) {
+    let saved = false
+    try {
+      saved = typeof retrySaveReference === 'function' && await retrySaveReference(risk)
+    } catch {
+      saved = false
+    }
+    if (saved) handled.push(risk.id)
+    else blocked.push({ ...risk, blockReason: 'retry-save-reference-failed' })
+  }
+
+  // 2) 无消息关联：无法可靠持久化/关联，阻止退出并提示恢复
+  for (const risk of initial.filter((r) => r.action === 'blocked')) {
+    blocked.push({ ...risk, blockReason: risk.reason })
+  }
+
+  // 3) 未上传：上传进行中先等；其余须用户明确确认才仅保留文字
+  const textOnlyRisks = initial.filter((r) => r.action === 'text-only')
+  const activeRisks = []
+  const discardable = []
+  for (const risk of textOnlyRisks) {
+    let active = false
+    try {
+      active = typeof isUploadActive === 'function' && Boolean(isUploadActive(risk))
+    } catch {
+      active = true
+    }
+    if (active) activeRisks.push(risk)
+    else discardable.push(risk)
+  }
+  for (const risk of activeRisks) {
+    blocked.push({ ...risk, blockReason: 'upload-in-progress' })
+  }
+  if (discardable.length) {
+    let confirmed = false
+    try {
+      confirmed = typeof confirmTextOnly === 'function' && Boolean(await confirmTextOnly(discardable))
+    } catch {
+      confirmed = false
+    }
+    if (!confirmed) {
+      for (const risk of discardable) blocked.push({ ...risk, blockReason: 'text-only-not-confirmed' })
+    } else {
+      for (const risk of discardable) {
+        let done = false
+        try {
+          done = typeof applyTextOnly === 'function' && await applyTextOnly(risk.message, risk)
+        } catch {
+          done = false
+        }
+        if (done) {
+          handled.push(risk.id)
+        } else {
+          // 首段持久化失败即停：后续段不处理，原声全部保留
+          blocked.push({ ...risk, blockReason: 'text-only-persist-failed' })
+          break
+        }
+      }
+    }
+  }
+
+  // 4) 复检：处理目标与计数同源，仍有风险不得退出
+  const remaining = state()
+  return {
+    ok: remaining.length === 0,
+    initialCount: initial.length,
+    handled,
+    remaining,
+    blocked
+  }
+}

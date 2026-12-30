@@ -29,3 +29,11 @@
 ## 6. R52 前期调研（只调研，未开发）
 
 页面映射以 `docs/design/YINGQIN_COMPONENT_MAPPING.md` 为基线：桌面共享相册/相册详情/照片预览/批量上传与手机首页/相册/详情/上传均已有真实 API 实现（`client/prototype/` 11 页 16 组件），R52 以视觉对齐 Muse 稿为主。工作量评估（人日，含自测不含验收返工）：桌面相册 1、详情 1、预览 1、批量上传 1；手机首页 1、相册 0.5、详情 0.5、预览/上传 1；AI 采访入口与现有采访页对齐（不改导航、不重设计已确认首页）1.5；视觉对比截图补拍与偏差修复 1。合计约 9.5 人日。AI 采访独立设计原型：现有采访页为真实业务页，独立 HTML 原型未单独产出，待产品负责人确认是否需要后再做，不擅自改导航布局。
+
+## 7. M01 补修：P1 退出保护遗漏（ChatGPT 独立复核）
+
+根因：旧 `unsafeAudioCount` 同时统计未可靠保存消息与额外 `pendingJobs`，但退出处理仅用 `unsafeAudioMessages`（`audioStatus==='failed'` 且非 IndexedDB）执行 `runTextOnlyBatch`。复现场景 message `done/memory/audioRecordSaved=false` + pendingJob `uploaded_pending_save/memory` 时 count=1、处理目标=0、路由允许离开，已上传原声的关联记录未保存却被放行。
+
+修复：`interviewDraft.js` 新增 `collectAudioRisks`（消息 + pendingJobs + 内存记录合并去重，覆盖 failed/uploading/uploaded_pending_save/memory-only/未关联 pendingJob）与 `resolveAudioExit`（统一退出决策）。计数、结束采访、路由离开、单段仅保留文字共用同一数据源。已上传的先重试保存媒体引用（不重复上传、不当文字丢弃），失败阻止退出；未上传的须用户明确确认才仅保留文字（先持久化再删原声）；无消息关联/上传进行中阻止退出并给恢复提示；处理后用同一函数复检，仍有风险不得退出。单段「仅保留文字」遇到已上传原声改为重试保存记录。`retryAudio/finalizeCurrentUpload` 补齐无内存记录时仅凭消息媒体引用补保存的空值保护。
+
+测试：`interview-text-only-m01.test.mjs` 在原 6 项基础上新增 10 项（复现场景、消息集合为空、上传成功草稿写失败、未关联 job、多状态并存、保存引用成功放行、持久化失败阻止、不重复上传、数量一致性、结束/离开一致），覆盖实际风险识别与退出决策。本地 16/16、client 全量 120/120、根 `npm test` 37/37、构建与 `verify-client-build` 通过。本地 Playwright Chromium 下载失败，浏览器 e2e 本地未验证；已把 `e2e/interview-reliability-r51.test.mjs` 与 `e2e/interview-audio-durability-r513.test.mjs` 纳入 CI `build-and-smoke` job（复用已安装 Playwright Chromium 与已构建 dist），由本 PR 的 GitHub Actions 补验，不降低门槛。

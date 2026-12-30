@@ -110,3 +110,191 @@ test('M01-6 重试不重复创建记录：成功后再次执行幂等，失败�
   assert.equal(persistCalls, 2)
   assert.equal(h.order.filter((x) => x.startsWith('cleanup')).length, 1)
 })
+
+/* ---------- M01 补修：退出风险识别与处理目标统一（ChatGPT 复核 P1） ---------- */
+import { collectAudioRisks, resolveAudioExit } from '../src/utils/interviewDraft.js'
+
+// 复现场景（修复前）：message done/memory/recordSaved=false + job uploaded_pending_save/memory
+// 旧逻辑 unsafeAudioCount=1、runTextOnlyBatch 处理目标=0、路由允许离开=true。
+const reproState = () => ({
+  messages: [{
+    role: 'user', text: '语音留言', audioJobId: 'a',
+    audioStatus: 'done', audioPersist: 'memory', audioRecordSaved: false,
+    audio: 'a.webm', audioUrl: 'https://example.invalid/a.webm'
+  }],
+  pendingJobs: [{ id: 'a', status: 'uploaded_pending_save', persistence: 'memory', filename: 'a.webm' }],
+  records: new Map([['a', { blob: 'blob-a', persistence: 'memory', uploaded: { filename: 'a.webm' } }]])
+})
+
+function exitHarness(state, overrides = {}) {
+  const calls = { retrySave: [], textOnly: [], confirm: 0, uploads: 0 }
+  const options = {
+    getState: () => state,
+    retrySaveReference: async (risk) => {
+      calls.retrySave.push(risk.id)
+      // 只补保存关联引用：不重新上传（uploads 恒为 0），成功后风险消失
+      if (risk.message) risk.message.audioRecordSaved = true
+      state.pendingJobs = state.pendingJobs.filter((j) => j.id !== risk.id)
+      state.records.delete(risk.id)
+      return true
+    },
+    applyTextOnly: async (message) => {
+      calls.textOnly.push(message.audioJobId)
+      message.audioStatus = 'text_only'
+      message.audioDropped = true
+      state.pendingJobs = state.pendingJobs.filter((j) => j.id !== message.audioJobId)
+      state.records.delete(message.audioJobId)
+      return true
+    },
+    confirmTextOnly: async () => { calls.confirm += 1; return true },
+    isUploadActive: () => false,
+    ...overrides
+  }
+  return { calls, run: () => resolveAudioExit(options) }
+}
+
+test('M01补修-1 uploaded_pending_save 且仅内存暂存时退出：识别为风险并先重试保存引用', async () => {
+  const state = reproState()
+  const risks = collectAudioRisks(state.messages, state.pendingJobs, state.records)
+  assert.equal(risks.length, 1)
+  assert.equal(risks[0].action, 'retry-save-reference')
+  const h = exitHarness(state)
+  const r = await h.run()
+  assert.equal(r.ok, true)
+  assert.deepEqual(h.calls.retrySave, ['a'])
+  assert.deepEqual(h.calls.textOnly, [])
+  assert.equal(state.messages[0].audioRecordSaved, true)
+})
+
+test('M01补修-2 风险任务有1条但消息集合为空：计数与处理目标一致且阻止退出', async () => {
+  const state = {
+    messages: [],
+    pendingJobs: [{ id: 'orphan', status: 'failed', persistence: 'memory' }],
+    records: new Map([['orphan', { blob: 'b', persistence: 'memory' }]])
+  }
+  assert.equal(collectAudioRisks(state.messages, state.pendingJobs, state.records).length, 1)
+  const h = exitHarness(state)
+  const r = await h.run()
+  assert.equal(r.ok, false)
+  assert.equal(r.initialCount, 1)
+  assert.equal(r.remaining.length, 1)
+  assert.deepEqual(h.calls.textOnly, [])
+})
+
+test('M01补修-3 服务器上传成功但草稿写入失败：不丢弃、不退出', async () => {
+  const state = reproState()
+  const h = exitHarness(state, { retrySaveReference: async () => false })
+  const r = await h.run()
+  assert.equal(r.ok, false)
+  assert.equal(r.remaining.length, 1)
+  assert.deepEqual(h.calls.textOnly, [])
+  assert.equal(state.records.has('a'), true)
+  assert.equal(state.messages[0].audioStatus, 'done')
+})
+
+test('M01补修-4 未关联消息的 pendingJob（即使已落本机）阻止退出', async () => {
+  const state = {
+    messages: [{ role: 'user', text: '普通文字' }],
+    pendingJobs: [{ id: 'orphan2', status: 'failed', persistence: 'indexeddb' }],
+    records: new Map()
+  }
+  const risks = collectAudioRisks(state.messages, state.pendingJobs, state.records)
+  assert.equal(risks.length, 1)
+  assert.equal(risks[0].action, 'blocked')
+  const r = await exitHarness(state).run()
+  assert.equal(r.ok, false)
+})
+
+test('M01补修-5 多种风险状态同时存在：逐类处理，未解决的阻止退出', async () => {
+  const state = {
+    messages: [
+      { role: 'user', audioJobId: 'f1', audioStatus: 'failed', audioPersist: 'memory', text: 'x' },
+      { role: 'user', audioJobId: 'u1', audioStatus: 'done', audioPersist: 'memory', audioRecordSaved: false, audio: 'u1.webm', text: 'y' },
+      { role: 'user', audioJobId: 'up1', audioStatus: 'failed', audioPersist: 'none', text: 'z' }
+    ],
+    pendingJobs: [
+      { id: 'f1', status: 'failed', persistence: 'memory' },
+      { id: 'u1', status: 'uploaded_pending_save', persistence: 'memory' },
+      { id: 'up1', status: 'uploading', persistence: 'none' },
+      { id: 'orphan', status: 'failed', persistence: 'memory' }
+    ],
+    records: new Map()
+  }
+  assert.equal(collectAudioRisks(state.messages, state.pendingJobs, state.records).length, 4)
+  const h = exitHarness(state, { isUploadActive: (risk) => risk.id === 'up1' })
+  const r = await h.run()
+  assert.equal(r.ok, false)
+  assert.deepEqual(h.calls.retrySave, ['u1'])
+  assert.deepEqual(h.calls.textOnly, ['f1'])
+  assert.deepEqual(r.remaining.map((x) => x.id).sort(), ['orphan', 'up1'])
+})
+
+test('M01补修-6 保存关联引用成功后允许退出（已落本机介质同样覆盖）', async () => {
+  const state = reproState()
+  state.messages[0].audioPersist = 'indexeddb'
+  state.pendingJobs[0].persistence = 'indexeddb'
+  state.records.get('a').persistence = 'indexeddb'
+  assert.equal(collectAudioRisks(state.messages, state.pendingJobs, state.records).length, 1)
+  const r = await exitHarness(state).run()
+  assert.equal(r.ok, true)
+  assert.equal(r.remaining.length, 0)
+})
+
+test('M01补修-7 持久化失败时不允许退出（仅保留文字写入失败）', async () => {
+  const state = {
+    messages: [{ role: 'user', audioJobId: 't1', audioStatus: 'failed', audioPersist: 'memory', text: 'x' }],
+    pendingJobs: [{ id: 't1', status: 'failed', persistence: 'memory' }],
+    records: new Map([['t1', { blob: 'b', persistence: 'memory' }]])
+  }
+  const h = exitHarness(state, { applyTextOnly: async () => false })
+  const r = await h.run()
+  assert.equal(r.ok, false)
+  assert.equal(r.remaining.length, 1)
+  assert.equal(state.records.has('t1'), true)
+  assert.equal(state.messages[0].audioStatus, 'failed')
+})
+
+test('M01补修-8 重试时不重复上传服务器已有音频', async () => {
+  const state = reproState()
+  let uploadCalls = 0
+  const h = exitHarness(state, {
+    retrySaveReference: async (risk) => {
+      // 与页面 retryAudio 一致：已有 uploaded.filename 时只补保存引用
+      if (!risk.uploadedFilename) uploadCalls += 1
+      risk.message.audioRecordSaved = true
+      state.pendingJobs = []
+      state.records.delete(risk.id)
+      return true
+    }
+  })
+  const r = await h.run()
+  assert.equal(r.ok, true)
+  assert.equal(uploadCalls, 0)
+})
+
+test('M01补修-9 处理前后风险任务数量一致性：initial = handled + remaining', async () => {
+  const state = reproState()
+  state.messages.push({ role: 'user', audioJobId: 'f9', audioStatus: 'failed', audioPersist: 'memory', text: 'x' })
+  state.pendingJobs.push({ id: 'f9', status: 'failed', persistence: 'memory' })
+  state.pendingJobs.push({ id: 'orphan9', status: 'failed', persistence: 'memory' })
+  const before = collectAudioRisks(state.messages, state.pendingJobs, state.records).length
+  const r = await exitHarness(state).run()
+  assert.equal(before, 3)
+  assert.equal(r.initialCount, before)
+  assert.equal(r.handled.length + r.remaining.length, before)
+})
+
+test('M01补修-10 结束采访与路由退出行为一致（同一决策函数、同一结果）', async () => {
+  const endState = reproState()
+  const leaveState = reproState()
+  const endResult = await exitHarness(endState).run()
+  const leaveResult = await exitHarness(leaveState).run()
+  assert.equal(endResult.ok, leaveResult.ok)
+  assert.equal(endResult.initialCount, leaveResult.initialCount)
+  assert.deepEqual(endResult.handled, leaveResult.handled)
+  // 失败场景同样一致：都不允许继续
+  const endFail = await exitHarness(reproState(), { retrySaveReference: async () => false }).run()
+  const leaveFail = await exitHarness(reproState(), { retrySaveReference: async () => false }).run()
+  assert.equal(endFail.ok, false)
+  assert.equal(leaveFail.ok, false)
+})
