@@ -673,7 +673,7 @@ test('原声仅处于内存时尝试退出：beforeunload 拦截、结束采访�
     await page.locator('.van-nav-bar__left').click()
     await page.locator('.van-dialog').waitFor({ state: 'visible', timeout: 5000 })
     const leaveText = await page.locator('.van-dialog').innerText()
-    assert.ok(leaveText.includes('有原声尚未可靠保存') && leaveText.includes('离开页面后可能丢失'), `离开路由时的确认信息：${leaveText}`)
+    assert.ok(leaveText.includes('有原声尚未可靠保存') && leaveText.includes('离开页面可能丢失'), `离开路由时的确认信息：${leaveText}`)
     await page.getByRole('button', { name: '留在本页' }).click()
     await page.locator('.van-dialog').waitFor({ state: 'hidden', timeout: 5000 })
     await page.waitForTimeout(300)
