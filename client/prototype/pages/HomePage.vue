@@ -1,5 +1,7 @@
 <template>
-  <div class="page home">
+  <!-- R51.1：桌面端（>=1024px）使用从 Muse 原始源码移植的首页；移动端首页在后续页面移植前保持现状 -->
+  <MuseDesktopHome v-if="isDesktop" />
+  <div v-else class="page home">
     <!-- 第一层：问候语 + 家庭名称 + 快捷操作 -->
     <section class="home-greet">
       <div class="home-greet__text">
@@ -189,8 +191,9 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import MuseDesktopHome from '../muse/MuseDesktopHome.vue'
 import Icon from '../components/Icon.vue'
 import MediaImage from '../components/MediaImage.vue'
 import AlbumCard from '../components/AlbumCard.vue'
@@ -201,6 +204,25 @@ import { daysUntil, formatDate, formatRelative, initials } from '../lib/format.j
 import { intlLocale, t } from '../i18n/index.js'
 
 const router = useRouter()
+
+/* 桌面视口（>=1024px）渲染 Muse 源码移植首页；移动端保持现有页面 */
+const isDesktop = ref(typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches)
+let desktopMq = null
+function onDesktopChange(event) {
+  isDesktop.value = event.matches
+}
+onMounted(() => {
+  if (typeof window === 'undefined' || !window.matchMedia) return
+  desktopMq = window.matchMedia('(min-width: 1024px)')
+  isDesktop.value = desktopMq.matches
+  if (desktopMq.addEventListener) desktopMq.addEventListener('change', onDesktopChange)
+  else if (desktopMq.addListener) desktopMq.addListener(onDesktopChange)
+})
+onUnmounted(() => {
+  if (!desktopMq) return
+  if (desktopMq.removeEventListener) desktopMq.removeEventListener('change', onDesktopChange)
+  else if (desktopMq.removeListener) desktopMq.removeListener(onDesktopChange)
+})
 
 const newAlbumOpen = ref(false)
 const viewerOpen = ref(false)

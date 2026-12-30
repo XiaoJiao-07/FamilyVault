@@ -4,6 +4,7 @@ import router from './router.js'
 import { t, setLocale, detectLocale, applyDocumentTitle } from './i18n/index.js'
 import './styles/tokens.css'
 import './styles/base.css'
+import './muse/muse-home.css'
 import { initTheme } from './lib/theme.js'
 initTheme()
 

@@ -1,5 +1,7 @@
 # Yingqin 视觉对比 R51
 
+> **方向变更（R51.1，2026-12-30）**：产品负责人已明确采用**源码级移植（A 方案）**，直接提取 Muse 原稿的 HTML/CSS/SVG 转为 Vue 组件。本文档记录的“以令牌/布局口径改造现有组件”对照方式及当时未产出截图的说明**已不再代表当前实现**；电脑端首页的源码移植、实测截图与差异见 `docs/design/YINGQIN_MUSE_HOME_PORT_R51_1.md`。本文档保留为历史记录。
+
 ## 方法
 - 原稿：Muse HTML（B方案电脑首页已通过为基准：白轻侧边栏、酒红Logo/选中、暖白内容、大留白、照片第一视觉）。
 - 移植：client/prototype（Vue3，真实API），令牌见 YINGQIN_DESIGN_TOKENS.md。

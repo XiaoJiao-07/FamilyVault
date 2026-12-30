@@ -1,5 +1,9 @@
 <template>
   <div class="shell">
+    <!-- R51.1 · 首页桌面视口使用 Muse 源码移植外壳；其余页面与移动端保持现有外壳 -->
+    <MuseDesktopShell v-if="museShell" />
+
+    <template v-else>
     <!-- ====================== 桌面端左侧导航（>=1024px） ====================== -->
     <aside class="sidebar" :aria-label="$t('nav.home')">
       <router-link to="/" class="side-brand" :aria-label="BRAND.brandName">
@@ -183,6 +187,7 @@
         <span>{{ $t(tab.label) }}</span>
       </router-link>
     </nav>
+    </template>
 
     <!-- 全局浮层 -->
     <SearchOverlay />
@@ -221,6 +226,7 @@ import { toast } from '../lib/toast.js'
 import { usePullToRefresh } from '../lib/pullRefresh.js'
 import { t } from '../i18n/index.js'
 import { theme, toggleTheme } from '../lib/theme.js'
+import MuseDesktopShell from '../muse/MuseDesktopShell.vue'
 const themeLabel = computed(() => theme.value === 'dark' ? '浅色主题' : '深色主题')
 
 const route = useRoute()
@@ -257,12 +263,14 @@ const isHome = computed(() => route.name === 'home')
 const userName = computed(() => state.user?.displayName || state.user?.username || '')
 const familyName = computed(() => state.family?.name || t('settings.family'))
 const roleLabel = computed(() => (state.role === 'owner' ? t('role.owner') : t('role.member')))
-
 /* 下拉刷新：仅移动端视口生效 */
-const isMobileViewport = ref(false)
+const isMobileViewport = ref(typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches)
 function updateViewport() {
   isMobileViewport.value = typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches
 }
+/* 首页 + 桌面视口才启用 Muse 外壳（移动端与其它页面在后续页面移植前保持现有外壳） */
+const museShell = computed(() => isHome.value && !isMobileViewport.value)
+
 const {
   distance: pullDistance,
   refreshing: pullRefreshing,
