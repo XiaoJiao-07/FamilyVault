@@ -1,0 +1,18 @@
+[PASS] MUSE-BOARDS Muse 原稿 view-dhome / view-mhome 严格 1:1 导出 — 桌面 1440x1024，手机 390x844
+[PASS] VIS-D-MAIN 电脑端 1440×1024 中文浅色首页截图与几何/素材核对
+[PASS] FN-SEARCH-D 电脑端顶栏搜索胶囊真实点击进 /search 并输入搜索
+[PASS] FN-ALBUM-D 电脑端相册入口（侧栏相册、封面打开相册、共享相册卡）真实点击
+[PASS] FN-AI-D 电脑端侧栏 AI 采访入口点击进 /interview（区分首页规划 AI 卡）
+[PASS] FN-DARK-D 电脑端顶栏深色模式切换、刷新持久化与恢复浅色
+[PASS] FN-EN-D 电脑端英文语言与长文本溢出检查（含临时 DOM 超长文本压力测试）
+[PASS] VIS-M-MAIN 手机端 390×844 中文浅色首页截图与几何/素材核对
+[PASS] FN-SEARCH-M 手机端顶栏搜索图标真实 tap 进 /search 并输入搜索
+[PASS] FN-ALBUM-M 手机端相册入口（首页共享相册卡 tap 与三快捷首卡 tap）
+[PASS] FN-AI-M 手机端底部 tab「采访」真实 tap 进 /interview
+[PASS] FN-DARK-M 手机端顶栏深色模式切换与无横向溢出验证
+[PASS] FN-EN-M 手机端英文语言与长文本无横向溢出检查
+[FAIL] UI-LOGOUT-ENTRY Muse 新版外壳/首页/我的页退出登录按钮可见性检查（如实单列） — 外壳退出控件=0、/about 页退出控件=0：Muse 安全退出 UI 入口未在 PR #17 交付（i18n 仅有 settings.logout 文案）
+   detail: {"uiEntryFound":false,"shellLogoutCount":0,"aboutLogoutCount":0,"aboutTextExcerpt":"Yingqin\n映亲\n陈\n陈家\n家庭创建者\n首页\n家庭相册\nAI 采访\n家庭故事\n家族图谱\n记忆地图\n时光胶囊\n家族年轮\n传家宝\n家庭档案\n记忆地点\n家庭成员\n\n即将推出\n\n智能回忆\n规划中\n回收站\n搜索\n搜索相册、照片或成员\n陈\n关于\n家\nFamilyVault\n\n版本 1.1.0 · 家庭共享版\n\n家庭空间\n家\n陈家\n\n6 位家人 · 你是创建者\n\n陈\n陈小觉\n创建者\n陈\n陈秀兰\n陈\n陈国安\n陈\n陈建国\n刘\n刘梅\n陈\n陈小雨\n家庭邀请码\nCE2YHZN5\n复制\n重置\n\n把邀请码发给家人，他们用自己账号在下方输入，就能和你共用同一份家史。\n\n加入\n已连接家庭云端\n立即同步\n关于应用\n\nFamilyVault 是一款开源的家庭记忆操作系统，帮助家庭记录和保存珍贵的家族故事、采访录音、家族图谱、记忆地图和传家宝。\n\n核心功能\nAI 采访\n智能引导，语音记录家族故事\n家族图谱\n可视化家族关系网络\n记忆地图\n标注家族迁徙轨迹\n时光胶囊\n给未来的人录一段话\n传家宝\n保存家传菜谱和手艺\n技术栈\nVue 3\nVant UI\nD3.js\nLeaflet\nPWA\nVite\n开发者\nGitHub\nXiaoJiao-07\n项目仓库\nFamilyVault\n反馈与建议\n\n如果您有任何问题或建议，欢迎通过 GitHub Issues 反馈。\n\n 前往 GitHub\n数据管理\n导出数据\n备份家族数据为 JS","aboutShot":"C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\pr17-evidence\\screens\\desktop-about-page.png"}
+[PASS] FN-LOGOUT 退出登录底层链路：会话 token 吊销、SPA 守卫跳 /login 与重新登录实测 — 底层退出接口吊销 token、SPA 回 /login 与重登录全部通过；但 Muse AppShell/首页/我的页 UI 退出按钮尚未交付（0 个可见入口）
+SUMMARY {"total":15,"pass":14,"fail":1}
+PR17_REVIEW_EXIT=1
