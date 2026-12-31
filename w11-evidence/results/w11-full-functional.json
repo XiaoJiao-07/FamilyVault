@@ -1,0 +1,206 @@
+{
+  "stage": "W11-FULL-FUNCTIONAL",
+  "base": "http://127.0.0.1:3290",
+  "timestamp": "2026-12-31T01:01:35.867Z",
+  "total": 9,
+  "pass": 9,
+  "results": [
+    {
+      "id": "F01-LOGIN-HOME-SHELL",
+      "pass": true,
+      "durationMs": 32225,
+      "detail": {
+        "ok": true,
+        "shell": 1,
+        "museHome": 1,
+        "vanTabbar": 0,
+        "sideLinks": 9,
+        "logoRectInfo": {
+          "bg": "#682337",
+          "rectPresent": true,
+          "box": 38
+        },
+        "heroInfo": {
+          "total": 7,
+          "loaded": 7
+        },
+        "menuVisible": true,
+        "menuItems": 4,
+        "bellDisabled": 1,
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "F02-ALBUM-FULL-LIFECYCLE",
+      "pass": true,
+      "durationMs": 21141,
+      "detail": {
+        "ok": true,
+        "seedCards": 9,
+        "albumIds": {
+          "main": 10,
+          "deleted": 11
+        },
+        "countAfterUpload": 2,
+        "descUpdated": true,
+        "selectedClearedAfterCover": true,
+        "countAfterDelete": 1,
+        "itemTrashRows": 1,
+        "countAfterRestore": 2,
+        "uiDeleteAlbumButtons": 0,
+        "albumDeleteApiStatus": 200,
+        "albumTrashHasIt": true,
+        "albumBackInGrid": 1,
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "F03-INTERVIEW-DRAFT-AUDIO-SAVE",
+      "pass": true,
+      "durationMs": 15264,
+      "detail": {
+        "ok": true,
+        "draftBannerText": "发现一段未完成的采访\nW11外婆648 · 3 条记录\n继续这段采访\n丢弃",
+        "bodyHasDraftText": true,
+        "unsavedRowsBeforeFinish": 0,
+        "historyCards": 6,
+        "audioCountDetail": 2,
+        "playCheck": {
+          "ok": true,
+          "currentTime": 0.460029,
+          "src": true
+        },
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "F04-STORIES-YEAR-EXPORT",
+      "pass": true,
+      "durationMs": 4183,
+      "detail": {
+        "ok": true,
+        "cardCount": 6,
+        "detailHasText": true,
+        "yearShown": true,
+        "exportFilename": "故事记录_W11外婆648.txt",
+        "exportBytes": 301,
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "F05-MEMORY-HUB-AND-MODULES",
+      "pass": true,
+      "durationMs": 27599,
+      "detail": {
+        "ok": true,
+        "memoryLinks": 9,
+        "memoryPlanned": 1,
+        "literalFixed": true,
+        "capsuleCreated": true,
+        "heirloomCreated": true,
+        "graphHasMember": true,
+        "placesAddAutoOpenedForm": 0,
+        "aiHonestHint": true,
+        "coordPicked": true,
+        "placeSaved": true,
+        "timelinePreview": "一条时间线，读懂一个家族\n把长辈讲的故事、成员的岁月、踏过的土地、传下的物件，按年份串成家族的来路\n全部\n口述实录\n人生大事\n记忆地点\n传家宝\n时光胶囊\n1968\n3 件\n人生大事\nW11小叔541出生\nW11小叔541\n人生大事\nW11小",
+        "searchResults": 15,
+        "mcBox": {
+          "w": 1174,
+          "h": 970
+        },
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "F06-ARCHIVE-SETTINGS-LOGOUT",
+      "pass": true,
+      "durationMs": 7663,
+      "detail": {
+        "ok": true,
+        "frameTextLen": 2335,
+        "archiveHtmlBytes": 15970,
+        "archiveFilename": "家族档案-20261231.html",
+        "pkgKeys": 7,
+        "settingsUser": "陈小觉",
+        "enTitle": "Settings",
+        "zhTitle": "设置",
+        "darkAttr": "dark",
+        "darkBg": "rgb(23, 20, 22)",
+        "lightAttr": "light",
+        "settingLinks": [
+          "/about",
+          "/about",
+          "/yingqin/memory",
+          "/yingqin/albums/trash",
+          "/archive",
+          "/about",
+          "/search"
+        ],
+        "localTokenCleared": true,
+        "oldTokenStatus": 401,
+        "reloginOk": true,
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "F07-REGISTER-FAMILY-SWITCH-ARCHIVE",
+      "pass": true,
+      "durationMs": 8194,
+      "detail": {
+        "ok": true,
+        "userA": "w11reg743648",
+        "famAName": "W11测试甲的家",
+        "famBName": "W11测试乙的家",
+        "famAId": 14,
+        "famBId": 15,
+        "afterJoinBFamilyId": 15,
+        "archiveCountAfterSwitch": 1,
+        "targetArchiveFound": true,
+        "uiRestoreArchiveButtons": 0,
+        "restoreApiStatus": 200,
+        "restoredToA": true,
+        "chenXiaojueFamilyStill": "陈家"
+      }
+    },
+    {
+      "id": "F08-CMD-RESTART-PERSISTENCE",
+      "pass": true,
+      "durationMs": 22352,
+      "detail": {
+        "ok": true,
+        "stopExit": 0,
+        "healthAfterStop": 0,
+        "startExit": 0,
+        "healthAfterStart": 200,
+        "healthFinal": 200,
+        "familyName": "陈家",
+        "meStatusBefore": 200,
+        "albumCountBeforeRestart": null,
+        "restoredAlbumPhotosAfterRestart": 2,
+        "storyStillThere": true,
+        "capsuleStillThere": true,
+        "heirloomStillThere": true,
+        "placeStillThere": true,
+        "audioAfterRestart": 2,
+        "stopTail": "SUCCESS: The process with PID 39436 (child process of PID 10048) has been terminated.\r\n[w10] 停止完成（进程存活检查=false，端口健康检查=false）。数据已保留在 C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\FamilyVault-w10-integration\\.w10-experience\\data。\n",
+        "startTail": "关已启用，跳过重新构建\n[w10] 检测到已有体验数据标记，跳过种子灌入，完整保留既有体验数据。\n\n[w10] 启动成功！访问地址：http://127.0.0.1:3290/\n[w10] 体验账号与使用说明（本地文件，不入库）：C:\\Users\\16560\\WorkBuddy\\2026-12-26-16-02-12\\FamilyVault-w10-integration\\.w10-experience\\START-INFO.txt\n\r\nIf you need the local demo login details, open .w10-experience\\START-INFO.txt\r\n",
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "F09-ISOLATED-IMPORT-AND-MEDIA-RESTORE",
+      "pass": true,
+      "durationMs": 12885,
+      "detail": {
+        "ok": true,
+        "backupApp": "FamilyVault",
+        "beforeImportHasAdded": true,
+        "importRestored": true,
+        "mediaBackupSuccess": true,
+        "mediaRestoreSuccess": true,
+        "mediaShaMatch": true
+      }
+    }
+  ]
+}
