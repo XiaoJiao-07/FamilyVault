@@ -49,6 +49,15 @@
 - AI 采访：`GET /api/interview/ai-status`、`POST /api/interview/opening`、`POST /api/interview/turn`；请求体 `interviewee` 只接受 `name / age / hometown / relationship`，`history` 每条为 `{ role: "ai" | "user", text }`，服务端做长度截断与清洗，前端不得依赖未清洗的原始输入。
 - 健康检查：`GET /api/health` 返回 `{ status: "ok", timestamp, version }`。
 
+## W18-A · 家庭采访发布（Schema v5 不变）
+
+- 复用 `family_data`，保留键 `yingqin.interview.v1.<UUID>`，一条完成的采访记录对应一条数据库行。通用 `/api/data` 全量/单键读取排除该命名空间，通用写入禁止修改；旧 `interview_sessions` 等键及旧表保持原样，不自动迁移。
+- 专用接口：`POST /api/yingqin/interviews` 创建，`GET /api/yingqin/interviews?page=1&pageSize=20&expectedFamilyId=...&expectedAccountId=...` 分页摘要，`GET /api/yingqin/interviews/:id` 查看详情，均要求登录与当前家庭 membership；读取也必须声明预期家庭及账号。发布请求需 JSON，声明数字类型的 expectedFamilyId、expectedAccountId、recordId、personId、topic、title、storyText、outline、turns、photoMediaIds，及显式 `shareConsent: "family-share-v1"`。
+- 发布者由服务端会话解析，人物资料来自当前家庭，原声必须是该发布账号上传并已登记的采访原声（媒体 ID、录音编号、SHA-256），照片必须属于当前家庭有效共享相册。保存仅存引用和服务器确认的文件名、摘要；媒体读取仍用 `/api/upload/sign` 签发、不持久化签名链接。原声上报时长仅供展示，未经音频解析验证。
+- `turns` 只接受 `{role: "prompt" | "response", text}`，response 可以增加 `mediaId、recordingId、durationSeconds`；至少一条家人回答或原声。原声重复引用拒绝；最多 200 条对话、40 个提纲、30 张照片，字段及总 UTF-8 字节受限。手写故事可以为空以支持仅有真实原声的记录。
+- 服务端写入 schema=1、familyId、authorId、personName、createdAt、source=manual-outline、sharing=family、requestHash（内部幂等校验，不返回）；同账号同 UUID 同内容重复提交返回同一记录，其他账号或不同内容复用 UUID 返回 409。真实持久化成功才返回 201，写盘失败回滚返回 503。
+- W18-A 仅提供显式发布后的家庭共享记录：不保存私有服务器草稿、不调用 AI、不提供编辑/撤回/删除或旧数据迁移；下一阶段接入 Muse 页面及完整引用播放、后续独立完善编辑和授权撤回。已上传原声的家庭共享权限仍遵循 W16，不因此成为私有文件。照片日后删除或物理介质损坏可能导致引用不可读，当前不保证媒体永久可用。
+
 ## 变更流程
 
 1. 在本文件登记字段变更与原因。

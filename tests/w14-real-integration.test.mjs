@@ -282,7 +282,7 @@ test('W15 actual frontend adapter against isolated production HTTP routes: album
   await foreign.api.logout()
 })
 
-test('W16 real interview original: consent, original bytes, repeat-safe upload, scoped library and revocation',async()=>{
+test('W16/W18 real interview original and family publication',async t=>{
   const password='W16-Audio-Pass123!'
   const newClient=async prefix=>{
     const api=createRealApiAdapter({baseUrl:base})
@@ -349,11 +349,76 @@ test('W16 real interview original: consent, original bytes, repeat-safe upload, 
   }
   const protectedBytes=await fetch(new URL(list.items[0].url,base))
   assert.deepEqual(Buffer.from(await protectedBytes.arrayBuffer()),wav)
+  await t.test('W18 explicit publication: exact original references, consent, account/family isolation, repeat-safe history',async()=>{
+    const ownerToken=owner.api.getToken(),memberToken=member.api.getToken(),outsideToken=outside.api.getToken()
+    const memberId=Number(member.snapshot.identity.account.id),outsideId=Number(outside.snapshot.identity.account.id)
+    const personResponse=await req('/api/yingqin/persons',{method:'POST',token:ownerToken,body:{displayName:'合成采访人物',gender:'male',birthDate:'1972-04-10'}})
+    assert.equal(personResponse.status,201)
+    const foreignPerson=await req('/api/yingqin/persons',{method:'POST',token:outsideToken,body:{displayName:'另一家庭人物'}})
+    assert.equal(foreignPerson.status,201)
+    const album=await owner.api.createSharedAlbum(fid,{name:'采访线索'})
+    const photo=await owner.api.uploadSharedImage(fid,new File([PNG],'w18-fixture.png',{type:'image/png'}))
+    await owner.api.attachSharedImage(fid,album.id,photo.id)
+    const recordId='e25e2e77-a8cc-41f7-b808-d9aaa086f4a1'
+    const record={recordId,personId:personResponse.body.data.id,topic:'合成主题',title:'合成故事',storyText:'仅用于自动化测试的文字。',
+      outline:['测试问题'],turns:[{role:'prompt',text:'测试问题'},{role:'response',text:'合成回答',mediaId:saved.id,recordingId:id,durationSeconds:1}],
+      photoMediaIds:[photo.id],shareConsent:'family-share-v1'}
+    const endpoint='/api/yingqin/interviews',raw={...record,expectedFamilyId:fid,expectedAccountId:accountId}
+    assert.equal((await req(endpoint,{method:'POST',body:raw})).status,401)
+    assert.equal((await req(endpoint,{method:'POST',token:ownerToken,body:{...raw,shareConsent:false}})).status,400)
+    assert.equal((await req(endpoint,{method:'POST',token:ownerToken,body:{...raw,expectedAccountId:memberId}})).status,409)
+    assert.equal((await req(endpoint,{method:'POST',token:ownerToken,body:{...raw,expectedFamilyId:outside.fid}})).status,409)
+    assert.equal((await req(endpoint,{method:'POST',token:ownerToken,body:{...raw,personId:foreignPerson.body.data.id}})).status,404)
+    assert.equal((await req(endpoint,{method:'POST',token:ownerToken,body:{...raw,turns:[{role:'response',text:'',mediaId:photo.id,recordingId:id}]}})).status,404)
+    assert.equal((await req(endpoint,{method:'POST',token:memberToken,body:{...raw,expectedAccountId:memberId}})).status,404)
+    assert.equal((await req(endpoint,{method:'POST',token:ownerToken,body:{...raw,photoMediaIds:[saved.id]}})).status,404)
+    assert.equal((await owner.api.listPublishedInterviews(fid)).pagination.total,0)
+    // Inject a write failure into the production persisted mutation, with only this isolated synthetic DB.
+    const {getDatabase}=await import('../server/src/models/database.js')
+    const {publishInterviewRecord}=await import('../server/src/services/yingqinInterviewRecords.js')
+    const sid=JSON.parse(Buffer.from(ownerToken.split('.')[1],'base64url').toString('utf8')).sid
+    const failed=publishInterviewRecord(await getDatabase(),{familyId:fid,userId:accountId,sessionId:sid,body:raw},{save:()=>{throw Error('simulated W18 write failure')}})
+    assert.equal(failed.status,503)
+    assert.equal((await owner.api.listPublishedInterviews(fid)).pagination.total,0)
+    const published=await owner.api.publishInterview(fid,record)
+    assert.equal(published.replayed,false)
+    assert.equal(published.record.personName,'合成采访人物')
+    assert.equal(published.record.turns[1].mediaId,saved.id)
+    assert.equal(published.record.turns[1].filename,saved.filename)
+    assert.equal(published.record.photos[0].mediaId,photo.id)
+    assert.equal(published.record.source,'manual-outline')
+    assert.equal(Object.hasOwn(published.record,'requestHash'),false)
+    const replay=await owner.api.publishInterview(fid,record)
+    assert.equal(replay.replayed,true)
+    assert.deepEqual(replay.record,published.record)
+    await assert.rejects(owner.api.publishInterview(fid,{...record,title:'不同内容'}),{status:409})
+    const memberRead=await member.api.getPublishedInterview(fid,recordId)
+    assert.deepEqual(memberRead,published.record)
+    assert.equal((await member.api.listPublishedInterviews(fid)).pagination.total,1)
+    assert.equal((await outside.api.listPublishedInterviews(outside.fid)).pagination.total,0)
+    await assert.rejects(outside.api.getPublishedInterview(outside.fid,recordId),{status:404})
+    await assert.rejects(outside.api.getPublishedInterview(fid,recordId),{code:'stale-scope'})
+    await assert.rejects(member.api.publishInterview(fid,record),{status:409})
+    const legacyKey='yingqin.interview.v1.'+recordId
+    assert.equal((await req('/api/data/'+legacyKey,{token:ownerToken})).status,404)
+    assert.equal((await req('/api/data/'+legacyKey,{method:'PUT',token:memberToken,body:{expectedFamilyId:fid,value:null}})).status,403)
+    const all=await req('/api/data',{token:ownerToken})
+    assert.equal(Object.hasOwn(all.body.data,legacyKey),false)
+    assert.equal((await req(endpoint,{token:ownerToken})).status,409)
+    assert.equal((await req(endpoint+'?expectedFamilyId='+outside.fid+'&expectedAccountId='+outsideId,{token:ownerToken})).status,409)
+    const sign=await req('/api/upload/sign?names='+encodeURIComponent(saved.filename),{token:memberToken})
+    const bytes=await fetch(new URL(sign.body.urls[saved.filename],base))
+    assert.equal(bytes.status,200)
+    assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),wav)
+    const foreignSign=await req('/api/upload/sign?names='+encodeURIComponent(saved.filename),{token:outsideToken})
+    assert.equal(Object.hasOwn(foreignSign.body.urls,saved.filename),false)
+  })
   const signed=list.items[0].url
   await owner.api.logout()
   assert.equal((await fetch(new URL(signed,base))).status,401)
   await owner.api.login({username:owner.username,password})
   await owner.api.bootstrap()
   assert.equal((await owner.api.listInterviewAudio(fid,{recordingId:id})).items[0].id,saved.id)
+  assert.equal((await owner.api.getPublishedInterview(fid,'e25e2e77-a8cc-41f7-b808-d9aaa086f4a1')).turns[1].mediaId,saved.id)
   await owner.api.logout();await member.api.logout();await outside.api.logout()
 })

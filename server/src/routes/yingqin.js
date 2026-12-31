@@ -10,6 +10,7 @@ import bcrypt from 'bcryptjs'
 import { createFamilyForUser, getDatabase, runPersistedMutation } from '../models/database.js'
 import { createAuthSession } from '../services/authSessions.js'
 import { createFamily } from '../services/familyJoin.js'
+import { publishInterviewRecord, readInterviewRecord, listInterviewRecords } from '../services/yingqinInterviewRecords.js'
 import { createAuthGuard, familyOf, publicUser, signAuthToken } from './auth.js'
 import {
   confirmSelfPersonLink,
@@ -206,6 +207,45 @@ export function createYingqinRouter(deps = {}) {
       return next()
     } catch (error) {
       return next(error)
+    }
+  })
+
+  // W18-A: explicit family publication, independent of AI and legacy client data keys.
+  function interviewReadScope(req,res,next){
+    res.set('Cache-Control','no-store')
+    if(req.query.expectedFamilyId!==String(req.w13.familyId)||req.query.expectedAccountId!==String(req.w13.userId)){
+      return res.status(409).json({success:false,reason:'interview-scope-changed',message:'当前账号或家庭已切换'})
+    }
+    next()
+  }
+  router.get('/interviews',interviewReadScope,(req,res)=>{
+    try{
+      const r=listInterviewRecords(req.db,{familyId:req.w13.familyId,
+        page:Number(req.query.page??1),pageSize:Number(req.query.pageSize??20)})
+      return res.status(r.status).json(r.body)
+    }catch(error){
+      console.error('interview record list failed:',error?.message)
+      return res.status(500).json({success:false,message:'读取采访记录失败'})
+    }
+  })
+  router.get('/interviews/:id',interviewReadScope,(req,res)=>{
+    try{
+      const r=readInterviewRecord(req.db,{familyId:req.w13.familyId,recordId:req.params.id})
+      return res.status(r.status).json(r.body)
+    }catch(error){
+      console.error('interview record read failed:',error?.message)
+      return res.status(500).json({success:false,message:'读取采访记录失败'})
+    }
+  })
+  router.post('/interviews',(req,res)=>{
+    res.set('Cache-Control','no-store')
+    if(!req.is('application/json'))return res.status(415).json({success:false,message:'采访发布必须使用 JSON'})
+    try{
+      const r=publishInterviewRecord(req.db,{familyId:req.w13.familyId,userId:req.w13.userId,sessionId:req.user.sid,body:req.body},persistence||{})
+      return res.status(r.status).json(r.body)
+    }catch(error){
+      console.error('interview publication failed:',error?.message)
+      return res.status(500).json({success:false,message:'采访发布失败，请保留草稿'})
     }
   })
 
