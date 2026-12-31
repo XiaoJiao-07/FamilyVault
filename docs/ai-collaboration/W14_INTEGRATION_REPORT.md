@@ -6,7 +6,7 @@
 | --- | --- |
 | 阶段 | W14 前后端统一整合与第一批真实业务接入 |
 | 分支 | `integration/w14-real-app`（独立整合分支，未改 `main`、未覆盖原开发分支） |
-| PR | 独立整合 Draft PR（分支 `integration/w14-real-app`，PR 编号与链接见交付说明） |
+| PR | #29（Draft，`https://github.com/XiaoJiao-07/FamilyVault/pull/29`） |
 | 来源基线 | Muse M13：PR #27 `094febbd418db9bb0dc37c510eb9b0af8d42a31e`；WorkBuddy W13.1：PR #28 `0463bc3b5457681111c489c80d1f3c73909158b4`；共同基础 `3ca686258cbea4647f883fe8e9b936399166e085` |
 | 整合点 | `8eb911dbe21b12a1785e687764f23136f95bf700`（无冲突合并 M13 + W13.1） |
 | 代码/测试/证据提交 | `8317f6e8f684f83ed03417488dcac893e86b7fcc` |
