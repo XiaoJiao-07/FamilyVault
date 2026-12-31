@@ -40,7 +40,7 @@ describe('M12.3 摄影素材', () => {
 describe('M12.3 溢出与 404 根因', () => {
   it('网格列使用 minmax(0,1fr)，无全局 overflow:hidden 掩盖', () => {
     expect(css).toContain('repeat(3,minmax(0,1fr))')
-    expect(css).toContain('grid-template-columns:minmax(0,1fr) 330px')
+    expect(css).toContain('grid-template-columns:minmax(0,1fr) 336px')
     expect(css).not.toMatch(/html,body\{[^}]*overflow:hidden/)
     expect(css).not.toMatch(/body\{[^}]*overflow-x:hidden/)
   })

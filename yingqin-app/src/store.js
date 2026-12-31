@@ -14,7 +14,7 @@ function load() {
         settings: { ...seed.settings, ...(parsed.settings || {}) },
         interviewDraft: parsed.interviewDraft ?? null,
         members: Array.isArray(parsed.members)?parsed.members.map(m=>{const sm=seed.members.find(x=>x.id===m.id);return sm&&!m.avatar?{...m,avatar:sm.avatar}:m}):seed.members,
-        aiChats: Array.isArray(parsed.aiChats)&&parsed.aiChats.length?parsed.aiChats:seed.aiChats,
+        aiChats: Array.isArray(parsed.aiChats)?parsed.aiChats:seed.aiChats,
         photos: Array.isArray(parsed.photos)?parsed.photos.map(ph=>{const sp=seed.photos.find(x=>x.id===ph.id);return sp&&(/^(https?:|photos\/)/.test(ph.src||'')||/\.svg$/.test(ph.src||''))?{...ph,src:sp.src}:ph}):seed.photos,
       }
     }
@@ -29,7 +29,7 @@ export const useStore = defineStore('yingqin', {
     photo: s => id => s.photos.find(p => p.id === id),
     member: s => id => s.members.find(m => m.id === id),
     album: s => id => s.albums.find(a => a.id === id),
-    coverPhoto: s => s.photos.find(p => p.id === s.family.coverPhotoId) || s.photos[0],
+    coverPhoto: s => s.photos.find(p => p.id === s.family.coverPhotoId) || s.photos[0] || null,
     unread: s => s.notifications.filter(n => !n.read).length,
   },
   actions: {
@@ -81,7 +81,15 @@ export const useStore = defineStore('yingqin', {
     },
     deletePhoto(id) {
       const i = this.photos.findIndex(p => p.id === id)
-      if (i >= 0) { this.trash.unshift({ ...this.photos[i], kind: '照片', deletedAt: '刚刚' }); this.photos.splice(i, 1); this.save() }
+      if (i < 0) return
+      this.trash.unshift({ ...this.photos[i], kind: '照片', deletedAt: '刚刚' })
+      this.photos.splice(i, 1)
+      // 封面引用同步清理：家庭封面落到下一张（无照片则清空），相册封面落到相册内下一张。
+      if (this.family.coverPhotoId === id) this.family.coverPhotoId = this.photos[0]?.id || ''
+      this.albums.forEach(a => {
+        if (a.cover === id) a.cover = this.photos.find(p => p.album === a.id)?.id || ''
+      })
+      this.save()
     },
     restoreTrash(id) {
       const i = this.trash.findIndex(t => t.id === id)

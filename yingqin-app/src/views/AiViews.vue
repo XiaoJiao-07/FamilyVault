@@ -105,6 +105,7 @@ export const AiToolView={setup(){const store=useStore(),route=useRoute(),router=
     result.value=s?`根据家庭故事《${s.title}》（${s.author}，${s.date}）：${s.body.slice(0,120)}…（示例回答，只引用本机故事，不编造未记录的内容）`:'家庭故事里还没有相关记录，先去采访家人吧。'
     if(s)hits.value=[store.photo(s.cover)].filter(Boolean)}
    else if(id==='organize'){const raw=q||store.stories.map(s=>s.body).join('\n')
+    if(!raw.trim()){result.value='还没有可整理的记录：粘贴一段零散记录，或先通过 AI 采访留下故事。';busy.value=false;return}
     const lines=raw.split(/\n|。/).map(x=>x.trim()).filter(Boolean)
     result.value=`整理草稿（示例）：\n标题建议：《${lines[0]?.slice(0,14)||'一段家庭记忆'}》\n正文：${lines.join('。')}。\n共整理 ${lines.length} 句，可保存为家庭故事后继续编辑。`}
    else if(id==='album'){hits.value=q?matchPhotos(q):store.photos.slice(0,6)
@@ -117,8 +118,9 @@ export const AiToolView={setup(){const store=useStore(),route=useRoute(),router=
    else if(id==='restore'){const p=store.photo(pickId.value);hits.value=p?[p]:[]
     result.value=p?`已对《${p.title}》（${p.date}）生成修复示例：下方左侧为原图、右侧为提亮去黄后的预览效果。真实修复需接入模型，当前不上传照片。`:'请先选择一张照片。'}
    else if(id==='people'){const m=store.members.find(x=>q&&x.name.includes(q))||store.members[0]
-    hits.value=store.photos.filter(p=>p.members.includes(m.id))
-    result.value=`人物整理示例：${m.name}（${m.relation}）出现在 ${hits.value.length} 张照片中：${hits.value.map(p=>p.title).join('、')||'暂无'}。相关故事 ${store.stories.filter(s=>s.members.includes(m.id)).length} 篇。`}
+    if(!m){hits.value=[];result.value='还没有家人，先在「我的家人」添加成员，再来整理人物与事件。'}
+    else{hits.value=store.photos.filter(p=>(p.members||[]).includes(m.id))
+    result.value=`人物整理示例：${m.name}（${m.relation}）出现在 ${hits.value.length} 张照片中：${hits.value.map(p=>p.title).join('、')||'暂无'}。相关故事 ${store.stories.filter(s=>(s.members||[]).includes(m.id)).length} 篇。`}}
    else result.value=`「${tool.value[1]}」示例结果已按输入「${q||'默认'}」生成。真实能力接入后，这里会显示家人授权范围内的数据处理结果。`
   },600)}
  function saveOrganized(){const body=result.value.replace(/^整理草稿（示例）：\n标题建议：《[^》]*》\n正文：/,'').replace(/\n共整理.*$/,'')
@@ -147,9 +149,9 @@ export const AiToolView={setup(){const store=useStore(),route=useRoute(),router=
 export const InterviewView={setup(){const store=useStore(),route=useRoute(),router=useRouter()
  const topics=['年轻时的工作','童年的家','第一次远行','结婚那一年','最难忘的一顿饭','老房子的故事']
  const defaultOutline=['那时候，您每天的生活是什么样的？','有没有一件小事，到现在还记得很清楚？','当时身边最重要的人是谁？','如果能对年轻时的自己说一句话，您会说什么？']
- const step=ref('choose'),memberId=ref(route.query.member||'m1'),topic=ref('年轻时的工作'),customTopic=ref('')
+ const step=ref('choose'),memberId=ref(store.member(route.query.member)?route.query.member:(store.members.find(m=>m.kind!=='deceased')?.id||'')),topic=ref('年轻时的工作'),customTopic=ref('')
  const showCustomMember=ref(false),cm=ref({name:'',relation:'',bio:''})
- const photoIds=ref(route.query.photo?[route.query.photo]:[]),mode=ref('outline'),outline=ref([...defaultOutline]),newQ=ref('')
+ const photoIds=ref(route.query.photo&&store.photo(route.query.photo)?[route.query.photo]:[]),mode=ref('outline'),outline=ref([...defaultOutline]),newQ=ref('')
  const turns=ref([]),draftText=ref(''),savedStory=ref(null),viewer=ref(-1)
  const recState=ref('idle'),seconds=ref(0),timer=ref(null),rerecIdx=ref(-1),playingIdx=ref(-1)
  const failSim=ref(false),failedOnce=ref(false),organizeError=ref(''),busy=ref(false)
@@ -161,7 +163,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   const d={memberId:memberId.value,topic:topic.value,customTopic:customTopic.value,photoIds:[...photoIds.value],mode:mode.value,outline:[...outline.value],turns:JSON.parse(JSON.stringify(turns.value)),step:step.value,orgTitle:orgTitle.value,orgBody:orgBody.value,draftText:draftText.value,updatedAt:new Date().toISOString()};try{if(store.setInterviewDraft)store.setInterviewDraft(d);else{store.interviewDraft=d;store.save()}}catch(e){}}
  watch([memberId,topic,customTopic,photoIds,mode,outline,turns,step,orgTitle,orgBody,draftText],persistDraft,{deep:true})
  function restoreDraft(){const d=pendingDraft.value;if(!d)return
-  memberId.value=d.memberId||memberId.value;topic.value=d.topic||topic.value;photoIds.value=d.photoIds||[]
+  memberId.value=store.member(d.memberId)?d.memberId:(store.members.find(m=>m.kind!=='deceased')?.id||'');topic.value=d.topic||topic.value;photoIds.value=(d.photoIds||[]).filter(id=>store.photo(id))
   mode.value=d.mode||'outline';outline.value=d.outline?.length?d.outline:[...defaultOutline];turns.value=d.turns||[]
   customTopic.value=d.customTopic||'';orgTitle.value=d.orgTitle||'';orgBody.value=d.orgBody||'';draftText.value=d.draftText||''
   step.value=['choose','talk','organize'].includes(d.step)?d.step:(turns.value.length?'talk':'choose')
@@ -179,7 +181,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   if(last&&/供销社|工作|上班/.test(last.text))return '在供销社那几年，哪位同事或顾客让您印象最深？'
   if(last&&/吃|饭|饺子/.test(last.text))return '那顿饭是谁做的？现在家里还会做这道菜吗？'
   return ['您刚才提到的这件事，当时家里其他人是什么反应？','这件事对您后来的生活有什么影响？','如果把这段经历讲给小辈听，您最想让他们记住什么？'][asked%3]}
- function start(){if(!memberId.value)return store.say('请先选择采访对象')
+ function start(){if(!store.member(memberId.value))return store.say('请先选择采访对象')
   if(customTopic.value.trim())topic.value=customTopic.value.trim()
   step.value='talk'
   if(!turns.value.length)turns.value=[{who:'ai',text:`${member.value.name}，我们聊聊「${topic.value}」吧。${mode.value==='outline'?outline.value[0]:'先从您最想讲的一件小事开始，好吗？'}`}]
@@ -224,6 +226,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    h('button',{class:'btn ghost',onClick:()=>step.value='history'},'采访历史')]),
   draftBanner(),
   step.value==='choose'?h('div',null,[h('h2','1. 选择采访对象'),
+   store.members.filter(m=>m.kind!=='deceased').length?null:h('p',{class:'sub'},'还没有家人，可以先添加一位自定义采访对象，或去「我的家人」添加成员。'),
    h('div',{class:'grid g4'},store.members.filter(m=>m.kind!=='deceased').map(m=>h('button',{key:m.id,class:'card',style:'text-align:left;outline:'+(memberId.value===m.id?'2px solid var(--burgundy)':'none'),onClick:()=>memberId.value=m.id},
     [m.avatar?h(SafeImg,{src:m.avatar,alt:m.name,style:'width:42px;height:42px;border-radius:50%;object-fit:cover;margin:0 auto'}):h('span',{class:'avatar'},m.name.slice(-1)),h('h3',{style:'margin-top:8px'},m.name),h('p',{class:'sub'},m.relation+(m.bio?' · '+m.bio:''))]))),
    h('button',{class:'btn ghost',style:'margin-top:12px',onClick:()=>showCustomMember.value=!showCustomMember.value},showCustomMember.value?'收起自定义对象':'＋ 自定义采访对象'),
@@ -235,7 +238,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    h('h2','2. 选择采访主题'),chipRow(topics,topic.value,t=>{topic.value=t;customTopic.value=''}),
    field('或自定义主题',inp(customTopic.value,v=>{customTopic.value=v;if(v.trim())topic.value=v.trim()},'例如：老街的供销社')),
    h('h2','3. 选择老照片作为线索（可多选）'),h('p',{class:'sub'},`已选 ${photoIds.value.length} 张，采访时可随时点开看，保存故事时第一张作封面。`),
-   photoGrid(store.photos,photoIds.value,togglePhoto),
+   store.photos.length?photoGrid(store.photos,photoIds.value,togglePhoto):h('p',{class:'sub'},'还没有照片，可跳过这一步直接采访。'),
    h('h2','4. 采访模式'),chipRow(['提纲模式','智能追问模式'],mode.value==='outline'?'提纲模式':'智能追问模式',t=>mode.value=t==='提纲模式'?'outline':'smart'),
    mode.value==='outline'?h('div',{class:'card',style:'max-width:760px'},[h('h3','采访提纲（可编辑）'),
     ...outline.value.map((q,i)=>h('div',{key:i,class:'row',style:'margin-bottom:8px'},[h('span',{class:'muted'},(i+1)+'.'),

@@ -59,7 +59,7 @@ export const MapView={setup(){const store=useStore(),router=useRouter()
   viewer.value>=0&&selPlace.value?h(PhotoViewer,{photos:(selPlace.value.photos||[]).map(id=>store.photo(id)).filter(Boolean),index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
 export const CapsulesView={setup(){const store=useStore()
  const show=ref(false),editingId=ref(''),expanded=ref(''),err=ref('')
- const form=ref({title:'',to:'m6',openDate:'2030-01-01',body:'',photos:[]})
+ const form=ref({title:'',to:'',openDate:'2030-01-01',body:'',photos:[]})
  function openForm(c){editingId.value=c?c.id:'';err.value=''
   form.value=c?{title:c.title,to:c.to,openDate:c.openDate,body:c.body,photos:[...(c.photos||[])]}:{title:'',to:store.members[0]?.id||'',openDate:'2030-01-01',body:'',photos:[]};show.value=true}
  function save(){err.value=''
