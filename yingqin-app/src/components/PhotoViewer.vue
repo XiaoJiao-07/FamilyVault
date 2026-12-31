@@ -169,11 +169,13 @@ const canRemove = computed(() => {
 })
 let removalTarget = null
 
-const i = ref(Math.min(Math.max(props.index, 0), Math.max(props.photos.length - 1, 0)))
+const selectedId = ref(props.photos[Math.min(Math.max(props.index, 0), Math.max(props.photos.length - 1, 0))]?.id ?? null)
+const i = computed(() => props.photos.findIndex(p=>p.id===selectedId.value))
 const ts = ref(0)
 const menuOpen = ref(false)
 const panel = ref('') // '' | album | edit | story | delete
-const photo = computed(() => props.photos[i.value] || props.photos[0] || null)
+const photo = computed(() => i.value >= 0 ? props.photos[i.value] : null)
+watch(()=>props.photos.map(p=>p.id),ids=>{if(!ids.includes(selectedId.value))emit('close')})
 const memberNames = computed(() =>
   (photo.value?.members || []).map((id) => store.member(id)?.name).filter(Boolean).join('、'))
 const isVideo = computed(() => {
@@ -202,8 +204,8 @@ watch(() => [photo.value?.id, photo.value?.src, isVideo.value], async () => {
 }, { immediate: true })
 onUnmounted(() => { if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl) })
 
-function prev() { if (props.photos.length) i.value = (i.value - 1 + props.photos.length) % props.photos.length }
-function next() { if (props.photos.length) i.value = (i.value + 1) % props.photos.length }
+function prev() { if (!savingAssociation.value && props.photos.length && i.value>=0) selectedId.value=props.photos[(i.value - 1 + props.photos.length) % props.photos.length].id }
+function next() { if (!savingAssociation.value && props.photos.length && i.value>=0) selectedId.value=props.photos[(i.value + 1) % props.photos.length].id }
 function swipe(e) {
   const dx = e.changedTouches[0].clientX - ts.value
   if (dx > 40) prev()
@@ -224,7 +226,7 @@ function key(e) {
 }
 onMounted(() => addEventListener('keydown', key))
 onUnmounted(() => removeEventListener('keydown', key))
-watch(i, () => { menuOpen.value = false; panel.value = '' })
+watch(selectedId, () => { menuOpen.value = false; panel.value = ''; removalTarget=null })
 
 function run(fn) { menuOpen.value = false; fn() }
 function openPanel(name) {
@@ -327,9 +329,11 @@ function confirmStory() {
 
 async function download() {
   const p = photo.value
+  if(!p)return
   let url = null
   try { url = await resolveSrc(p.src) } catch (e) { url = null }
-  if (!url) { store.say('文件在本机未找到，无法下载'); return }
+  if(store.mode==='real' && (openedScope!==store.draftScope || photo.value?.id!==p.id)) { if(url?.startsWith('blob:'))URL.revokeObjectURL(url);return }
+  if (!url) { store.say(store.mode==='real'?'原图链接暂不可用，请刷新相册':'文件在本机未找到，无法下载'); return }
   const ext = (p.mime && p.mime.split('/')[1]) || (isVideo.value ? 'mp4' : 'jpg')
   const a = document.createElement('a')
   a.href = url
