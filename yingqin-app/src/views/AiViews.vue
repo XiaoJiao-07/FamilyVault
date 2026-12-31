@@ -150,7 +150,7 @@ export const AiToolView={setup(){const store=useStore(),route=useRoute(),router=
   viewer.value>=0&&hits.value.length?h(PhotoViewer,{photos:hits.value,index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
 export const InterviewView={setup(){const store=useStore(),route=useRoute(),router=useRouter()
  const real=store.mode==='real'
- const recordingActive=ref(false),playingUrl=ref('')
+ const recordingActive=ref(false),playingUrl=ref(''),asrBusy=ref('')
  let playbackSeq=0
  const openedScope=real?store.draftScope:null
  const staleDraftScope=()=>store.mode==='real'&&(!openedScope||openedScope!==store.draftScope)
@@ -238,6 +238,27 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   }
   playingIdx.value=playingIdx.value===i?-1:i
   if(playingIdx.value===i)setTimeout(()=>{if(playingIdx.value===i)playingIdx.value=-1},3000)}
+ function requestTranscript(t){
+  if(!real||!t.audio||!t.recordingId||!t.mediaId||asrBusy.value||staleDraftScope())return
+  const id=t.recordingId,mediaId=t.mediaId
+  store.ask({title:'授权本段原声语音识别？',body:'确认受访者同意将本段已保存的录音发送给服务器配置的语音识别服务（可能由第三方运营）。识别文字仅供核对，可能存在方言误识别；不会自动覆盖手写内容或修改原声。',ok:'同意并转写',onOk:async()=>{
+   if(disposed||staleDraftScope()||asrBusy.value||!turns.value.includes(t)||t.recordingId!==id||t.mediaId!==mediaId)return
+   asrBusy.value=id
+   try{
+    const result=await getRealClient().transcribeInterviewAudio(store.realIdentity.family.id,mediaId,id,{consent:true})
+    if(disposed||staleDraftScope()||!turns.value.includes(t))return
+    t.asrCandidate=result.text;t.asrProvider=result.provider;t.asrStatus=result.status
+    if(!persistDraft())store.say('识别结果暂存在当前页面，草稿保存失败，请及时复制')
+    else store.say(result.status==='empty'?'没有识别到清晰文字，原声已保留':'转写完成，请核对后采用')
+   }catch(error){if(!disposed&&!staleDraftScope()&&turns.value.includes(t))store.say(error?.message||'转写失败，原声已保留')}
+   finally{if(!disposed)asrBusy.value=''}
+  }})
+ }
+ function applyTranscript(t){
+  if(!real||staleDraftScope()||!turns.value.includes(t)||!t.asrCandidate||String(t.text||'').trim())return
+  t.text=t.asrCandidate;t.asrReviewed=true
+  if(!persistDraft())store.say('文字已填入，草稿保存失败，请重试')
+ }
  function finish(){if(recordingActive.value)return store.say('请先保存或放弃当前原声');if(busy.value)return;cancelRec();busy.value=true;organizeError.value=''
   organizeTimer=setTimeout(()=>{if(disposed||staleDraftScope())return;busy.value=false
    if(failSim.value&&!failedOnce.value){failedOnce.value=true;organizeError.value='整理失败（模拟）：网络中断，草稿已保留在本机。可以重试，内容不会丢失。';step.value='organize';if(!persistDraft())store.say('草稿保存失败，已保留当前编辑内容，请重试');return}
@@ -340,8 +361,15 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
       t.who==='family'?h('div',{class:'row',style:'margin-top:8px;flex-wrap:wrap'},[
        t.audio?h('button',{class:'btn soft',onClick:()=>playTurn(i)},real?(playingIdx.value===i?'收起原声':'▶ 获取原声'):(playingIdx.value===i?'⏸ 播放中…（模拟）':'▶ 播放原声（模拟）')):null,
        real&&t.audio&&playingIdx.value===i&&playingUrl.value?h('audio',{key:playingUrl.value,src:playingUrl.value,controls:true,autoplay:true,style:'width:100%'}):null,
+       real&&t.audio&&t.recordingId&&t.mediaId?h('button',{class:'btn ghost',disabled:!!asrBusy.value||recordingActive.value,onClick:()=>requestTranscript(t)},asrBusy.value===t.recordingId?'识别中…':t.asrCandidate?'重新转写':'语音转写'):null,
        t.audio&&!real?h('button',{class:'btn ghost',onClick:()=>startRec(i)},'重新录制这一段'):null,
-       h('button',{class:'btn ghost',disabled:recordingActive.value,onClick:()=>{playbackSeq++;playingIdx.value=-1;playingUrl.value='';turns.value.splice(i,1);persistDraft()}},real&&t.audio?'移除草稿引用（原声保留）':'删除这条')]):null])])),
+       h('button',{class:'btn ghost',disabled:recordingActive.value||asrBusy.value===t.recordingId,onClick:()=>{playbackSeq++;playingIdx.value=-1;playingUrl.value='';turns.value.splice(i,1);persistDraft()}},real&&t.audio?'移除草稿引用（原声保留）':'删除这条')]):null,
+      real&&t.audio&&t.asrCandidate?h('div',{class:'card',style:'margin-top:10px'},[
+       h('p',{class:'sub'},'机器转写候选（未经人工核对，不代表准确原话）'),
+       h('textarea',{class:'input',rows:3,readonly:true,value:t.asrCandidate,'aria-label':'机器转写候选'}),
+       h('button',{class:'btn soft',disabled:!!String(t.text||'').trim(),onClick:()=>applyTranscript(t)},'采用到空白回答'),
+       String(t.text||'').trim()?h('p',{class:'muted'},'已有回答不会被覆盖；可手动核对和编辑。'):null
+      ]):real&&t.asrStatus==='empty'?h('p',{class:'sub'},'未识别到清晰文字，请试听原声或手动填写。'):null])])),
    real?h(InterviewOriginal,{library:true,onActive:v=>recordingActive.value=v,onSaved:record=>{if(staleDraftScope())return;turns.value.push({who:'family',text:'',audio:true,...record});if(!persistDraft())store.say('原声已保存，文字草稿写入失败；可从原声列表找回')}}):h('button',{class:'rec'+(recState.value==='recording'?' on':''),onClick:()=>recState.value==='idle'?startRec():recState.value==='recording'?pauseRec():resumeRec(),'aria-label':'录音'},
     h(Icon,{name:recState.value==='recording'?'pause':'mic',size:36})),
    !real?h('p',{style:'text-align:center'},recState.value==='recording'?`录音中 ${seconds.value} 秒 · 点大按钮暂停`
