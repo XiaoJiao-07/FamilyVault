@@ -147,6 +147,9 @@ export const AiToolView={setup(){const store=useStore(),route=useRoute(),router=
      h('button',{class:'btn ghost',onClick:()=>router.push('/ai/interview')},'发起 AI 采访')])]):null]),
   viewer.value>=0&&hits.value.length?h(PhotoViewer,{photos:hits.value,index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
 export const InterviewView={setup(){const store=useStore(),route=useRoute(),router=useRouter()
+ const openedScope=store.mode==='real'?store.draftScope:null
+ const staleDraftScope=()=>store.mode==='real'&&(!openedScope||openedScope!==store.draftScope)
+ const writeDraft=d=>store.mode==='real'?store.setInterviewDraft(d,openedScope):store.setInterviewDraft(d)
  const topics=['年轻时的工作','童年的家','第一次远行','结婚那一年','最难忘的一顿饭','老房子的故事']
  const defaultOutline=['那时候，您每天的生活是什么样的？','有没有一件小事，到现在还记得很清楚？','当时身边最重要的人是谁？','如果能对年轻时的自己说一句话，您会说什么？']
  const step=ref('choose'),memberId=ref(store.member(route.query.member)?route.query.member:(store.members.find(m=>m.kind!=='deceased')?.id||'')),topic=ref('年轻时的工作'),customTopic=ref('')
@@ -156,16 +159,17 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
  const recState=ref('idle'),seconds=ref(0),timer=ref(null),rerecIdx=ref(-1),playingIdx=ref(-1)
  const failSim=ref(false),failedOnce=ref(false),organizeError=ref(''),busy=ref(false)
  const orgTitle=ref(''),orgBody=ref(''),expanded=ref('')
- const pendingDraft=ref(store.interviewDraft&&((store.interviewDraft.turns||[]).length||store.interviewDraft.orgTitle||store.interviewDraft.orgBody)?store.interviewDraft:null)
+ const pendingDraft=ref(store.interviewDraft&&((store.interviewDraft.turns||[]).length||store.interviewDraft.orgTitle||store.interviewDraft.orgBody||store.interviewDraft.draftText)?store.interviewDraft:null)
  const member=computed(()=>store.member(memberId.value)||{name:'家人',relation:''})
  const selPhotos=computed(()=>photoIds.value.map(id=>store.photo(id)).filter(Boolean))
  // 返回真实保存结果：存储失败不得对外提示成功，也不得自动退出或清除编辑内容
  function persistDraft(){
+  if(staleDraftScope())return false
   if(pendingDraft.value||step.value==='done'||step.value==='history')return true
   if(!turns.value.length&&!orgTitle.value&&!orgBody.value&&!draftText.value.trim())return true // 无内容不落草稿（放弃后不复活）
   const d={memberId:memberId.value,topic:topic.value,customTopic:customTopic.value,photoIds:[...photoIds.value],mode:mode.value,outline:[...outline.value],turns:JSON.parse(JSON.stringify(turns.value)),step:step.value,orgTitle:orgTitle.value,orgBody:orgBody.value,draftText:draftText.value,recording:recState.value==='idle'?null:{state:recState.value==='recording'?'paused':recState.value,seconds:seconds.value,rerecIdx:rerecIdx.value},updatedAt:new Date().toISOString()}
   try{
-   if(store.setInterviewDraft)return store.setInterviewDraft(d)!==false
+   if(store.setInterviewDraft)return writeDraft(d)!==false
    store.interviewDraft=d;return store.save()!==false
   }catch(e){return false}
  }
@@ -179,7 +183,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   pendingDraft.value=null;persistDraft();store.say(step.value==='organize'?'草稿已恢复到整理页面，未保存的编辑都在':'草稿已恢复')}
  function discardDraft(){
   try{
-   const ok=store.setInterviewDraft?store.setInterviewDraft(null)!==false:(store.interviewDraft=null,store.save()!==false)
+   const ok=store.setInterviewDraft?writeDraft(null)!==false:(store.interviewDraft=null,store.save()!==false)
    if(!ok){store.say('草稿清除失败，已保留当前内容，请重试');return}
    pendingDraft.value=null;store.say('草稿已丢弃')
   }catch(e){store.say('草稿清除失败，已保留当前内容，请重试')}
@@ -232,7 +236,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   const interview=store.addInterview({id:nid('i'),member:memberId.value,topic:topic.value,date:s.date,status:'已整理（模拟）',summary:orgBody.value.slice(0,60)+'…',storyId:s.id,turns:JSON.parse(JSON.stringify(turns.value)),photoIds:[...photoIds.value]})
   if(!interview){store.stories=store.stories.filter(x=>x.id!==s.id);organizeError.value='保存失败：存储空间不足或不可用，编辑内容与草稿已保留，请重试。';store.say('保存失败，请重试');return}
   savedStory.value=s;step.value='done';turns.value=[]
-  try{if(store.setInterviewDraft)store.setInterviewDraft(null);else{store.interviewDraft=null;store.save()}}catch(e){}}
+  try{if(store.setInterviewDraft)writeDraft(null);else{store.interviewDraft=null;store.save()}}catch(e){}}
  function delInterview(i){store.ask({title:'删除这条采访记录？',body:`${store.member(i.member)?.name||''} · ${i.topic}，删除后不可恢复（已保存的故事不受影响）。`,ok:'删除',
   onOk:()=>{store.interviews=store.interviews.filter(x=>x.id!==i.id);store.save();store.say('采访记录已删除')}})}
  // ---- 采访生命周期：退出机制 ----
@@ -250,23 +254,23 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   cancelRec();const prev={turns:turns.value,orgTitle:orgTitle.value,orgBody:orgBody.value,draftText:draftText.value,pendingDraft:pendingDraft.value}
   turns.value=[];orgTitle.value='';orgBody.value='';draftText.value='';pendingDraft.value=null
   let ok=true
-  try{ok=store.setInterviewDraft?store.setInterviewDraft(null)!==false:(store.interviewDraft=null,store.save()!==false)}catch(e){ok=false}
+  try{ok=store.setInterviewDraft?writeDraft(null)!==false:(store.interviewDraft=null,store.save()!==false)}catch(e){ok=false}
   if(!ok){turns.value=prev.turns;orgTitle.value=prev.orgTitle;orgBody.value=prev.orgBody;draftText.value=prev.draftText;pendingDraft.value=prev.pendingDraft;store.say('清除草稿失败，已保留当前内容，请重试');return}
   store.say('已放弃本次采访');exitToAi()}})}
  function pauseInterview(){if(recState.value==='recording')pauseRec();if(persistDraft())store.say('采访已暂停，草稿已保存到本机');else store.say('草稿保存失败，已保留当前编辑内容，请重试')}
  function againInterview(){turns.value=[];orgTitle.value='';orgBody.value='';draftText.value='';savedStory.value=null;step.value='choose'}
  // 浏览器返回 / 移动端返回 / 点其他导航：录音、转写整理、保存中先确认，未保存内容先落草稿
  onBeforeRouteLeave(to=>{
-  if(leaveBypass||step.value==='done'||step.value==='history'||step.value==='choose')return true
+  if(staleDraftScope()||leaveBypass||step.value==='done'||step.value==='history'||pendingDraft.value)return true
   if(recState.value!=='idle'||busy.value){
    store.ask({title:'采访还没结束',body:(recState.value!=='idle'?'正在录音中。':'正在整理中。')+'离开前先保存草稿，内容不会丢失；也可以留下来继续采访。',ok:'保存草稿并退出',onOk:()=>{
     if(recState.value==='recording')pauseRec()
     if(!persistDraft()){store.say('草稿保存失败：已保留当前编辑内容，请重试');return}
     leaveBypass=true;router.push(to.fullPath)}})
    return false}
-  if(hasContent()&&!persistDraft())store.say('草稿保存失败：已保留当前编辑内容，请重试')
+  if(hasContent()&&!persistDraft()){store.say('草稿保存失败：已保留当前编辑内容，请重试');return false}
   return true})
- const beforeUnload=e=>{if(recState.value!=='idle'||busy.value){e.preventDefault();e.returnValue='采访还没结束，确定要离开吗？'}}
+ const beforeUnload=e=>{if(!staleDraftScope()&&(recState.value!=='idle'||busy.value||(hasContent()&&!persistDraft()))){e.preventDefault();e.returnValue='采访还没结束，确定要离开吗？'}}
  onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
  onUnmounted(()=>{clearInterval(timer.value);window.removeEventListener('beforeunload',beforeUnload)})
  const draftBanner=()=>pendingDraft.value?h('div',{class:'card',style:'margin:16px 0;border:2px solid var(--gold)'},[
