@@ -2,6 +2,7 @@
 import { ref, computed, h, onUnmounted } from 'vue'; import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'; import SafeImg from '../components/SafeImg.vue'; import PhotoViewer from '../components/PhotoViewer.vue'
 import { useStore, nid } from '../store.js'
+import { PublishedInterviewList, PublishedInterviewDetail } from '../components/PublishedInterviews.js'
 const head=(t,s)=>h('div',null,[h('h1',t),h('p',{class:'sub'},s)])
 const field=(label,node)=>h('label',{class:'f'},[h('span',label),node])
 const inp=(v,set,ph='',type='text')=>h('input',{class:'input',type,value:v,placeholder:ph,onInput:e=>set(e.target.value)})
@@ -278,6 +279,7 @@ export const ArchiveView={setup(){const store=useStore(),router=useRouter()
       h('button',{class:'btn ghost','aria-label':'更多操作',onClick:()=>openForm(a)},'编辑')])])))
     :h('div',{class:'empty'},'这个分类下还没有档案，点「添加档案」收进来。')])])])}}
 export const StoriesView={setup(){const store=useStore(),router=useRouter()
+ if(store.mode==='real')return ()=>h('div',[h('div',{class:'between'},[head('家庭故事','照片、声音与文字，一起读。'),h('button',{class:'btn',onClick:()=>router.push('/ai/interview')},'开始采访')]),h(PublishedInterviewList)])
  const show=ref(false),tab=ref('最新故事'),q=ref('')
  const form=ref({title:'',body:'',members:[],place:'',cover:''})
  const list=computed(()=>{let l=tab.value==='收藏故事'?store.stories.filter(s=>s.fav)
@@ -309,6 +311,7 @@ export const StoriesView={setup(){const store=useStore(),router=useRouter()
      h('p',{class:'muted'},(s.comments||[]).length+' 条留言')])])))
   :h('div',{class:'empty'},'这里还没有故事，写下第一个吧。')])}}
 export const StoryDetailView={setup(){const store=useStore(),route=useRoute(),router=useRouter()
+ if(store.mode==='real')return ()=>h(PublishedInterviewDetail)
  const comment=ref(''),editing=ref(false),shareOpen=ref(false),shareScope=ref('family'),copied=ref('')
  const form=ref({title:'',body:'',cover:'',members:[],place:''})
  const playing=ref(false),progress=ref(0),timer=ref(null)
