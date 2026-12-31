@@ -21,7 +21,7 @@
       <span v-if="!selecting && photos.length" class="muted">单击查看大图，长按或右键进入选择模式</span>
     </div>
 
-    <p v-else class="muted">真实照片可预览、下载及设置相册封面；收藏、移动和批量删除暂未接入真实服务。</p>
+    <p v-else class="muted">真实照片可预览、下载、追加到其他相册及设置相册封面；收藏与批量管理尚未接入。</p>
     <div v-if="photos.length" class="grid g4">
       <div
         v-for="(p, i) in photos"
