@@ -13,7 +13,7 @@
         <button type="button" aria-haspopup="menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">更多 ⋯</button>
         <div v-if="menuOpen" class="menu" role="menu">
           <button type="button" @click="run(setAlbumCover)">设为相册封面</button>
-          <button v-if="store.mode !== 'real'" type="button" @click="run(setFamilyCover)">设为家庭封面</button>
+          <button v-if="store.mode !== 'real' || store.user.familyRole === 'owner'" type="button" :disabled="store.mode === 'real' && (store.homeCoverSaving || store.homeCoverLoading)" @click="run(setFamilyCover)">设为家庭封面</button>
           <button type="button" :disabled="store.mode === 'real' && store.favoriteSaving" @click="run(toggleFav)">{{ photo.fav ? '取消收藏' : '收藏' }}</button>
           <button type="button" @click="openPanel('album')">添加到其他相册</button>
           <button v-if="store.mode !== 'real'" type="button" @click="openPanel('edit')">编辑照片信息</button>
@@ -264,8 +264,21 @@ async function setAlbumCover() {
   store.save()
   store.say('已设为相册封面')
 }
-function setFamilyCover() {
-  store.family.coverPhotoId = photo.value.id
+async function setFamilyCover() {
+  const p=photo.value
+  if(!p)return
+  if(store.mode==='real'){
+    if(openedScope!==store.draftScope||store.user.familyRole!=='owner')return
+    if(!store.homeCoverReady){
+      await store.refreshHomeCover()
+      if(openedScope===store.draftScope)store.say(store.homeCoverReady?'封面状态已刷新，请再次确认设置':'封面读取失败，请重试')
+      return
+    }
+    const version=store.homeCoverVersion
+    if(await store.saveHomeCover(p.mediaId,50,version)&&openedScope===store.draftScope)store.say('已设为家庭封面（相册封面保持不变）')
+    return
+  }
+  store.family.coverPhotoId = p.id
   store.save()
   store.say('已设为家庭封面（与相册封面分开保存）')
 }
