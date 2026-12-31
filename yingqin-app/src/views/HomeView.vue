@@ -123,7 +123,7 @@ const monthOf=v=>parseDateParts(v)?.month??''
 function viewToday(){if(!todayPhoto.value)return;viewerPhotos.value=[todayPhoto.value];view.value=0}
 function openRecent(i){viewerPhotos.value=recent.value;view.value=i}
 function pickCover(){picking.value=true}
-function choose(p){store.family.coverPhotoId=p.id;store.save();picking.value=false;store.say('家庭封面已更换（模拟保存）')}
+function choose(p){if(store.mode==='real')return store.say('家庭封面设置尚未接入真实服务');store.family.coverPhotoId=p.id;store.save();picking.value=false;store.say('家庭封面已更换（模拟保存）')}
 function crop(){cropPos.value=store.family.coverPos;cropping.value=true}
-function saveCrop(){store.family.coverPos=cropPos.value;store.save();cropping.value=false;store.say('封面裁剪位置已保存（模拟）')}
+function saveCrop(){if(store.mode==='real')return store.say('封面裁剪尚未接入真实服务');store.family.coverPos=cropPos.value;store.save();cropping.value=false;store.say('封面裁剪位置已保存（模拟）')}
 </script>

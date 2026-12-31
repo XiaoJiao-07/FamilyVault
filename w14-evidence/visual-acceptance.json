@@ -1,0 +1,121 @@
+{
+  "timestamp": "2026-12-31T04:09:03.202Z",
+  "base": "http://127.0.0.1:5280",
+  "viewports": [
+    {
+      "name": "desktop-1440",
+      "width": 1440,
+      "height": 1024,
+      "screenshots": [
+        "screenshots\\desktop-1440-01-login.jpg",
+        "screenshots\\desktop-1440-02-register.jpg",
+        "screenshots\\desktop-1440-03-join-form.jpg",
+        "screenshots\\desktop-1440-04-first-home.jpg",
+        "screenshots\\desktop-1440-05-home-real.jpg",
+        "screenshots\\desktop-1440-06-members-father.jpg",
+        "screenshots\\desktop-1440-07-graph.jpg",
+        "screenshots\\desktop-1440-08-capsules.jpg",
+        "screenshots\\desktop-1440-09-archive.jpg",
+        "screenshots\\desktop-1440-10-interview.jpg",
+        "screenshots\\desktop-1440-11-members-son.jpg",
+        "screenshots\\desktop-1440-12-son-alias-father.jpg",
+        "screenshots\\desktop-1440-13-members-daughter.jpg",
+        "screenshots\\desktop-1440-14-demo-home.jpg"
+      ],
+      "consoleErrors": []
+    },
+    {
+      "name": "desktop-1920",
+      "width": 1920,
+      "height": 1080,
+      "screenshots": [
+        "screenshots\\desktop-1920-01-login.jpg",
+        "screenshots\\desktop-1920-02-register.jpg",
+        "screenshots\\desktop-1920-03-join-form.jpg",
+        "screenshots\\desktop-1920-04-first-home.jpg",
+        "screenshots\\desktop-1920-05-home-real.jpg",
+        "screenshots\\desktop-1920-06-members-father.jpg",
+        "screenshots\\desktop-1920-07-graph.jpg",
+        "screenshots\\desktop-1920-08-capsules.jpg",
+        "screenshots\\desktop-1920-09-archive.jpg",
+        "screenshots\\desktop-1920-10-interview.jpg",
+        "screenshots\\desktop-1920-11-members-son.jpg",
+        "screenshots\\desktop-1920-12-son-alias-father.jpg",
+        "screenshots\\desktop-1920-13-members-daughter.jpg",
+        "screenshots\\desktop-1920-14-demo-home.jpg"
+      ],
+      "consoleErrors": []
+    },
+    {
+      "name": "mobile-360",
+      "width": 360,
+      "height": 800,
+      "screenshots": [
+        "screenshots\\mobile-360-01-login.jpg",
+        "screenshots\\mobile-360-02-register.jpg",
+        "screenshots\\mobile-360-03-join-form.jpg",
+        "screenshots\\mobile-360-04-first-home.jpg",
+        "screenshots\\mobile-360-05-home-real.jpg",
+        "screenshots\\mobile-360-06-members-father.jpg",
+        "screenshots\\mobile-360-07-graph.jpg",
+        "screenshots\\mobile-360-08-capsules.jpg",
+        "screenshots\\mobile-360-09-archive.jpg",
+        "screenshots\\mobile-360-10-interview.jpg",
+        "screenshots\\mobile-360-11-members-son.jpg",
+        "screenshots\\mobile-360-12-son-alias-father.jpg",
+        "screenshots\\mobile-360-13-members-daughter.jpg",
+        "screenshots\\mobile-360-14-demo-home.jpg"
+      ],
+      "consoleErrors": []
+    },
+    {
+      "name": "mobile-390",
+      "width": 390,
+      "height": 844,
+      "screenshots": [
+        "screenshots\\mobile-390-01-login.jpg",
+        "screenshots\\mobile-390-02-register.jpg",
+        "screenshots\\mobile-390-03-join-form.jpg",
+        "screenshots\\mobile-390-04-first-home.jpg",
+        "screenshots\\mobile-390-05-home-real.jpg",
+        "screenshots\\mobile-390-06-members-father.jpg",
+        "screenshots\\mobile-390-07-graph.jpg",
+        "screenshots\\mobile-390-08-capsules.jpg",
+        "screenshots\\mobile-390-09-archive.jpg",
+        "screenshots\\mobile-390-10-interview.jpg",
+        "screenshots\\mobile-390-11-members-son.jpg",
+        "screenshots\\mobile-390-12-son-alias-father.jpg",
+        "screenshots\\mobile-390-13-members-daughter.jpg",
+        "screenshots\\mobile-390-14-demo-home.jpg"
+      ],
+      "consoleErrors": []
+    },
+    {
+      "name": "mobile-430",
+      "width": 430,
+      "height": 932,
+      "screenshots": [
+        "screenshots\\mobile-430-01-login.jpg",
+        "screenshots\\mobile-430-02-register.jpg",
+        "screenshots\\mobile-430-03-join-form.jpg",
+        "screenshots\\mobile-430-04-first-home.jpg",
+        "screenshots\\mobile-430-05-home-real.jpg",
+        "screenshots\\mobile-430-06-members-father.jpg",
+        "screenshots\\mobile-430-07-graph.jpg",
+        "screenshots\\mobile-430-08-capsules.jpg",
+        "screenshots\\mobile-430-09-archive.jpg",
+        "screenshots\\mobile-430-10-interview.jpg",
+        "screenshots\\mobile-430-11-members-son.jpg",
+        "screenshots\\mobile-430-12-son-alias-father.jpg",
+        "screenshots\\mobile-430-13-members-daughter.jpg",
+        "screenshots\\mobile-430-14-demo-home.jpg"
+      ],
+      "consoleErrors": []
+    }
+  ],
+  "checks": {
+    "graphDragNoMisclick": true,
+    "capsuleBodyNotDuplicated": true
+  },
+  "errors": []
+}

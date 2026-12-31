@@ -381,6 +381,49 @@ export function addRelationship(db, { familyId, fromPersonId, toPersonId, relati
   return mapRelationship(queryOne(db, 'SELECT * FROM person_relationships WHERE id = ?', [Number(row.id)]))
 }
 
+/** 更新当前家庭人物资料（仅显式传入字段，绝不自动推断性别/出生日期/关系） */
+export function updatePerson(db, { familyId, personId, displayName, gender, birthDate, deathDate, isDeceased, hometown, occupation, bio, avatar }) {
+  const existing = getFamilyPerson(db, familyId, personId)
+  if (!existing) return null
+  const name = displayName === undefined ? existing.displayName : String(displayName).trim().slice(0, 60)
+  if (!name) throw new Error('person displayName is required')
+  const nextGender = gender === undefined ? existing.gender : normalizeGenderForStorage(gender)
+  const nextBirth = birthDate === undefined ? existing.birthDate : (birthDate ? String(birthDate).trim().slice(0, 20) : null)
+  const nextDeath = deathDate === undefined ? existing.deathDate : (deathDate ? String(deathDate).trim().slice(0, 20) : null)
+  const nextDeceased = isDeceased === undefined ? existing.isDeceased : Boolean(isDeceased)
+  db.run(
+    `UPDATE persons
+     SET display_name = ?, gender = ?, birth_date = ?, death_date = ?, is_deceased = ?,
+         hometown = ?, occupation = ?, bio = ?, avatar = ?, updated_at = datetime('now')
+     WHERE id = ? AND family_id = ?`,
+    [
+      name, nextGender, nextBirth, nextDeath, nextDeceased ? 1 : 0,
+      hometown === undefined ? existing.hometown : (hometown ? String(hometown).slice(0, 120) : null),
+      occupation === undefined ? existing.occupation : (occupation ? String(occupation).slice(0, 120) : null),
+      bio === undefined ? existing.bio : (bio ? String(bio).slice(0, 2000) : null),
+      avatar === undefined ? existing.avatar : (avatar ? String(avatar).slice(0, 300) : null),
+      Number(personId), Number(familyId)
+    ]
+  )
+  return getFamilyPerson(db, familyId, personId)
+}
+
+/** 删除当前家庭的一条关系边（只解除关系，不删除人物资料） */
+export function deleteRelationship(db, { familyId, fromPersonId, toPersonId, relationType }) {
+  const from = Number(fromPersonId)
+  const to = Number(toPersonId)
+  const type = String(relationType || '').trim()
+  if (!RELATION_TYPE_SET.has(type)) return false
+  const existing = queryOne(
+    db,
+    `SELECT * FROM person_relationships WHERE family_id = ? AND from_person_id = ? AND to_person_id = ? AND relation_type = ?`,
+    [Number(familyId), from, to, type]
+  )
+  if (!existing) return false
+  db.run('DELETE FROM person_relationships WHERE id = ? AND family_id = ?', [Number(existing.id), Number(familyId)])
+  return true
+}
+
 export function insertMigrationAudit(db, familyId, action, detail = null) {
   db.run(
     'INSERT INTO kinship_migration_audit (family_id, action, detail) VALUES (?, ?, ?)',

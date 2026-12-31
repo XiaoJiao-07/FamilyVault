@@ -6,8 +6,11 @@
  *   账号-人物确认关联（未经确认不自动绑定）、家庭切换后前端适配层刷新所需数据结构。
  */
 import express from 'express'
-import { getDatabase, runPersistedMutation } from '../models/database.js'
-import { createAuthGuard } from './auth.js'
+import bcrypt from 'bcryptjs'
+import { createFamilyForUser, getDatabase, runPersistedMutation } from '../models/database.js'
+import { createAuthSession } from '../services/authSessions.js'
+import { createFamily } from '../services/familyJoin.js'
+import { createAuthGuard, familyOf, publicUser, signAuthToken } from './auth.js'
 import {
   confirmSelfPersonLink,
   getIdentityState,
@@ -19,10 +22,14 @@ import {
   unlinkSelfPerson
 } from '../services/kinship/service.js'
 import {
+  addRelationship,
+  createPerson,
+  deleteRelationship,
   getFamilyPerson,
   listFamilyAccountLinks,
   listFamilyPersons,
-  listFamilyRelationships
+  listFamilyRelationships,
+  updatePerson
 } from '../services/kinship/repository.js'
 
 function queryOne(db, sql, params = []) {
@@ -99,6 +106,90 @@ export function createYingqinRouter(deps = {}) {
   const persistence = deps.persistence || null
   const router = express.Router()
   const requireAuth = createAuthGuard(resolveDb, { transport: deps.authTransport })
+
+  /**
+   * W14 首次使用真实注册（仅显式开启 YINGQIN_SELF_REGISTRATION_ENABLED=1 的隔离环境可用）。
+   * 不降低既有 /api/auth/register 的邀请码守卫；默认关闭，避免无邀请码注册被误开放到生产。
+   * 注册时创建账户与本人家庭并设为 owner，但不自动创建/绑定任何真实人物。
+   */
+  router.post('/onboarding/register', async (req, res) => {
+    if (String(process.env.YINGQIN_SELF_REGISTRATION_ENABLED || '').trim() !== '1') {
+      return res.status(403).json({
+        success: false,
+        reason: 'self-registration-disabled',
+        message: '当前环境未开启自助注册，请使用邀请码通过 /api/auth/register 注册'
+      })
+    }
+    try {
+      const username = String(req.body?.username || '').trim()
+      const displayName = String(req.body?.displayName || '').trim()
+      const password = String(req.body?.password || '')
+      const familyName = String(req.body?.familyName || '').trim()
+      if (!/^[A-Za-z0-9_]{4,20}$/.test(username)) {
+        return res.status(400).json({ success: false, reason: 'invalid-username', message: '用户名需为 4-20 位字母、数字或下划线' })
+      }
+      if (!displayName || [...displayName].length > 20) {
+        return res.status(400).json({ success: false, reason: 'invalid-display-name', message: '昵称不能为空且不超过 20 个字' })
+      }
+      if (password.length < 6 || password.length > 72) {
+        return res.status(400).json({ success: false, reason: 'invalid-password', message: '密码长度需为 6-72 位' })
+      }
+      if (familyName && [...familyName].length > 30) {
+        return res.status(400).json({ success: false, reason: 'invalid-family-name', message: '家庭名称不超过 30 个字' })
+      }
+      const db = await resolveDb()
+      if (queryOne(db, 'SELECT id FROM users WHERE username = ?', [username])) {
+        return res.status(409).json({ success: false, reason: 'username-taken', message: '该用户名已被使用' })
+      }
+      const passwordHash = await bcrypt.hash(password, 10)
+      const saved = runPersistedMutation(db, () => {
+        if (queryOne(db, 'SELECT id FROM users WHERE username = ?', [username])) {
+          return { ok: false, status: 409, success: false, reason: 'username-taken', message: '该用户名已被使用' }
+        }
+        db.run('BEGIN TRANSACTION')
+        try {
+          db.run(
+            "INSERT INTO users (username, display_name, password_hash, role) VALUES (?, ?, ?, 'member')",
+            [username, displayName, passwordHash]
+          )
+          const user = queryOne(db, 'SELECT * FROM users WHERE username = ?', [username])
+          const family = createFamilyForUser(db, user, familyName || `${displayName}的家`)
+          if (!family) throw new Error('failed to create family')
+          const authSession = createAuthSession(db, user.id)
+          db.run('COMMIT')
+          return { ok: true, user, family, authSession }
+        } catch (error) {
+          try { db.run('ROLLBACK') } catch { /* 回滚失败不覆盖原始错误 */ }
+          throw error
+        }
+      }, {
+        ...(persistence || {}),
+        shouldPersist: outcome => Boolean(outcome && outcome.ok === true),
+        failureResult: (error, info) => ({
+          ok: false,
+          status: 503,
+          success: false,
+          reason: 'persistence-failed',
+          message: '注册数据未能安全落盘，本次注册已回滚，请稍后重试',
+          retryable: info.restored === true && info.degraded !== true
+        })
+      })
+      if (!saved.ok) return res.status(saved.status || 500).json(saved)
+      const { user, family, authSession } = saved
+      const token = signAuthToken(user, authSession.sid)
+      res.set('Cache-Control', 'no-store')
+      return res.json({
+        success: true,
+        token,
+        user: { ...publicUser(user), ...familyOf(db, user.id) },
+        family
+      })
+    } catch (error) {
+      console.error('yingqin onboarding register failed:', error)
+      return res.status(500).json({ success: false, reason: 'register-failed', message: '注册失败，请稍后重试' })
+    }
+  })
+
   router.use(requireAuth)
 
   /** 解析当前用户、当前家庭 membership；未归属家庭返回 409 */
@@ -330,6 +421,174 @@ export function createYingqinRouter(deps = {}) {
     } catch (error) {
       console.error('yingqin link delete failed:', error)
       return res.status(500).json({ success: false, message: '解除人物关联失败' })
+    }
+  })
+
+  /** 完善个人昵称（仅当前账号，家庭角色与权限保持不变） */
+  router.put('/profile', async (req, res) => {
+    try {
+      const { db, w13 } = req
+      const displayName = String(req.body?.displayName || '').trim()
+      if (!displayName || [...displayName].length > 20) {
+        return res.status(400).json({ success: false, reason: 'invalid-display-name', message: '昵称不能为空且不超过 20 个字' })
+      }
+      const result = runKinMutation(db, () => {
+        db.run('UPDATE users SET display_name = ? WHERE id = ?', [displayName, w13.userId])
+        return { ok: true, data: { ...publicUser(queryOne(db, 'SELECT * FROM users WHERE id = ?', [w13.userId])), ...familyOf(db, w13.userId) } }
+      }, persistence)
+      if (!result.ok) return sendFailure(res, result)
+      return res.json({ success: true, data: result.data })
+    } catch (error) {
+      console.error('yingqin profile update failed:', error)
+      return res.status(500).json({ success: false, message: '更新个人资料失败' })
+    }
+  })
+
+  /** 创建新家庭（显式确认后归档旧家庭身份，旧数据完整保留） */
+  router.post('/families', async (req, res) => {
+    try {
+      const { db, w13 } = req
+      const result = runKinMutation(db, () => createFamily(db, {
+        userId: w13.userId,
+        name: req.body?.name,
+        confirmArchive: req.body?.confirmArchive === true
+      }), persistence)
+      if (!result.ok) {
+        if (result.confirmationRequired) {
+          return res.status(409).json({
+            success: false,
+            confirmationRequired: true,
+            archivedFrom: result.archivedFrom ?? null,
+            message: result.message
+          })
+        }
+        return sendFailure(res, result)
+      }
+      return res.json({
+        success: true,
+        data: {
+          id: result.familyId,
+          name: String(req.body?.name || '').trim().slice(0, 30),
+          inviteCode: result.inviteCode,
+          role: result.role,
+          archivedFrom: result.archivedFrom ?? null
+        }
+      })
+    } catch (error) {
+      console.error('yingqin create family failed:', error)
+      return res.status(500).json({ success: false, message: '创建家庭失败' })
+    }
+  })
+
+  /** 新增家庭人物（不自动关联任何账户，不推断性别/年龄/关系） */
+  router.post('/persons', async (req, res) => {
+    try {
+      const { db, w13 } = req
+      const result = runKinMutation(db, () => {
+        try {
+          const person = createPerson(db, {
+            familyId: w13.familyId,
+            displayName: req.body?.displayName,
+            gender: req.body?.gender ?? null,
+            birthDate: req.body?.birthDate ?? null,
+            deathDate: req.body?.deathDate ?? null,
+            isDeceased: req.body?.isDeceased === true,
+            hometown: req.body?.hometown ?? null,
+            occupation: req.body?.occupation ?? null,
+            bio: req.body?.bio ?? null
+          })
+          return { ok: true, data: person }
+        } catch (error) {
+          return { ok: false, status: 400, code: 'invalid-person', message: '人物姓名不能为空或字段格式不正确' }
+        }
+      }, persistence)
+      if (!result.ok) return sendFailure(res, result)
+      return res.status(201).json({ success: true, data: result.data })
+    } catch (error) {
+      console.error('yingqin person create failed:', error)
+      return res.status(500).json({ success: false, message: '新增人物失败' })
+    }
+  })
+
+  /** 编辑家庭人物资料（只写入显式字段） */
+  router.put('/persons/:id', async (req, res) => {
+    try {
+      const { db, w13 } = req
+      const personId = parseId(req.params.id)
+      if (!personId) return res.status(400).json({ success: false, reason: 'invalid-person-id', message: '人物 ID 无效' })
+      const result = runKinMutation(db, () => {
+        try {
+          const person = updatePerson(db, {
+            familyId: w13.familyId,
+            personId,
+            displayName: req.body?.displayName,
+            gender: req.body?.gender,
+            birthDate: req.body?.birthDate,
+            deathDate: req.body?.deathDate,
+            isDeceased: req.body?.isDeceased,
+            hometown: req.body?.hometown,
+            occupation: req.body?.occupation,
+            bio: req.body?.bio
+          })
+          if (!person) return { ok: false, status: 404, code: 'person-not-found', message: '人物不存在或不属于当前家庭' }
+          return { ok: true, data: person }
+        } catch (error) {
+          return { ok: false, status: 400, code: 'invalid-person', message: '人物资料字段格式不正确' }
+        }
+      }, persistence)
+      if (!result.ok) return sendFailure(res, result)
+      return res.json({ success: true, data: result.data })
+    } catch (error) {
+      console.error('yingqin person update failed:', error)
+      return res.status(500).json({ success: false, message: '更新人物资料失败' })
+    }
+  })
+
+  /** 建立亲属关系（仅当前家庭内人物；parent 方向为 from 是 to 的父母） */
+  router.post('/relationships', async (req, res) => {
+    try {
+      const { db, w13 } = req
+      const result = runKinMutation(db, () => {
+        try {
+          const relationship = addRelationship(db, {
+            familyId: w13.familyId,
+            fromPersonId: req.body?.fromPersonId,
+            toPersonId: req.body?.toPersonId,
+            relationType: req.body?.relationType,
+            source: 'manual'
+          })
+          return { ok: true, data: relationship }
+        } catch (error) {
+          return { ok: false, status: 400, code: 'invalid-relationship', message: '关系无效：请确认人物属于当前家庭、非自关联且类型合法' }
+        }
+      }, persistence)
+      if (!result.ok) return sendFailure(res, result)
+      return res.status(201).json({ success: true, data: result.data })
+    } catch (error) {
+      console.error('yingqin relationship create failed:', error)
+      return res.status(500).json({ success: false, message: '建立关系失败' })
+    }
+  })
+
+  /** 解除亲属关系（只解除关系，不删除人物资料） */
+  router.delete('/relationships', async (req, res) => {
+    try {
+      const { db, w13 } = req
+      const result = runKinMutation(db, () => {
+        const removed = deleteRelationship(db, {
+          familyId: w13.familyId,
+          fromPersonId: req.body?.fromPersonId,
+          toPersonId: req.body?.toPersonId,
+          relationType: req.body?.relationType
+        })
+        if (!removed) return { ok: false, status: 404, code: 'relationship-not-found', message: '关系不存在或不属于当前家庭' }
+        return { ok: true, data: { removed: true } }
+      }, persistence)
+      if (!result.ok) return sendFailure(res, result)
+      return res.json({ success: true, data: result.data })
+    } catch (error) {
+      console.error('yingqin relationship delete failed:', error)
+      return res.status(500).json({ success: false, message: '解除关系失败' })
     }
   })
 

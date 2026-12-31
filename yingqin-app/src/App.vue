@@ -26,16 +26,17 @@
    <router-link to="/me" class="avatar" aria-label="个人中心"><img v-if="avatarUrl" :src="avatarUrl" alt="头像"/><template v-else>{{store.user.initial}}</template></router-link>
   </div>
   <div v-if="fam" class="card" style="margin-bottom:18px">
-   <h3>切换家庭</h3><p class="sub">当前家庭：{{store.family.name}}（体验模式仅一个虚构家庭）</p>
+   <h3>切换家庭</h3><p class="sub">当前家庭：{{store.family.name}}（{{store.mode==='real'?'真实家庭，切换会归档当前家庭身份，旧数据完整保留':'体验模式仅一个虚构家庭'}}）</p>
    <div class="row" style="flex-wrap:wrap"><button class="btn soft" @click="go('/family-space')">家庭空间管理</button><button class="btn ghost" @click="invite">邀请家人</button><button class="btn ghost" @click="fam=false">关闭</button></div>
    <div class="form-grid" style="margin-top:14px">
-    <div><label class="f"><span>创建新家庭（模拟）</span><input class="input" v-model="newFamily" placeholder="家庭名称"/></label>
-    <button class="btn" @click="createFamily">创建并切换</button></div>
-    <div><label class="f"><span>邀请码加入（模拟）</span><input class="input" v-model="joinCode" placeholder="例如 YQ-2026-CHEN"/></label>
-    <button class="btn ghost" @click="joinFamily">加入家庭</button></div>
+    <div><label class="f"><span>{{store.mode==='real'?'创建新家庭':'创建新家庭（模拟）'}}</span><input class="input" v-model="newFamily" placeholder="家庭名称"/></label>
+    <button class="btn" :disabled="busy" @click="createFamily">创建并切换</button></div>
+    <div><label class="f"><span>{{store.mode==='real'?'邀请码加入家庭':'邀请码加入（模拟）'}}</span><input class="input" v-model="joinCode" placeholder="例如 YQ-2026-CHEN"/></label>
+    <button class="btn ghost" :disabled="busy" @click="joinFamily">加入家庭</button></div>
    </div>
   </div>
-  <div class="demo-banner"><span>体验模式 · 虚构家庭数据，与真实账户隔离，所有保存均为本地模拟</span><button @click="store.resetDemo()">重置体验数据</button></div>
+  <div v-if="store.mode==='real'" class="demo-banner"><span>真实模式 · 账户、家庭、人物与动态称谓来自服务端；照片、故事、胶囊等尚未接入真实服务</span><button @click="go('/members')">确认我的身份</button></div>
+  <div v-else class="demo-banner"><span>体验模式 · 虚构家庭数据，与真实账户隔离，所有保存均为本地模拟</span><button @click="store.resetDemo()">重置体验数据</button></div>
   <router-view/>
  </main>
  <nav class="bottomnav">
@@ -54,22 +55,69 @@
 </div></div>
 </template>
 <script setup>
-import { ref, watchEffect } from 'vue'; import { useRoute, useRouter } from 'vue-router'
-import BrandMark from './components/BrandMark.vue'; import Icon from './components/Icon.vue'; import { useStore } from './store.js'
-const store=useStore(), route=useRoute(), router=useRouter(), acct=ref(false), fam=ref(false), newFamily=ref(''), joinCode=ref(''), avatarUrl=ref('')
+import { ref, watchEffect, onMounted } from 'vue'; import { useRoute, useRouter } from 'vue-router'
+import BrandMark from './components/BrandMark.vue'; import Icon from './components/Icon.vue'; import { useStore, useDemoStore } from './store.js'
+import { getActiveMode, hasRealSessionToken, setActiveMode } from './services/realMode.js'
+import { isStaleScopeError } from './services/realClient.js'
+const store=useStore(), route=useRoute(), router=useRouter(), acct=ref(false), fam=ref(false), newFamily=ref(''), joinCode=ref(''), avatarUrl=ref(''), busy=ref(false)
 const nav=[['/','home','首页'],['/albums','image','家庭相册'],['/members','users','家庭成员'],['/graph','graph','家族图谱'],['/map','map','记忆地图'],['/capsules','capsule','时光胶囊'],['/archive','archive','家庭档案'],['/stories','book','家庭故事'],['/ai','spark','Yingqin AI']]
  .map(([to,icon,label])=>({to,icon,label}))
 const active=p=>p==='/'?route.path==='/':route.path.startsWith(p)
 function go(p){acct.value=false;fam.value=false;router.push(p)}
-function logout(){store.logout();router.push('/login')}
-function invite(){fam.value=false;store.ask({title:'邀请家人',body:`把邀请码发给家人：${store.family.inviteCode}\n（体验模式）`,ok:'复制邀请码',onOk:()=>{navigator.clipboard?.writeText(store.family.inviteCode);store.say('邀请码已复制')}})}
+async function logout(){
+ if(store.mode==='real'){
+  try{await store.logout()}finally{setActiveMode('demo')}
+  window.location.href = '/?w14=demo#/login'
+  return
+ }
+ store.logout()
+ router.push('/login')
+}
+function invite(){fam.value=false;store.ask({title:'邀请家人',body:`把邀请码发给家人：${store.family.inviteCode}\n（${store.mode==='real'?'真实家庭邀请码':'体验模式'}）`,ok:'复制邀请码',onOk:()=>{navigator.clipboard?.writeText(store.family.inviteCode);store.say('邀请码已复制')}})}
 function confirm(){const m=store.modal;store.modal=null;m.onOk&&m.onOk()}
 watchEffect(()=>{document.documentElement.dataset.theme=store.settings.theme;document.documentElement.dataset.font=store.settings.fontSize;document.documentElement.dataset.elder=store.settings.elder?'1':'0'})
 watchEffect(async()=>{const a=store.user.avatar; if(!a){avatarUrl.value='';return}
  if(a.startsWith('idb:')){try{const {getObjectURL}=await import('./lib/idb.js');avatarUrl.value=await getObjectURL(a.slice(4))||''}catch(e){avatarUrl.value=''}} else { const {resolveAsset}=await import('./assets/photos.js'); avatarUrl.value=resolveAsset(a) }})
-function createFamily(){if(!newFamily.value.trim())return store.say('请填写家庭名称')
- store.family.name=newFamily.value.trim();store.family.inviteCode='YQ-'+Math.random().toString(36).slice(2,6).toUpperCase();store.save();fam.value=false;store.say('已创建并切换到「'+store.family.name+'」（模拟）')}
-function joinFamily(){if(!/^YQ-[A-Za-z0-9-]+$/.test(joinCode.value.trim()))return store.say('邀请码格式不正确，应为 YQ- 开头')
- fam.value=false;store.say('已通过邀请码加入家庭（体验模式）')}
-if(!store.loggedIn && route.name!=='login') router.replace('/login')
+async function createFamily(){
+ if(!newFamily.value.trim())return store.say('请填写家庭名称')
+ if(store.mode==='real'){
+  busy.value=true
+  try{
+   await store.createFamily(newFamily.value.trim(),true)
+   fam.value=false;store.say('已创建并切换到「'+store.family.name+'」')
+  }catch(e){store.say(isStaleScopeError(e)?'请求已过期，请重试':(e?.message||'创建家庭失败'))}
+  finally{busy.value=false}
+  return
+ }
+ store.family.name=newFamily.value.trim();store.family.inviteCode='YQ-'+Math.random().toString(36).slice(2,6).toUpperCase();store.save();fam.value=false;store.say('已创建并切换到「'+store.family.name+'」（模拟）')
+}
+async function joinFamily(){
+ const code=joinCode.value.trim()
+ if(!/^[A-Za-z0-9_-]{4,40}$/.test(code))return store.say('请填写有效的家庭邀请码')
+ if(store.mode==='real'){
+  busy.value=true
+  try{
+   await store.switchFamily(code,true)
+   fam.value=false;store.say('已加入「'+store.family.name+'」，人物与称谓已刷新')
+  }catch(e){
+   if(e?.status===409&&e?.reason==='confirmation-required'){
+    store.ask({title:'确认加入新家庭？',body:e.message||'当前家庭身份将归档，旧家庭数据会完整保留。',ok:'确认加入',onOk:async()=>{
+     try{await store.switchFamily(code,true);fam.value=false;store.say('已加入「'+store.family.name+'」')}catch(err2){store.say(err2?.message||'加入家庭失败')}
+    }})
+   } else store.say(isStaleScopeError(e)?'请求已过期，请重试':(e?.message||'加入家庭失败'))
+  }
+  finally{busy.value=false}
+  return
+ }
+ fam.value=false;store.say('已通过邀请码加入家庭（体验模式）')
+}
+onMounted(async()=>{
+ if(getActiveMode()==='real'||hasRealSessionToken()){
+  setActiveMode('real');useDemoStore().loggedIn=false
+  try{await store.restoreSession()}catch(e){store.clearSession()}
+  if(!store.loggedIn&&route.name!=='login')router.replace('/login')
+  return
+ }
+ if(!store.loggedIn&&route.name!=='login')router.replace('/login')
+})
 </script>

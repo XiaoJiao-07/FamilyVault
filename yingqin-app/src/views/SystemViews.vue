@@ -82,34 +82,39 @@ export const FavoritesView={setup(){const store=useStore(),router=useRouter(),vi
 export const ProfileView={setup(){const store=useStore(),router=useRouter()
  const items=[['/members','users','家庭成员'],['/family-space','home','家庭空间管理'],['/favorites','heart','个人收藏'],['/notifications','bell','消息通知'],['/settings','settings','设置'],['/trash','trash','回收站'],['/about','book','帮助与关于映亲']]
  return ()=>h('div',null,[h('div',{class:'card'},[h('div',{class:'row'},[avatarNode(store,72),
-   h('div',{style:'flex:1'},[h('h1',store.user.name),h('p',{class:'sub'},store.user.role+' · '+store.family.name+' · 体验模式'),
+   h('div',{style:'flex:1'},[h('h1',store.user.name),h('p',{class:'sub'},store.user.role+' · '+store.family.name+' · '+(store.mode==='real'?'真实模式':'体验模式')),
     store.user.bio?h('p',{class:'sub'},store.user.bio):null]),
    h('button',{class:'btn soft',onClick:()=>router.push('/settings?tab=profile')},'编辑资料')]),
   h('div',{class:'grid g4',style:'margin-top:18px'},[[store.photos.length,'照片'],[store.stories.length,'故事'],[store.members.length,'家人'],[store.unread,'未读通知']]
    .map(([n,t])=>h('div',{key:t,class:'card',style:'text-align:center'},[h('h2',{style:'margin:0'},String(n)),h('p',{class:'sub'},t)])))]),
   h('div',{class:'card',style:'margin-top:18px'},items.map(([to,icon,t])=>h('button',{key:to,class:'listitem',onClick:()=>router.push(to)},
    [h(Icon,{name:icon}),h('span',{style:'flex:1'},t),h(Icon,{name:'chev'})]))),
-  h('button',{class:'btn ghost',style:'margin-top:18px',onClick:()=>store.ask({title:'退出登录？',body:'体验数据仍保存在本机，重新进入体验模式即可继续。',ok:'退出',onOk:()=>{store.logout();router.push('/login')}})},'退出登录')])}}
+  h('button',{class:'btn ghost',style:'margin-top:18px',onClick:()=>store.ask({title:'退出登录？',body:store.mode==='real'?'将撤销当前真实会话并清理真实模式本地缓存，体验模式数据不受影响。':'体验数据仍保存在本机，重新进入体验模式即可继续。',ok:'退出',onOk:async()=>{await store.logout();router.push('/login')}})},'退出登录')])}}
 export const FamilySpaceView={setup(){const store=useStore(),router=useRouter()
  const newName=ref(''),joinCode=ref(''),msg=ref(''),others=ref([])
  const usage=computed(()=>{try{return Math.round(JSON.stringify(store.$state).length/1024)}catch(e){return 0}})
- function regen(){store.family.inviteCode='YQ-'+new Date().getFullYear()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();store.save();store.say('邀请码已刷新，旧码失效')}
+ function regen(){
+  if(store.mode==='real')return store.say('真实家庭邀请码轮换尚未接入，请使用顶部「邀请家人」获取当前有效邀请码')
+  store.family.inviteCode='YQ-'+new Date().getFullYear()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();store.save();store.say('邀请码已刷新，旧码失效')}
  function createFamily(){if(!newName.value.trim())return store.say('请填写新家庭名称')
+  if(store.mode==='real')return store.say('请使用顶部「切换家庭」创建真实家庭（旧家庭身份将归档）')
   others.value.push({id:nid('fam'),name:newName.value.trim(),code:'YQ-'+Math.random().toString(36).slice(2,6).toUpperCase()});msg.value=`已创建模拟家庭「${newName.value.trim()}」，可在下方切换（体验模式仅切换显示名称）。`;newName.value=''}
  function joinFamily(){if(!/^YQ-[A-Z0-9-]{4,}$/i.test(joinCode.value.trim())){msg.value='邀请码格式不对，应形如 YQ-2026-CHEN。';return}
+  if(store.mode==='real')return store.say('请使用顶部「切换家庭」或登录页加入真实家庭')
   others.value.push({id:nid('fam'),name:'通过邀请码加入的家庭',code:joinCode.value.trim().toUpperCase()});msg.value='已加入（模拟），可在下方切换。';joinCode.value=''}
  return ()=>h('div',null,[head('家庭空间管理',store.family.name+' · '+store.members.length+' 位家人'),
+  store.mode==='real'?h('div',{class:'card',style:'margin-top:16px'},[h('p',{class:'sub'},'真实模式：下方权限修改、邀请码轮换与本地模拟家庭列表尚未接入真实服务；真实家庭创建/加入请使用顶部「切换家庭」。')]):null,
   h('div',{class:'grid g2',style:'margin-top:18px'},[
    h('div',{class:'card'},[h('h3','邀请家人'),h('p',{class:'sub'},'邀请码：'+store.family.inviteCode),
     h('div',{class:'row',style:'flex-wrap:wrap'},[h('button',{class:'btn soft',onClick:()=>{navigator.clipboard?.writeText(store.family.inviteCode);store.say('邀请码已复制')}},'复制邀请码'),
      h('button',{class:'btn ghost',onClick:regen},'刷新邀请码')])]),
-   h('div',{class:'card'},[h('h3','存储空间'),h('p',{class:'sub'},`体验数据约 ${usage.value} KB（本机浏览器）。照片 ${store.photos.length} 张 · 故事 ${store.stories.length} 篇 · 档案 ${store.archives.length} 件。`),
+   h('div',{class:'card'},[h('h3','存储空间'),h('p',{class:'sub'},store.mode==='real'?'真实家庭数据由服务端管理；照片、故事与档案尚未接入真实服务。':`体验数据约 ${usage.value} KB（本机浏览器）。照片 ${store.photos.length} 张 · 故事 ${store.stories.length} 篇 · 档案 ${store.archives.length} 件。`),
     h('div',{class:'progress'},[h('i',{style:'width:'+Math.min(95,Math.max(4,usage.value/10))+'%'})]),
     h('button',{class:'btn soft',style:'margin-top:12px',onClick:()=>router.push('/settings?tab=storage')},'管理存储')]),
-   h('div',{class:'card'},[h('h3','成员与权限'),h('p',{class:'sub'},'管理员可以管理相册、成员与权限；家人可上传与留言；只读成员只能查看。'),
+   h('div',{class:'card'},[h('h3','成员与权限'),h('p',{class:'sub'},store.mode==='real'?'真实权限由服务端家庭成员角色决定，人物身份认领不会改变权限。':'管理员可以管理相册、成员与权限；家人可上传与留言；只读成员只能查看。'),
     ...store.members.filter(m=>m.kind==='account').map(m=>h('div',{key:m.id,class:'listitem'},[h('span',{class:'avatar'},m.name.slice(-1)),
      h('span',{style:'flex:1'},m.name+' · '+store.kinshipSub(m)),
-     h('select',{class:'input',style:'max-width:130px',value:m.role,onChange:e=>{m.role=e.target.value;store.save();store.say(m.name+' 的角色已改为 '+e.target.value)}},
+     store.mode==='real'?h('span',{class:'badge account'},m.role):h('select',{class:'input',style:'max-width:130px',value:m.role,onChange:e=>{m.role=e.target.value;store.save();store.say(m.name+' 的角色已改为 '+e.target.value)}},
       ['管理员','家人','只读'].map(r=>h('option',{key:r,value:r},r)))])),
     h('button',{class:'btn soft',style:'margin-top:10px',onClick:()=>router.push('/members')},'管理成员')]),
    h('div',{class:'card'},[h('h3','创建 / 加入其他家庭'),

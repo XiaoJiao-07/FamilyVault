@@ -1,0 +1,414 @@
+/**
+ * W14 真实模式 Pinia 状态（结构与 Muse M13 的 useStore 对齐，但数据源完全隔离）。
+ *
+ * 隔离边界：
+ * - 绝不写入体验模式 localStorage 键 yingqin-m12-demo-v1；
+ * - save() 只把真实模式的采访草稿写入 sessionStorage 独立键并返回真实成败；
+ * - 未接入真实服务的功能保留 Muse 原有 UI 与空状态，不把模拟操作伪装成真实操作；
+ * - 动态称谓、私人称呼、人物身份关联全部来自服务端认证会话，不模拟其他成员视角。
+ */
+import { defineStore } from 'pinia'
+import { getRealClient } from './realClient.js'
+import { isStaleScopeError } from './realApi.js'
+import { clearRealSessionArtifacts, REAL_DRAFT_STORAGE_KEY } from './realMode.js'
+
+const REAL_ID = id => `p${id}`
+const NUM_ID = id => String(id || '').replace(/^p/, '')
+
+export function mapRealSnapshot(snapshot = {}) {
+  const identity = snapshot.identity || {}
+  const family = snapshot.family || {}
+  const persons = Array.isArray(snapshot.persons) ? snapshot.persons : []
+  const relationships = Array.isArray(snapshot.relationships) ? snapshot.relationships : []
+  const aliases = Array.isArray(snapshot.aliases) ? snapshot.aliases : []
+  const termsList = Array.isArray(snapshot.terms?.terms) ? snapshot.terms.terms : []
+
+  const terms = {}
+  // 与 Muse M13 展示文案对齐（服务端底层 relationCode 与 computedDisplayName 保持不变）
+  const UI_LABEL_BY_CODE = { father: '爸爸', mother: '妈妈' }
+  for (const t of termsList) {
+    if (t.targetPersonId == null) continue
+    const displayName = !t.customAlias && UI_LABEL_BY_CODE[t.relationCode]
+      ? UI_LABEL_BY_CODE[t.relationCode] : t.displayName
+    terms[REAL_ID(t.targetPersonId)] = { ...t, displayName }
+  }
+  const viewerPersonId = identity.viewerPersonId
+  const viewerId = viewerPersonId ? REAL_ID(viewerPersonId) : null
+
+  // 根据显式 parent 关系推导 UI 分代（仅用于图谱排版，不写入人物档案、不推断关系）
+  const parentMap = new Map()
+  for (const r of relationships) {
+    if (r.relationType === 'parent' || r.relationType === 'adoptive_parent' || r.relationType === 'step_parent') {
+      const child = REAL_ID(r.toPersonId)
+      if (!parentMap.has(child)) parentMap.set(child, [])
+      parentMap.get(child).push(REAL_ID(r.fromPersonId))
+    }
+  }
+  const genCache = new Map()
+  function genOf(id, trail = new Set()) {
+    if (genCache.has(id)) return genCache.get(id)
+    if (trail.has(id)) return 3
+    const ps = (parentMap.get(id) || []).filter(p => persons.some(x => REAL_ID(x.id) === p))
+    // 与 Muse M13 的辈分刻度对齐：无父母记录的一代 = 2（父母辈），其子女 = 3（我们这一代）
+    const g = ps.length ? Math.min(6, Math.max(...ps.map(p => genOf(p, new Set([...trail, id])))) + 1) : 2
+    genCache.set(id, g)
+    return g
+  }
+
+  const members = persons.map(p => {
+    const id = REAL_ID(p.id)
+    const links = Array.isArray(p.linkedAccounts) ? p.linkedAccounts : []
+    const confirmed = links.filter(l => l.linkStatus === 'confirmed')
+    const pending = links.filter(l => l.linkStatus === 'unconfirmed')
+    const isSelf = viewerPersonId === p.id
+    const kind = p.isDeceased ? 'deceased' : (confirmed.length ? 'account' : pending.length ? 'unlinked' : 'relative')
+    const role = isSelf ? (identity.family?.role === 'owner' || family.role === 'owner' ? '家庭管理员' : '家人')
+      : p.isDeceased ? '已故' : confirmed.length ? '家人' : '未加入'
+    const parents = (parentMap.get(id) || []).filter(pid => persons.some(x => REAL_ID(x.id) === pid))
+    const spouseEdge = relationships.find(r => r.relationType === 'spouse' &&
+      (r.fromPersonId === p.id || r.toPersonId === p.id))
+    const partnerId = spouseEdge ? REAL_ID(spouseEdge.fromPersonId === p.id ? spouseEdge.toPersonId : spouseEdge.fromPersonId) : null
+    const siblingEdges = relationships.filter(r => r.relationType === 'sibling' &&
+      (r.fromPersonId === p.id || r.toPersonId === p.id))
+    const siblings = siblingEdges.map(r => REAL_ID(r.fromPersonId === p.id ? r.toPersonId : r.fromPersonId))
+    const term = terms[id]
+    return {
+      id,
+      name: p.displayName,
+      sex: p.gender === 'male' ? 'M' : p.gender === 'female' ? 'F' : '',
+      relation: term?.displayName || p.displayName,
+      resolutionStatus: term?.resolutionStatus || 'unresolved',
+      relationCode: term?.relationCode || null,
+      birth: p.birthDate || '',
+      death: p.deathDate || '',
+      gen: genOf(id),
+      role,
+      kind,
+      bio: p.bio || '',
+      avatar: p.avatar || '',
+      partner: partnerId,
+      parents,
+      siblings,
+      linkStatus: confirmed.length ? 'confirmed' : pending.length ? 'unconfirmed' : 'none',
+      linkedAccounts: links
+    }
+  })
+
+  const customNames = {}
+  if (viewerId) {
+    for (const a of aliases) {
+      if (a.ownerUserId === identity.account?.id && a.alias) {
+        customNames[`${viewerId}:${REAL_ID(a.targetPersonId)}`] = a.alias
+      }
+    }
+  }
+
+  const account = identity.account || {}
+  const user = {
+    name: account.displayName || '',
+    username: account.username || '',
+    role: identity.family?.role === 'owner' || family.role === 'owner' ? '家庭管理员' : '家人',
+    familyRole: identity.family?.role || family.role || '',
+    initial: (account.displayName || account.username || '?').slice(-1),
+    avatar: '',
+    bio: ''
+  }
+  const familyInfo = {
+    name: family.name || '',
+    inviteCode: family.inviteCode || '',
+    coverPhotoId: '',
+    coverPos: 50,
+    role: identity.family?.role || family.role || '',
+    memberCount: identity.family?.memberCount ?? (Array.isArray(family.members) ? family.members.length : 0),
+    members: Array.isArray(family.members) ? family.members : []
+  }
+  return {
+    identity,
+    viewerId,
+    pendingLink: identity.pendingLink || null,
+    user,
+    family: familyInfo,
+    members,
+    terms,
+    customNames,
+    persons,
+    relationships,
+    aliases
+  }
+}
+
+function blankState() {
+  return {
+    mode: 'real',
+    loggedIn: false,
+    viewerId: null,
+    kinshipMode: 'system',
+    customNames: {},
+    user: { name: '', username: '', role: '', familyRole: '', initial: '?', avatar: '', bio: '' },
+    family: { name: '', inviteCode: '', coverPhotoId: '', coverPos: 50, role: '', memberCount: 0, members: [] },
+    members: [],
+    photos: [],
+    albums: [],
+    stories: [],
+    capsules: [],
+    capsuleDrafts: [],
+    archives: [],
+    aiChats: [],
+    places: [],
+    anniversaries: [],
+    heirlooms: [],
+    notifications: [],
+    interviews: [],
+    trash: [],
+    activity: [],
+    interviewDraft: null,
+    settings: { theme: 'light', fontSize: 'standard', elder: false, lang: 'zh', notify: true, aiAssist: true },
+    // 服务端原始快照（仅内存，不持久化到体验模式）
+    realIdentity: null,
+    realTerms: {},
+    realPersons: [],
+    realRelationships: [],
+    realAliases: [],
+    pendingLink: null,
+    toast: '',
+    modal: null
+  }
+}
+
+const ageText = m => {
+  if (!m || m.kind === 'deceased') return ''
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(m.birth || ''))
+  if (!match) return ''
+  const now = new Date()
+  let age = now.getFullYear() - Number(match[1])
+  const md = (now.getMonth() + 1) * 100 + now.getDate()
+  if (md < Number(match[2]) * 100 + Number(match[3])) age--
+  return age >= 0 && age <= 130 ? `${age} 岁` : ''
+}
+
+export const useRealStore = defineStore('yingqin-real', {
+  state: () => blankState(),
+  getters: {
+    photo: s => id => s.photos.find(p => p.id === id),
+    member: s => id => s.members.find(m => m.id === id),
+    album: s => id => s.albums.find(a => a.id === id),
+    coverPhoto: () => null,
+    unread: () => 0,
+    viewer: s => s.members.find(m => m.id === s.viewerId) || null,
+    kinship: s => targetId => {
+      const term = s.realTerms[targetId]
+      if (term?.displayName) return term.displayName
+      return s.member(targetId)?.name || ''
+    },
+    kinshipSub: s => target => {
+      const label = s.realTerms[target?.id]?.displayName || target?.name || ''
+      const age = ageText(target)
+      return age ? `${label} · ${age}` : label
+    }
+  },
+  actions: {
+    /** 真实模式只持久化采访草稿到 sessionStorage 独立键，绝不写体验模式 localStorage */
+    save() {
+      try {
+        if (typeof sessionStorage === 'undefined') return false
+        if (this.interviewDraft) sessionStorage.setItem(REAL_DRAFT_STORAGE_KEY, JSON.stringify(this.interviewDraft))
+        else sessionStorage.removeItem(REAL_DRAFT_STORAGE_KEY)
+        return true
+      } catch {
+        return false
+      }
+    },
+    say(t) { this.toast = t; setTimeout(() => { if (this.toast === t) this.toast = '' }, 2600) },
+    ask(modal) { this.modal = modal },
+    restoreLocalDraft() {
+      try {
+        const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(REAL_DRAFT_STORAGE_KEY) : null
+        const parsed = raw ? JSON.parse(raw) : null
+        this.interviewDraft = parsed && typeof parsed === 'object' ? parsed : null
+      } catch { this.interviewDraft = null }
+      return this.interviewDraft
+    },
+    setInterviewDraft(draft) {
+      const previous = this.interviewDraft
+      this.interviewDraft = draft
+      if (this.save()) return true
+      this.interviewDraft = previous
+      return false
+    },
+    clearSession() {
+      clearRealSessionArtifacts()
+      Object.assign(this.$state, blankState())
+    },
+    async applySnapshot(snapshot) {
+      const mapped = mapRealSnapshot(snapshot)
+      this.realIdentity = mapped.identity
+      this.viewerId = mapped.viewerId
+      this.pendingLink = mapped.pendingLink
+      this.user = mapped.user
+      this.family = mapped.family
+      this.members = mapped.members
+      this.realTerms = mapped.terms
+      this.customNames = mapped.customNames
+      this.realPersons = mapped.persons
+      this.realRelationships = mapped.relationships
+      this.realAliases = mapped.aliases
+      this.loggedIn = Boolean(mapped.identity?.account)
+      return mapped
+    },
+    async bootstrap() {
+      const snapshot = await getRealClient().bootstrap()
+      return this.applySnapshot(snapshot)
+    },
+    async refreshIdentity() {
+      const [identity, family, persons, relationships, terms, aliases] = await Promise.all([
+        getRealClient().getIdentity({ force: true }),
+        getRealClient().getCurrentFamily({ force: true }),
+        getRealClient().listFamilyPersons({ force: true }),
+        getRealClient().listRelationships({ force: true }),
+        getRealClient().getKinshipTerms({ force: true }),
+        getRealClient().listPersonalAliases({ force: true })
+      ])
+      return this.applySnapshot({ identity, family, persons, relationships, terms, aliases })
+    },
+    async login({ username, password }) {
+      const result = await getRealClient().login({ username, password })
+      this.restoreLocalDraft()
+      await this.bootstrap()
+      return result
+    },
+    async selfRegister({ username, displayName, password, familyName }) {
+      const result = await getRealClient().selfRegister({ username, displayName, password, familyName })
+      this.restoreLocalDraft()
+      await this.bootstrap()
+      return result
+    },
+    async logout() {
+      try { await getRealClient().logout() } finally { this.clearSession() }
+    },
+    async restoreSession() {
+      const result = await getRealClient().restoreSession()
+      if (!result.authenticated) {
+        this.clearSession()
+        return result
+      }
+      await this.bootstrap()
+      return result
+    },
+    async switchFamily(code, confirmArchive = true) {
+      const result = await getRealClient().switchFamily({ code, confirmArchive })
+      await this.bootstrap()
+      return result
+    },
+    async createFamily(name, confirmArchive = false) {
+      const result = await getRealClient().createFamily({ name, confirmArchive })
+      await this.bootstrap()
+      return result
+    },
+    async confirmSelfLink(personId) {
+      const result = await getRealClient().confirmPersonLink(personId)
+      await this.refreshIdentity()
+      return result
+    },
+    async unlinkSelf() {
+      const result = await getRealClient().unlinkPerson()
+      await this.refreshIdentity()
+      return result
+    },
+    async updateUser(patch) {
+      if (!patch?.name) return null
+      const data = await getRealClient().updateProfile({ displayName: String(patch.name).trim() })
+      this.user.name = data.displayName || this.user.name
+      this.user.initial = (this.user.name || '?').slice(-1)
+      return data
+    },
+    setViewer(id) {
+      // 真实模式禁止模拟其他家庭成员视角；观察者仅由服务端认证会话解析
+      if (id === this.viewerId) return true
+      this.say('真实模式以当前认证账户的已确认身份查看，不能模拟其他成员视角')
+      return false
+    },
+    setKinshipMode(mode) { this.kinshipMode = mode === 'custom' ? 'custom' : 'system'; this.save() },
+    async setCustomName(targetId, name) {
+      const personId = NUM_ID(targetId)
+      if (!personId) return false
+      try {
+        if (name && String(name).trim()) await getRealClient().setPersonalAlias(personId, String(name).trim())
+        else await getRealClient().removePersonalAlias(personId)
+        await this.refreshIdentity()
+        return true
+      } catch (error) {
+        if (isStaleScopeError(error)) return false
+        this.say(error?.message || '称呼保存失败，请重试')
+        return false
+      }
+    },
+    async addMember(m) {
+      try {
+        const person = await getRealClient().createPerson({
+          displayName: m.name,
+          gender: m.sex === 'M' ? 'male' : m.sex === 'F' ? 'female' : null,
+          birthDate: m.birth || null,
+          bio: m.bio || null,
+          isDeceased: m.kind === 'deceased'
+        })
+        await this.refreshIdentity()
+        return this.member(REAL_ID(person.id)) || null
+      } catch (error) {
+        this.say(error?.message || '新增人物失败，请重试')
+        return null
+      }
+    },
+    async updateMember(id, patch) {
+      try {
+        const person = await getRealClient().updatePerson(NUM_ID(id), {
+          displayName: patch.name,
+          gender: patch.sex === 'M' ? 'male' : patch.sex === 'F' ? 'female' : patch.sex === '' ? null : undefined,
+          birthDate: patch.birth === undefined ? undefined : (patch.birth || null),
+          bio: patch.bio === undefined ? undefined : (patch.bio || null),
+          isDeceased: patch.kind === 'deceased' ? true : undefined
+        })
+        await this.refreshIdentity()
+        return this.member(REAL_ID(person.id)) || null
+      } catch (error) {
+        this.say(error?.message || '保存人物资料失败，请重试')
+        return null
+      }
+    },
+    // 未接入真实服务的体验能力：保留原有 UI 与空状态，不伪装成真实写入
+    notReal(action) { this.say(`${action}尚未接入真实服务，当前仅显示真实家庭的人物与关系数据`); return null },
+    loginDemo() { this.notReal('体验模式') },
+    resetDemo() { this.notReal('重置体验数据') },
+    async clearDemoData() { this.notReal('清除体验数据') },
+    updatePhoto() { return this.notReal('照片编辑') },
+    addAlbum() { return this.notReal('相册创建') },
+    deleteAlbum() { return this.notReal('相册删除') },
+    addPhoto() { return this.notReal('照片上传') },
+    deletePhoto() { return this.notReal('照片删除') },
+    restoreTrash() { return this.notReal('回收站恢复') },
+    purgeTrash() { return this.notReal('回收站清理') },
+    toggleFav() { return this.notReal('收藏') },
+    addStory() { return this.notReal('故事保存') },
+    addCapsule() { return this.notReal('时光胶囊') },
+    addArchive() { return this.notReal('家庭档案') },
+    addPlace() { return this.notReal('记忆地图') },
+    addInterview() { return this.notReal('采访记录') },
+    addAiChat() { return this.notReal('AI 对话') },
+    updateAiChat() { return this.notReal('AI 对话') },
+    deleteAiChat() { return this.notReal('AI 对话') },
+    // 图谱关系写入：映射到真实服务端关系表
+    async addRelationship({ fromPersonId, toPersonId, relationType }) {
+      try {
+        await getRealClient().createRelationship({
+          fromPersonId: NUM_ID(fromPersonId),
+          toPersonId: NUM_ID(toPersonId),
+          relationType
+        })
+        await this.refreshIdentity()
+        return true
+      } catch (error) {
+        this.say(error?.message || '建立关系失败，请重试')
+        return false
+      }
+    }
+  }
+})

@@ -11,7 +11,7 @@
  *    可通过 restoreMembershipArchive() 恢复，不依赖浏览器 localStorage。
  */
 
-import { runPersistedMutation } from '../models/database.js'
+import { generateFamilyCode, runPersistedMutation } from '../models/database.js'
 import {
   buildMediaArchiveManifest,
   backupFamilyMediaSync,
@@ -471,6 +471,72 @@ export function restoreMembershipArchivePersisted(db, params, options = {}) {
   return runPersistedMutation(db, () => restoreMembershipArchive(db, params), {
     save: options.save,
     shouldPersist: result => Boolean(result && result.ok === true && result.alreadyRestored !== true),
+    failureResult: persistenceFailureResult
+  })
+}
+
+/** 生成当前库内唯一的家庭邀请码（同一事务内调用） */
+function uniqueFamilyCode(db) {
+  for (let i = 0; i < 10; i += 1) {
+    const code = generateFamilyCode()
+    if (!queryOne(db, 'SELECT id FROM families WHERE invite_code = ?', [code])) return code
+  }
+  throw new Error('无法生成唯一的家庭邀请码')
+}
+
+/**
+ * 为当前账号创建新家庭并设为 owner（W14 真实首次流程）。
+ * 若用户已有活跃家庭，沿用与 joinFamily 相同的归档策略：显式确认后完整归档旧身份/数据，
+ * 再切换 membership；旧家庭数据一律保留，不删除任何 family_data / media_files。
+ */
+export function createFamily(db, { userId, name, confirmArchive = false, now = new Date().toISOString(), mediaDir = undefined, backupDir = undefined, fsImpl = undefined }) {
+  const familyName = String(name || '').trim().slice(0, 30)
+  if (!familyName) return { ok: false, status: 400, message: '家庭名称不能为空' }
+  const membership = queryOne(db, 'SELECT * FROM family_memberships WHERE user_id = ?', [userId])
+  if (membership && confirmArchive !== true) {
+    return {
+      ok: false,
+      status: 409,
+      confirmationRequired: true,
+      archivedFrom: Number(membership.family_id),
+      message: '创建新家庭会归档你当前家庭的成员身份；旧家庭数据会完整保留在服务端，可随时恢复。请确认后继续。'
+    }
+  }
+  const prepared = backupBeforeLeaving(db, membership, { now, mediaDir, backupDir, fsImpl })
+  if (!prepared.ok) return prepared.result
+  try {
+    return transaction(db, () => {
+      let ownerSuccessorId = null
+      if (membership) {
+        writeArchive(db, {
+          userId,
+          membership,
+          reason: 'create-family',
+          toFamilyId: null,
+          now,
+          mediaDir,
+          mediaBackup: prepared.backup
+        })
+        db.run('DELETE FROM family_memberships WHERE id = ?', [membership.id])
+        if (membership.role === 'owner') ownerSuccessorId = ensureFamilyOwner(db, membership.family_id)
+      }
+      const code = uniqueFamilyCode(db)
+      db.run('INSERT INTO families (name, invite_code, created_by) VALUES (?, ?, ?)', [familyName, code, userId])
+      const familyId = Number(db.exec('SELECT last_insert_rowid() AS id')[0].values[0][0])
+      db.run("INSERT INTO family_memberships (family_id, user_id, role) VALUES (?, ?, 'owner')", [familyId, userId])
+      return { ok: true, familyId, role: 'owner', inviteCode: code, archivedFrom: membership ? Number(membership.family_id) : null, ownerSuccessorId }
+    })
+  } catch (error) {
+    console.error('create family transaction failed:', error)
+    return { ok: false, status: 500, message: '创建家庭失败，请稍后重试' }
+  }
+}
+
+/** 带持久化边界的创建家庭（路由必须调用本函数） */
+export function createFamilyPersisted(db, params, options = {}) {
+  return runPersistedMutation(db, () => createFamily(db, params), {
+    save: options.save,
+    shouldPersist: result => Boolean(result && result.ok === true),
     failureResult: persistenceFailureResult
   })
 }

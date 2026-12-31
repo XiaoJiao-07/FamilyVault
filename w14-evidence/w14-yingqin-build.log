@@ -1,0 +1,23 @@
+
+> yingqin-app@0.12.1 build
+> vite build
+
+[36mvite v8.4.6 [32mbuilding client environment for production...[36m[39m
+transforming...
+✓ 60 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                     0.89 kB │ gzip:     0.58 kB
+dist/assets/index-Du_fijje.css     27.93 kB │ gzip:     6.24 kB
+dist/assets/index-BS5RVm-k.js   1,950.62 kB │ gzip: 1,324.76 kB
+
+[33m[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] src/lib/idb.js is dynamically imported by src/App.vue, src/store.js, src/views/SystemViews.vue but also statically imported by src/components/PhotoGrid.vue, src/components/PhotoViewer.vue, src/components/SafeImg.vue, src/components/UploadBox.vue, dynamic import will not move module into another chunk.
+[39m
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] src/assets/photos.js is dynamically imported by src/App.vue but also statically imported by src/components/SafeImg.vue, src/views/PeopleViews.vue, dynamic import will not move module into another chunk.
+[39m
+[32m✓ built in 901ms[39m

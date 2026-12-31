@@ -1,0 +1,522 @@
+
+> familyvault@1.0.0 test
+> node --test tests/smoke.test.mjs tests/boundary.test.mjs tests/plan-comparison.test.mjs tests/r50-prototype-static.test.mjs tests/r51-yingqin-ui.test.mjs tests/w13-kinship.test.mjs tests/w13-migration.test.mjs tests/w13-yingqin-api.test.mjs tests/w13-1-person-links.test.mjs tests/w14-real-integration.test.mjs
+
+TAP version 13
+# {"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\\\Users\\\\16560\\\\AppData\\\\Local\\\\Temp\\\\fv-r34-root-ZyFYhu\\\\.familyvault-instance.lock","pid":28964,"noncePrefix":"6bedda41","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+# ✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+# 🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+# ✅ Database initialized successfully
+# Subtest: 未登录访问受保护接口应被 401 拦截（鉴权中间件 fail-closed，真实 HTTP）
+ok 1 - 未登录访问受保护接口应被 401 拦截（鉴权中间件 fail-closed，真实 HTTP）
+  ---
+  duration_ms: 839.4725
+  type: 'test'
+  ...
+# Subtest: 家庭数据/家庭/AI采访路由整组挂鉴权（逐端点真实 HTTP）
+ok 2 - 家庭数据/家庭/AI采访路由整组挂鉴权（逐端点真实 HTTP）
+  ---
+  duration_ms: 14.2828
+  type: 'test'
+  ...
+# Subtest: 上传/签名/删除媒体必须登录且校验家庭归属（真实 HTTP + 真实签名）
+ok 3 - 上传/签名/删除媒体必须登录且校验家庭归属（真实 HTTP + 真实签名）
+  ---
+  duration_ms: 225.5555
+  type: 'test'
+  ...
+# Subtest: 注册参数校验：用户名/昵称/密码/邀请码边界（真实 HTTP）
+ok 4 - 注册参数校验：用户名/昵称/密码/邀请码边界（真实 HTTP）
+  ---
+  duration_ms: 94.485
+  type: 'test'
+  ...
+# Subtest: 登录失败限流与统一失败文案（防账号枚举，真实 HTTP）
+ok 5 - 登录失败限流与统一失败文案（防账号枚举，真实 HTTP）
+  ---
+  duration_ms: 361.7539
+  type: 'test'
+  ...
+# Subtest: 家庭数据写入边界：键长/体积/版本冲突 409/家庭作用域（真实 HTTP）
+ok 6 - 家庭数据写入边界：键长/体积/版本冲突 409/家庭作用域（真实 HTTP）
+  ---
+  duration_ms: 240.8629
+  type: 'test'
+  ...
+# Subtest: 家庭改名/重置邀请码仅创建者，家庭名长度校验（真实 HTTP）
+ok 7 - 家庭改名/重置邀请码仅创建者，家庭名长度校验（真实 HTTP）
+  ---
+  duration_ms: 276.2088
+  type: 'test'
+  ...
+# Subtest: AI采访输入清洗与限流（截断/空内容/429，真实 HTTP）
+ok 8 - AI采访输入清洗与限流（截断/空内容/429，真实 HTTP）
+  ---
+  duration_ms: 180.2298
+  type: 'test'
+  ...
+# Subtest: 数据契约关键字段完整（实际建表 PRAGMA + docs/SCHEMA.md 双向核对）
+ok 9 - 数据契约关键字段完整（实际建表 PRAGMA + docs/SCHEMA.md 双向核对）
+  ---
+  duration_ms: 4.9616
+  type: 'test'
+  ...
+# Subtest: 旧 /api/capsule 接口已下线：统一 410 且不暴露未解锁数据（真实 HTTP）
+ok 10 - 旧 /api/capsule 接口已下线：统一 410 且不暴露未解锁数据（真实 HTTP）
+  ---
+  duration_ms: 5.7151
+  type: 'test'
+  ...
+# Subtest: JWT 算法与声明约束：伪造/错误签名/过期/HS384/HS512/alg:none/缺 sid 全部 401（真实 HTTP）
+ok 11 - JWT 算法与声明约束：伪造/错误签名/过期/HS384/HS512/alg:none/缺 sid 全部 401（真实 HTTP）
+  ---
+  duration_ms: 78.6037
+  type: 'test'
+  ...
+# [instance-lock] 已释放实例锁：C:\\Users\\16560\\AppData\\Local\\Temp\\fv-r34-root-ZyFYhu\\.familyvault-instance.lock（pid=28964, nonce=6bedda41…）
+# Subtest: 退出登录后旧 Token 与旧媒体链接立即失效，新会话可用（真实 HTTP）
+ok 12 - 退出登录后旧 Token 与旧媒体链接立即失效，新会话可用（真实 HTTP）
+  ---
+  duration_ms: 191.3714
+  type: 'test'
+  ...
+# Subtest: 共同基线：顺序编辑两方案都成功
+ok 13 - 共同基线：顺序编辑两方案都成功
+  ---
+  duration_ms: 60.5234
+  type: 'test'
+  ...
+# Subtest: 并发编辑：A检出冲突返回 409 且不丢数据，B静默覆盖丢一份
+ok 14 - 并发编辑：A检出冲突返回 409 且不丢数据，B静默覆盖丢一份
+  ---
+  duration_ms: 7.7593
+  type: 'test'
+  ...
+# Subtest: 时钟偏差：B会误拒或误收，A按服务端版本判定不受时钟影响
+ok 15 - 时钟偏差：B会误拒或误收，A按服务端版本判定不受时钟影响
+  ---
+  duration_ms: 9.0617
+  type: 'test'
+  ...
+# Subtest: 缺失 baseVersion 时必须拒绝覆盖已有记录（409 missing-base-version），旧“放行覆盖”断言已修正
+ok 16 - 缺失 baseVersion 时必须拒绝覆盖已有记录（409 missing-base-version），旧“放行覆盖”断言已修正
+  ---
+  duration_ms: 10.5358
+  type: 'test'
+  ...
+# Subtest: 缺少或错误的 expectedFamilyId 一律 409 拒绝，不作为授权依据
+ok 17 - 缺少或错误的 expectedFamilyId 一律 409 拒绝，不作为授权依据
+  ---
+  duration_ms: 5.2811
+  type: 'test'
+  ...
+# Subtest: R50 原型源码可被定位（防止目录被误移后校验静默跳过）
+ok 18 - R50 原型源码可被定位（防止目录被误移后校验静默跳过）
+  ---
+  duration_ms: 1.2362
+  type: 'test'
+  ...
+# Subtest: i18n：zh-CN 与 en-US 键集合完全一致
+ok 19 - i18n：zh-CN 与 en-US 键集合完全一致
+  ---
+  duration_ms: 5.7097
+  type: 'test'
+  ...
+# Subtest: i18n：页面代码里用到的文案键在中英文里都能找到
+ok 20 - i18n：页面代码里用到的文案键在中英文里都能找到
+  ---
+  duration_ms: 50.3099
+  type: 'test'
+  ...
+# Subtest: 品牌可替换：配置字段齐全且字标写法正确
+ok 21 - 品牌可替换：配置字段齐全且字标写法正确
+  ---
+  duration_ms: 2.2083
+  type: 'test'
+  ...
+# Subtest: 品牌可替换：组件模板不硬编码品牌字面量（必须走 BRAND / t()）
+ok 22 - 品牌可替换：组件模板不硬编码品牌字面量（必须走 BRAND / t()）
+  ---
+  duration_ms: 11.9566
+  type: 'test'
+  ...
+# Subtest: 图标体系：不使用 Emoji 代替图标，且不引入第三方图标库
+ok 23 - 图标体系：不使用 Emoji 代替图标，且不引入第三方图标库
+  ---
+  duration_ms: 24.0823
+  type: 'test'
+  ...
+# Subtest: 数据边界：本地存储只允许语言/主题偏好键
+ok 24 - 数据边界：本地存储只允许语言/主题偏好键
+  ---
+  duration_ms: 10.2669
+  type: 'test'
+  ...
+# Subtest: 工程隔离：原型不进入正式客户端入口与生产构建
+ok 25 - 工程隔离：原型不进入正式客户端入口与生产构建
+  ---
+  duration_ms: 2.8117
+  type: 'test'
+  ...
+# Subtest: 工程隔离：FamilyVault 既有工程标识未被全局改名
+ok 26 - 工程隔离：FamilyVault 既有工程标识未被全局改名
+  ---
+  duration_ms: 2.4119
+  type: 'test'
+  ...
+# Subtest: 设计令牌：R50 品牌色与中性色已按任务书定义
+ok 27 - 设计令牌：R50 品牌色与中性色已按任务书定义
+  ---
+  duration_ms: 1.0863
+  type: 'test'
+  ...
+# Subtest: 品牌 Yingqin 且历史名清理
+ok 28 - 品牌 Yingqin 且历史名清理
+  ---
+  duration_ms: 38.8349
+  type: 'test'
+  ...
+# Subtest: 白侧边栏+酒红选中+深色主题令牌
+ok 29 - 白侧边栏+酒红选中+深色主题令牌
+  ---
+  duration_ms: 1.0921
+  type: 'test'
+  ...
+# Subtest: Logo B并肩三方向可替换
+ok 30 - Logo B并肩三方向可替换
+  ---
+  duration_ms: 0.7403
+  type: 'test'
+  ...
+# Subtest: 第一批页面与真实数据入口存在
+ok 31 - 第一批页面与真实数据入口存在
+  ---
+  duration_ms: 1.2248
+  type: 'test'
+  ...
+# Subtest: 禁止 iframe/整页缩放移植
+ok 32 - 禁止 iframe/整页缩放移植
+  ---
+  duration_ms: 0.526
+  type: 'test'
+  ...
+# {"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\\\Users\\\\16560\\\\AppData\\\\Local\\\\Temp\\\\fv-r34-root-2memlT\\\\.familyvault-instance.lock","pid":17920,"noncePrefix":"d8b11668","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+# ✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+# 🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+# ✅ Database initialized successfully
+# Subtest: 健康检查接口存在且返回 ok（真实 HTTP）
+ok 33 - 健康检查接口存在且返回 ok（真实 HTTP）
+  ---
+  duration_ms: 802.2275
+  type: 'test'
+  ...
+# Subtest: 核心路由全部挂载（真实 HTTP 探测，不以静态字符串替代）
+ok 34 - 核心路由全部挂载（真实 HTTP 探测，不以静态字符串替代）
+  ---
+  duration_ms: 15.5805
+  type: 'test'
+  ...
+# Subtest: 数据契约与实际建表一致（schema.js 建表清单与 docs/SCHEMA.md 双向核对）
+ok 35 - 数据契约与实际建表一致（schema.js 建表清单与 docs/SCHEMA.md 双向核对）
+  ---
+  duration_ms: 1.6609
+  type: 'test'
+  ...
+# Subtest: 交接与证据文档齐全
+ok 36 - 交接与证据文档齐全
+  ---
+  duration_ms: 0.6045
+  type: 'test'
+  ...
+# [instance-lock] 已释放实例锁：C:\\Users\\16560\\AppData\\Local\\Temp\\fv-r34-root-2memlT\\.familyvault-instance.lock（pid=17920, nonce=d8b11668…）
+# Subtest: 媒体文件不公开暴露：未签名访问拒绝，仅签名 URL 可下载（真实 HTTP）
+ok 37 - 媒体文件不公开暴露：未签名访问拒绝，仅签名 URL 可下载（真实 HTTP）
+  ---
+  duration_ms: 132.8625
+  type: 'test'
+  ...
+# {"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\\\Users\\\\16560\\\\AppData\\\\Local\\\\Temp\\\\fv-r34-root-3gLbD6\\\\.familyvault-instance.lock","pid":15792,"noncePrefix":"87535255","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+# ✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+# 🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+# ✅ Database initialized successfully
+# Subtest: W13.1 本人确认关联：新建、同人物幂等、换人物冲突、解除后可重新确认
+ok 38 - W13.1 本人确认关联：新建、同人物幂等、换人物冲突、解除后可重新确认
+  ---
+  duration_ms: 1053.0721
+  type: 'test'
+  ...
+# Subtest: W13.1 已被其他账号确认关联的人物：拒绝重复认领；原账号解除后可被认领
+ok 39 - W13.1 已被其他账号确认关联的人物：拒绝重复认领；原账号解除后可被认领
+  ---
+  duration_ms: 212.7173
+  type: 'test'
+  ...
+# Subtest: W13.1 并发关联：两账号同时确认同一人物只有一个成功，数据库唯一索引兜底
+ok 40 - W13.1 并发关联：两账号同时确认同一人物只有一个成功，数据库唯一索引兜底
+  ---
+  duration_ms: 156.2119
+  type: 'test'
+  ...
+# Subtest: W13.1 未确认的旧数据关联：不作为观察者、阻止他人抢占、本人确认后生效
+ok 41 - W13.1 未确认的旧数据关联：不作为观察者、阻止他人抢占、本人确认后生效
+  ---
+  duration_ms: 193.8697
+  type: 'test'
+  ...
+# Subtest: W13.1 已故人物及不允许认领的人物：拒绝认领，旧关联标记不可认领且迁移跳过
+ok 42 - W13.1 已故人物及不允许认领的人物：拒绝认领，旧关联标记不可认领且迁移跳过
+  ---
+  duration_ms: 169.9789
+  type: 'test'
+  ...
+# Subtest: W13.1 不同家庭人物关联隔离；同一账号在不同家庭表级关联互相独立（多家庭兼容基础）
+ok 43 - W13.1 不同家庭人物关联隔离；同一账号在不同家庭表级关联互相独立（多家庭兼容基础）
+  ---
+  duration_ms: 166.9897
+  type: 'test'
+  ...
+# [instance-lock] 已释放实例锁：C:\\Users\\16560\\AppData\\Local\\Temp\\fv-r34-root-3gLbD6\\.familyvault-instance.lock（pid=15792, nonce=87535255…）
+# Subtest: W13.1 人物关联与家庭权限分离：认领不提升角色、不获管理员能力、不影响他人私人数据
+ok 44 - W13.1 人物关联与家庭权限分离：认领不提升角色、不获管理员能力、不影响他人私人数据
+  ---
+  duration_ms: 186.28
+  type: 'test'
+  ...
+# Subtest: W13 字典：稳定编码在 zh/en 两套字典中键集合完全一致且无空文案
+ok 45 - W13 字典：稳定编码在 zh/en 两套字典中键集合完全一致且无空文案
+  ---
+  duration_ms: 1.9975
+  type: 'test'
+  ...
+# Subtest: W13 字典：locale 归一化（中英独立、未知语言回退中文且标记 fallback）
+ok 46 - W13 字典：locale 归一化（中英独立、未知语言回退中文且标记 fallback）
+  ---
+  duration_ms: 0.2608
+  type: 'test'
+  ...
+# Subtest: W13 年龄比较：只按显式日期比较，不猜测未知日期
+ok 47 - W13 年龄比较：只按显式日期比较，不猜测未知日期
+  ---
+  duration_ms: 1.8007
+  type: 'test'
+  ...
+# Subtest: W13 称谓推理：本人视角（核心 + 扩展亲属 + 堂表 + 姻亲）
+ok 48 - W13 称谓推理：本人视角（核心 + 扩展亲属 + 堂表 + 姻亲）
+  ---
+  duration_ms: 3.4654
+  type: 'test'
+  ...
+# Subtest: W13 称谓推理：父亲/母亲/哥哥/妹妹/爷爷/外婆/妻子/儿子 多视角互查
+ok 49 - W13 称谓推理：父亲/母亲/哥哥/妹妹/爷爷/外婆/妻子/儿子 多视角互查
+  ---
+  duration_ms: 1.1037
+  type: 'test'
+  ...
+# Subtest: W13 称谓推理：孙辈内外区分（儿子之子女 vs 女儿之子女）
+ok 50 - W13 称谓推理：孙辈内外区分（儿子之子女 vs 女儿之子女）
+  ---
+  duration_ms: 0.2248
+  type: 'test'
+  ...
+# Subtest: W13 降级：性别未知 → 中性称谓，绝不猜测父母/子女性别
+ok 51 - W13 降级：性别未知 → 中性称谓，绝不猜测父母/子女性别
+  ---
+  duration_ms: 0.3433
+  type: 'test'
+  ...
+# Subtest: W13 降级：年龄未知/相同 → 兄弟姐妹与堂表使用中性称谓
+ok 52 - W13 降级：年龄未知/相同 → 兄弟姐妹与堂表使用中性称谓
+  ---
+  duration_ms: 0.316
+  type: 'test'
+  ...
+# Subtest: W13 降级：关系缺失/不可达 → unresolved，不编造称谓
+ok 53 - W13 降级：关系缺失/不可达 → unresolved，不编造称谓
+  ---
+  duration_ms: 0.398
+  type: 'test'
+  ...
+# Subtest: W13 冲突与环路：多最短路径不同明确称谓 → ambiguous；环路/脏边不崩溃
+ok 54 - W13 冲突与环路：多最短路径不同明确称谓 → ambiguous；环路/脏边不崩溃
+  ---
+  duration_ms: 0.6072
+  type: 'test'
+  ...
+# Subtest: W13 路径上限：超出最大深度不继续无限搜索，返回 unresolved
+ok 55 - W13 路径上限：超出最大深度不继续无限搜索，返回 unresolved
+  ---
+  duration_ms: 0.2419
+  type: 'test'
+  ...
+# Subtest: W13 继亲与收养：一步给精确称谓，多步非血缘降级为中性「亲属」
+ok 56 - W13 继亲与收养：一步给精确称谓，多步非血缘降级为中性「亲属」
+  ---
+  duration_ms: 0.163
+  type: 'test'
+  ...
+# Subtest: W13 classifyTokens：空/未知序列不编造
+ok 57 - W13 classifyTokens：空/未知序列不编造
+  ---
+  duration_ms: 0.0808
+  type: 'test'
+  ...
+# Subtest: W13 迁移标签映射：旧图谱关系标签只映射到稳定关系类型，未知返回 null
+ok 58 - W13 迁移标签映射：旧图谱关系标签只映射到稳定关系类型，未知返回 null
+  ---
+  duration_ms: 1.1879
+  type: 'test'
+  ...
+# Subtest: W13 迁移：只读派生旧人物/关系，旧 family_data 与旧表原样保留
+ok 59 - W13 迁移：只读派生旧人物/关系，旧 family_data 与旧表原样保留
+  ---
+  duration_ms: 67.1525
+  type: 'test'
+  ...
+# Subtest: W13 迁移：重复执行幂等，不产生重复人物/关系/关联
+ok 60 - W13 迁移：重复执行幂等，不产生重复人物/关系/关联
+  ---
+  duration_ms: 20.7893
+  type: 'test'
+  ...
+# Subtest: W13 迁移：非法 JSON、无旧数据家庭与缺失家庭不阻断迁移，记录审计
+ok 61 - W13 迁移：非法 JSON、无旧数据家庭与缺失家庭不阻断迁移，记录审计
+  ---
+  duration_ms: 5.5817
+  type: 'test'
+  ...
+# Subtest: W13 可回滚：rollbackKinshipMigration 仅删除 v5 表并回退版本，旧数据保持原样
+ok 62 - W13 可回滚：rollbackKinshipMigration 仅删除 v5 表并回退版本，旧数据保持原样
+  ---
+  duration_ms: 19.7946
+  type: 'test'
+  ...
+# Subtest: W13 迁移失败回滚：注入迁移异常 → 整体 ROLLBACK，版本与旧数据不变，不产生半完成数据
+ok 63 - W13 迁移失败回滚：注入迁移异常 → 整体 ROLLBACK，版本与旧数据不变，不产生半完成数据
+  ---
+  duration_ms: 19.58
+  type: 'test'
+  ...
+# Subtest: W13 Schema 版本保护：数据库版本高于代码支持版本时拒绝降级启动
+ok 64 - W13 Schema 版本保护：数据库版本高于代码支持版本时拒绝降级启动
+  ---
+  duration_ms: 4.9572
+  type: 'test'
+  ...
+# {"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\\\Users\\\\16560\\\\AppData\\\\Local\\\\Temp\\\\fv-r34-root-u5I0on\\\\.familyvault-instance.lock","pid":19476,"noncePrefix":"4006f67d","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+# ✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+# 🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+# ✅ Database initialized successfully
+# Subtest: W13 接口鉴权：未登录/无效令牌访问全部返回 401
+ok 65 - W13 接口鉴权：未登录/无效令牌访问全部返回 401
+  ---
+  duration_ms: 1373.2386
+  type: 'test'
+  ...
+# Subtest: W13 当前身份与家庭：/identity 返回账号、当前家庭、已确认人物关联
+ok 66 - W13 当前身份与家庭：/identity 返回账号、当前家庭、已确认人物关联
+  ---
+  duration_ms: 4.455
+  type: 'test'
+  ...
+# Subtest: W13 家庭人物与关系读取：/persons、/persons/:id、/relationships
+ok 67 - W13 家庭人物与关系读取：/persons、/persons/:id、/relationships
+  ---
+  duration_ms: 12.1744
+  type: 'test'
+  ...
+# Subtest: W13 动态称谓矩阵：本人/父亲/母亲/哥哥/妹妹/爷爷/外婆/配偶 等账号查看同一人物称谓正确
+ok 68 - W13 动态称谓矩阵：本人/父亲/母亲/哥哥/妹妹/爷爷/外婆/配偶 等账号查看同一人物称谓正确
+  ---
+  duration_ms: 66.2526
+  type: 'test'
+  ...
+# Subtest: W13 称谓 locale：中英字典独立，未知语言回退中文并标记 localeFallback
+ok 69 - W13 称谓 locale：中英字典独立，未知语言回退中文并标记 localeFallback
+  ---
+  duration_ms: 8.183
+  type: 'test'
+  ...
+# Subtest: W13 观察者身份校验：不信任客户端指定观察者，未确认/不一致/跨家庭一律拒绝
+ok 70 - W13 观察者身份校验：不信任客户端指定观察者，未确认/不一致/跨家庭一律拒绝
+  ---
+  duration_ms: 8.0774
+  type: 'test'
+  ...
+# Subtest: W13 未绑定人物账户与未确认迁移关联：降级为 viewer_unlinked，确认后才参与计算
+ok 71 - W13 未绑定人物账户与未确认迁移关联：降级为 viewer_unlinked，确认后才参与计算
+  ---
+  duration_ms: 21.6636
+  type: 'test'
+  ...
+# Subtest: W13 账号-人物确认关联：冲突、已确认幂等、解除与重新确认、无效目标
+ok 72 - W13 账号-人物确认关联：冲突、已确认幂等、解除与重新确认、无效目标
+  ---
+  duration_ms: 46.638
+  type: 'test'
+  ...
+# Subtest: W13 个人称呼：优先级 个人称呼 → 系统称谓 → 人物姓名，且只影响当前用户
+ok 73 - W13 个人称呼：优先级 个人称呼 → 系统称谓 → 人物姓名，且只影响当前用户
+  ---
+  duration_ms: 91.8122
+  type: 'test'
+  ...
+# Subtest: W13 个人称呼校验：空值/超长/控制字符/非文本/跨家庭/无效 id 一律拒绝
+ok 74 - W13 个人称呼校验：空值/超长/控制字符/非文本/跨家庭/无效 id 一律拒绝
+  ---
+  duration_ms: 46.9742
+  type: 'test'
+  ...
+# Subtest: W13 跨家庭隔离：人物/关系/称谓/个人称呼/确认关联互不可见、不可写
+ok 75 - W13 跨家庭隔离：人物/关系/称谓/个人称呼/确认关联互不可见、不可写
+  ---
+  duration_ms: 112.2978
+  type: 'test'
+  ...
+# Subtest: W13 家庭切换：切换后人物关联/称谓/称呼按新家庭重新解析，旧家庭数据完整保留
+ok 76 - W13 家庭切换：切换后人物关联/称谓/称呼按新家庭重新解析，旧家庭数据完整保留
+  ---
+  duration_ms: 173.5057
+  type: 'test'
+  ...
+# {"level":"error","scope":"persistence","event":"save_failed","message":"simulated disk full","restored":true,"degraded":false}
+# {"level":"error","scope":"persistence","event":"save_failed","message":"simulated disk full","restored":true,"degraded":false}
+# {"level":"error","scope":"persistence","event":"save_failed","message":"simulated disk full","restored":true,"degraded":false}
+# [instance-lock] 已释放实例锁：C:\\Users\\16560\\AppData\\Local\\Temp\\fv-r34-root-u5I0on\\.familyvault-instance.lock（pid=19476, nonce=4006f67d…）
+# Subtest: W13 写盘失败：个人称呼/确认关联修改回滚并返回 503 persistence-failed，不产生半保存状态
+ok 77 - W13 写盘失败：个人称呼/确认关联修改回滚并返回 503 persistence-failed，不产生半保存状态
+  ---
+  duration_ms: 25.6344
+  type: 'test'
+  ...
+# {"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\\\Users\\\\16560\\\\AppData\\\\Local\\\\Temp\\\\fv-r34-root-7rPCrn\\\\.familyvault-instance.lock","pid":30480,"noncePrefix":"cf4267b7","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+# ✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+# 🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+# ✅ Database initialized successfully
+# Subtest: W14 自助注册默认关闭，显式开启后可注册并创建真实家庭
+ok 78 - W14 自助注册默认关闭，显式开启后可注册并创建真实家庭
+  ---
+  duration_ms: 791.2419
+  type: 'test'
+  ...
+# [instance-lock] 已释放实例锁：C:\\Users\\16560\\AppData\\Local\\Temp\\fv-r34-root-7rPCrn\\.familyvault-instance.lock（pid=30480, nonce=cf4267b7…）
+# Subtest: W14 三账号真实家庭：父亲/儿子/女儿动态称谓、出生顺序与私人称呼独立性
+ok 79 - W14 三账号真实家庭：父亲/儿子/女儿动态称谓、出生顺序与私人称呼独立性
+  ---
+  duration_ms: 771.7893
+  type: 'test'
+  ...
+# Subtest: W14 前端真实状态映射：M13 展示文案、空状态与体验模式缓存隔离
+ok 80 - W14 前端真实状态映射：M13 展示文案、空状态与体验模式缓存隔离
+  ---
+  duration_ms: 78.155
+  type: 'test'
+  ...
+1..80
+# tests 80
+# suites 0
+# pass 80
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2782.2902

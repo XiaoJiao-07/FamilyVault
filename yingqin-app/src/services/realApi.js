@@ -362,6 +362,21 @@ export function createRealApiAdapter({
     return result
   }
 
+  /** W14 首次使用自助注册（服务端显式开启时可用；默认不开放，不绕过邀请码守卫） */
+  async function selfRegister({ username, displayName, password, familyName }) {
+    const attempt = ++state.authAttempt
+    const payload = await request('/api/yingqin/onboarding/register', {
+      method: 'POST',
+      auth: false,
+      level: 'session',
+      body: { username, displayName, password, familyName }
+    })
+    if (attempt !== state.authAttempt) throw staleScopeError('注册请求已被更新的登录/退出操作取代')
+    const result = adoptAuthPayload(payload)
+    if (payload.family) state.family = payload.family
+    return result
+  }
+
   async function logout() {
     let revoked = false
     const scope = captureSessionScope()
@@ -588,6 +603,72 @@ export function createRealApiAdapter({
     return Array.isArray(payload.archives) ? payload.archives : []
   }
 
+  /** W14：完善个人昵称（仅当前账号，不改变家庭角色与权限） */
+  async function updateProfile({ displayName }) {
+    const scope = captureContextScope()
+    const payload = await request('/api/yingqin/profile', {
+      method: 'PUT',
+      body: { displayName }
+    })
+    assertContextScopeCurrent(scope)
+    return payload.data
+  }
+
+  /** W14：创建新家庭（显式确认后归档旧家庭身份，旧数据完整保留） */
+  async function createFamily({ name, confirmArchive = false } = {}) {
+    const sessionScope = captureSessionScope()
+    const seq = ++state.switchSeq
+    const payload = await request('/api/yingqin/families', {
+      method: 'POST',
+      level: 'session',
+      body: { name, confirmArchive }
+    })
+    if (seq !== state.switchSeq || !isSessionScopeCurrent(sessionScope)) {
+      throw staleScopeError('创建家庭已被更新的切换/恢复或会话变化取代，本次结果已丢弃')
+    }
+    resetFamilyScopedState({ bumpEpoch: true })
+    return payload.data
+  }
+
+  /** W14：新增家庭人物（绝不自动绑定任何账户） */
+  async function createPerson(data) {
+    const scope = captureContextScope()
+    const payload = await request('/api/yingqin/persons', { method: 'POST', body: data })
+    assertContextScopeCurrent(scope)
+    resetFamilyScopedState({ bumpEpoch: false })
+    return payload.data
+  }
+
+  /** W14：编辑家庭人物资料 */
+  async function updatePerson(personId, data) {
+    const scope = captureContextScope()
+    const payload = await request(`/api/yingqin/persons/${encodeURIComponent(personId)}`, {
+      method: 'PUT',
+      body: data
+    })
+    assertContextScopeCurrent(scope)
+    resetFamilyScopedState({ bumpEpoch: false })
+    return payload.data
+  }
+
+  /** W14：建立亲属关系（from 是 to 的父母；spouse/sibling 对称） */
+  async function createRelationship(data) {
+    const scope = captureContextScope()
+    const payload = await request('/api/yingqin/relationships', { method: 'POST', body: data })
+    assertContextScopeCurrent(scope)
+    resetFamilyScopedState({ bumpEpoch: false })
+    return payload.data
+  }
+
+  /** W14：解除亲属关系（不删除人物资料） */
+  async function deleteRelationship(data) {
+    const scope = captureContextScope()
+    const payload = await request('/api/yingqin/relationships', { method: 'DELETE', body: data })
+    assertContextScopeCurrent(scope)
+    resetFamilyScopedState({ bumpEpoch: false })
+    return payload.data
+  }
+
   /** 家庭上下文全量刷新（登录后 / 家庭切换后 / 页面重新进入真实模式时调用） */
   async function bootstrap(options = {}) {
     const scope = captureContextScope()
@@ -640,7 +721,14 @@ export function createRealApiAdapter({
     getCacheSnapshot,
     login,
     register,
+    selfRegister,
     logout,
+    updateProfile,
+    createFamily,
+    createPerson,
+    updatePerson,
+    createRelationship,
+    deleteRelationship,
     getCurrentUser,
     restoreSession,
     getIdentity,

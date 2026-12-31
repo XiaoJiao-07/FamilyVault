@@ -355,7 +355,7 @@ export function verifyAuthToken(token) {
   return { ok: true, payload }
 }
 
-function publicUser(user) {
+export function publicUser(user) {
   return {
     id: user.id,
     username: user.username,
@@ -365,7 +365,7 @@ function publicUser(user) {
 }
 
 /** 读取用户所属家庭，附带身份，用于登录/me 返回 */
-function familyOf(db, userId) {
+export function familyOf(db, userId) {
   const stmt = db.prepare(
     'SELECT family_id, role FROM family_memberships WHERE user_id = ?'
   )
