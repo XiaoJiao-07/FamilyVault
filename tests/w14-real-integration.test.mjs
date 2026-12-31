@@ -281,3 +281,61 @@ test('W15 actual frontend adapter against isolated production HTTP routes: album
   await owner.api.logout()
   await foreign.api.logout()
 })
+
+test('W16 real interview original: consent, original bytes, repeat-safe upload, scoped library and revocation',async()=>{
+  const password='W16-Audio-Pass123!'
+  const newClient=async prefix=>{
+    const api=createRealApiAdapter({baseUrl:base})
+    const username=makeUsername(prefix)
+    await api.selfRegister({username,displayName:prefix,password,familyName:prefix+'录音测试'})
+    const snapshot=await api.bootstrap()
+    return {api,username,snapshot,fid:Number(snapshot.identity.family.id)}
+  }
+  const owner=await newClient('w16owner'),member=await newClient('w16member'),outside=await newClient('w16other')
+  await member.api.switchFamily({code:owner.snapshot.family.inviteCode,confirmArchive:true})
+  await member.api.bootstrap()
+  const fid=owner.fid
+  // One second of synthetic silence: valid PCM WAV, no real voice.
+  const pcm=Buffer.alloc(16000),header=Buffer.alloc(44)
+  header.write('RIFF',0);header.writeUInt32LE(36+pcm.length,4);header.write('WAVEfmt ',8)
+  header.writeUInt32LE(16,16);header.writeUInt16LE(1,20);header.writeUInt16LE(1,22)
+  header.writeUInt32LE(8000,24);header.writeUInt32LE(16000,28);header.writeUInt16LE(2,32);header.writeUInt16LE(16,34)
+  header.write('data',36);header.writeUInt32LE(pcm.length,40)
+  const wav=Buffer.concat([header,pcm])
+  const id='a25e2e77-a8cc-41f7-b808-d9aaa086f4a1'
+  const file=new File([wav],'yingqin-interview-'+id+'.wav',{type:'audio/wav'})
+  await assert.rejects(owner.api.saveInterviewAudio(fid,file,id),{status:400})
+  const post=async(query,token=owner.api.getToken(),blob=file)=>{
+    const form=new FormData();form.append('audio',blob,blob.name)
+    return fetch(base+'/api/upload/interview-audio?'+query,{method:'POST',headers:token?{Authorization:'Bearer '+token}:{},body:form})
+  }
+  const q='expectedFamilyId='+fid+'&recordingId='+id+'&consent=family-share-v1'
+  assert.equal((await post(q,null)).status,401)
+  assert.equal((await post('expectedFamilyId='+fid+'&recordingId='+id)).status,400)
+  assert.equal((await post(q.replace('expectedFamilyId='+fid,'expectedFamilyId='+outside.fid))).status,409)
+  const saved=await owner.api.saveInterviewAudio(fid,file,id,{consent:true})
+  assert.equal(saved.transcriptionStatus,'not-requested')
+  assert.equal(Object.hasOwn(saved,'transcription'),false)
+  assert.equal(saved.kind,'audio')
+  const repeat=await owner.api.saveInterviewAudio(fid,file,id,{consent:true})
+  assert.equal(repeat.id,saved.id)
+  const altered=Buffer.from(wav);altered[44]=1
+  await assert.rejects(owner.api.saveInterviewAudio(fid,new File([altered],file.name,{type:'audio/wav'}),id,{consent:true}),{status:409})
+  const list=await owner.api.listInterviewAudio(fid,{recordingId:id})
+  assert.equal(list.items.length,1)
+  assert.equal(list.items[0].recordingId,id)
+  assert.equal(list.items[0].id,saved.id)
+  const read=await fetch(new URL(list.items[0].url,base))
+  assert.equal(read.status,200)
+  assert.deepEqual(Buffer.from(await read.arrayBuffer()),wav)
+  assert.equal((await member.api.listInterviewAudio(fid,{recordingId:id})).items.length,0)
+  assert.equal((await outside.api.listInterviewAudio(outside.fid)).items.length,0)
+  await assert.rejects(outside.api.listInterviewAudio(fid),{code:'stale-scope'})
+  const signed=list.items[0].url
+  await owner.api.logout()
+  assert.equal((await fetch(new URL(signed,base))).status,401)
+  await owner.api.login({username:owner.username,password})
+  await owner.api.bootstrap()
+  assert.equal((await owner.api.listInterviewAudio(fid,{recordingId:id})).items[0].id,saved.id)
+  await owner.api.logout();await member.api.logout();await outside.api.logout()
+})
