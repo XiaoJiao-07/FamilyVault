@@ -153,7 +153,7 @@ export function mapSharedPhoto(p) {
     id: 'media-' + p.mediaId, mediaId: Number(p.mediaId), album: String(p.albumId), albumIds,
     src: media.url || '', title: (media.originalName || '未命名照片').replace(/\.[^.]+$/, ''),
     date: String(p.capturedAt || media.createdAt || '').slice(0, 10), place: '未标注地点',
-    desc: '', members: [], fav: false, kind: 'photo', mime: media.mimeType || '',
+    desc: '', members: [], fav: p.favorite === true, kind: 'photo', mime: media.mimeType || '',
     addedAt: p.lastAddedAt || p.addedAt, albumLinks: p.albums || []
   }
 }
@@ -174,6 +174,7 @@ function blankState() {
     albums: [],
     mediaLoading: false, mediaError: '', mediaPage: 0, mediaRequest: 0,
     albumTotal: 0, photoTotal: 0,
+    favoritePhotos: [], favoritePage: 0, favoriteTotal: 0, favoriteRequest: 0, favoriteLoading: false, favoriteError: '', favoriteSaving: false,
     stories: [],
     capsules: [],
     capsuleDrafts: [],
@@ -217,7 +218,7 @@ export const useRealStore = defineStore('yingqin-real', {
   getters: {
     draftScope: s => s.loggedIn ? realDraftScope(s.realIdentity) : null,
     mediaHasMore: s => s.mediaPage * 100 < Math.max(s.albumTotal, s.photoTotal),
-    photo: s => id => s.photos.find(p => p.id === id),
+    photo: s => id => s.photos.find(p => p.id === id) || s.favoritePhotos.find(p=>p.id===id),
     member: s => id => s.members.find(m => m.id === id),
     album: s => id => s.albums.find(a => a.id === id),
     coverPhoto: () => null,
@@ -282,6 +283,7 @@ export const useRealStore = defineStore('yingqin-real', {
         this.interviewDraft = null
         this.albums = []
         this.photos = []
+        this.favoritePhotos = []; this.favoritePage = 0; this.favoriteTotal = 0; this.favoriteRequest++; this.favoriteLoading = false; this.favoriteError = ''; this.favoriteSaving = false
         this.trash = []; this.trashPage = 0; this.trashTotal = 0; this.trashLoading = false; this.trashError = ''; this.trashRequest++
         this.mediaRequest++
         this.mediaPage = 0
@@ -587,7 +589,49 @@ export const useRealStore = defineStore('yingqin-real', {
       return ok && this.draftScope===scope
     },
     purgeTrash() { return this.notReal('回收站清理') },
-    toggleFav() { return this.notReal('收藏') },
+    async refreshFavorites({more=false}={}) {
+      const scope=this.draftScope
+      if(!scope || (more && (this.favoriteLoading || this.favoritePhotos.length>=this.favoriteTotal)))return false
+      const page=more?this.favoritePage+1:1, seq=++this.favoriteRequest
+      this.favoriteLoading=true;this.favoriteError=''
+      try{
+        const result=await getRealClient().listSharedPhotos(this.realIdentity.family.id,{page,favoriteOnly:true})
+        if(this.draftScope!==scope||this.favoriteRequest!==seq)return false
+        const rows=result.items.map(mapSharedPhoto)
+        this.favoritePhotos=more?mergeById(this.favoritePhotos,rows):rows
+        this.favoriteTotal=Number(result.pagination?.total??rows.length)
+        this.favoritePage=page
+        return true
+      }catch(error){
+        if(this.draftScope===scope&&this.favoriteRequest===seq&&!isStaleScopeError(error))this.favoriteError=error?.message||'收藏读取失败'
+        return false
+      }finally{
+        if(this.draftScope===scope&&this.favoriteRequest===seq)this.favoriteLoading=false
+      }
+    },
+    async setFavorite(id, desired) {
+      const scope=this.draftScope,p=this.photo(id)
+      if(!scope||!p||typeof desired!=='boolean'||this.favoriteSaving)return false
+      this.favoriteSaving=true
+      try{
+        await getRealClient().setSharedPhotoFavorite(this.realIdentity.family.id,p.mediaId,desired)
+        if(this.draftScope!==scope)return false
+        // Discard pre-mutation list responses; never report an unpersisted favorite.
+        this.mediaRequest++;this.mediaLoading=false
+        this.favoriteRequest++;this.favoriteLoading=false
+        for(const row of this.photos)if(row.id===id)row.fav=desired
+        this.favoritePhotos=desired?mergeById(this.favoritePhotos,[{...p,fav:true}]):this.favoritePhotos.filter(row=>row.id!==id)
+        if(this.favoritePage)await this.refreshFavorites()
+        return this.draftScope===scope
+      }catch(error){
+        if(this.draftScope===scope&&!isStaleScopeError(error))this.say(error?.message||'收藏失败，请重试')
+        return false
+      }finally{if(this.draftScope===scope)this.favoriteSaving=false}
+    },
+    async toggleFav(id) {
+      const p=this.photo(id)
+      return p?this.setFavorite(id,!p.fav):false
+    },
     addStory() { return this.notReal('故事保存') },
     addCapsule() { return this.notReal('时光胶囊') },
     addArchive() { return this.notReal('家庭档案') },
