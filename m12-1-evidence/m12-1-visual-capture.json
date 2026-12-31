@@ -1,0 +1,359 @@
+{
+  "base": "http://127.0.0.1:5275",
+  "generatedAt": "2026-12-31T02:21:43.064Z",
+  "head": "6ed87c77375971a1e60392a9e165318c372f5603",
+  "desktop": {
+    "01-login": {
+      "hash": "#/login",
+      "textLen": 137,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 11,
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ]
+    },
+    "02-home": {
+      "hash": "#/",
+      "textLen": 699,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 35,
+      "consoleErrors": [],
+      "interactiveDemoLogin": {
+        "buttonFound": 1,
+        "landedHash": "#/"
+      }
+    },
+    "03-albums": {
+      "hash": "#/albums",
+      "textLen": 382,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 42,
+      "consoleErrors": [],
+      "albumCardClick": {
+        "cardFound": true,
+        "landedHash": "#/albums/a1",
+        "ok": true
+      }
+    },
+    "04-album-detail": {
+      "hash": "#/albums/a1",
+      "textLen": 482,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 38,
+      "consoleErrors": []
+    },
+    "06-members": {
+      "hash": "#/members",
+      "textLen": 678,
+      "whiteScreen": false,
+      "horizontalOverflow": true,
+      "scrollWidth": 1442,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 40,
+      "consoleErrors": [],
+      "memberCardClick": {
+        "found": false
+      }
+    },
+    "07-graph": {
+      "hash": "#/graph",
+      "textLen": 776,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 53,
+      "consoleErrors": []
+    },
+    "08-map": {
+      "hash": "#/map",
+      "textLen": 381,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 37,
+      "consoleErrors": []
+    },
+    "09-capsules": {
+      "hash": "#/capsules",
+      "textLen": 383,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 30,
+      "consoleErrors": []
+    },
+    "10-archive": {
+      "hash": "#/archive",
+      "textLen": 367,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 39,
+      "consoleErrors": []
+    },
+    "11-stories": {
+      "hash": "#/stories",
+      "textLen": 499,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 33,
+      "consoleErrors": []
+    },
+    "12-ai-center": {
+      "hash": "#/ai",
+      "textLen": 533,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 32,
+      "consoleErrors": []
+    },
+    "13-ai-interview": {
+      "hash": "#/ai/interview",
+      "textLen": 772,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 70,
+      "consoleErrors": []
+    },
+    "14-settings": {
+      "hash": "#/settings",
+      "textLen": 385,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 43,
+      "consoleErrors": []
+    },
+    "15-me": {
+      "hash": "#/me",
+      "textLen": 290,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "failedImgs": [],
+      "interactive": 32,
+      "consoleErrors": []
+    },
+    "05-photo-viewer": {
+      "photoFound": true,
+      "viewerVisible": true
+    }
+  },
+  "mobile": {
+    "01-login": {
+      "hash": "#/login",
+      "textLen": 137,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 11,
+      "consoleErrors": []
+    },
+    "02-home": {
+      "hash": "#/",
+      "textLen": 587,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 35,
+      "consoleErrors": [],
+      "interactiveDemoLogin": {
+        "buttonFound": 1,
+        "landedHash": "#/"
+      }
+    },
+    "03-albums": {
+      "hash": "#/albums",
+      "textLen": 269,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 42,
+      "consoleErrors": [],
+      "albumCardClick": {
+        "cardFound": true,
+        "landedHash": "#/albums/a1",
+        "ok": true
+      }
+    },
+    "04-album-detail": {
+      "hash": "#/albums/a1",
+      "textLen": 369,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 38,
+      "consoleErrors": []
+    },
+    "06-members": {
+      "hash": "#/members",
+      "textLen": 566,
+      "whiteScreen": false,
+      "horizontalOverflow": true,
+      "scrollWidth": 392,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 40,
+      "consoleErrors": [],
+      "memberCardClick": {
+        "found": false
+      }
+    },
+    "07-graph": {
+      "hash": "#/graph",
+      "textLen": 663,
+      "whiteScreen": false,
+      "horizontalOverflow": true,
+      "scrollWidth": 392,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 53,
+      "consoleErrors": []
+    },
+    "08-map": {
+      "hash": "#/map",
+      "textLen": 268,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 37,
+      "consoleErrors": []
+    },
+    "09-capsules": {
+      "hash": "#/capsules",
+      "textLen": 270,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 30,
+      "consoleErrors": []
+    },
+    "10-archive": {
+      "hash": "#/archive",
+      "textLen": 255,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 39,
+      "consoleErrors": []
+    },
+    "11-stories": {
+      "hash": "#/stories",
+      "textLen": 387,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 33,
+      "consoleErrors": []
+    },
+    "12-ai-center": {
+      "hash": "#/ai",
+      "textLen": 420,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 32,
+      "consoleErrors": []
+    },
+    "13-ai-interview": {
+      "hash": "#/ai/interview",
+      "textLen": 659,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 70,
+      "consoleErrors": []
+    },
+    "14-settings": {
+      "hash": "#/settings",
+      "textLen": 272,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 43,
+      "consoleErrors": []
+    },
+    "15-me": {
+      "hash": "#/me",
+      "textLen": 177,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "failedImgs": [],
+      "interactive": 32,
+      "consoleErrors": []
+    },
+    "05-photo-viewer": {
+      "photoFound": true,
+      "viewerVisible": true
+    }
+  },
+  "desktopIssues": [
+    "01-login: 控制台错误 1 [\"Failed to load resource: the server responded with a status of 404 (Not Found)\"]",
+    "06-members: 横向越界 scrollWidth=1442/1440"
+  ],
+  "mobileIssues": [
+    "06-members: 横向越界 scrollWidth=392/390",
+    "07-graph: 横向越界 scrollWidth=392/390"
+  ]
+}
