@@ -90,15 +90,23 @@ export const TrashView={setup(){const store=useStore()
     h('button',{class:'btn ghost',onClick:()=>store.ask({title:'彻底删除？',body:'彻底删除后无法恢复（体验模式模拟）。',ok:'彻底删除',onOk:()=>store.purgeTrash(t.id)})},'彻底删除')])))
   :h('div',{class:'empty'},'回收站是空的。')])}}
 export const FavoritesView={setup(){const store=useStore(),router=useRouter(),viewer=ref(-1),tab=ref('照片')
- const photos=computed(()=>store.photos.filter(p=>p.fav)),stories=computed(()=>store.stories.filter(s=>s.fav))
+ const real=store.mode==='real'
+ onMounted(()=>{if(real)store.refreshFavorites()})
+ const photos=computed(()=>real?store.favoritePhotos:store.photos.filter(p=>p.fav)),stories=computed(()=>store.stories.filter(s=>s.fav))
  return ()=>h('div',null,[head('个人收藏','你珍藏的照片与故事。'),
   h('div',{style:'margin:12px 0'},['照片','故事'].map(t=>h('button',{key:t,class:'chip'+(tab.value===t?' on':''),onClick:()=>tab.value=t},t))),
+  real&&tab.value==='照片'?h('div',{class:'row',style:'margin:12px 0;flex-wrap:wrap'},[
+   h('span',{class:'muted'},'已读取 '+store.favoritePhotos.length+'/'+store.favoriteTotal+' 张'),
+   h('button',{class:'btn ghost',disabled:store.favoriteLoading||store.favoriteSaving,onClick:()=>store.refreshFavorites()},'刷新收藏'),
+   store.favoritePhotos.length<store.favoriteTotal?h('button',{class:'btn ghost',disabled:store.favoriteLoading||store.favoriteSaving,onClick:()=>store.refreshFavorites({more:true})},'加载更多'):null
+  ]):null,
+  real&&tab.value==='照片'&&store.favoriteError?h('p',{class:'sub',role:'alert'},store.favoriteError):null,
   tab.value==='照片'?(photos.value.length?h('div',{class:'grid g4'},photos.value.map((p,i)=>h('div',{key:p.id,class:'photo',onClick:()=>viewer.value=i},
    [h(SafeImg,{src:p.src,alt:p.title}),h('div',{class:'cap'},p.title)])))
-   :h('div',{class:'empty'},'还没有收藏照片，去相册里收藏一张吧。'))
+   :h('div',{class:'empty'},real&&(store.favoriteLoading||store.favoriteError)?(store.favoriteError||'正在读取收藏…'):'还没有收藏照片，去相册里收藏一张吧。'))
   :(stories.value.length?h('div',{class:'grid g3'},stories.value.map(s=>h('button',{key:s.id,class:'card',style:'text-align:left',onClick:()=>router.push('/stories/'+s.id)},
      [h('h3',s.title),h('p',{class:'sub'},s.author+' · '+s.date),h('p',s.body.slice(0,60)+'…')])))
-   :h('div',{class:'empty'},'还没有收藏故事。')),
+   :h('div',{class:'empty'},real?'故事收藏尚未接入真实服务。':'还没有收藏故事。')),
   viewer.value>=0&&photos.value.length?h(PhotoViewer,{photos:photos.value,index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
 export const ProfileView={setup(){const store=useStore(),router=useRouter()
  const items=[['/members','users','家庭成员'],['/family-space','home','家庭空间管理'],['/favorites','heart','个人收藏'],['/notifications','bell','消息通知'],['/settings','settings','设置'],['/trash','trash','回收站'],['/about','book','帮助与关于映亲']]
