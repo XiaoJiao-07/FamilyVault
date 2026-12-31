@@ -7,7 +7,7 @@ const fields=()=>({memberId:'p123',topic:'主题',title:'标题',storyText:'',ou
 describe('W18 publish payload',()=>{
   test('audio-only; no signed URL, local filename or simulated fields',()=>{
     const data=makePublication(fields(),()=>recordId)
-    expect(data).toEqual({personId:123,recordId,topic:'主题',title:'标题',storyText:'',outline:['问题'],turns:[{role:'prompt',text:'提问'},{role:'response',text:'',mediaId:5,recordingId,durationSeconds:2}],photoMediaIds:[6],shareConsent:'family-share-v1'})
+    expect(data).toEqual({personId:123,recordId,topic:'主题',title:'标题',storyText:'',outline:['问题'],turns:[{role:'prompt',text:'提问'},{role:'response',text:'',mediaId:5,recordingId:recordId,durationSeconds:2}],photoMediaIds:[6],shareConsent:'family-share-v1'})
   })
   test('reject missing response, simulated audio, invalid family person or media key',()=>{
     const f=fields()
