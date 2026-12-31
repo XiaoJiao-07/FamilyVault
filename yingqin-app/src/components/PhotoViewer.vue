@@ -14,7 +14,7 @@
         <div v-if="menuOpen" class="menu" role="menu">
           <button type="button" @click="run(setAlbumCover)">设为相册封面</button>
           <button v-if="store.mode !== 'real'" type="button" @click="run(setFamilyCover)">设为家庭封面</button>
-          <button v-if="store.mode !== 'real'" type="button" @click="run(toggleFav)">{{ photo.fav ? '取消收藏' : '收藏' }}</button>
+          <button type="button" :disabled="store.mode === 'real' && store.favoriteSaving" @click="run(toggleFav)">{{ photo.fav ? '取消收藏' : '收藏' }}</button>
           <button type="button" @click="openPanel('album')">添加到其他相册</button>
           <button v-if="store.mode !== 'real'" type="button" @click="openPanel('edit')">编辑照片信息</button>
           <button v-if="store.mode !== 'real'" type="button" @click="openPanel('story')">关联故事</button>
@@ -45,7 +45,7 @@
     />
 
     <div class="bar">
-      <button v-if="store.mode !== 'real'" type="button" @click="toggleFav">{{ photo.fav ? '♥ 已收藏' : '♡ 收藏' }}</button>
+      <button type="button" :disabled="store.mode === 'real' && store.favoriteSaving" @click="toggleFav">{{ photo.fav ? '♥ 已收藏' : '♡ 收藏' }}</button>
       <button v-if="store.mode !== 'real'" type="button" @click="openPanel('edit')">编辑信息</button>
       <button type="button" @click="startInterview">发起 AI 采访</button>
       <button type="button" @click="download">下载</button>
