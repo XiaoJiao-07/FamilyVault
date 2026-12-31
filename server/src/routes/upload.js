@@ -371,9 +371,6 @@ export function createUploadRouter(deps = {}) {
     }
     const scopeValid = () => getAuthSession(req.db, req.user.sid, {userId}).ok &&
       Number(queryOne(req.db,'SELECT family_id FROM family_memberships WHERE user_id = ?',[userId])?.family_id) === expected
-    if (expected !== req.familyId || !scopeValid()) {
-      return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭或登录状态已变化，请刷新重试'})
-    }
     const find = () => {
       const stmt = req.db.prepare(`
         SELECT m.* FROM media_files m
@@ -389,6 +386,9 @@ export function createUploadRouter(deps = {}) {
       } finally {stmt.free()}
     }
     try {
+      if (expected !== req.familyId || !scopeValid()) {
+        return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭或登录状态已变化，请刷新重试'})
+      }
       const rows = find()
       if (!rows.length) return res.status(404).json({success:false,reason:'recovery-not-found',message:'没有匹配的未关联原图，请勿自动重传'})
       if (rows.length !== 1) return res.status(409).json({success:false,reason:'recovery-ambiguous',message:'有多份匹配原图，无法安全自动选择'})
