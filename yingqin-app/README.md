@@ -18,12 +18,14 @@ npm run dev
 
 Windows 一键：双击 `start-yingqin-m12.cmd`。
 
-构建与测试：`npm run build`、`npm test`。
+构建与测试：`npm run build`、`npm test`（Vitest 组件挂载/路由/联动测试 14 项）。
 
 ## 结构
 
 - `src/data.js` Mock 数据层（虚构三代家庭，演示照片为 Unsplash 素材，正式发布前替换为已授权素材）
-- `src/store.js` Pinia 状态层，体验数据本地持久化（localStorage），可一键重置
+- `src/store.js` Pinia 状态层，体验数据本地持久化（localStorage），可一键重置/清除
+- `src/lib/` IndexedDB 上传存储、家族图谱布局与关系管理纯函数
+- 上传照片/视频存本机 IndexedDB，刷新后仍可查看；设置中可清除体验数据
 - `src/router.js` 全部路由（Hash 路由，静态托管可直接打开）
 - `src/components/` BrandMark（原稿 Logo B）、Icon（统一线性图标）、PhotoViewer
 - `src/views/` Auth / Home / Album / People / Memory / Ai / System

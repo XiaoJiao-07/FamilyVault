@@ -1,4 +1,4 @@
-// M12 Mock 数据层：全部虚构家庭，与真实账户/数据库隔离。照片为 Unsplash 演示素材，正式发布前替换为已授权素材。
+// M12 Mock 数据层：全部虚构家庭，与真实账户/数据库隔离。照片为固定 ID 的 Unsplash 演示素材（非随机），加载失败时本地占位降级，正式发布前替换为已授权本地素材。
 const U = (id,w=900)=>`https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=80`
 export const PHOTOS_SEED = [
  ['p1','photo-1511895426328-dc8714191300','春节全家福','2026-02-17','老宅客厅',['m1','m2','m3','m4','m5','m6']],
@@ -19,9 +19,9 @@ export const PHOTOS_SEED = [
  ['p16','photo-1502082553048-f009c37129b9','春天的田野','2025-04-12','故乡',['m6']],
 ].map(([id,img,title,date,place,members],i)=>({id,src:U(img),title,date,place,members,album:['a1','a1','a2','a2','a3','a3','a1','a2','a3','a4','a4','a3','a3','a4','a1','a4'][i],fav:i%5===0,desc:'这张照片背后的故事，等家人慢慢补上。'}))
 export function seedState(){ return {
- mode:'demo', loggedIn:false, user:{name:'陈小觉',role:'家庭管理员',initial:'觉'},
+ mode:'demo', loggedIn:false, user:{name:'陈小觉',role:'家庭管理员',initial:'觉',avatar:'',bio:'把家人的故事做成映亲的人。'},
  family:{name:'陈家',coverPhotoId:'p1',coverPos:50,inviteCode:'YQ-2026-CHEN'},
- settings:{theme:'light',fontSize:'standard',elder:false,lang:'zh',notify:true,aiAssist:true},
+ settings:{theme:'light',fontSize:'standard',elder:false,lang:'zh',notify:true,aiAssist:true,quality:'原图优先',privacyShare:false,aiConsent:true,remindDays:3,autoBackup:false},
  albums:[
   {id:'a1',name:'春节团圆',cover:'p1',desc:'每一年除夕，都要拍一张全家福',visibility:'全家可见'},
   {id:'a2',name:'日常小确幸',cover:'p3',desc:'平凡日子里的光',visibility:'全家可见'},
@@ -65,10 +65,10 @@ export function seedState(){ return {
  interviews:[
   {id:'i1',member:'m1',topic:'年轻时的工作',date:'2026-12-18',status:'已整理',summary:'从供销社学徒讲到老街的变迁。'}],
  notifications:[
-  {id:'n1',title:'妈妈上传了 6 张照片',time:'今天 09:12',read:false},
-  {id:'n2',title:'奶奶的生日还有 189 天',time:'昨天',read:false},
-  {id:'n3',title:'AI 回忆已生成：去年的除夕',time:'12月28日',read:true}],
- trash:[], activity:[
+  {id:'n1',title:'妈妈上传了 6 张照片',time:'今天 09:12',read:false,to:'/photos'},
+  {id:'n2',title:'奶奶的生日还有 189 天',time:'昨天',read:false,to:'/anniversaries'},
+  {id:'n3',title:'AI 回忆已生成：去年的除夕',time:'12月28日',read:true,to:'/ai/memories'}],
+ interviewDraft:null, feedback:[], devices:[{id:'d1',name:'本机浏览器',last:'刚刚',current:true},{id:'d2',name:'小米 17 Pro Max（示例）',last:'昨天',current:false}], trash:[], activity:[
   {id:'ac1',text:'王小梅 上传了「团圆饭」',time:'今天 09:12'},
   {id:'ac2',text:'陈小觉 完成了一次 AI 采访',time:'昨天 20:40'},
   {id:'ac3',text:'陈小满 收藏了故事「爷爷的第一辆自行车」',time:'12月29日'}],

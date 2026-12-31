@@ -10,7 +10,7 @@
    <router-link to="/trash" :class="{on:active('/trash')}"><Icon name="trash"/>回收站</router-link>
    <router-link to="/settings" :class="{on:active('/settings')}"><Icon name="settings"/>设置</router-link>
   </nav>
-  <button class="account" @click="acct=!acct"><span class="avatar">{{store.user.initial}}</span><span><b>{{store.user.name}}</b><br><small class="muted">{{store.user.role}} · {{store.family.name}}</small></span></button>
+  <button class="account" @click="acct=!acct"><span class="avatar"><img v-if="avatarUrl" :src="avatarUrl" alt="头像"/><template v-else>{{store.user.initial}}</template></span><span><b>{{store.user.name}}</b><br><small class="muted">{{store.user.role}} · {{store.family.name}}</small></span></button>
   <div v-if="acct" class="card" style="padding:10px">
    <button class="listitem" @click="go('/me')">个人中心</button>
    <button class="listitem" @click="go('/family-space')">家庭空间管理</button>
@@ -23,11 +23,17 @@
    <div style="flex:1"></div>
    <button class="famswitch" @click="fam=!fam">{{store.family.name}} <Icon name="chev" :size="16"/></button>
    <router-link to="/notifications" class="iconbtn" aria-label="消息通知"><Icon name="bell"/><span v-if="store.unread" class="badge">{{store.unread}}</span></router-link>
-   <router-link to="/me" class="avatar" aria-label="个人中心">{{store.user.initial}}</router-link>
+   <router-link to="/me" class="avatar" aria-label="个人中心"><img v-if="avatarUrl" :src="avatarUrl" alt="头像"/><template v-else>{{store.user.initial}}</template></router-link>
   </div>
   <div v-if="fam" class="card" style="margin-bottom:18px">
    <h3>切换家庭</h3><p class="sub">当前家庭：{{store.family.name}}（体验模式仅一个虚构家庭）</p>
-   <div class="row"><button class="btn soft" @click="go('/family-space')">家庭空间管理</button><button class="btn ghost" @click="invite">邀请家人</button><button class="btn ghost" @click="fam=false">关闭</button></div>
+   <div class="row" style="flex-wrap:wrap"><button class="btn soft" @click="go('/family-space')">家庭空间管理</button><button class="btn ghost" @click="invite">邀请家人</button><button class="btn ghost" @click="fam=false">关闭</button></div>
+   <div class="form-grid" style="margin-top:14px">
+    <div><label class="f"><span>创建新家庭（模拟）</span><input class="input" v-model="newFamily" placeholder="家庭名称"/></label>
+    <button class="btn" @click="createFamily">创建并切换</button></div>
+    <div><label class="f"><span>邀请码加入（模拟）</span><input class="input" v-model="joinCode" placeholder="例如 YQ-2026-CHEN"/></label>
+    <button class="btn ghost" @click="joinFamily">加入家庭</button></div>
+   </div>
   </div>
   <div class="demo-banner"><span>体验模式 · 虚构家庭数据，与真实账户隔离，所有保存均为本地模拟</span><button @click="store.resetDemo()">重置体验数据</button></div>
   <router-view/>
@@ -50,7 +56,7 @@
 <script setup>
 import { ref, watchEffect } from 'vue'; import { useRoute, useRouter } from 'vue-router'
 import BrandMark from './components/BrandMark.vue'; import Icon from './components/Icon.vue'; import { useStore } from './store.js'
-const store=useStore(), route=useRoute(), router=useRouter(), acct=ref(false), fam=ref(false)
+const store=useStore(), route=useRoute(), router=useRouter(), acct=ref(false), fam=ref(false), newFamily=ref(''), joinCode=ref(''), avatarUrl=ref('')
 const nav=[['/','home','首页'],['/albums','image','家庭相册'],['/members','users','家庭成员'],['/graph','graph','家族图谱'],['/map','map','记忆地图'],['/capsules','capsule','时光胶囊'],['/archive','archive','家庭档案'],['/stories','book','家庭故事'],['/ai','spark','Yingqin AI']]
  .map(([to,icon,label])=>({to,icon,label}))
 const active=p=>p==='/'?route.path==='/':route.path.startsWith(p)
@@ -58,6 +64,12 @@ function go(p){acct.value=false;fam.value=false;router.push(p)}
 function logout(){store.logout();router.push('/login')}
 function invite(){fam.value=false;store.ask({title:'邀请家人',body:`把邀请码发给家人：${store.family.inviteCode}\n（体验模式模拟，真实邀请由 WorkBuddy 接入）`,ok:'复制邀请码',onOk:()=>{navigator.clipboard?.writeText(store.family.inviteCode);store.say('邀请码已复制')}})}
 function confirm(){const m=store.modal;store.modal=null;m.onOk&&m.onOk()}
-watchEffect(()=>{document.documentElement.dataset.theme=store.settings.theme;document.documentElement.dataset.font=store.settings.fontSize})
+watchEffect(()=>{document.documentElement.dataset.theme=store.settings.theme;document.documentElement.dataset.font=store.settings.fontSize;document.documentElement.dataset.elder=store.settings.elder?'1':'0'})
+watchEffect(async()=>{const a=store.user.avatar; if(!a){avatarUrl.value='';return}
+ if(a.startsWith('idb:')){try{const {getObjectURL}=await import('./lib/idb.js');avatarUrl.value=await getObjectURL(a.slice(4))||''}catch(e){avatarUrl.value=''}} else avatarUrl.value=a})
+function createFamily(){if(!newFamily.value.trim())return store.say('请填写家庭名称')
+ store.family.name=newFamily.value.trim();store.family.inviteCode='YQ-'+Math.random().toString(36).slice(2,6).toUpperCase();store.save();fam.value=false;store.say('已创建并切换到「'+store.family.name+'」（模拟）')}
+function joinFamily(){if(!/^YQ-[A-Za-z0-9-]+$/.test(joinCode.value.trim()))return store.say('邀请码格式不正确，应为 YQ- 开头')
+ fam.value=false;store.say('已通过邀请码加入家庭（模拟，真实加入由 WorkBuddy 接入）')}
 if(!store.loggedIn && route.name!=='login') router.replace('/login')
 </script>
