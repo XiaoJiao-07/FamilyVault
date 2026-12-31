@@ -836,6 +836,16 @@ export function createRealApiAdapter({
     return data
   }
 
+  // Sign only the requested persisted reference; the server enforces family membership.
+  async function signInterviewMedia(familyId,filename,{expectedAccountId=state.identity?.account?.id}={}){
+    expectedInterviewScope(familyId,expectedAccountId)
+    if(typeof filename!=='string'||!filename||filename.includes('/')||filename.includes('\\\\'))throw new RealApiError('媒体引用无效')
+    const payload=await request('/api/upload/sign',{query:{names:filename}})
+    const url=Object.hasOwn(payload.urls||{},filename)?payload.urls[filename]:''
+    if(typeof url!=='string'||!url.startsWith('/api/upload/'))throw new RealApiError('原声或照片不可用，请检查家庭权限或文件是否仍存在')
+    return url
+  }
+
   async function recoverSharedImage(familyId, file) {
     const expectedFamilyId = expectedAlbumFamily(familyId)
     const scope = captureContextScope()
@@ -975,6 +985,7 @@ export function createRealApiAdapter({
     publishInterview,
     listPublishedInterviews,
     getPublishedInterview,
+    signInterviewMedia,
     listInterviewAudio,
     recoverSharedImage,
     attachSharedImage,
