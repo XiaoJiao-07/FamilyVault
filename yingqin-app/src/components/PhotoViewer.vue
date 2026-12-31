@@ -15,12 +15,12 @@
           <button type="button" @click="run(setAlbumCover)">设为相册封面</button>
           <button v-if="store.mode !== 'real'" type="button" @click="run(setFamilyCover)">设为家庭封面</button>
           <button v-if="store.mode !== 'real'" type="button" @click="run(toggleFav)">{{ photo.fav ? '取消收藏' : '收藏' }}</button>
-          <button v-if="store.mode !== 'real'" type="button" @click="openPanel('album')">添加到其他相册</button>
+          <button type="button" @click="openPanel('album')">添加到其他相册</button>
           <button v-if="store.mode !== 'real'" type="button" @click="openPanel('edit')">编辑照片信息</button>
           <button v-if="store.mode !== 'real'" type="button" @click="openPanel('story')">关联故事</button>
           <button type="button" @click="run(startInterview)">发起 AI 采访</button>
           <button type="button" @click="run(download)">下载</button>
-          <button v-if="store.mode !== 'real'" type="button" class="danger-item" @click="openPanel('delete')">删除</button>
+          <button v-if="store.mode !== 'real' || canRemove" type="button" class="danger-item" @click="openPanel('delete')">{{ store.mode === 'real' ? '从当前相册移除' : '删除' }}</button>
         </div>
       </div>
     </div>
@@ -65,15 +65,15 @@
           <span>选择相册</span>
           <select v-model="moveAlbumId" class="input" required>
             <option value="" disabled>请选择相册</option>
-            <option v-for="a in store.albums" :key="a.id" :value="a.id" :disabled="a.id === photo.album">
+            <option v-for="a in store.albums" :key="a.id" :value="a.id" :disabled="store.mode === 'real' ? photo.albumIds?.includes(a.id) : a.id === photo.album">
               {{ a.name }}{{ a.id === photo.album ? '（当前相册）' : '' }}
             </option>
           </select>
         </label>
-        <p class="muted">照片将归入所选相册（从当前相册移出），仍可在「全部照片」中看到。</p>
+        <p class="muted">{{ store.mode === 'real' ? '将原图关联至另一个相册，保留原有相册，不重复上传。' : '照片将归入所选相册（从当前相册移出），仍可在「全部照片」中看到。' }}</p>
         <div class="row panel-actions">
           <button type="button" class="btn ghost" @click="panel = ''">取消</button>
-          <button type="submit" class="btn" :disabled="!moveAlbumId">确认添加</button>
+          <button type="submit" class="btn" :disabled="!moveAlbumId || savingAssociation">确认添加</button>
         </div>
       </form>
     </div>
@@ -135,10 +135,10 @@
     <div v-if="panel === 'delete'" class="panel-wrap" @click.self="panel = ''">
       <div class="panel">
         <h3>删除「{{ photo.title }}」？</h3>
-        <p class="sub">删除后会进入回收站，可以恢复；本机文件在回收站彻底删除前保留。</p>
+        <p class="sub">{{ store.mode === 'real' ? '仅移除当前相册中的照片关联，可以在回收站恢复。原图及其他相册中的照片不受影响。' : '删除后会进入回收站，可以恢复；本机文件在回收站彻底删除前保留。' }}</p>
         <div class="row panel-actions">
           <button type="button" class="btn ghost" @click="panel = ''">取消</button>
-          <button type="button" class="btn danger" @click="confirmDelete">删除</button>
+          <button type="button" class="btn danger" @click="confirmDelete" :disabled="savingAssociation">{{ store.mode === 'real' ? '移除关联' : '删除' }}</button>
         </div>
       </div>
     </div>
@@ -160,6 +160,14 @@ const emit = defineEmits(['close'])
 const store = useStore()
 const router = useRouter()
 const route = useRoute()
+const openedScope = store.mode === 'real' ? store.draftScope : null
+const savingAssociation = ref(false)
+const activeAlbumId = computed(() => route.name === 'album' && photo.value?.albumIds?.includes(String(route.params.id)) ? String(route.params.id) : null)
+const canRemove = computed(() => {
+  const link = photo.value?.albumLinks?.find(a=>String(a.albumId)===activeAlbumId.value)
+  return !!link && (store.user.familyRole==='owner' || Number(link.uploadedBy?.id)===Number(store.realIdentity?.account?.id))
+})
+let removalTarget = null
 
 const i = ref(Math.min(Math.max(props.index, 0), Math.max(props.photos.length - 1, 0)))
 const ts = ref(0)
@@ -232,6 +240,10 @@ function openPanel(name) {
     }
   }
   if (name === 'album') moveAlbumId.value = ''
+  if (name === 'delete' && store.mode === 'real') {
+    if(!canRemove.value) return
+    removalTarget = {photoId:photo.value.id, albumId:activeAlbumId.value, version:store.album(activeAlbumId.value)?.version}
+  }
   if (name === 'story') { storyId.value = photo.value.storyId || ''; storyMode.value = 'cover' }
   panel.value = name
 }
@@ -260,9 +272,19 @@ function startInterview() { router.push('/ai/interview?photo=' + photo.value.id)
 
 // 添加到其他相册
 const moveAlbumId = ref('')
-function confirmMoveAlbum() {
+async function confirmMoveAlbum() {
   const target = store.album(moveAlbumId.value)
-  if (!target) return
+  if (!target || savingAssociation.value) return
+  if (store.mode === 'real') {
+    if(openedScope!==store.draftScope) return
+    savingAssociation.value=true
+    try {
+      if(await store.addPhotoToAlbum(photo.value.id,target.id) && openedScope===store.draftScope) {
+        panel.value=''; store.say(`已添加到「${target.name}」，原有相册保留`)
+      }
+    } finally { savingAssociation.value=false }
+    return
+  }
   photo.value.album = target.id
   store.save()
   panel.value = ''
@@ -319,7 +341,18 @@ async function download() {
   store.say('已发起下载')
 }
 
-function confirmDelete() {
+async function confirmDelete() {
+  if(store.mode==='real') {
+    if(savingAssociation.value || !removalTarget || openedScope!==store.draftScope) return
+    const t=removalTarget
+    savingAssociation.value=true
+    try {
+      if(await store.removePhotoFromAlbum(t.photoId,t.albumId,t.version) && openedScope===store.draftScope) {
+        panel.value=''; store.say('已移除相册关联，原图保留'); emit('close')
+      }
+    } finally {savingAssociation.value=false}
+    return
+  }
   const id = photo.value.id
   panel.value = ''
   store.deletePhoto(id)
