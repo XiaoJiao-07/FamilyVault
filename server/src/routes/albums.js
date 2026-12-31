@@ -25,7 +25,10 @@ import {
   removeAlbumPhotoPersisted,
   restoreAlbumPhotoPersisted,
   setAlbumCoverPersisted,
-  getAlbumTrash
+  getAlbumTrash,
+  setPhotoFavoritePersisted,
+  getFamilyHomeCover,
+  setFamilyHomeCoverPersisted
 } from '../services/albums.js'
 
 function plainBody(raw) {
@@ -95,8 +98,21 @@ export function createAlbumRouter(deps = {}) {
     page: req.query.page,
     pageSize: req.query.pageSize,
     sort: req.query.sort,
+    favoriteOnly: req.query.favoriteOnly,
     expectedFamilyId: req.query.expectedFamilyId
   })))
+
+  router.put('/photos/:mediaId/favorite', handle((db,req)=>{
+    const body=plainBody(req.body)
+    return setPhotoFavoritePersisted(db,{...ctxOf(req),mediaId:req.params.mediaId,expectedFamilyId:body.expectedFamilyId,favorite:body.favorite},persistenceOptions)
+  }))
+
+  router.get('/home-cover',handle((db,req)=>getFamilyHomeCover(db,{...ctxOf(req),expectedFamilyId:req.query.expectedFamilyId})))
+  router.put('/home-cover',handle((db,req)=>{
+    const body=plainBody(req.body)
+    return setFamilyHomeCoverPersisted(db,{...ctxOf(req),expectedFamilyId:body.expectedFamilyId,
+      baseVersion:body.baseVersion,mediaId:body.mediaId,position:body.position},persistenceOptions)
+  }))
 
   /** 3. 获取相册详情 */
   router.get('/:albumId', handle((db, req) => getAlbum(db, {

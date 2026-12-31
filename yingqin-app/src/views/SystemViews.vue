@@ -1,5 +1,5 @@
 <script>
-import { ref, computed, h } from 'vue'; import { useRoute, useRouter } from 'vue-router'
+import { ref, computed, h, onMounted } from 'vue'; import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'; import BrandMark from '../components/BrandMark.vue'
 import SafeImg from '../components/SafeImg.vue'; import PhotoViewer from '../components/PhotoViewer.vue'
 import { useStore, nid } from '../store.js'
@@ -61,6 +61,27 @@ export const NotificationsView={setup(){const store=useStore(),router=useRouter(
    h('button',{class:'btn ghost',onClick:()=>{store.notifications=store.notifications.filter(x=>x.id!==n.id);store.save()}},'删除')])))
   :h('div',{class:'empty'},'这里没有通知。')])}}
 export const TrashView={setup(){const store=useStore()
+ const restoring=ref('')
+ const scope=store.mode==='real'?store.draftScope:null
+ onMounted(()=>{if(store.mode==='real')store.refreshTrash()})
+ async function restore(t){
+  if(restoring.value||scope!==store.draftScope)return
+  restoring.value=t.id
+  try{if(await store.restoreTrash(t.id)&&scope===store.draftScope)store.say('已恢复')}finally{restoring.value=''}
+ }
+ if(store.mode==='real')return ()=>h('div',null,[
+  head('回收站','恢复已删除的共享相册或照片关联。原图仍保留，暂不提供彻底删除。'),
+  h('div',{class:'row',style:'margin:12px 0;flex-wrap:wrap'},[
+   h('button',{class:'btn ghost',disabled:store.trashLoading||!!restoring.value,onClick:()=>store.refreshTrash()},'刷新回收站'),
+   store.trash.length<store.trashTotal?h('button',{class:'btn ghost',disabled:store.trashLoading||!!restoring.value,onClick:()=>store.refreshTrash({more:true})},'加载更多'):null
+  ]),
+  store.trashError?h('p',{class:'sub',role:'alert'},store.trashError):null,
+  store.trashLoading?h('p',{class:'muted'},'正在读取回收站…'):null,
+  store.trash.length?h('div',{class:'card'},store.trash.map(t=>h('div',{key:t.id,class:'listitem',style:'flex-wrap:wrap'},[
+   h(Icon,{name:'trash'}),h('span',{style:'flex:1'},t.kind+' · '+t.title),
+   h('span',{class:'muted'},t.deletedAt),h('button',{class:'btn soft',disabled:!!restoring.value||store.trashLoading||(t.itemId==null&&store.user.familyRole!=='owner'),onClick:()=>restore(t)},'恢复')
+  ]))):!store.trashLoading&&!store.trashError?h('div',{class:'empty'},'回收站是空的。'):null
+ ])
  return ()=>h('div',null,[h('div',{class:'between'},[head('回收站','删除的内容先放这里，可以恢复。'),
    store.trash.length?h('button',{class:'btn ghost',onClick:()=>store.ask({title:'清空回收站？',body:'回收站内全部内容将被彻底删除，无法恢复。',ok:'清空',onOk:()=>{store.trash=[];store.save();store.say('回收站已清空')}})},'清空回收站'):null]),
   store.trash.length?h('div',{class:'card',style:'margin-top:16px'},store.trash.map(t=>h('div',{key:t.id,class:'listitem'},
@@ -69,15 +90,23 @@ export const TrashView={setup(){const store=useStore()
     h('button',{class:'btn ghost',onClick:()=>store.ask({title:'彻底删除？',body:'彻底删除后无法恢复（体验模式模拟）。',ok:'彻底删除',onOk:()=>store.purgeTrash(t.id)})},'彻底删除')])))
   :h('div',{class:'empty'},'回收站是空的。')])}}
 export const FavoritesView={setup(){const store=useStore(),router=useRouter(),viewer=ref(-1),tab=ref('照片')
- const photos=computed(()=>store.photos.filter(p=>p.fav)),stories=computed(()=>store.stories.filter(s=>s.fav))
+ const real=store.mode==='real'
+ onMounted(()=>{if(real)store.refreshFavorites()})
+ const photos=computed(()=>real?store.favoritePhotos:store.photos.filter(p=>p.fav)),stories=computed(()=>store.stories.filter(s=>s.fav))
  return ()=>h('div',null,[head('个人收藏','你珍藏的照片与故事。'),
   h('div',{style:'margin:12px 0'},['照片','故事'].map(t=>h('button',{key:t,class:'chip'+(tab.value===t?' on':''),onClick:()=>tab.value=t},t))),
+  real&&tab.value==='照片'?h('div',{class:'row',style:'margin:12px 0;flex-wrap:wrap'},[
+   h('span',{class:'muted'},'已读取 '+store.favoritePhotos.length+'/'+store.favoriteTotal+' 张'),
+   h('button',{class:'btn ghost',disabled:store.favoriteLoading||store.favoriteSaving,onClick:()=>store.refreshFavorites()},'刷新收藏'),
+   store.favoritePhotos.length<store.favoriteTotal?h('button',{class:'btn ghost',disabled:store.favoriteLoading||store.favoriteSaving,onClick:()=>store.refreshFavorites({more:true})},'加载更多'):null
+  ]):null,
+  real&&tab.value==='照片'&&store.favoriteError?h('p',{class:'sub',role:'alert'},store.favoriteError):null,
   tab.value==='照片'?(photos.value.length?h('div',{class:'grid g4'},photos.value.map((p,i)=>h('div',{key:p.id,class:'photo',onClick:()=>viewer.value=i},
    [h(SafeImg,{src:p.src,alt:p.title}),h('div',{class:'cap'},p.title)])))
-   :h('div',{class:'empty'},'还没有收藏照片，去相册里收藏一张吧。'))
+   :h('div',{class:'empty'},real&&(store.favoriteLoading||store.favoriteError)?(store.favoriteError||'正在读取收藏…'):'还没有收藏照片，去相册里收藏一张吧。'))
   :(stories.value.length?h('div',{class:'grid g3'},stories.value.map(s=>h('button',{key:s.id,class:'card',style:'text-align:left',onClick:()=>router.push('/stories/'+s.id)},
      [h('h3',s.title),h('p',{class:'sub'},s.author+' · '+s.date),h('p',s.body.slice(0,60)+'…')])))
-   :h('div',{class:'empty'},'还没有收藏故事。')),
+   :h('div',{class:'empty'},real?'故事收藏尚未接入真实服务。':'还没有收藏故事。')),
   viewer.value>=0&&photos.value.length?h(PhotoViewer,{photos:photos.value,index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
 export const ProfileView={setup(){const store=useStore(),router=useRouter()
  const items=[['/members','users','家庭成员'],['/family-space','home','家庭空间管理'],['/favorites','heart','个人收藏'],['/notifications','bell','消息通知'],['/settings','settings','设置'],['/trash','trash','回收站'],['/about','book','帮助与关于映亲']]
@@ -108,7 +137,7 @@ export const FamilySpaceView={setup(){const store=useStore(),router=useRouter()
    h('div',{class:'card'},[h('h3','邀请家人'),h('p',{class:'sub'},'邀请码：'+store.family.inviteCode),
     h('div',{class:'row',style:'flex-wrap:wrap'},[h('button',{class:'btn soft',onClick:()=>{navigator.clipboard?.writeText(store.family.inviteCode);store.say('邀请码已复制')}},'复制邀请码'),
      h('button',{class:'btn ghost',onClick:regen},'刷新邀请码')])]),
-   h('div',{class:'card'},[h('h3','存储空间'),h('p',{class:'sub'},store.mode==='real'?'真实家庭数据由服务端管理；照片、故事与档案尚未接入真实服务。':`体验数据约 ${usage.value} KB（本机浏览器）。照片 ${store.photos.length} 张 · 故事 ${store.stories.length} 篇 · 档案 ${store.archives.length} 件。`),
+   h('div',{class:'card'},[h('h3','存储空间'),h('p',{class:'sub'},store.mode==='real'?'真实家庭和共享照片由服务端管理；故事与档案尚未接入真实服务。存储容量统计尚未接入。':`体验数据约 ${usage.value} KB（本机浏览器）。照片 ${store.photos.length} 张 · 故事 ${store.stories.length} 篇 · 档案 ${store.archives.length} 件。`),
     h('div',{class:'progress'},[h('i',{style:'width:'+Math.min(95,Math.max(4,usage.value/10))+'%'})]),
     h('button',{class:'btn soft',style:'margin-top:12px',onClick:()=>router.push('/settings?tab=storage')},'管理存储')]),
    h('div',{class:'card'},[h('h3','成员与权限'),h('p',{class:'sub'},store.mode==='real'?'真实权限由服务端家庭成员角色决定，人物身份认领不会改变权限。':'管理员可以管理相册、成员与权限；家人可上传与留言；只读成员只能查看。'),

@@ -4,23 +4,24 @@
       <button v-if="!selecting" type="button" class="btn ghost small" @click="enterSelect()">选择（批量管理）</button>
       <template v-else>
         <b>已选 {{ picked.size }} 项</b>
-        <button type="button" class="btn ghost small" @click="toggleAll">
+        <button type="button" class="btn ghost small" @click="toggleAll" :disabled="batchBusy">
           {{ picked.size === photos.length && photos.length ? '取消全选' : '全选' }}
         </button>
-        <button type="button" class="btn ghost small" :disabled="!picked.size" @click="batchFav">批量收藏</button>
+        <button type="button" class="btn ghost small" :disabled="!picked.size || batchBusy || (real && store.favoriteSaving)" @click="batchFav">批量收藏</button>
         <span class="row" style="gap:8px">
-          <select v-model="moveTarget" class="input move-select" aria-label="移动到相册">
-            <option value="">移动到相册…</option>
+          <select v-model="moveTarget" class="input move-select" aria-label="选择目标相册" :disabled="batchBusy">
+            <option value="">{{ real ? '追加到相册…' : '移动到相册…' }}</option>
             <option v-for="a in store.albums" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
-          <button type="button" class="btn ghost small" :disabled="!picked.size || !moveTarget" @click="batchMove">移动</button>
+          <button type="button" class="btn ghost small" :disabled="!picked.size || !moveTarget || batchBusy" @click="batchMove">{{ real ? '追加' : '移动' }}</button>
         </span>
-        <button type="button" class="btn danger small" :disabled="!picked.size" @click="batchDelete">批量删除</button>
-        <button type="button" class="btn ghost small" @click="exitSelect">退出选择</button>
+        <button v-if="!real" type="button" class="btn danger small" :disabled="!picked.size" @click="batchDelete">批量删除</button>
+        <button type="button" class="btn ghost small" @click="exitSelect" :disabled="batchBusy">退出选择</button>
       </template>
       <span v-if="!selecting && photos.length" class="muted">单击查看大图，长按或右键进入选择模式</span>
     </div>
 
+    <p v-if="real && selecting" class="muted">批量收藏与追加只处理已选择的照片，保留原图和原相册。暂不开放批量删除。</p>
     <div v-if="photos.length" class="grid g4">
       <div
         v-for="(p, i) in photos"
@@ -50,7 +51,7 @@
         <SafeImg v-else :src="isVideo(p) ? '' : p.src" :alt="p.title" />
         <span v-if="isVideo(p)" class="video-badge">▶ 视频</span>
         <button
-          v-if="!selecting"
+          v-if="!selecting" :disabled="real && store.favoriteSaving"
           type="button"
           class="fav-btn"
           :class="{ on: p.fav }"
@@ -80,6 +81,11 @@ const props = defineProps({
   photos: { type: Array, required: true },
 })
 const store = useStore()
+const real = store.mode === 'real'
+const openedScope = real ? store.draftScope : null
+const batchBusy = ref(false)
+let disposed = false
+onUnmounted(()=>{disposed=true;pressCancel()})
 
 const viewIndex = ref(null)
 const selecting = ref(false)
@@ -120,6 +126,7 @@ onUnmounted(() => videoUrls.forEach((u) => URL.revokeObjectURL(u)))
 let pressTimer = null
 let longPressed = false
 function pressStart(p) {
+  if (batchBusy.value) return
   longPressed = false
   pressCancel()
   pressTimer = setTimeout(() => {
@@ -138,12 +145,14 @@ function onClick(p, i) {
   else viewIndex.value = i
 }
 function toggle(id) {
+  if(batchBusy.value)return
   const next = new Set(picked.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
   picked.value = next
 }
 function enterSelect(id) {
+  if (batchBusy.value) return
   selecting.value = true
   if (id) toggle(id)
 }
@@ -157,7 +166,23 @@ function toggleAll() {
     ? new Set()
     : new Set(props.photos.map((p) => p.id))
 }
-function batchFav() {
+async function batchFav() {
+  if(real){
+    if(batchBusy.value||store.favoriteSaving||openedScope!==store.draftScope)return
+    const ids=[...picked.value];batchBusy.value=true
+    let ok=0,failed=[]
+    try{
+      for(const id of ids){
+        if(disposed||openedScope!==store.draftScope)break
+        if(await store.setFavorite(id,true))ok++;else failed.push(id)
+      }
+      if(!disposed&&openedScope===store.draftScope){
+        store.say('收藏成功 '+ok+' 张'+(failed.length?'，失败 '+failed.length+' 张，可重试':''))
+        picked.value=new Set(failed);if(!failed.length)exitSelect()
+      }
+    }finally{batchBusy.value=false}
+    return
+  }
   let n = 0
   for (const id of picked.value) {
     const p = store.photo(id)
@@ -167,7 +192,26 @@ function batchFav() {
   store.say(n ? `已收藏 ${n} 项` : '所选都已收藏')
   exitSelect()
 }
-function batchMove() {
+async function batchMove() {
+  if(real){
+    if(batchBusy.value||openedScope!==store.draftScope)return
+    const target=moveTarget.value,ids=[...picked.value];batchBusy.value=true
+    let ok=0,failed=[]
+    try{
+      // Capture the selected IDs and destination before awaiting; never move/delete originals.
+      for(const id of ids){
+        if(disposed||openedScope!==store.draftScope)break
+        const p=store.photo(id)
+        if(p?.albumIds?.includes(target)||await store.addPhotoToAlbum(id,target,{refresh:false}))ok++;else failed.push(id)
+      }
+      if(openedScope===store.draftScope && ok){await store.refreshMedia();if(store.favoritePage&&openedScope===store.draftScope)await store.refreshFavorites()}
+      if(!disposed&&openedScope===store.draftScope){
+        store.say('已关联 '+ok+' 张（含原有）'+(failed.length?'，失败 '+failed.length+' 张，可重试':''))
+        picked.value=new Set(failed);if(!failed.length)exitSelect()
+      }
+    }finally{batchBusy.value=false}
+    return
+  }
   const target = store.album(moveTarget.value)
   if (!target) return
   let n = 0

@@ -226,6 +226,7 @@ export function createRealApiAdapter({
   async function request(path, {
     method = 'GET',
     body,
+    multipart,
     auth = true,
     query,
     level = 'context',
@@ -241,6 +242,7 @@ export function createRealApiAdapter({
 
     const url = `${base}${path}${buildQuery(query)}`
     const headers = { Accept: 'application/json' }
+    if (body !== undefined && multipart !== undefined) throw new Error('JSON and multipart bodies are mutually exclusive')
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (auth && sessionScope.token) {
       headers.Authorization = `Bearer ${sessionScope.token}`
@@ -259,7 +261,7 @@ export function createRealApiAdapter({
       response = await doFetch(url, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: multipart !== undefined ? multipart : body === undefined ? undefined : JSON.stringify(body),
         ...(controller ? { signal: controller.signal } : {})
       })
     } catch (error) {
@@ -695,6 +697,168 @@ export function createRealApiAdapter({
     }
   }
 
+  // W15: shared albums reuse R49/R51 server contracts and the same request epochs.
+  // The client supplies expectedFamilyId only as a consistency guard.
+  function expectedAlbumFamily(familyId) {
+    const id = Number(familyId)
+    if (!Number.isSafeInteger(id) || id <= 0 || !tokens.get() ||
+        Number(state.identity?.family?.id) !== id) throw staleScopeError('家庭身份尚未确认或已经切换')
+    return id
+  }
+
+  function assertAlbumFamily(data, expectedFamilyId) {
+    if (!data || Number(data.familyId) !== expectedFamilyId) throw staleScopeError('相册响应不属于当前家庭')
+    return data
+  }
+
+  async function listSharedAlbums(familyId, { page = 1, pageSize = 100 } = {}) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const payload = await request('/api/albums', { query: { expectedFamilyId, page, pageSize } })
+    assertAlbumFamily(payload, expectedFamilyId)
+    if (!Array.isArray(payload.data)) throw new RealApiError('相册列表响应格式无效')
+    return { items: payload.data.map(a => assertAlbumFamily(a, expectedFamilyId)), pagination: payload.pagination }
+  }
+
+  async function listSharedPhotos(familyId, { page = 1, pageSize = 100, favoriteOnly = false } = {}) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const payload = await request('/api/albums/photos', { query: { expectedFamilyId, page, pageSize, sort: 'added_desc', ...(favoriteOnly ? {favoriteOnly: '1'} : {}) } })
+    assertAlbumFamily(payload, expectedFamilyId)
+    if (!Array.isArray(payload.data)) throw new RealApiError('照片列表响应格式无效')
+    return { items: payload.data.map(p => assertAlbumFamily(p, expectedFamilyId)), pagination: payload.pagination }
+  }
+
+  async function setSharedPhotoFavorite(familyId, mediaId, favorite) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(mediaId)
+    if(typeof favorite !== 'boolean') throw new RealApiError('收藏状态无效',{status:400})
+    const payload = await request('/api/albums/photos/'+id+'/favorite',{method:'PUT',body:{expectedFamilyId,favorite}})
+    const data = assertAlbumFamily(payload.data,expectedFamilyId)
+    if(Number(data.mediaId)!==id || data.favorite!==favorite) throw staleScopeError('收藏响应不一致')
+    return data
+  }
+
+  function validateHomeCover(data,familyId) {
+    assertAlbumFamily(data,familyId)
+    if(!(data.version===null||typeof data.version==='string')||!Number.isInteger(data.position)||data.position<0||data.position>100||
+      !(data.cover===null||(Number.isSafeInteger(data.cover?.mediaId)&&data.cover.mediaId>0&&typeof data.cover.url==='string')))throw new RealApiError('首页封面响应无效',{status:409})
+    return data
+  }
+  async function getFamilyHomeCover(familyId) {
+    const expectedFamilyId=expectedAlbumFamily(familyId)
+    const payload=await request('/api/albums/home-cover',{query:{expectedFamilyId}})
+    return validateHomeCover(payload.data,expectedFamilyId)
+  }
+  async function setFamilyHomeCover(familyId,{mediaId,position,baseVersion}) {
+    const expectedFamilyId=expectedAlbumFamily(familyId)
+    const payload=await request('/api/albums/home-cover',{method:'PUT',body:{expectedFamilyId,mediaId:mediaId===null?null:positiveAlbumId(mediaId),position,baseVersion}})
+    return validateHomeCover(payload.data,expectedFamilyId)
+  }
+
+  async function createSharedAlbum(familyId, { name, description = '' }) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const payload = await request('/api/albums', { method: 'POST', body: { name, description, expectedFamilyId } })
+    return assertAlbumFamily(payload.data, expectedFamilyId)
+  }
+
+  async function updateSharedAlbum(familyId, albumId, { name, description, baseVersion }) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId)
+    const payload = await request('/api/albums/' + id, { method: 'PATCH', body: { name, description, baseVersion, expectedFamilyId } })
+    return assertAlbumFamily(payload.data, expectedFamilyId)
+  }
+
+  function positiveAlbumId(value) {
+    const id = Number(value)
+    if (!Number.isSafeInteger(id) || id <= 0) throw new RealApiError('相册或媒体标识无效', { status: 400 })
+    return id
+  }
+
+  async function uploadSharedImage(familyId, file) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    if (!file || typeof file.name !== 'string' || !file.type?.startsWith('image/')) {
+      throw new RealApiError('共享相册目前仅支持图片文件', { status: 400 })
+    }
+    const multipart = new FormData()
+    multipart.append('image', file, file.name)
+    const payload = await request('/api/upload/image', { method: 'POST', query: { expectedFamilyId }, multipart })
+    return assertAlbumFamily(payload.data, expectedFamilyId)
+  }
+
+  async function recoverSharedImage(familyId, file) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const scope = captureContextScope()
+    if (!file || typeof file.name !== 'string' || !file.type?.startsWith('image/') ||
+        !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 100 * 1024 * 1024) {
+      throw new RealApiError('请选择有效图片（不超过100MB）',{status:400})
+    }
+    if (!globalThis.crypto?.subtle) throw new RealApiError('找回原图需要 HTTPS 或本机安全环境',{status:400})
+    const digest = await globalThis.crypto.subtle.digest('SHA-256',await file.arrayBuffer())
+    assertContextScopeCurrent(scope)
+    const sha256 = Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('')
+    const payload = await request('/api/upload/recover-image',{method:'POST',body:{
+      expectedFamilyId,sha256,size:file.size,originalName:file.name.slice(0,200)
+    }})
+    const data = assertAlbumFamily(payload.data,expectedFamilyId)
+    if (data.sha256 !== sha256 || Number(data.size) !== file.size) throw new RealApiError('原图校验结果不一致',{status:409})
+    return data
+  }
+
+  async function attachSharedImage(familyId, albumId, mediaId) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId), mid = positiveAlbumId(mediaId)
+    try {
+      const payload = await request('/api/albums/' + id + '/photos', { method: 'POST', body: { mediaId: mid, expectedFamilyId } })
+      const item = assertAlbumFamily(payload.data, expectedFamilyId)
+      if (Number(item.albumId) !== id || Number(item.mediaId) !== mid) throw staleScopeError('照片关联响应不一致')
+      return item
+    } catch (error) {
+      // The original attach may have committed before its response was lost.
+      // Only the exact duplicate of the requested association is safe to treat as success.
+      if (error?.status === 409 && error.reason === 'album-item-duplicate' &&
+          Number(error.body?.albumId) === id && Number(error.body?.mediaId) === mid) return { duplicate: true, familyId: expectedFamilyId, albumId: id, mediaId: mid }
+      throw error
+    }
+  }
+
+  async function setSharedAlbumCover(familyId, albumId, mediaId, baseVersion) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId)
+    const payload = await request('/api/albums/' + id + '/cover', { method: 'PATCH', body: { mediaId: positiveAlbumId(mediaId), baseVersion, expectedFamilyId } })
+    return assertAlbumFamily(payload.data, expectedFamilyId)
+  }
+
+  async function deleteSharedAlbum(familyId, albumId, baseVersion) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId)
+    const payload = await request('/api/albums/' + id, { method: 'DELETE', body: { expectedFamilyId, baseVersion } })
+    return assertAlbumFamily(payload.data, expectedFamilyId)
+  }
+
+  async function removeSharedPhoto(familyId, albumId, itemId, baseVersion) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId), item = positiveAlbumId(itemId)
+    const payload = await request('/api/albums/' + id + '/photos/' + item, { method: 'DELETE', body: { expectedFamilyId, baseVersion } })
+    const data = assertAlbumFamily(payload.data, expectedFamilyId)
+    if (Number(data.albumId) !== id || Number(data.id) !== item) throw staleScopeError('移除响应不一致')
+    return data
+  }
+
+  async function listSharedTrash(familyId, {page = 1, pageSize = 100} = {}) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const payload = await request('/api/albums/trash', {query:{expectedFamilyId,page,pageSize}})
+    assertAlbumFamily(payload, expectedFamilyId)
+    if (!Array.isArray(payload.data?.albums) || !Array.isArray(payload.data?.items)) throw new RealApiError('回收站响应格式无效')
+    return {albums:payload.data.albums.map(a=>assertAlbumFamily(a,expectedFamilyId)),items:payload.data.items.map(p=>assertAlbumFamily(p,expectedFamilyId)),pagination:payload.pagination}
+  }
+
+  async function restoreSharedTrash(familyId, albumId, itemId = null) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId)
+    const path = '/api/albums/' + id + (itemId == null ? '' : '/photos/' + positiveAlbumId(itemId)) + '/restore'
+    const payload = await request(path, {method:'POST',body:{expectedFamilyId}})
+    return assertAlbumFamily(payload.data, expectedFamilyId)
+  }
+
   /** 只读调试/测试快照：不返回令牌明文 */
   function getCacheSnapshot() {
     return {
@@ -747,6 +911,21 @@ export function createRealApiAdapter({
     switchFamily,
     restoreFamilyArchive,
     listFamilyArchives,
+    listSharedAlbums,
+    listSharedPhotos,
+    setSharedPhotoFavorite,
+    getFamilyHomeCover,
+    setFamilyHomeCover,
+    createSharedAlbum,
+    updateSharedAlbum,
+    uploadSharedImage,
+    recoverSharedImage,
+    attachSharedImage,
+    setSharedAlbumCover,
+    deleteSharedAlbum,
+    removeSharedPhoto,
+    listSharedTrash,
+    restoreSharedTrash,
     bootstrap
   }
 }

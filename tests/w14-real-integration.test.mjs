@@ -1,7 +1,8 @@
 // W14 真实多账号整合验证：真实注册/加入家庭/人物关系/动态称谓/私人称呼/会话与隔离
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { startRealServer, makeUsername } from './helpers/real-server.mjs'
+import { startRealServer, makeUsername, PNG } from './helpers/real-server.mjs'
+import { createRealApiAdapter } from '../yingqin-app/src/services/realApi.js'
 
 let ctx, base, prevFlag, demoKeyBefore
 
@@ -215,4 +216,68 @@ test('W14 前端真实状态映射：M13 展示文案、空状态与体验模式
   assert.equal(mapped.members.find(m => m.id === 'p3').kind, 'relative')
   assert.equal(mapped.user.role, '家人')
   assert.ok(typeof localStorage === 'undefined' || localStorage.getItem('yingqin-m12-demo-v1') === null)
+})
+
+test('W15 actual frontend adapter against isolated production HTTP routes: album, original, private favorite, independent home cover, recovery', async () => {
+  const password='W15-Adapter-Pass123!'
+  const newClient=async prefix=>{
+    const api=createRealApiAdapter({baseUrl:base})
+    const username=makeUsername(prefix)
+    await api.selfRegister({username,displayName:prefix,password,familyName:prefix+'测试家庭'})
+    const snapshot=await api.bootstrap()
+    return {api,username,snapshot,fid:Number(snapshot.identity.family.id)}
+  }
+  const owner=await newClient('w15owner')
+  const member=await newClient('w15member')
+  const foreign=await newClient('w15foreign')
+  await member.api.switchFamily({code:owner.snapshot.family.inviteCode,confirmArchive:true})
+  const memberSnapshot=await member.api.bootstrap()
+  assert.equal(Number(memberSnapshot.identity.family.id),owner.fid)
+  const fid=owner.fid
+  const album=await owner.api.createSharedAlbum(fid,{name:'适配器联调相册'})
+  const original=new File([PNG],'w15-adapter.png',{type:'image/png'})
+  const media=await owner.api.uploadSharedImage(fid,original)
+  const recovered=await owner.api.recoverSharedImage(fid,original)
+  assert.equal(recovered.id,media.id)
+  const item=await owner.api.attachSharedImage(fid,album.id,media.id)
+  assert.equal(item.mediaId,media.id)
+  const shared=(await member.api.listSharedPhotos(fid)).items
+  assert.equal(shared.length,1)
+  assert.equal(shared[0].mediaId,media.id)
+  assert.equal(shared[0].favorite,false)
+  const bytes=await fetch(new URL(shared[0].media.url,base))
+  assert.equal(bytes.status,200)
+  assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),PNG)
+  await owner.api.setSharedPhotoFavorite(fid,media.id,true)
+  assert.equal((await owner.api.listSharedPhotos(fid,{favoriteOnly:true})).pagination.total,1)
+  assert.equal((await member.api.listSharedPhotos(fid,{favoriteOnly:true})).pagination.total,0)
+  const initial=await owner.api.getFamilyHomeCover(fid)
+  assert.equal(initial.cover,null)
+  const cover=await owner.api.setFamilyHomeCover(fid,{mediaId:media.id,position:70,baseVersion:initial.version})
+  const memberCover=await member.api.getFamilyHomeCover(fid)
+  assert.equal(memberCover.cover.mediaId,media.id)
+  assert.equal(memberCover.position,70)
+  await assert.rejects(member.api.setFamilyHomeCover(fid,{mediaId:media.id,position:20,baseVersion:cover.version}),{status:403})
+  await assert.rejects(owner.api.setFamilyHomeCover(fid,{mediaId:media.id,position:20,baseVersion:initial.version}),{status:409})
+  assert.equal((await foreign.api.listSharedPhotos(foreign.fid)).items.length,0)
+  await assert.rejects(foreign.api.listSharedPhotos(fid),{code:'stale-scope'})
+  assert.equal((await foreign.api.getFamilyHomeCover(foreign.fid)).cover,null)
+  const current=(await owner.api.listSharedAlbums(fid)).items.find(x=>x.id===album.id)
+  await owner.api.deleteSharedAlbum(fid,album.id,current.version)
+  assert.equal((await member.api.getFamilyHomeCover(fid)).cover,null)
+  assert.equal((await owner.api.listSharedPhotos(fid,{favoriteOnly:true})).pagination.total,0)
+  const trash=await owner.api.listSharedTrash(fid)
+  assert.ok(trash.albums.some(x=>x.id===album.id))
+  await owner.api.restoreSharedTrash(fid,album.id)
+  assert.equal((await member.api.getFamilyHomeCover(fid)).cover.mediaId,media.id)
+  assert.equal((await owner.api.listSharedPhotos(fid,{favoriteOnly:true})).pagination.total,1)
+  const signed=memberCover.cover.url
+  await member.api.logout()
+  assert.equal((await fetch(new URL(signed,base))).status,401)
+  await member.api.login({username:member.username,password})
+  await member.api.bootstrap()
+  assert.equal((await member.api.listSharedPhotos(fid)).items[0].mediaId,media.id)
+  await member.api.logout()
+  await owner.api.logout()
+  await foreign.api.logout()
 })

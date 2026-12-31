@@ -10,7 +10,7 @@
 import { defineStore } from 'pinia'
 import { getRealClient } from './realClient.js'
 import { isStaleScopeError } from './realApi.js'
-import { clearRealSessionArtifacts, REAL_DRAFT_STORAGE_KEY } from './realMode.js'
+import { clearRealSessionArtifacts, realDraftScope, readRealDraft, writeRealDraft } from './realMode.js'
 
 const REAL_ID = id => `p${id}`
 const NUM_ID = id => String(id || '').replace(/^p/, '')
@@ -137,6 +137,29 @@ export function mapRealSnapshot(snapshot = {}) {
   }
 }
 
+// Preserve one media identity even when a photo belongs to several albums.
+export function mapSharedAlbum(a) {
+  return {
+    id: String(a.id), name: a.name, desc: a.description || '', visibility: '全家可见',
+    cover: a.cover?.mediaId == null ? '' : 'media-' + a.cover.mediaId,
+    coverSrc: a.cover?.url || '', version: Number(a.version), itemCount: Number(a.itemCount || 0),
+    createdBy: a.createdBy?.id, updatedAt: a.updatedAt
+  }
+}
+export function mapSharedPhoto(p) {
+  const media = p.media || {}
+  const albumIds = Array.isArray(p.albums) ? [...new Set(p.albums.map(a => String(a.albumId)))] : [String(p.albumId)]
+  return {
+    id: 'media-' + p.mediaId, mediaId: Number(p.mediaId), album: String(p.albumId), albumIds,
+    src: media.url || '', title: (media.originalName || '未命名照片').replace(/\.[^.]+$/, ''),
+    date: String(p.capturedAt || media.createdAt || '').slice(0, 10), place: '未标注地点',
+    desc: '', members: [], fav: p.favorite === true, kind: 'photo', mime: media.mimeType || '',
+    addedAt: p.lastAddedAt || p.addedAt, albumLinks: p.albums || []
+  }
+}
+function mergeById(previous, next) {
+  return [...new Map([...previous, ...next].map(x => [x.id, x])).values()]
+}
 function blankState() {
   return {
     mode: 'real',
@@ -149,6 +172,10 @@ function blankState() {
     members: [],
     photos: [],
     albums: [],
+    mediaLoading: false, mediaError: '', mediaPage: 0, mediaRequest: 0,
+    albumTotal: 0, photoTotal: 0,
+    homeCover: null, homeCoverVersion: null, homeCoverPos: 50, homeCoverReady: false, homeCoverLoading: false, homeCoverSaving: false, homeCoverError: '', homeCoverRequest: 0,
+    favoritePhotos: [], favoritePage: 0, favoriteTotal: 0, favoriteRequest: 0, favoriteLoading: false, favoriteError: '', favoriteSaving: false,
     stories: [],
     capsules: [],
     capsuleDrafts: [],
@@ -160,6 +187,7 @@ function blankState() {
     notifications: [],
     interviews: [],
     trash: [],
+    trashPage: 0, trashTotal: 0, trashLoading: false, trashError: '', trashRequest: 0,
     activity: [],
     interviewDraft: null,
     settings: { theme: 'light', fontSize: 'standard', elder: false, lang: 'zh', notify: true, aiAssist: true },
@@ -189,10 +217,13 @@ const ageText = m => {
 export const useRealStore = defineStore('yingqin-real', {
   state: () => blankState(),
   getters: {
-    photo: s => id => s.photos.find(p => p.id === id),
+    draftScope: s => s.loggedIn ? realDraftScope(s.realIdentity) : null,
+    mediaHasMore: s => s.mediaPage * 100 < Math.max(s.albumTotal, s.photoTotal),
+    photo: s => id => s.photos.find(p => p.id === id) || s.favoritePhotos.find(p=>p.id===id),
     member: s => id => s.members.find(m => m.id === id),
     album: s => id => s.albums.find(a => a.id === id),
-    coverPhoto: () => null,
+    coverPhoto: s => s.homeCover,
+    coverPosition: s => s.homeCoverPos,
     unread: () => 0,
     viewer: s => s.members.find(m => m.id === s.viewerId) || null,
     kinship: s => targetId => {
@@ -210,10 +241,7 @@ export const useRealStore = defineStore('yingqin-real', {
     /** 真实模式只持久化采访草稿到 sessionStorage 独立键，绝不写体验模式 localStorage */
     save() {
       try {
-        if (typeof sessionStorage === 'undefined') return false
-        if (this.interviewDraft) sessionStorage.setItem(REAL_DRAFT_STORAGE_KEY, JSON.stringify(this.interviewDraft))
-        else sessionStorage.removeItem(REAL_DRAFT_STORAGE_KEY)
-        return true
+        return typeof sessionStorage !== 'undefined' && writeRealDraft(sessionStorage, this.draftScope, this.interviewDraft)
       } catch {
         return false
       }
@@ -222,13 +250,12 @@ export const useRealStore = defineStore('yingqin-real', {
     ask(modal) { this.modal = modal },
     restoreLocalDraft() {
       try {
-        const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(REAL_DRAFT_STORAGE_KEY) : null
-        const parsed = raw ? JSON.parse(raw) : null
-        this.interviewDraft = parsed && typeof parsed === 'object' ? parsed : null
+        this.interviewDraft = typeof sessionStorage !== 'undefined' ? readRealDraft(sessionStorage, this.draftScope) : null
       } catch { this.interviewDraft = null }
       return this.interviewDraft
     },
-    setInterviewDraft(draft) {
+    setInterviewDraft(draft, expectedScope = this.draftScope) {
+      if (!expectedScope || expectedScope !== this.draftScope) return false
       const previous = this.interviewDraft
       this.interviewDraft = draft
       if (this.save()) return true
@@ -240,6 +267,7 @@ export const useRealStore = defineStore('yingqin-real', {
       Object.assign(this.$state, blankState())
     },
     async applySnapshot(snapshot) {
+      const previousScope = this.draftScope
       const mapped = mapRealSnapshot(snapshot)
       this.realIdentity = mapped.identity
       this.viewerId = mapped.viewerId
@@ -253,11 +281,28 @@ export const useRealStore = defineStore('yingqin-real', {
       this.realRelationships = mapped.relationships
       this.realAliases = mapped.aliases
       this.loggedIn = Boolean(mapped.identity?.account)
+      if (this.draftScope !== previousScope) {
+        this.interviewDraft = null
+        this.albums = []
+        this.photos = []
+        this.homeCover=null;this.homeCoverVersion=null;this.homeCoverPos=50;this.homeCoverReady=false;this.homeCoverLoading=false;this.homeCoverSaving=false;this.homeCoverError='';this.homeCoverRequest++
+        this.favoritePhotos = []; this.favoritePage = 0; this.favoriteTotal = 0; this.favoriteRequest++; this.favoriteLoading = false; this.favoriteError = ''; this.favoriteSaving = false
+        this.trash = []; this.trashPage = 0; this.trashTotal = 0; this.trashLoading = false; this.trashError = ''; this.trashRequest++
+        this.mediaRequest++
+        this.mediaPage = 0
+        this.albumTotal = 0
+        this.photoTotal = 0
+        this.mediaLoading = false
+        this.mediaError = ''
+        this.restoreLocalDraft()
+      }
       return mapped
     },
     async bootstrap() {
       const snapshot = await getRealClient().bootstrap()
-      return this.applySnapshot(snapshot)
+      const mapped = await this.applySnapshot(snapshot)
+      if (this.draftScope) await this.refreshMedia()
+      return mapped
     },
     async refreshIdentity() {
       const [identity, family, persons, relationships, terms, aliases] = await Promise.all([
@@ -272,13 +317,11 @@ export const useRealStore = defineStore('yingqin-real', {
     },
     async login({ username, password }) {
       const result = await getRealClient().login({ username, password })
-      this.restoreLocalDraft()
       await this.bootstrap()
       return result
     },
     async selfRegister({ username, displayName, password, familyName }) {
       const result = await getRealClient().selfRegister({ username, displayName, password, familyName })
-      this.restoreLocalDraft()
       await this.bootstrap()
       return result
     },
@@ -380,13 +423,260 @@ export const useRealStore = defineStore('yingqin-real', {
     resetDemo() { this.notReal('重置体验数据') },
     async clearDemoData() { this.notReal('清除体验数据') },
     updatePhoto() { return this.notReal('照片编辑') },
-    addAlbum() { return this.notReal('相册创建') },
-    deleteAlbum() { return this.notReal('相册删除') },
+    applyHomeCover(data) {
+      this.homeCoverVersion=data.version
+      this.homeCoverPos=data.position
+      this.homeCover=data.cover?{id:'media-'+data.cover.mediaId,mediaId:data.cover.mediaId,src:data.cover.url,title:data.cover.title,date:String(data.cover.createdAt||'').slice(0,10),place:''}:null
+      this.homeCoverReady=true;this.homeCoverError=''
+    },
+    async refreshHomeCover() {
+      const scope=this.draftScope
+      if(!scope||this.homeCoverSaving)return false
+      const seq=++this.homeCoverRequest
+      this.homeCoverLoading=true;this.homeCoverError=''
+      try {
+        const data=await getRealClient().getFamilyHomeCover(this.realIdentity.family.id)
+        if(this.draftScope!==scope||this.homeCoverRequest!==seq)return false
+        this.applyHomeCover(data)
+        return true
+      }catch(error){
+        if(this.draftScope===scope&&this.homeCoverRequest===seq){this.homeCoverReady=false;this.homeCover=null;this.homeCoverError=error?.message||'家庭封面读取失败'}
+        return false
+      }finally{if(this.draftScope===scope&&this.homeCoverRequest===seq)this.homeCoverLoading=false}
+    },
+    async saveHomeCover(mediaId,position,baseVersion) {
+      const scope=this.draftScope
+      if(!scope||this.user.familyRole!=='owner'||!this.homeCoverReady||this.homeCoverSaving)return false
+      this.homeCoverSaving=true;this.homeCoverRequest++;this.homeCoverLoading=false
+      try{
+        const data=await getRealClient().setFamilyHomeCover(this.realIdentity.family.id,{mediaId,position,baseVersion})
+        if(this.draftScope!==scope)return false
+        this.applyHomeCover(data)
+        return true
+      }catch(error){
+        if(this.draftScope===scope&&!isStaleScopeError(error)){
+          this.homeCoverReady=false
+          this.homeCoverError=error?.message||'保存失败，请刷新'
+          this.say(this.homeCoverError)
+        }
+        return false
+      }finally{if(this.draftScope===scope)this.homeCoverSaving=false}
+    },
+    async refreshMedia({ more = false } = {}) {
+      const scope = this.draftScope
+      const familyId = this.realIdentity?.family?.id
+      if (!scope || !familyId || (more && (!this.mediaHasMore || this.mediaLoading))) return false
+      const page = more ? this.mediaPage + 1 : 1
+      const seq = ++this.mediaRequest
+      this.mediaLoading = true
+      this.mediaError = ''
+      try {
+        const api = getRealClient()
+        const [albums, photos] = await Promise.all([
+          api.listSharedAlbums(familyId, { page }),
+          api.listSharedPhotos(familyId, { page }),
+          more ? Promise.resolve(false) : this.refreshHomeCover()
+        ])
+        if (this.draftScope !== scope || this.mediaRequest !== seq) return false
+        const a = albums.items.map(mapSharedAlbum)
+        const p = photos.items.map(mapSharedPhoto)
+        this.albums = more ? mergeById(this.albums, a) : a
+        this.photos = more ? mergeById(this.photos, p) : p
+        this.albumTotal = Number(albums.pagination?.total ?? a.length)
+        this.photoTotal = Number(photos.pagination?.total ?? p.length)
+        this.mediaPage = page
+        return true
+      } catch (error) {
+        if (this.draftScope === scope && this.mediaRequest === seq && !isStaleScopeError(error)) {
+          this.mediaError = error?.message || '相册读取失败，请刷新重试'
+        }
+        return false
+      } finally {
+        if (this.draftScope === scope && this.mediaRequest === seq) this.mediaLoading = false
+      }
+    },
+    async addAlbum(name, description = '') {
+      const scope = this.draftScope
+      if (!scope) { this.say('请先确认家庭身份'); return null }
+      try {
+        const data = await getRealClient().createSharedAlbum(this.realIdentity.family.id, { name, description })
+        if (this.draftScope !== scope) return null
+        const album = mapSharedAlbum(data)
+        this.albums = [album, ...this.albums.filter(a => a.id !== album.id)]
+        this.albumTotal++
+        return album
+      } catch (error) {
+        if (!isStaleScopeError(error)) this.say(error?.message || '创建相册失败')
+        return null
+      }
+    },
+    async updateAlbum(id, patch) {
+      const scope = this.draftScope
+      if (!scope || !this.album(id)) return false
+      try {
+        const data = await getRealClient().updateSharedAlbum(this.realIdentity.family.id, id, patch)
+        if (this.draftScope !== scope) return false
+        this.albums = this.albums.map(a => a.id === String(id) ? mapSharedAlbum(data) : a)
+        return true
+      } catch (error) {
+        if (this.draftScope !== scope || isStaleScopeError(error)) return false
+        if (error?.status === 409) {
+          await this.refreshMedia()
+          this.say('相册已被其他家人修改，请重新打开编辑后再保存')
+        } else this.say(error?.message || '相册修改失败')
+        return false
+      }
+    },
+    async setAlbumCover(albumId, mediaId, baseVersion) {
+      const scope = this.draftScope
+      if (!scope || !this.album(albumId)) return false
+      try {
+        const data = await getRealClient().setSharedAlbumCover(this.realIdentity.family.id, albumId, mediaId, baseVersion)
+        if (this.draftScope !== scope) return false
+        this.albums = this.albums.map(a => a.id === String(albumId) ? mapSharedAlbum(data) : a)
+        return true
+      } catch (error) {
+        if (this.draftScope !== scope || isStaleScopeError(error)) return false
+        if (error?.status === 409) {
+          await this.refreshMedia()
+          this.say('相册版本已变化，请确认后重新设置封面')
+        } else this.say(error?.message || '设置封面失败')
+        return false
+      }
+    },
+    // A queue item holds its captured scope and album; retry attach with the
+    // existing media id instead of uploading the original twice.
+    async uploadAlbumImage(file, albumId, { scope, mediaId, onMedia, recoverOnly = false } = {}) {
+      if (!scope || scope !== this.draftScope || !this.album(albumId)) {
+        throw Object.assign(new Error('家庭或相册已变化，请重新选择'), { code: 'stale-scope' })
+      }
+      const familyId = this.realIdentity.family.id
+      const api = getRealClient()
+      let id = mediaId
+      if (!id) {
+        const media = recoverOnly ? await api.recoverSharedImage(familyId,file) : await api.uploadSharedImage(familyId, file)
+        id = Number(media.id)
+        if (!Number.isSafeInteger(id) || id <= 0) throw Object.assign(new Error('上传结果不完整，不能自动重传'), { code: 'upload-uncertain' })
+        if (this.draftScope !== scope) throw Object.assign(new Error('家庭已切换'), { code: 'stale-scope' })
+        onMedia?.(id)
+      }
+      if (this.draftScope !== scope) throw Object.assign(new Error('家庭已切换'), { code: 'stale-scope' })
+      await api.attachSharedImage(familyId, albumId, id)
+      if (this.draftScope !== scope) throw Object.assign(new Error('家庭已切换'), { code: 'stale-scope' })
+      return id
+    },
+    async mediaMutation(action,{refresh=true}={}) {
+      const scope = this.draftScope
+      if (!scope) return false
+      try {
+        await action(getRealClient(), this.realIdentity.family.id)
+        if (this.draftScope !== scope) return false
+        if(!refresh)return true
+        const refreshed = await this.refreshMedia()
+        if(this.draftScope===scope && this.favoritePage)await this.refreshFavorites()
+        if (this.draftScope !== scope) return false
+        if (!refreshed) this.say('操作已保存，列表刷新失败，请手动刷新')
+        return true
+      } catch (error) {
+        if (this.draftScope !== scope || isStaleScopeError(error)) return false
+        if (refresh && error?.status === 409) await this.refreshMedia()
+        if (this.draftScope === scope) this.say(error?.message || '操作失败，请重试')
+        return false
+      }
+    },
+    async deleteAlbum(id, baseVersion) {
+      if (this.user.familyRole !== 'owner' || !this.album(id) || !Number.isSafeInteger(baseVersion)) return false
+      return this.mediaMutation((api,fid)=>api.deleteSharedAlbum(fid,id,baseVersion))
+    },
+    async addPhotoToAlbum(photoId, albumId, options = {}) {
+      const p = this.photo(photoId)
+      if (!p || !this.album(albumId) || p.albumIds.includes(String(albumId))) return false
+      return this.mediaMutation((api,fid)=>api.attachSharedImage(fid,albumId,p.mediaId),options)
+    },
+    async removePhotoFromAlbum(photoId, albumId, baseVersion) {
+      const p = this.photo(photoId)
+      const link = p?.albumLinks?.find(a=>String(a.albumId)===String(albumId))
+      if (!link || !Number.isSafeInteger(baseVersion)) return false
+      if (this.user.familyRole !== 'owner' && Number(link.uploadedBy?.id) !== Number(this.realIdentity?.account?.id)) return false
+      return this.mediaMutation((api,fid)=>api.removeSharedPhoto(fid,albumId,link.itemId,baseVersion))
+    },
+    async refreshTrash({more=false}={}) {
+      const scope = this.draftScope
+      if (!scope || (more && (this.trashLoading || this.trash.length >= this.trashTotal))) return false
+      const page = more ? this.trashPage + 1 : 1, seq = ++this.trashRequest
+      this.trashLoading = true; this.trashError = ''
+      try {
+        const data = await getRealClient().listSharedTrash(this.realIdentity.family.id,{page})
+        if (this.draftScope !== scope || this.trashRequest !== seq) return false
+        const rows = [
+          ...data.albums.map(a=>({id:'album-'+a.id, kind:'相册', title:a.name, deletedAt:a.deletedAt, albumId:a.id, itemId:null})),
+          ...data.items.map(p=>({id:'item-'+p.id, kind:'相册照片关联', title:p.media?.originalName||'照片', deletedAt:p.deletedAt, albumId:p.albumId, itemId:p.id}))
+        ]
+        this.trash = more ? mergeById(this.trash,rows) : rows
+        this.trashPage = page
+        this.trashTotal = Number(data.pagination?.albumTotal||0)+Number(data.pagination?.itemTotal||0)
+        return true
+      } catch(error) {
+        if(this.draftScope===scope && this.trashRequest===seq && !isStaleScopeError(error)) this.trashError=error?.message||'回收站读取失败'
+        return false
+      } finally {
+        if(this.draftScope===scope && this.trashRequest===seq) this.trashLoading=false
+      }
+    },
     addPhoto() { return this.notReal('照片上传') },
     deletePhoto() { return this.notReal('照片删除') },
-    restoreTrash() { return this.notReal('回收站恢复') },
+    async restoreTrash(id) {
+      const scope = this.draftScope, row = this.trash.find(t=>t.id===id)
+      if (!row || !scope || (row.itemId==null && this.user.familyRole!=='owner')) return false
+      const ok = await this.mediaMutation((api,fid)=>api.restoreSharedTrash(fid,row.albumId,row.itemId))
+      if (this.draftScope !== scope) return false
+      if(ok) await this.refreshTrash()
+      return ok && this.draftScope===scope
+    },
     purgeTrash() { return this.notReal('回收站清理') },
-    toggleFav() { return this.notReal('收藏') },
+    async refreshFavorites({more=false}={}) {
+      const scope=this.draftScope
+      if(!scope || (more && (this.favoriteLoading || this.favoritePhotos.length>=this.favoriteTotal)))return false
+      const page=more?this.favoritePage+1:1, seq=++this.favoriteRequest
+      this.favoriteLoading=true;this.favoriteError=''
+      try{
+        const result=await getRealClient().listSharedPhotos(this.realIdentity.family.id,{page,favoriteOnly:true})
+        if(this.draftScope!==scope||this.favoriteRequest!==seq)return false
+        const rows=result.items.map(mapSharedPhoto)
+        this.favoritePhotos=more?mergeById(this.favoritePhotos,rows):rows
+        this.favoriteTotal=Number(result.pagination?.total??rows.length)
+        this.favoritePage=page
+        return true
+      }catch(error){
+        if(this.draftScope===scope&&this.favoriteRequest===seq&&!isStaleScopeError(error))this.favoriteError=error?.message||'收藏读取失败'
+        return false
+      }finally{
+        if(this.draftScope===scope&&this.favoriteRequest===seq)this.favoriteLoading=false
+      }
+    },
+    async setFavorite(id, desired) {
+      const scope=this.draftScope,p=this.photo(id)
+      if(!scope||!p||typeof desired!=='boolean'||this.favoriteSaving)return false
+      this.favoriteSaving=true
+      try{
+        await getRealClient().setSharedPhotoFavorite(this.realIdentity.family.id,p.mediaId,desired)
+        if(this.draftScope!==scope)return false
+        // Discard pre-mutation list responses; never report an unpersisted favorite.
+        this.mediaRequest++;this.mediaLoading=false
+        this.favoriteRequest++;this.favoriteLoading=false
+        for(const row of this.photos)if(row.id===id)row.fav=desired
+        this.favoritePhotos=desired?mergeById(this.favoritePhotos,[{...p,fav:true}]):this.favoritePhotos.filter(row=>row.id!==id)
+        if(this.favoritePage)await this.refreshFavorites()
+        return this.draftScope===scope
+      }catch(error){
+        if(this.draftScope===scope&&!isStaleScopeError(error))this.say(error?.message||'收藏失败，请重试')
+        return false
+      }finally{if(this.draftScope===scope)this.favoriteSaving=false}
+    },
+    async toggleFav(id) {
+      const p=this.photo(id)
+      return p?this.setFavorite(id,!p.fav):false
+    },
     addStory() { return this.notReal('故事保存') },
     addCapsule() { return this.notReal('时光胶囊') },
     addArchive() { return this.notReal('家庭档案') },

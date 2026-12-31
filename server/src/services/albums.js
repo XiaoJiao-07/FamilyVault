@@ -15,6 +15,9 @@
 
 import { runPersistedMutation } from '../models/database.js'
 import { signMediaPath, DEFAULT_SIGN_TTL } from './mediaAccess.js'
+import { getAuthSession } from './authSessions.js'
+import { FAMILY_HOME_COVER_KEY } from './familyData.js'
+import { randomUUID } from 'node:crypto'
 
 export const ALBUM_LIMITS = {
   nameMaxLength: 60,
@@ -667,6 +670,33 @@ const FAMILY_PHOTO_ITEMS_SQL = `${ITEM_SELECT_SQL.replace('SELECT i.*,', 'SELECT
   WHERE i.family_id = ? AND i.deleted_at IS NULL AND i.media_id IN
 `
 
+// Personal favorites are stored in the existing private user_data namespace.
+// The family prefix prevents reuse after a membership change; no shared
+// family_data write or new schema version is needed.
+const favoritePrefix = familyId => 'yingqin.album.favorite:' + familyId + ':'
+const favoriteKey = (familyId, mediaId) => favoritePrefix(familyId) + mediaId
+
+export function setPhotoFavoritePersisted(db, params = {}, options = {}) {
+  return persist(db, () => {
+    const membership = resolveMembership(db, params.userId)
+    if (!membership) return membershipRequired()
+    if (!getAuthSession(db, params.sessionId, {userId:membership.userId}).ok) return fail(401,'unauthorized','登录已失效')
+    if (parsePositiveId(params.expectedFamilyId) !== membership.familyId) return fail(409,'family-scope-mismatch','当前家庭已切换，请刷新')
+    const mediaId = parsePositiveId(params.mediaId)
+    if (!mediaId || typeof params.favorite !== 'boolean') return fail(400,'invalid-favorite','照片标识或收藏状态无效')
+    const visible = queryOne(db, `SELECT i.id FROM family_album_items i
+      JOIN family_albums a ON a.id=i.album_id AND a.family_id=i.family_id AND a.deleted_at IS NULL
+      JOIN media_files m ON m.id=i.media_id AND m.family_id=i.family_id
+      WHERE i.family_id=? AND i.media_id=? AND i.deleted_at IS NULL AND m.kind='image' LIMIT 1`,[membership.familyId,mediaId])
+    if (!visible) return fail(404,'media-not-found','照片不存在')
+    const key = favoriteKey(membership.familyId,mediaId)
+    if (params.favorite) db.run(`INSERT INTO user_data(user_id,data_key,value,synced_at)
+      VALUES(?,?, 'true',?) ON CONFLICT(user_id,data_key) DO UPDATE SET value='true',synced_at=excluded.synced_at`,[membership.userId,key,nowIso()])
+    else db.run('DELETE FROM user_data WHERE user_id=? AND data_key=?',[membership.userId,key])
+    return ok({familyId:membership.familyId,mediaId,favorite:params.favorite})
+  },options)
+}
+
 /** 家庭级全部照片（跨相册分页、按媒体去重、保留相册关联） */
 export function listFamilyPhotos(db, params = {}) {
   const membership = resolveMembership(db, params.userId)
@@ -685,20 +715,27 @@ export function listFamilyPhotos(db, params = {}) {
     return fail(400, 'invalid-sort', `排序参数无效，仅支持：${Object.keys(FAMILY_PHOTO_SORTS).join(', ')}`)
   }
 
+  if (params.favoriteOnly !== undefined && params.favoriteOnly !== '1' && params.favoriteOnly !== '0') {
+    return fail(400,'invalid-favorite-filter','收藏筛选参数无效')
+  }
+  const favoriteOnly = params.favoriteOnly === '1'
+  const prefix = favoritePrefix(membership.familyId)
+  const filter = favoriteOnly ? " AND EXISTS (SELECT 1 FROM user_data f WHERE f.user_id=? AND f.data_key=(? || i.media_id) AND f.value='true')" : ''
+  const args = favoriteOnly ? [membership.familyId,membership.userId,prefix] : [membership.familyId]
   const totalRow = queryOne(
     db,
     `SELECT COUNT(DISTINCT i.media_id) AS c
      FROM family_album_items i
      JOIN family_albums a ON a.id = i.album_id AND a.family_id = i.family_id AND a.deleted_at IS NULL
-     WHERE i.family_id = ? AND i.deleted_at IS NULL`,
-    [membership.familyId]
+     WHERE i.family_id = ? AND i.deleted_at IS NULL${filter}`,
+    args
   )
   const groupRows = queryAll(
     db,
-    `${FAMILY_PHOTO_GROUPS_SQL}
+    `${FAMILY_PHOTO_GROUPS_SQL.replace('GROUP BY m.id',filter+' GROUP BY m.id')}
      ORDER BY ${orderBy}
      LIMIT ? OFFSET ?`,
-    [membership.familyId, pageSize, (page - 1) * pageSize]
+    [...args, pageSize, (page - 1) * pageSize]
   )
   const mediaIds = groupRows.map(row => Number(row.media_id))
   const ctx = { userId: membership.userId, sessionId: params.sessionId }
@@ -729,6 +766,7 @@ export function listFamilyPhotos(db, params = {}) {
     const primary = links[0]
     photos.push({
       ...primary,
+      favorite: Boolean(queryOne(db,"SELECT id FROM user_data WHERE user_id=? AND data_key=? AND value='true'",[membership.userId,favoriteKey(membership.familyId,mediaId)])),
       albumName: primary.albumName,
       lastAddedAt: group.last_added_at,
       firstAddedAt: group.first_added_at,
@@ -973,6 +1011,54 @@ export function setAlbumCoverPersisted(db, params = {}, options = {}) {
     const row = loadAlbumRow(db, membership.familyId, albumId)
     return ok(serializeAlbum(row, ctx))
   }, options)
+}
+
+// Home cover is independent of every album cover, and the original is never cropped on disk.
+function visibleCoverMedia(db,familyId,mediaId) {
+  return queryOne(db,`SELECT m.* FROM media_files m WHERE m.family_id=? AND m.id=? AND m.kind='image'
+    AND EXISTS (SELECT 1 FROM family_album_items i
+      JOIN family_albums a ON a.id=i.album_id AND a.family_id=i.family_id AND a.deleted_at IS NULL
+      WHERE i.family_id=m.family_id AND i.media_id=m.id AND i.deleted_at IS NULL)`,[familyId,mediaId])
+}
+function homeCoverRecord(db,familyId) {
+  return queryOne(db,'SELECT value,version FROM family_data WHERE family_id=? AND data_key=?',[familyId,FAMILY_HOME_COVER_KEY])
+}
+function serializeHomeCover(db,membership,sessionId,record) {
+  let value=null
+  try{value=JSON.parse(record?.value||'null')}catch{}
+  const mediaId=parsePositiveId(value?.mediaId)
+  const position=Number.isInteger(value?.position)&&value.position>=0&&value.position<=100?value.position:50
+  const row=mediaId?visibleCoverMedia(db,membership.familyId,mediaId):null
+  const url=row?signedMediaUrl({userId:membership.userId,sessionId},row.filename,membership.familyId):null
+  return {
+    familyId:membership.familyId,version:record?.version??null,position,
+    cover:row&&url?{mediaId:Number(row.id),title:row.original_name||'家庭封面',url,createdAt:row.created_at}:null
+  }
+}
+export function getFamilyHomeCover(db,params={}) {
+  const membership=resolveMembership(db,params.userId)
+  if(!membership)return membershipRequired()
+  if(parsePositiveId(params.expectedFamilyId)!==membership.familyId)return fail(409,'family-scope-mismatch','家庭已切换，请刷新')
+  return ok(serializeHomeCover(db,membership,params.sessionId,homeCoverRecord(db,membership.familyId)))
+}
+export function setFamilyHomeCoverPersisted(db,params={},options={}) {
+  return persist(db,()=>{
+    const membership=resolveMembership(db,params.userId)
+    if(!membership)return membershipRequired()
+    if(!getAuthSession(db,params.sessionId,{userId:membership.userId}).ok)return fail(401,'unauthorized','登录已失效')
+    if(parsePositiveId(params.expectedFamilyId)!==membership.familyId)return fail(409,'family-scope-mismatch','家庭已切换，请刷新')
+    if(!isOwner(membership))return fail(403,'home-cover-forbidden','仅家庭拥有者可修改首页封面')
+    const record=homeCoverRecord(db,membership.familyId)
+    if(!Object.hasOwn(params,'baseVersion')||params.baseVersion!==(record?.version??null))return fail(409,'version-mismatch','首页封面已被修改，请刷新后重试')
+    const mediaId=params.mediaId===null?null:parsePositiveId(params.mediaId)
+    if((params.mediaId!==null&&!mediaId)||!Number.isInteger(params.position)||params.position<0||params.position>100)return fail(400,'invalid-home-cover','封面照片或裁剪位置无效')
+    if(mediaId&&!visibleCoverMedia(db,membership.familyId,mediaId))return fail(404,'media-not-found','封面必须是当前家庭共享相册中的照片')
+    const version=randomUUID(),value=JSON.stringify({mediaId,position:params.position})
+    db.run(`INSERT INTO family_data(family_id,data_key,value,version,updated_by,updated_at)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(family_id,data_key) DO UPDATE SET value=excluded.value,version=excluded.version,
+      updated_by=excluded.updated_by,updated_at=excluded.updated_at`,[membership.familyId,FAMILY_HOME_COVER_KEY,value,version,membership.userId,nowIso()])
+    return ok(serializeHomeCover(db,membership,params.sessionId,{value,version}))
+  },options)
 }
 
 /** 相册回收站：owner 可见全部已删除相册/照片；普通成员仅可见自己创建/贡献的已删除内容 */

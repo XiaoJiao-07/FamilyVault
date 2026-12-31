@@ -1,7 +1,7 @@
 <script>
 // 相册三视图：按约束不新建其他文件，用 defineComponent + setup 返回渲染函数（合法 Vue 3 写法）。
 // 上传与照片网格是独立 SFC（UploadBox.vue / PhotoGrid.vue），图片统一走 SafeImg，无随机图床兜底。
-import { ref, computed, h, defineComponent } from 'vue'
+import { ref, computed, h, defineComponent, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SafeImg from '../components/SafeImg.vue'
 import UploadBox from '../components/UploadBox.vue'
@@ -9,6 +9,19 @@ import PhotoGrid from '../components/PhotoGrid.vue'
 import { useStore } from '../store.js'
 
 const VISIBILITIES = ['全家可见', '仅管理员', '仅自己']
+const belongs = (p, id) => p.album === String(id) || p.albumIds?.includes(String(id))
+function mediaStatus(store) {
+  if (store.mode !== 'real') return null
+  return h('div', { class: 'card', style: 'margin:12px 0' }, [
+    h('p', { class: 'sub' }, store.mediaLoading ? '正在读取家庭相册…' :
+      store.mediaError ? '读取失败：' + store.mediaError :
+      '真实共享相册 · 已读取 ' + store.albums.length + '/' + store.albumTotal + ' 个相册，' + store.photos.length + '/' + store.photoTotal + ' 张照片'),
+    h('div', { class: 'row', style: 'flex-wrap:wrap' }, [
+      h('button', { class: 'btn ghost', disabled: store.mediaLoading, onClick: () => store.refreshMedia() }, '刷新相册'),
+      store.mediaHasMore ? h('button', { class: 'btn ghost', disabled: store.mediaLoading, onClick: () => store.refreshMedia({more:true}) }, '加载更多') : null
+    ])
+  ])
+}
 
 function isVideo(p) {
   return p.kind === 'video' || p.mediaType === 'video' || p.type === 'video'
@@ -24,6 +37,18 @@ function matchPhoto(store, p, q) {
 }
 
 // 删除相册：mode='keep' 照片保留到全部照片；mode='trash' 照片一并进回收站。
+function confirmRealAlbumDelete(store, album, onDone) {
+  const scope = store.draftScope, version = album.version, id = album.id
+  if(store.user.familyRole !== 'owner') return
+  store.ask({title:`删除相册「${album.name}」？`,body:'相册将移入回收站。原图不会被删除，其他相册中的关联不受影响。仅存在于此相册的照片将在恢复相册后重新显示。',ok:'移入回收站',onOk:async()=>{
+    if(store.draftScope!==scope) return
+    if(await store.deleteAlbum(id,version)) {
+      if(store.draftScope!==scope)return
+      store.say('相册已移入回收站')
+      onDone?.()
+    }
+  }})
+}
 function performDeleteAlbum(store, album, mode) {
   const photos = store.photos.filter((p) => p.album === album.id)
   if (mode === 'trash') photos.forEach((p) => store.deletePhoto(p.id))
@@ -36,13 +61,14 @@ function performDeleteAlbum(store, album, mode) {
 }
 
 // 相册编辑/删除表单（新建与编辑共用字段渲染）
-function albumFormFields(form) {
+function albumFormFields(form, real = false) {
   return [
     h('label', { class: 'f' }, [h('span', '相册名称'),
       h('input', { class: 'input', value: form.value.name, placeholder: '例如：小满的成长', onInput: (e) => { form.value.name = e.target.value } })]),
     h('label', { class: 'f' }, [h('span', '简介'),
       h('input', { class: 'input', value: form.value.desc, placeholder: '这个相册装着什么', onInput: (e) => { form.value.desc = e.target.value } })]),
     h('label', { class: 'f' }, [h('span', '可见范围'),
+      real ? h('span', {class:'sub'}, '全家可见（真实共享相册）') :
       h('select', { class: 'input', value: form.value.visibility, onChange: (e) => { form.value.visibility = e.target.value } },
         VISIBILITIES.map((v) => h('option', { key: v, value: v }, v)))]),
   ]
@@ -71,6 +97,10 @@ export const AlbumsView = defineComponent({
     const router = useRouter()
     const q = ref('')
     const cat = ref('全部')
+    const real = store.mode === 'real'
+    const saving = ref(false)
+    const editVersion = ref(null)
+    onMounted(() => { if (real && !store.mediaPage && !store.mediaLoading) store.refreshMedia() })
     const showNew = ref(false)
     const form = ref({ name: '', desc: '', visibility: '全家可见' })
     const editingId = ref('')
@@ -92,34 +122,49 @@ export const AlbumsView = defineComponent({
       if (q.value && !`${a.name} ${a.desc || ''}`.toLowerCase().includes(q.value.toLowerCase())) return false
       return true
     }))
-    function create() {
+    async function create() {
+      if (saving.value) return
       if (!form.value.name.trim()) return store.say('请填写相册名称')
-      const a = store.addAlbum(form.value.name.trim(), form.value.desc.trim())
-      a.visibility = form.value.visibility
-      store.save()
-      showNew.value = false
-      form.value = { name: '', desc: '', visibility: '全家可见' }
-      router.push('/albums/' + a.id)
+      saving.value = true
+      try {
+        const a = await store.addAlbum(form.value.name.trim(), form.value.desc.trim())
+        if (!a) return
+        if (!real) { a.visibility = form.value.visibility; store.save() }
+        showNew.value = false
+        form.value = { name: '', desc: '', visibility: '全家可见' }
+        if (real) store.say('共享相册已创建')
+        router.push('/albums/' + a.id)
+      } finally { saving.value = false }
     }
     function startEdit(a) {
       editingId.value = a.id
+      editVersion.value = a.version
       deletingId.value = ''
       editForm.value = { name: a.name, desc: a.desc || '', visibility: a.visibility || '全家可见' }
     }
-    function saveEdit(a) {
+    async function saveEdit(a) {
+      if (saving.value) return
       if (!editForm.value.name.trim()) return store.say('请填写相册名称')
-      a.name = editForm.value.name.trim()
-      a.desc = editForm.value.desc.trim()
-      a.visibility = editForm.value.visibility
-      store.save()
-      editingId.value = ''
-      store.say('相册已更新')
+      saving.value = true
+      try {
+        if (real) {
+          if (!await store.updateAlbum(a.id, {name:editForm.value.name.trim(),description:editForm.value.desc.trim(),baseVersion:editVersion.value})) return
+        } else {
+          a.name = editForm.value.name.trim()
+          a.desc = editForm.value.desc.trim()
+          a.visibility = editForm.value.visibility
+          store.save()
+        }
+        editingId.value = ''
+        store.say('相册已更新')
+      } finally { saving.value = false }
     }
 
     return () => h('div', null, [
       h('div', { class: 'between' }, [
         h('div', null, [h('h1', '家庭相册'), h('p', { class: 'sub' }, '全家人的照片，都在这里。')]),
         h('button', { class: 'btn', onClick: () => { showNew.value = !showNew.value } }, '新建相册')]),
+      mediaStatus(store),
       h('input', {
         class: 'input', placeholder: '搜索相册名称 / 简介', value: q.value,
         style: 'max-width:420px;margin:14px 0',
@@ -130,30 +175,30 @@ export const AlbumsView = defineComponent({
       }, c))),
       showNew.value ? h('div', { class: 'card', style: 'margin-bottom:18px' }, [
         h('h3', '新建相册'),
-        ...albumFormFields(form),
+        ...albumFormFields(form, real),
         h('div', { class: 'row' }, [
-          h('button', { class: 'btn', onClick: create }, '创建相册'),
+          h('button', { class: 'btn', disabled: saving.value, onClick: create }, '创建相册'),
           h('button', { class: 'btn ghost', onClick: () => { showNew.value = false } }, '取消')])]) : null,
       albums.value.length
         ? h('div', { class: 'grid g3' }, albums.value.map((a) => {
-            const count = store.photos.filter((p) => p.album === a.id).length
+            const count = real ? a.itemCount : store.photos.filter((p) => belongs(p, a.id)).length
             const cover = store.photo(a.cover)
             return h('div', { key: a.id }, [
               h('div', { class: 'photo albumcard', onClick: () => router.push('/albums/' + a.id) }, [
-                h(SafeImg, { src: isVideo(cover || {}) ? '' : cover?.src || '', alt: a.name }),
+                h(SafeImg, { src: isVideo(cover || {}) ? '' : a.coverSrc || cover?.src || '', alt: a.name }),
                 h('div', { class: 'cap' }, [a.name, h('br'), h('small', `${count} 张 · ${a.visibility}`)])]),
               h('p', { class: 'sub' }, a.desc || ''),
               h('div', { class: 'row' }, [
                 h('button', { class: 'btn ghost', style: 'padding:7px 14px', onClick: () => startEdit(a) }, '编辑'),
                 h('button', {
-                  class: 'btn ghost', style: 'padding:7px 14px;color:var(--danger)',
-                  onClick: () => { deletingId.value = a.id; editingId.value = ''; deleteMode.value = 'keep' },
+                  class: 'btn ghost', style: 'padding:7px 14px;color:var(--danger)', disabled: real && store.user.familyRole !== 'owner', title: real ? '仅家庭拥有者可删除共享相册' : '',
+                  onClick: () => { if(real) return confirmRealAlbumDelete(store,a); deletingId.value = a.id; editingId.value = ''; deleteMode.value = 'keep' },
                 }, '删除相册')]),
               editingId.value === a.id ? h('div', { class: 'card', style: 'margin-top:12px' }, [
                 h('h3', '编辑相册'),
-                ...albumFormFields(editForm),
+                ...albumFormFields(editForm, real),
                 h('div', { class: 'row' }, [
-                  h('button', { class: 'btn', onClick: () => saveEdit(a) }, '保存'),
+                  h('button', { class: 'btn', disabled: saving.value, onClick: () => saveEdit(a) }, '保存'),
                   h('button', { class: 'btn ghost', onClick: () => { editingId.value = '' } }, '取消')])]) : null,
               deletingId.value === a.id
                 ? deleteConfirmCard(a, count, deleteMode.value,
@@ -174,46 +219,60 @@ export const AlbumDetailView = defineComponent({
     const route = useRoute()
     const router = useRouter()
     const q = ref('')
+    const real = store.mode === 'real'
+    const saving = ref(false)
+    const editVersion = ref(null)
+    onMounted(() => { if (real && !store.mediaPage && !store.mediaLoading) store.refreshMedia() })
     const editing = ref(false)
     const deleting = ref(false)
     const deleteMode = ref('keep')
     const form = ref({ name: '', desc: '', visibility: '全家可见' })
     const album = computed(() => store.album(route.params.id))
     const photos = computed(() =>
-      store.photos.filter((p) => p.album === route.params.id && matchPhoto(store, p, q.value)))
+      store.photos.filter((p) => belongs(p, route.params.id) && matchPhoto(store, p, q.value)))
 
     function startEdit() {
+      editVersion.value = album.value.version
       form.value = { name: album.value.name, desc: album.value.desc || '', visibility: album.value.visibility || '全家可见' }
       editing.value = true
       deleting.value = false
     }
-    function saveEdit() {
+    async function saveEdit() {
+      if (saving.value) return
       if (!form.value.name.trim()) return store.say('请填写相册名称')
-      album.value.name = form.value.name.trim()
-      album.value.desc = form.value.desc.trim()
-      album.value.visibility = form.value.visibility
-      store.save()
-      editing.value = false
-      store.say('相册已更新')
+      saving.value = true
+      try {
+        if (real) {
+          if (!await store.updateAlbum(album.value.id, {name:form.value.name.trim(),description:form.value.desc.trim(),baseVersion:editVersion.value})) return
+        } else {
+          album.value.name = form.value.name.trim()
+          album.value.desc = form.value.desc.trim()
+          album.value.visibility = form.value.visibility
+          store.save()
+        }
+        editing.value = false
+        store.say('相册已更新')
+      } finally { saving.value = false }
     }
 
     return () => album.value ? h('div', null, [
       h('button', { class: 'btn ghost', onClick: () => router.push('/albums') }, '← 全部相册'),
+      mediaStatus(store),
       h('div', { class: 'between', style: 'margin-top:14px;flex-wrap:wrap' }, [
         h('div', null, [
           h('h1', album.value.name),
-          h('p', { class: 'sub' }, `${album.value.desc || ''} · ${album.value.visibility} · ${store.photos.filter((p) => p.album === album.value.id).length} 张`)]),
+          h('p', { class: 'sub' }, `${album.value.desc || ''} · ${album.value.visibility} · ${real ? album.value.itemCount : store.photos.filter((p) => belongs(p, album.value.id)).length} 张`)]),
         h('div', { class: 'row' }, [
           h('button', { class: 'btn ghost', onClick: startEdit }, '编辑相册'),
           h('button', {
-            class: 'btn ghost', style: 'color:var(--danger)',
-            onClick: () => { deleting.value = true; editing.value = false; deleteMode.value = 'keep' },
+            class: 'btn ghost', style: 'color:var(--danger)', disabled: real && store.user.familyRole !== 'owner', title: real ? '仅家庭拥有者可删除共享相册' : '',
+            onClick: () => { if(real) return confirmRealAlbumDelete(store,album.value,()=>router.push('/albums')); deleting.value = true; editing.value = false; deleteMode.value = 'keep' },
           }, '删除相册')])]),
       editing.value ? h('div', { class: 'card', style: 'margin:14px 0' }, [
         h('h3', '编辑相册（名称 / 简介 / 可见范围）'),
-        ...albumFormFields(form),
+        ...albumFormFields(form, real),
         h('div', { class: 'row' }, [
-          h('button', { class: 'btn', onClick: saveEdit }, '保存'),
+          h('button', { class: 'btn', disabled: saving.value, onClick: saveEdit }, '保存'),
           h('button', { class: 'btn ghost', onClick: () => { editing.value = false } }, '取消')])]) : null,
       deleting.value
         ? deleteConfirmCard(album.value,
@@ -232,7 +291,8 @@ export const AlbumDetailView = defineComponent({
         })]),
       h(PhotoGrid, { photos: photos.value }),
     ]) : h('div', null, [
-      h('div', { class: 'empty' }, '相册不存在，可能已被删除。'),
+      mediaStatus(store),
+      h('div', { class: 'empty' }, real && (store.mediaLoading || store.mediaHasMore || store.mediaError) ? '相册尚未读取，请刷新或加载更多。' : '相册不存在，可能已被删除。'),
       h('button', { class: 'btn ghost', onClick: () => router.push('/albums') }, '← 回到全部相册')])
   },
 })
@@ -278,18 +338,21 @@ export const PhotosView = defineComponent({
     const route = useRoute()
     const router = useRouter()
     const q = ref('')
+    const real = store.mode === 'real'
+    onMounted(() => { if (real && !store.mediaPage && !store.mediaLoading) store.refreshMedia() })
     const cats = ['全部照片', '人物', '时间', '地点', 'AI 智能分类', '最近上传', '个人收藏']
     const cat = computed(() => {
       const c = String(route.query.cat || '全部照片')
       return cats.includes(c) ? c : '全部照片'
     })
     function pickCat(c) {
+      if(real && c==='个人收藏')return router.push('/favorites')
       router.replace({ path: '/photos', query: c === '全部照片' ? {} : { cat: c } })
     }
     const filtered = computed(() => {
       let list = store.photos.filter((p) => matchPhoto(store, p, q.value))
       if (cat.value === '个人收藏') list = list.filter((p) => p.fav)
-      if (cat.value === '最近上传') list = [...list].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+      if (cat.value === '最近上传') list = [...list].sort((a, b) => ((real?b.addedAt:b.date) || '').localeCompare((real?a.addedAt:a.date) || ''))
       return list
     })
     const grouped = computed(() =>
@@ -303,12 +366,14 @@ export const PhotosView = defineComponent({
       if (cat.value === '地点') return '按拍摄地点分组。'
       if (cat.value === '最近上传') return '按日期从新到旧排列。'
       if (cat.value === '个人收藏') return '你收藏过的照片与视频。'
-      return '单击查看大图，左右键或滑动切换，ESC 退出；长按或右键进入批量选择。'
+      return real?'单击查看大图，左右键或滑动切换，ESC 退出。搜索仅针对已读取的照片。':'单击查看大图，左右键或滑动切换，ESC 退出；长按或右键进入批量选择。'
     })
 
     return () => h('div', null, [
       h('h1', cat.value),
-      h('p', { class: 'sub' }, hint.value),
+      h('p', { class: 'sub' }, real && cat.value === '个人收藏' ? '已加载照片中的收藏；完整收藏请进入个人收藏。' : hint.value),
+      real&&cat.value==='个人收藏'?h('button',{class:'btn ghost',onClick:()=>router.push('/favorites')},'查看完整个人收藏'):null,
+      mediaStatus(store),
       h('div', { style: 'margin:14px 0 4px' }, cats.map((c) => h('button', {
         key: c, class: 'chip' + (cat.value === c ? ' on' : ''), onClick: () => pickCat(c),
       }, c))),

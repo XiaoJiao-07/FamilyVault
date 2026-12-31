@@ -3,6 +3,7 @@ import App from './App.vue'; import router from './router.js'; import './styles/
 import { hasRealSessionToken, setActiveMode } from './services/realMode.js'
 import { onRealUnauthorized } from './services/realClient.js'
 import { useDemoStore } from './store.js'
+import { useRealStore } from './services/realStore.js'
 
 const pinia = createPinia()
 setActivePinia(pinia)
@@ -11,5 +12,5 @@ if (hasRealSessionToken()) {
   setActiveMode('real')
   useDemoStore().loggedIn = false
 }
-onRealUnauthorized(() => { router.replace('/login') })
+onRealUnauthorized(() => { useRealStore(pinia).clearSession(); router.replace('/login') })
 createApp(App).use(pinia).use(router).mount('#app')

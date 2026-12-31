@@ -1,0 +1,45 @@
+name: Yingqin built-app acceptance
+on:
+  pull_request:
+    paths:
+      - 'yingqin-app/**'
+      - 'server/**'
+      - 'tests/helpers/real-server.mjs'
+      - 'tests/w14-real-integration.test.mjs'
+      - 'scripts/w15-browser-acceptance.mjs'
+      - 'package*.json'
+      - '.github/workflows/yingqin-built-app.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: yingqin-built-app-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  yingqin-browser:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked root dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install locked Yingqin dependencies
+        run: npm ci --prefix yingqin-app --no-audit --no-fund
+      - name: Yingqin frontend unit tests
+        run: npm run test --prefix yingqin-app
+      - name: Install Chromium
+        run: npx playwright install chromium
+      - name: Built Vue application and real family browser acceptance
+        env:
+          W15_EVIDENCE_DIR: ${{ runner.temp }}/yingqin-w15-evidence
+        run: node scripts/w15-browser-acceptance.mjs
+      - name: Upload synthetic acceptance screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yingqin-w15-browser-evidence
+          path: ${{ runner.temp }}/yingqin-w15-evidence
+          if-no-files-found: ignore
