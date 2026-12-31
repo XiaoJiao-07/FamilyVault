@@ -36,3 +36,25 @@ test('W15 recovery does not send a request after session invalidation during has
   await assert.rejects(pending,{code:'stale-scope'})
   assert.equal(calls.length,1)
 })
+
+test('W15 favorite request uses explicit desired state and authenticated family',async()=>{
+  const {api,calls}=await setup(()=>response({data:{mediaId:11,familyId:9,favorite:true}}))
+  assert.equal((await api.setSharedPhotoFavorite(9,11,true)).favorite,true)
+  assert.equal(calls[1].url,'/api/albums/photos/11/favorite')
+  assert.equal(calls[1].options.method,'PUT')
+  assert.deepEqual(JSON.parse(calls[1].options.body),{expectedFamilyId:9,favorite:true})
+})
+test('W15 favorites pagination is server-side, and stale or mismatched results fail closed',async()=>{
+  const {api,calls}=await setup(()=>response({familyId:9,data:[{familyId:9,mediaId:11,favorite:true}],pagination:{total:1}}))
+  assert.equal((await api.listSharedPhotos(9,{page:2,favoriteOnly:true})).items[0].favorite,true)
+  assert.ok(calls[1].url.includes('favoriteOnly=1'))
+  assert.ok(calls[1].url.includes('page=2'))
+  const wrong=await setup(()=>response({data:{mediaId:12,familyId:9,favorite:true}}))
+  await assert.rejects(wrong.api.setSharedPhotoFavorite(9,11,true),{code:'stale-scope'})
+  let release
+  const delayed=await setup(()=>new Promise(r=>release=r))
+  const pending=delayed.api.setSharedPhotoFavorite(9,11,true)
+  delayed.api.clearSession()
+  release(response({data:{mediaId:11,familyId:9,favorite:true}}))
+  await assert.rejects(pending,{code:'stale-scope'})
+})
