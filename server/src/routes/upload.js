@@ -309,6 +309,7 @@ export function createUploadRouter(deps = {}) {
       familyId: req.familyId,
       userId: Number(req.user.sub),
       sha256,
+      ...(req.interviewRecordingId ? {interviewRecordingId:req.interviewRecordingId} : {}),
       ...(req.expectedUploadFamily ? { expectedFamilyId: req.expectedUploadFamily, sessionId: req.user.sid } : {})
     }, persistenceOptions)
 
@@ -320,12 +321,13 @@ export function createUploadRouter(deps = {}) {
       }
     }
 
+    if(registered.reused)cleanupFailedUpload(file)
     return {
       ok: true,
       status: 200,
       data: {
         ...registered.data,
-        url: urlForClient ? signedUrlFor(req, file.filename) : null,
+        url: urlForClient ? signedUrlFor(req, registered.data.filename) : null,
         sha256,
         kind: type.kind,
         size: file.size,
@@ -406,11 +408,130 @@ export function createUploadRouter(deps = {}) {
     }
   })
 
+  // W16: save original only; never invoke transcription or external AI here.
+  const recordingIdPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+  function interviewConsent(req,res,next){
+    const raw=req.query.expectedFamilyId
+    if(typeof raw!=='string'||!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(Number(raw)))return res.status(400).json({success:false,reason:'invalid-expected-family',message:'预期家庭标识无效'})
+    if(Number(raw)!==req.familyId)return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭已切换'})
+    req.expectedUploadFamily=Number(raw)
+    const id=req.query.recordingId
+    if(req.query.consent!=='family-share-v1'||typeof id!=='string'||!recordingIdPattern.test(id)){
+      return res.status(400).json({success:false,reason:'recording-consent-required',message:'需要有效录音编号及家庭共享授权'})
+    }
+    req.interviewRecordingId=id
+    next()
+  }
+  router.post('/interview-audio',requireAuth,withFamily,interviewConsent,upload.single('audio'),async(req,res)=>{
+    res.setHeader('Cache-Control',MEDIA_CACHE_CONTROL)
+    let persisted=false
+    try{
+      const file=req.file
+      if(!file)return res.status(400).json({success:false,message:'请选择原声录音'})
+      const type=resolveType(file)
+      if(type?.kind!=='audio'||file.originalname!=='yingqin-interview-'+req.interviewRecordingId+type.ext||
+        file.size<=0||file.size>10*1024*1024){
+        cleanupFailedUpload(file)
+        return res.status(400).json({success:false,reason:'invalid-interview-audio',message:'录音格式、编号或大小无效（上限10MB）'})
+      }
+      const result=await persistUploadedMedia(req,file,'audio')
+      if(!result.ok){cleanupFailedUpload(file);return res.status(result.status).json(result.body)}
+      persisted=true
+      // Reused results must still reference intact originals.
+      const originalPath=resolveMediaPath(resolveUploadDir(),result.data.filename)
+      const check=originalPath?await inspectMediaFile(originalPath,{size:result.data.size,sha256:result.data.sha256}):null
+      if(check?.status!=='ok')return res.status(409).json({success:false,reason:'recording-integrity-failed',message:'原声完整性检查失败，请联系维护人员'})
+      if(!getAuthSession(req.db,req.user.sid,{userId:Number(req.user.sub)}).ok||
+        Number(queryOne(req.db,'SELECT family_id FROM family_memberships WHERE user_id=?',[Number(req.user.sub)])?.family_id)!==req.familyId){
+        return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭或登录状态已变化'})
+      }
+      return res.json({success:true,data:{...result.data,recordingId:req.interviewRecordingId,transcriptionStatus:'not-requested'}})
+    }catch(error){
+      if(!persisted)cleanupFailedUpload(req.file)
+      console.error('interview original save failed:',error?.message)
+      return res.status(500).json({success:false,message:'保存原声失败'})
+    }
+  })
+  router.get('/interview-audio',requireAuth,withFamily,(req,res)=>{
+    res.setHeader('Cache-Control',MEDIA_CACHE_CONTROL)
+    if(String(req.familyId)!==req.query.expectedFamilyId)return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭已切换'})
+    const page=Number(req.query.page??1)
+    if(!Number.isSafeInteger(page)||page<1||page>10000)return res.status(400).json({success:false,message:'分页无效'})
+    const id=req.query.recordingId
+    if(id!==undefined&&(typeof id!=='string'||!recordingIdPattern.test(id)))return res.status(400).json({success:false,message:'录音编号无效'})
+    const args=[req.familyId,Number(req.user.sub)]
+    let where="family_id=? AND uploaded_by=? AND kind='audio' AND original_name LIKE 'yingqin-interview-%'"
+    if(id!==undefined){where+=' AND original_name LIKE ?';args.push('yingqin-interview-'+id+'.%')}
+    const total=Number(queryOne(req.db,'SELECT COUNT(*) AS c FROM media_files WHERE '+where,args)?.c||0)
+    const stmt=req.db.prepare('SELECT * FROM media_files WHERE '+where+' ORDER BY id DESC LIMIT 50 OFFSET ?')
+    try{
+      stmt.bind([...args,(page-1)*50])
+      const items=[]
+      while(stmt.step()){
+        const row=stmt.getAsObject()
+        items.push({id:Number(row.id),familyId:req.familyId,recordingId:String(row.original_name).slice(18,54),
+          filename:row.filename,mimeType:row.mime_type,size:Number(row.size),createdAt:row.created_at,
+          url:signedUrlFor(req,row.filename),transcriptionStatus:'not-requested'})
+      }
+      return res.json({success:true,familyId:req.familyId,data:items,pagination:{page,pageSize:50,total}})
+    }finally{stmt.free()}
+  })
+
+  // W16: explicit transcription of an already persisted original.
+  // Never pass a signed family URL to a model; use only the configured Whisper
+  // file endpoint, with a separate opt-in from family recording consent.
+  const interviewAsrInFlight=new Set()
+  router.post('/interview-audio/:recordingId/transcribe',requireAuth,withFamily,async(req,res)=>{
+    res.setHeader('Cache-Control',MEDIA_CACHE_CONTROL)
+    const body=req.body||{},id=req.params.recordingId,userId=Number(req.user.sub)
+    const familyId=req.familyId
+    const fail=(status,reason,message)=>res.status(status).json({success:false,reason,message})
+    if(!Number.isSafeInteger(body.expectedFamilyId)||body.expectedFamilyId!==familyId)return fail(409,'family-scope-changed','家庭已切换，请刷新')
+    if(body.consent!=='interview-asr-v1'||!recordingIdPattern.test(id)||!Number.isSafeInteger(body.mediaId)||body.mediaId<=0)
+      return fail(400,'asr-consent-required','需要有效的录音标识及单独的语音识别授权')
+    const scopeValid=()=>getAuthSession(req.db,req.user.sid,{userId}).ok&&
+      Number(queryOne(req.db,'SELECT family_id FROM family_memberships WHERE user_id=?',[userId])?.family_id)===familyId
+    const find=()=>queryOne(req.db,`SELECT * FROM media_files WHERE id=? AND family_id=? AND uploaded_by=? AND kind='audio'
+      AND original_name LIKE ?`,[body.mediaId,familyId,userId,'yingqin-interview-'+id+'.%'])
+    const key=String(userId)
+    if(interviewAsrInFlight.has(key)||interviewAsrInFlight.size>=4)return fail(429,'asr-busy','语音识别正在处理，请稍后重试')
+    interviewAsrInFlight.add(key)
+    try{
+      if(!scopeValid())return fail(409,'family-scope-changed','家庭或登录状态已变化')
+      const row=find()
+      if(!row)return fail(404,'recording-not-found','原声不存在或不属于当前上传账号')
+      if(env.YINGQIN_INTERVIEW_ASR_ENABLED!=='1'||!env.WHISPER_API_URL)return fail(503,'asr-not-configured','语音识别服务尚未启用；原声已保留，可手动填写')
+      if(Number(row.size)<=0||Number(row.size)>10*1024*1024)return fail(400,'invalid-recording-size','原声大小不符合识别限制')
+      const audioPath=resolveMediaPath(resolveUploadDir(),row.filename)
+      const integrity=audioPath?await inspectMediaFile(audioPath,row):null
+      if(!scopeValid())return fail(409,'family-scope-changed','家庭或登录状态已变化')
+      if(integrity?.status!=='ok')return fail(409,'recording-integrity-failed','原声完整性检查失败')
+      const before=find()
+      if(!before||before.filename!==row.filename||before.sha256!==row.sha256)return fail(409,'recording-changed','原声记录已变化')
+      const result=await transcribe({audioPath})
+      if(!scopeValid())return fail(409,'family-scope-changed','家庭或登录状态已变化')
+      const current=find()
+      if(!current||current.filename!==row.filename||current.sha256!==row.sha256)return fail(409,'recording-changed','原声记录已变化')
+      if(result?.unavailable||result?.demo||result?.provider!=='whisper'||typeof result.text!=='string')
+        return fail(503,'asr-unavailable','语音识别服务不可用；原声已保留')
+      const text=result.text.trim()
+      if(text.length>20000)return fail(502,'asr-invalid-result','语音识别结果异常，请保留原声并手动整理')
+      return res.json({success:true,data:{familyId,mediaId:Number(row.id),recordingId:id,provider:'whisper',text,status:text?'candidate':'empty'}})
+    }catch(error){
+      console.error('interview transcription failed')
+      return fail(502,'asr-failed','语音识别失败；原声未修改，可稍后重试')
+    }finally{interviewAsrInFlight.delete(key)}
+  })
+
   /** 上传音频并转文字 */
   router.post('/audio', requireAuth, withFamily, upload.single('audio'), async (req, res) => {
     let persisted = false
     try {
       if (!req.file) return res.status(400).json({ success: false, message: '请上传音频' })
+      if(req.file.originalname.startsWith('yingqin-interview-')){
+        cleanupFailedUpload(req.file)
+        return res.status(400).json({success:false,reason:'reserved-recording-name',message:'采访录音请使用专用保存接口'})
+      }
       const result = await persistUploadedMedia(req, req.file, 'audio')
       if (!result.ok) {
         cleanupFailedUpload(req.file)
