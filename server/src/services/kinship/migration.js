@@ -237,12 +237,20 @@ export function migrateLegacyKinshipData(database) {
             'SELECT id FROM person_account_links WHERE family_id = ? AND person_id = ? AND user_id = ?',
             [familyId, personId, accountId]
           )
-          if (!userRow || linkByUser || linkByPersonUser) {
+          const personRow = queryOne(database, 'SELECT is_deceased FROM persons WHERE id = ?', [personId])
+          const skipReason = !userRow
+            ? 'user_not_found'
+            : (linkByUser || linkByPersonUser)
+              ? 'link_already_exists'
+              : (personRow && personRow.is_deceased)
+                ? 'person_deceased'
+                : null
+          if (skipReason) {
             stats.linksSkipped += 1
             familyStat.linksSkipped += 1
             insertMigrationAudit(database, familyId, 'legacy_link_skipped', {
               legacyMemberId: legacyId,
-              reason: !userRow ? 'user_not_found' : 'link_already_exists'
+              reason: skipReason
             })
           } else {
             database.run(

@@ -137,6 +137,9 @@ export const KINSHIP_SCHEMA_SQL = `
     );
     CREATE INDEX IF NOT EXISTS idx_person_links_person ON person_account_links(person_id);
     CREATE INDEX IF NOT EXISTS idx_person_links_user ON person_account_links(family_id, user_id);
+    -- 同一家庭同一人物最多只能被一个账号 confirmed 认领（未确认的旧数据关联不受此约束）
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_person_links_one_confirmed
+      ON person_account_links(family_id, person_id) WHERE link_status = 'confirmed';
 
     CREATE TABLE IF NOT EXISTS person_relationships (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

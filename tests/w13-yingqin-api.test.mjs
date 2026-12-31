@@ -660,16 +660,17 @@ test('W13 家庭切换：切换后人物关联/称谓/称呼按新家庭重新�
   assert.equal(stale.body.data.resolutionStatus, 'viewer_unlinked')
 
   // 在新家庭重新确认人物关联后，称谓按新家庭重新计算
-  const relink = await confirmLink(sw, p.sister.id)
+  // （W13.1：已被其他账号 confirmed 认领的人物不可重复认领，这里选择尚未被认领的叔叔人物）
+  const relink = await confirmLink(sw, p.uncle.id)
   assert.equal(relink.created, true)
   const afterRelink = await api('/api/yingqin/identity', { token: sw.token })
-  assert.equal(afterRelink.body.data.viewerPersonId, p.sister.id)
+  assert.equal(afterRelink.body.data.viewerPersonId, p.uncle.id)
   const newTerm = await term(sw.token, p.self.id)
-  assert.equal(newTerm.body.data.relationCode, 'older_brother')
-  assert.equal(newTerm.body.data.displayName, '哥哥')
+  assert.equal(newTerm.body.data.relationCode, 'brother_son')
+  assert.equal(newTerm.body.data.displayName, '侄子')
   const newTermDad = await term(sw.token, p.dad.id)
-  assert.equal(newTermDad.body.data.relationCode, 'father')
-  assert.equal(newTermDad.body.data.displayName, '父亲')
+  assert.equal(newTermDad.body.data.relationCode, 'older_brother')
+  assert.equal(newTermDad.body.data.displayName, '哥哥')
 
   // 旧家庭数据未删除：归档可恢复，恢复后家庭 C 的关联与称谓恢复（各家庭身份独立）
   const archives = await api('/api/family/archives', { token: sw.token })

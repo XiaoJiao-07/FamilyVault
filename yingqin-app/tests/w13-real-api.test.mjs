@@ -447,3 +447,32 @@ describe('W13 前端适配器：真实/体验数据源隔离', () => {
     expect(() => createYingqinGateway({ source: DATA_SOURCE.MOCK })).toThrow(/mockAdapter/)
   })
 })
+
+describe('W13.1 前端适配器：会话恢复 restoreSession', () => {
+  test('无令牌不发起请求；有效令牌恢复用户；401 清理令牌与缓存并返回未认证', async () => {
+    const tokenStore = createMemoryTokenStore()
+    const calls = []
+    let meResponse = { body: { success: true, user: { id: 7, username: 'w13user', familyId: 11 } } }
+    const fetchImpl = vi.fn(async (url) => {
+      calls.push(url)
+      const payload = url.endsWith('/api/auth/me') ? meResponse : { status: 404, body: { success: false } }
+      return jsonResponse(payload.body, payload.status ?? 200)
+    })
+    const adapter = createRealApiAdapter({ baseUrl: 'http://localhost:3001', fetchImpl, tokenStore })
+
+    expect(await adapter.restoreSession()).toEqual({ authenticated: false, user: null })
+    expect(calls.length).toBe(0)
+
+    tokenStore.set('tok-restore')
+    const restored = await adapter.restoreSession()
+    expect(restored.authenticated).toBe(true)
+    expect(restored.user).toEqual({ id: 7, username: 'w13user', familyId: 11 })
+    expect(calls[0]).toBe('http://localhost:3001/api/auth/me')
+
+    meResponse = { status: 401, body: { success: false, reason: 'session-revoked', message: '登录已失效' } }
+    const expired = await adapter.restoreSession()
+    expect(expired).toEqual({ authenticated: false, user: null })
+    expect(adapter.getToken()).toBe('')
+    expect(adapter.isAuthenticated()).toBe(false)
+  })
+})

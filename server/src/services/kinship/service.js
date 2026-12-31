@@ -275,13 +275,19 @@ export function unlinkSelfPerson(db, { familyId, userId }) {
 export function getIdentityState(db, { familyId, userId }) {
   const link = getViewerLink(db, familyId, userId)
   const confirmed = link && link.linkStatus === 'confirmed'
+  const linkPerson = link ? getFamilyPerson(db, familyId, link.personId) : null
   return {
     viewerPersonId: confirmed ? link.personId : null,
     link: link
       ? { personId: link.personId, linkStatus: link.linkStatus, source: link.source, linkedAt: link.linkedAt }
       : null,
     pendingLink: link && link.linkStatus === 'unconfirmed'
-      ? { personId: link.personId, linkStatus: 'unconfirmed', requiresConfirmation: true }
+      ? {
+          personId: link.personId,
+          linkStatus: 'unconfirmed',
+          requiresConfirmation: true,
+          claimable: Boolean(linkPerson && !linkPerson.isDeceased)
+        }
       : null
   }
 }

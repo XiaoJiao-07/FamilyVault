@@ -211,7 +211,11 @@ export function deleteAlias(db, { familyId, userId, targetPersonId }) {
  * 当前账号确认与某个家庭人物的关联：
  * - 只允许本人确认自己账号与当前家庭人物的关联，绝不代他人确认；
  * - 同一家庭一个账号只允许关联一个人物；已有不同人物的关联返回 409 link-conflict，需先解除；
- * - 已有同人物的未确认迁移关联 → 升级为 confirmed；不存在 → 新建 confirmed。
+ * - 同一家庭一个人物只允许被一个账号 confirmed 认领：已被其他账号确认返回 409 person-already-linked；
+ *   存在其他账号的 unconfirmed 迁移关联返回 409 person-claim-pending（未经确认不自动绑定，也不允许被抢占）；
+ * - 已故人物不允许认领，返回 409 person-not-claimable（人物关联 ≠ 家庭权限，确认关联不会改变 membership 角色）；
+ * - 已有同人物的未确认迁移关联 → 升级为 confirmed；不存在 → 新建 confirmed；
+ * - 并发确认由上述查询 + 部分唯一索引 idx_person_links_one_confirmed 双重兜底，输家返回 409。
  * 返回 { ok, status, code?, message?, link? }。
  */
 export function confirmPersonLink(db, { familyId, userId, personId }) {
@@ -236,21 +240,70 @@ export function confirmPersonLink(db, { familyId, userId, personId }) {
     if (existing.link_status === 'confirmed') {
       return { ok: true, status: 200, alreadyConfirmed: true, link: getViewerLink(db, familyId, userId) }
     }
-    db.run(
-      `UPDATE person_account_links
-       SET link_status = 'confirmed', linked_by = ?, linked_at = datetime('now'), updated_at = datetime('now')
-       WHERE id = ?`,
-      [Number(userId), Number(existing.id)]
-    )
-    return { ok: true, status: 200, confirmed: true, link: getViewerLink(db, familyId, userId) }
   }
 
-  db.run(
-    `INSERT INTO person_account_links (family_id, person_id, user_id, link_status, source, linked_by, linked_at)
-     VALUES (?, ?, ?, 'confirmed', 'manual', ?, datetime('now'))`,
-    [Number(familyId), Number(personId), Number(userId), Number(userId)]
+  // 已故人物不允许被任何账号认领
+  if (person.isDeceased) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'person-not-claimable',
+      message: '已故人物不能认领为本人账号关联'
+    }
+  }
+
+  // 同一人物是否已被其他账号关联
+  const others = queryAll(
+    db,
+    'SELECT user_id, link_status FROM person_account_links WHERE family_id = ? AND person_id = ? AND user_id <> ?',
+    [Number(familyId), Number(personId), Number(userId)]
   )
-  return { ok: true, status: 200, created: true, link: getViewerLink(db, familyId, userId) }
+  if (others.some(row => row.link_status === 'confirmed')) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'person-already-linked',
+      message: '该人物已由其他账号确认关联，不能重复认领'
+    }
+  }
+  if (others.some(row => row.link_status === 'unconfirmed')) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'person-claim-pending',
+      message: '该人物存在待本人确认的账号关联，其他账号不能提前认领'
+    }
+  }
+
+  try {
+    if (existing) {
+      db.run(
+        `UPDATE person_account_links
+         SET link_status = 'confirmed', linked_by = ?, linked_at = datetime('now'), updated_at = datetime('now')
+         WHERE id = ?`,
+        [Number(userId), Number(existing.id)]
+      )
+      return { ok: true, status: 200, confirmed: true, link: getViewerLink(db, familyId, userId) }
+    }
+
+    db.run(
+      `INSERT INTO person_account_links (family_id, person_id, user_id, link_status, source, linked_by, linked_at)
+       VALUES (?, ?, ?, 'confirmed', 'manual', ?, datetime('now'))`,
+      [Number(familyId), Number(personId), Number(userId), Number(userId)]
+    )
+    return { ok: true, status: 200, created: true, link: getViewerLink(db, familyId, userId) }
+  } catch (error) {
+    // 并发确认竞态：数据库唯一索引兜底，绝不产生两个 confirmed 关联
+    if (/UNIQUE constraint failed|idx_person_links_one_confirmed/i.test(String(error?.message || ''))) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'person-already-linked',
+        message: '该人物已由其他账号确认关联，不能重复认领'
+      }
+    }
+    throw error
+  }
 }
 
 /** 解除当前账号在当前家庭的人物关联（不删除人物，也不影响其他家庭） */
