@@ -346,6 +346,7 @@ export const PhotosView = defineComponent({
       return cats.includes(c) ? c : '全部照片'
     })
     function pickCat(c) {
+      if(real && c==='个人收藏')return router.push('/favorites')
       router.replace({ path: '/photos', query: c === '全部照片' ? {} : { cat: c } })
     }
     const filtered = computed(() => {
@@ -370,7 +371,8 @@ export const PhotosView = defineComponent({
 
     return () => h('div', null, [
       h('h1', cat.value),
-      h('p', { class: 'sub' }, real && cat.value === '个人收藏' ? '真实收藏尚未接入' : hint.value),
+      h('p', { class: 'sub' }, real && cat.value === '个人收藏' ? '已加载照片中的收藏；完整收藏请进入个人收藏。' : hint.value),
+      real&&cat.value==='个人收藏'?h('button',{class:'btn ghost',onClick:()=>router.push('/favorites')},'查看完整个人收藏'):null,
       mediaStatus(store),
       h('div', { style: 'margin:14px 0 4px' }, cats.map((c) => h('button', {
         key: c, class: 'chip' + (cat.value === c ? ' on' : ''), onClick: () => pickCat(c),
