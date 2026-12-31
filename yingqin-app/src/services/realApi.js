@@ -757,6 +757,25 @@ export function createRealApiAdapter({
     return assertAlbumFamily(payload.data, expectedFamilyId)
   }
 
+  async function recoverSharedImage(familyId, file) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const scope = captureContextScope()
+    if (!file || typeof file.name !== 'string' || !file.type?.startsWith('image/') ||
+        !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 100 * 1024 * 1024) {
+      throw new RealApiError('请选择有效图片（不超过100MB）',{status:400})
+    }
+    if (!globalThis.crypto?.subtle) throw new RealApiError('找回原图需要 HTTPS 或本机安全环境',{status:400})
+    const digest = await globalThis.crypto.subtle.digest('SHA-256',await file.arrayBuffer())
+    assertContextScopeCurrent(scope)
+    const sha256 = Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('')
+    const payload = await request('/api/upload/recover-image',{method:'POST',body:{
+      expectedFamilyId,sha256,size:file.size,originalName:file.name.slice(0,200)
+    }})
+    const data = assertAlbumFamily(payload.data,expectedFamilyId)
+    if (data.sha256 !== sha256 || Number(data.size) !== file.size) throw new RealApiError('原图校验结果不一致',{status:409})
+    return data
+  }
+
   async function attachSharedImage(familyId, albumId, mediaId) {
     const expectedFamilyId = expectedAlbumFamily(familyId)
     const id = positiveAlbumId(albumId), mid = positiveAlbumId(mediaId)
@@ -870,6 +889,7 @@ export function createRealApiAdapter({
     createSharedAlbum,
     updateSharedAlbum,
     uploadSharedImage,
+    recoverSharedImage,
     attachSharedImage,
     setSharedAlbumCover,
     deleteSharedAlbum,
