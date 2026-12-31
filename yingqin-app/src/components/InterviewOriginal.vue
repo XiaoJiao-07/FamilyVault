@@ -1,6 +1,7 @@
 <template>
   <section class="card" style="margin:16px 0">
-    <h3>真实原声录制</h3>
+    <h3 v-if="!readOnly">真实原声录制</h3>
+    <template v-if="!readOnly">
     <p class="sub">请先取得受访者同意。原声保存后属于当前家庭，家庭成员可访问媒体。暂不调用语音识别或外部 AI；可手动填写受访者原话。</p>
     <label class="row"><input v-model="consent" type="checkbox" :disabled="state!=='idle'"/> 受访者同意录音并在本家庭共享</label>
     <div class="row" style="flex-wrap:wrap;justify-content:center;margin:12px 0">
@@ -21,6 +22,7 @@
         <button class="btn ghost" :disabled="state==='saving'" @click="discard">放弃本段</button>
       </div>
     </div>
+    </template>
     <div v-if="library" style="margin-top:16px">
       <div class="between"><h3>我已保存的原声</h3><button class="btn ghost" :disabled="loading" @click="load(false)">刷新</button></div>
       <p class="sub">这里是当前账号上传的原声文件，不是完整采访历史。保存的文件不会因退出采访而删除。</p>
@@ -40,7 +42,7 @@ import Icon from './Icon.vue'
 import { useStore } from '../store.js'
 import { getRealClient } from '../services/realClient.js'
 import { createInterviewRecorder } from '../lib/interviewRecorder.js'
-const props=defineProps({library:{type:Boolean,default:false}})
+const props=defineProps({library:{type:Boolean,default:false},readOnly:{type:Boolean,default:false}})
 const emit=defineEmits(['active','saved'])
 const store=useStore(),scope=store.draftScope,familyId=store.realIdentity?.family?.id
 const state=ref('idle'),consent=ref(false),seconds=ref(0),error=ref('')
