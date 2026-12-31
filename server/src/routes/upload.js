@@ -212,6 +212,18 @@ export function createUploadRouter(deps = {}) {
       }
       req.db = db
       req.familyId = Number(membership.family_id)
+      // W15: the new shared-album client binds each image upload to its expected
+      // family before multipart parsing. This is a consistency check, not authorization.
+      if (req.path === '/image' && req.query.expectedFamilyId !== undefined) {
+        const raw = req.query.expectedFamilyId
+        if (typeof raw !== 'string' || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+          return res.status(400).json({ success: false, reason: 'invalid-expected-family', message: '预期家庭标识无效' })
+        }
+        if (Number(raw) !== req.familyId) {
+          return res.status(409).json({ success: false, reason: 'family-scope-changed', message: '当前家庭已切换，请刷新后重试' })
+        }
+        req.expectedUploadFamily = Number(raw)
+      }
       next()
     } catch (error) {
       next(error)
@@ -295,7 +307,8 @@ export function createUploadRouter(deps = {}) {
       kind: type.kind,
       familyId: req.familyId,
       userId: Number(req.user.sub),
-      sha256
+      sha256,
+      ...(req.expectedUploadFamily ? { expectedFamilyId: req.expectedUploadFamily, sessionId: req.user.sid } : {})
     }, persistenceOptions)
 
     if (!registered.ok) {
