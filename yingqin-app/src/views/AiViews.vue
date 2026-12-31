@@ -20,12 +20,76 @@ export const TOOLS=[
  ['people','AI 人物与事件整理','users','识别照片里的人与重要事件'],
  ['qa','AI 家庭记忆问答','book','问问家里的事：爷爷哪年买的自行车？']]
 export const AiCenterView={setup(){const router=useRouter(),store=useStore()
- return ()=>h('div',null,[h('h1','Yingqin AI'),h('p',{class:'sub'},'AI 是映亲的核心：帮家人记录、整理与传承。未接入真实模型的功能均为明确标识的示例体验，结果只基于本机体验数据生成。'),
-  store.settings.aiAssist===false?h('div',{class:'card',style:'margin-top:16px'},[h('h3','AI 功能已关闭'),h('p',{class:'sub'},'你已在设置中关闭 AI 功能。开启后才能使用采访与整理。'),
-   h('button',{class:'btn',onClick:()=>router.push('/settings?tab=ai')},'去设置开启')]):null,
-  h('div',{class:'grid g3',style:'margin-top:20px'},TOOLS.map(([id,t,icon,d])=>h('button',{key:id,class:'card',style:'text-align:left',
-   onClick:()=>router.push(id==='interview'?'/ai/interview':'/ai/'+id)},
-   [h(Icon,{name:icon,size:28}),h('h3',{style:'margin-top:10px'},t),h('p',{class:'sub'},d),h('span',{class:'chip'},id==='interview'?'核心功能 · 可体验全流程':'示例体验')])) )])}}
+ const q=ref(''),input=ref(''),busy=ref(false),viewer=ref(-1),viewerPhotos=ref([]),sideOpen=ref(false)
+ const activeId=ref(store.aiChats[0]?.id||'')
+ const active=computed(()=>store.aiChats.find(c=>c.id===activeId.value)||store.aiChats[0])
+ const filtered=computed(()=>store.aiChats.filter(c=>!q.value||c.title.includes(q.value)))
+ const recent=computed(()=>filtered.value.filter(c=>c.group!=='history'))
+ const history=computed(()=>filtered.value.filter(c=>c.group==='history'))
+ function newChat(){const c=store.addAiChat({id:nid('chat'),title:'新对话',time:'刚刚',group:'recent',messages:[{who:'ai',text:'你好，我是 Yingqin AI。可以帮你找照片、整理故事、生成回忆（示例体验，只用本机体验数据）。'}]})
+  activeId.value=c.id;sideOpen.value=false}
+ function pick(c){activeId.value=c.id;sideOpen.value=false}
+ function delChat(c){store.ask({title:'删除这段对话？',body:`「${c.title}」删除后不可恢复（体验模式）。`,ok:'删除',onOk:()=>{
+  store.deleteAiChat(c.id);if(activeId.value===c.id)activeId.value=store.aiChats[0]?.id||'';store.say('对话已删除')}})}
+ function reply(text){
+  if(/采访|录音|讲故事/.test(text))return{text:'好，我们开始一次 AI 采访：选一位家人、一个主题，再配上老照片，我陪他慢慢讲。点下方「开始 AI 采访」进入完整流程（模拟）。',sources:['AI 采访 · 核心功能']}
+  if(/照片|全家福|找/.test(text)){const words=text.split(/[\s，,、的]/).filter(w=>w.length>1)
+   const hits=store.photos.filter(p=>words.some(w=>(p.title+p.place).includes(w))).slice(0,6)
+   const list=hits.length?hits:store.photos.slice(0,3)
+   return{text:`在本机体验相册里找到 ${list.length} 张相关照片（示例检索，未调用真实模型）。点照片可放大查看。`,photos:list.map(p=>p.id),sources:['共享相册',list.map(p=>p.date).join(' / ')]}}
+  if(/回忆录|年度|回忆/.test(text))return{text:'已为你生成回忆示例：这一年的团圆、生日和旅行都在下面，点故事卡可以打开阅读。',photos:store.photos.slice(0,3).map(p=>p.id),storyId:store.stories[0]?.id,sources:['家庭故事','共享相册']}
+  if(/整理|故事/.test(text)){const s=store.stories[0];return{text:`我把零散记录整理成了一篇故事草稿示例：《${s?.title||'家庭记忆'}》。点下方故事卡查看，也可以去「AI 整理」粘贴自己的记录。`,storyId:s?.id,sources:['家庭故事']}}
+  if(/修复|老照片/.test(text))return{text:'老照片修复是示例体验：选一张老照片，我会给出提亮去黄的预览，真实修复需接入模型且不上传原图。',photos:[store.photos.find(p=>p.id==='p14')?.id].filter(Boolean),sources:['家庭档案 · 珍贵照片']}
+  const m=store.members.find(x=>text.includes(x.name))
+  if(m)return{text:`${m.name}（${m.relation}）：${m.bio} 相关照片在下面，点开可看。`,photos:store.photos.filter(p=>p.members.includes(m.id)).slice(0,3).map(p=>p.id),sources:['家庭成员','共享相册']}
+  return{text:`收到「${text}」。这是示例体验：我只根据本机体验数据回答，不调用真实付费 AI。试试让我找照片、整理故事，或开始一次 AI 采访。`,sources:['体验模式 · 本机数据']}}
+ function send(text){const t=(text||input.value).trim();if(!t||busy.value)return
+  if(!active.value)newChat()
+  const chat=active.value;input.value=''
+  chat.messages.push({who:'me',text:t})
+  if(chat.title==='新对话')chat.title=t.slice(0,18)
+  chat.time='刚刚';chat.group='recent';store.save();busy.value=true
+  setTimeout(()=>{busy.value=false;chat.messages.push({who:'ai',...reply(t)});store.save()},500)}
+ function voice(){input.value='帮我找春节的全家福';store.say('语音输入为模拟：已填入示例问题，点发送即可')}
+ const thread=c=>h('div',{key:c.id,class:'ai-thread-wrap'},[
+  h('button',{class:'ai-thread'+(active.value&&c.id===active.value.id?' on':''),onClick:()=>pick(c)},
+   [c.title,h('span',c.time+' · '+(c.messages[c.messages.length-1]?.text||'').slice(0,22))]),
+  h('button',{class:'ai-thread-del','aria-label':'删除对话',onClick:()=>delChat(c)},h(Icon,{name:'trash',size:16}))])
+ const quick=[['开始 AI 采访','/ai/interview'],['AI 整理故事','/ai/organize'],['搜照片','/ai/search'],['智能相册','/ai/album'],['生成回忆录','/ai/yearbook'],['老照片修复','/ai/restore']]
+ return ()=>h('div',null,[h('div',{class:'between'},[h('div',null,[h('h1','Yingqin AI'),
+   h('p',{class:'sub'},'帮家人记录、整理与传承。未接入真实模型的功能均为明确标识的示例体验。')]),
+   h('button',{class:'btn ghost ai-side-toggle',onClick:()=>sideOpen.value=!sideOpen.value},'对话列表')]),
+  store.settings.aiAssist===false?h('div',{class:'card',style:'margin-top:16px'},[h('h3','AI 功能已关闭'),
+   h('p',{class:'sub'},'你已在设置中关闭 AI 功能。开启后才能使用采访与整理。'),
+   h('button',{class:'btn',onClick:()=>router.push('/settings?tab=ai')},'去设置开启')])
+  :h('div',{class:'ai-wrap'},[
+   h('aside',{class:'ai-side'+(sideOpen.value?' open':'')},[
+    h('button',{class:'btn',style:'width:100%;justify-content:center',onClick:newChat},[h(Icon,{name:'plus',size:18}),'新建对话']),
+    h('div',{class:'ai-search'},[h(Icon,{name:'search',size:17}),
+     h('input',{value:q.value,placeholder:'搜索对话',onInput:e=>q.value=e.target.value})]),
+    h('h3','最近对话'),recent.value.length?recent.value.map(thread):h('p',{class:'muted'},'没有匹配的对话'),
+    h('h3','历史对话'),history.value.length?history.value.map(thread):h('p',{class:'muted'},'暂无历史对话'),
+    h('h3','采访'),h('button',{class:'ai-thread',onClick:()=>router.push('/ai/interview')},
+     ['AI 采访',h('span','陪长辈慢慢讲 · 查看历史采访')])]),
+   h('section',{class:'ai-main'},[
+    h('div',{class:'chat'},active.value?active.value.messages.map((m,i)=>h('div',{key:i,class:'msg'+(m.who==='me'?' me':'')},[
+     h('span',{class:'avatar'},m.who==='me'?store.user.initial:'AI'),
+     h('div',{class:'bubble'},[h('p',{style:'margin:0'},m.text),
+      (m.photos||[]).length?h('div',{class:'msg-photos'},m.photos.map(id=>store.photo(id)).filter(Boolean).map(p=>
+       h('div',{key:p.id,class:'photo',onClick:()=>{viewerPhotos.value=m.photos.map(x=>store.photo(x)).filter(Boolean);viewer.value=viewerPhotos.value.findIndex(x=>x.id===p.id)}},
+        [h(SafeImg,{src:p.src,alt:p.title}),h('div',{class:'cap'},p.title)]))):null,
+      m.storyId&&store.stories.find(s=>s.id===m.storyId)?h('button',{class:'story-result',onClick:()=>router.push('/stories/'+m.storyId)},
+       [h(Icon,{name:'book',size:18}),'《'+store.stories.find(s=>s.id===m.storyId).title+'》查看故事']):null,
+      (m.sources||[]).length?h('div',{class:'src'},m.sources.map(s=>h('span',{key:s},'来源：'+s))):null])]))
+     :[h('div',{class:'empty'},'还没有对话，点「新建对话」开始。')]),
+    busy.value?h('p',{class:'muted'},'Yingqin AI 思考中…（示例）'):null,
+    h('div',{class:'ai-suggest'},quick.map(([t,to])=>h('button',{key:to,class:'chip',onClick:()=>router.push(to)},t))),
+    h('div',{class:'ai-input'},[
+     h('button',{class:'iconbtn','aria-label':'语音输入（模拟）',onClick:voice},h(Icon,{name:'mic',size:20})),
+     h('input',{value:input.value,placeholder:'问问家里的事，或让我找一张照片…',onInput:e=>input.value=e.target.value,
+      onKeydown:e=>e.key==='Enter'&&send()}),
+     h('button',{class:'send','aria-label':'发送',disabled:busy.value,onClick:()=>send()},h(Icon,{name:'send',size:20}))])])]),
+  viewer.value>=0&&viewerPhotos.value.length?h(PhotoViewer,{photos:viewerPhotos.value,index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
 export const AiToolView={setup(){const store=useStore(),route=useRoute(),router=useRouter()
  const input=ref(''),result=ref(''),busy=ref(false),viewer=ref(-1),hits=ref([]),pickId=ref(store.photos[0]?.id||''),savedId=ref('')
  const tool=computed(()=>TOOLS.find(t=>t[0]===route.params.tool)||TOOLS[1])
@@ -90,16 +154,18 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
  const recState=ref('idle'),seconds=ref(0),timer=ref(null),rerecIdx=ref(-1),playingIdx=ref(-1)
  const failSim=ref(false),failedOnce=ref(false),organizeError=ref(''),busy=ref(false)
  const orgTitle=ref(''),orgBody=ref(''),expanded=ref('')
- const pendingDraft=ref(store.interviewDraft&&(store.interviewDraft.turns||[]).length?store.interviewDraft:null)
+ const pendingDraft=ref(store.interviewDraft&&((store.interviewDraft.turns||[]).length||store.interviewDraft.orgTitle||store.interviewDraft.orgBody)?store.interviewDraft:null)
  const member=computed(()=>store.member(memberId.value)||{name:'家人',relation:''})
  const selPhotos=computed(()=>photoIds.value.map(id=>store.photo(id)).filter(Boolean))
  function persistDraft(){if(pendingDraft.value||step.value==='done'||step.value==='history')return
-  const d={memberId:memberId.value,topic:topic.value,photoIds:[...photoIds.value],mode:mode.value,outline:[...outline.value],turns:JSON.parse(JSON.stringify(turns.value)),step:step.value,updatedAt:new Date().toISOString()};try{if(store.setInterviewDraft)store.setInterviewDraft(d);else{store.interviewDraft=d;store.save()}}catch(e){}}
- watch([memberId,topic,photoIds,mode,outline,turns,step],persistDraft,{deep:true})
+  const d={memberId:memberId.value,topic:topic.value,customTopic:customTopic.value,photoIds:[...photoIds.value],mode:mode.value,outline:[...outline.value],turns:JSON.parse(JSON.stringify(turns.value)),step:step.value,orgTitle:orgTitle.value,orgBody:orgBody.value,draftText:draftText.value,updatedAt:new Date().toISOString()};try{if(store.setInterviewDraft)store.setInterviewDraft(d);else{store.interviewDraft=d;store.save()}}catch(e){}}
+ watch([memberId,topic,customTopic,photoIds,mode,outline,turns,step,orgTitle,orgBody,draftText],persistDraft,{deep:true})
  function restoreDraft(){const d=pendingDraft.value;if(!d)return
   memberId.value=d.memberId||memberId.value;topic.value=d.topic||topic.value;photoIds.value=d.photoIds||[]
   mode.value=d.mode||'outline';outline.value=d.outline?.length?d.outline:[...defaultOutline];turns.value=d.turns||[]
-  step.value=turns.value.length?'talk':'choose';pendingDraft.value=null;persistDraft();store.say('草稿已恢复')}
+  customTopic.value=d.customTopic||'';orgTitle.value=d.orgTitle||'';orgBody.value=d.orgBody||'';draftText.value=d.draftText||''
+  step.value=['choose','talk','organize'].includes(d.step)?d.step:(turns.value.length?'talk':'choose')
+  pendingDraft.value=null;persistDraft();store.say(step.value==='organize'?'草稿已恢复到整理页面，未保存的编辑都在':'草稿已恢复')}
  function discardDraft(){pendingDraft.value=null;try{if(store.setInterviewDraft)store.setInterviewDraft(null);else{store.interviewDraft=null;store.save()}}catch(e){}store.say('草稿已丢弃')}
  function addCustomMember(){if(!cm.value.name.trim())return store.say('请填写采访对象姓名')
   const m={id:nid('m'),name:cm.value.name.trim(),relation:cm.value.relation.trim()||'家人',bio:cm.value.bio.trim(),gen:2,role:'家人',kind:'relative',birth:'',partner:null,parents:[]}
@@ -152,7 +218,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   onOk:()=>{store.interviews=store.interviews.filter(x=>x.id!==i.id);store.save();store.say('采访记录已删除')}})}
  onUnmounted(()=>clearInterval(timer.value))
  const draftBanner=()=>pendingDraft.value?h('div',{class:'card',style:'margin:16px 0;border:2px solid var(--gold)'},[
-  h('h3','发现未完成的采访草稿'),h('p',{class:'sub'},`对象：${store.member(pendingDraft.value.memberId)?.name||'家人'} · 主题：${pendingDraft.value.topic||''} · 已有 ${(pendingDraft.value.turns||[]).length} 条对话${pendingDraft.value.updatedAt?' · 保存于 '+pendingDraft.value.updatedAt.slice(0,16).replace('T',' '):''}`),
+  h('h3','发现未完成的采访草稿'),h('p',{class:'sub'},`对象：${store.member(pendingDraft.value.memberId)?.name||'家人'} · 主题：${pendingDraft.value.topic||''} · 已有 ${(pendingDraft.value.turns||[]).length} 条对话 · 阶段：${{choose:'选择对象',talk:'采访中',organize:'整理故事（标题正文已保存）'}[pendingDraft.value.step]||'采访中'}${pendingDraft.value.updatedAt?' · 保存于 '+pendingDraft.value.updatedAt.slice(0,16).replace('T',' '):''}`),
   h('div',{class:'row'},[h('button',{class:'btn',onClick:restoreDraft},'恢复草稿'),h('button',{class:'btn ghost',onClick:discardDraft},'丢弃草稿')])]):null
  return ()=>h('div',null,[h('div',{class:'between'},[h('div',null,[h('h1','AI 采访'),h('p',{class:'sub'},'模拟采访与真实采访隔离：此处录音、转写与保存均为本地模拟，不破坏真实采访机制。草稿自动保存在本机。')]),
    h('button',{class:'btn ghost',onClick:()=>step.value='history'},'采访历史')]),

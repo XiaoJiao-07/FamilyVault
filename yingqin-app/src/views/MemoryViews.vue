@@ -101,49 +101,64 @@ export const CapsulesView={setup(){const store=useStore()
      h('button',{class:'btn ghost',onClick:()=>openForm(c)},'编辑'),
      h('button',{class:'btn ghost',onClick:()=>del(c)},'删除')])])}))])}}
 export const ArchiveView={setup(){const store=useStore(),router=useRouter()
- const cats=['全部','人物档案','家庭文档','老照片','家书','家庭证书','录音档案','视频档案','传家宝','家庭大事记']
- const cat=ref('全部'),q=ref(''),show=ref(false),editingId=ref(''),detailId=ref('')
- const form=ref({title:'',type:'家庭文档',date:new Date().toISOString().slice(0,10),cover:'',permission:'全家可见',desc:'',members:[]})
- const list=computed(()=>store.archives.filter(a=>(cat.value==='全部'||a.type===cat.value||(cat.value==='家庭证书'&&a.type==='证书'))&&(!q.value||(a.title+a.type+(a.desc||'')).includes(q.value))))
+ const cats=[['全部档案','archive'],['重要证件','shield'],['证书荣誉','award'],['历史文件','file'],['珍贵照片','image'],['家庭故事','book'],['人物档案','users'],['录音档案','mic'],['视频档案','play'],['传家宝','gift'],['家庭大事记','timeline']]
+ const alias={'证书':'证书荣誉','家书':'历史文件','老照片':'珍贵照片','家庭文档':'历史文件','家庭证书':'证书荣誉'}
+ const norm=a=>alias[a.type]||a.type
+ const cat=ref('全部档案'),q=ref(''),show=ref(false),editingId=ref(''),detailId=ref(''),sideOpen=ref(false)
+ const form=ref({title:'',type:'历史文件',date:new Date().toISOString().slice(0,10),cover:'',permission:'全家可见',desc:'',members:[],uploader:''})
+ const count=c=>c==='全部档案'?store.archives.length:store.archives.filter(a=>norm(a)===c).length
+ const list=computed(()=>store.archives.filter(a=>(cat.value==='全部档案'||norm(a)===cat.value)&&(!q.value||(a.title+norm(a)+(a.desc||'')+(a.uploader||'')).includes(q.value))))
  const detail=computed(()=>store.archives.find(a=>a.id===detailId.value))
+ const catIcon=t=>(cats.find(c=>c[0]===t)||[])[1]||'file'
  function openForm(a){editingId.value=a?a.id:''
-  form.value=a?{title:a.title,type:a.type,date:a.date,cover:a.cover||'',permission:a.permission||'全家可见',desc:a.desc||'',members:[...(a.members||[])]}
-   :{title:'',type:cat.value==='全部'?'家庭文档':cat.value,date:new Date().toISOString().slice(0,10),cover:store.photos[0]?.id||'',permission:'全家可见',desc:'',members:[]};show.value=true}
+  form.value=a?{title:a.title,type:norm(a),date:a.date,cover:a.cover||'',permission:a.permission||'全家可见',desc:a.desc||'',members:[...(a.members||[])],uploader:a.uploader||''}
+   :{title:'',type:cat.value==='全部档案'?'历史文件':cat.value,date:new Date().toISOString().slice(0,10),cover:store.photos[0]?.id||'',permission:'全家可见',desc:'',members:[],uploader:store.user.name};show.value=true}
  function save(){if(!form.value.title.trim())return store.say('请填写档案标题')
   if(editingId.value){const a=store.archives.find(x=>x.id===editingId.value);Object.assign(a,{...form.value,title:form.value.title.trim(),members:[...form.value.members]});store.save();store.say('档案已更新')}
   else{store.addArchive({id:nid('ar'),...form.value,title:form.value.title.trim(),members:[...form.value.members]});store.say('档案已新建')}
   show.value=false}
  function del(a){store.ask({title:'删除档案「'+a.title+'」？',body:'删除后不可恢复（体验模式）。',ok:'删除',
   onOk:()=>{store.archives=store.archives.filter(x=>x.id!==a.id);store.save();detailId.value='';store.say('档案已删除')}})}
- return ()=>h('div',null,[h('div',{class:'between'},[head('家庭档案','长期保存、整理与传承。'),
-   h('button',{class:'btn',onClick:()=>openForm(null)},'新建档案')]),
-  h('div',{style:'margin:14px 0'},cats.map(c=>h('button',{key:c,class:'chip'+(cat.value===c?' on':''),onClick:()=>cat.value=c},c))),
-  h('input',{class:'input',placeholder:'搜索档案标题、类型或描述',value:q.value,onInput:e=>q.value=e.target.value,style:'max-width:360px'}),
-  show.value?h('div',{class:'card',style:'margin:16px 0'},[h('h3',editingId.value?'编辑档案':'新建档案'),
+ const formNode=()=>show.value?h('div',{class:'card',style:'margin:16px 0'},[h('h3',editingId.value?'编辑档案':'添加档案'),
    field('标题 *',inp(form.value.title,v=>form.value.title=v)),
-   h('div',{class:'grid g2'},[field('分类',sel(form.value.type,v=>form.value.type=v,cats.slice(1).map(c=>[c,c]))),
+   h('div',{class:'grid g2'},[field('分类',sel(form.value.type,v=>form.value.type=v,cats.slice(1).map(c=>[c[0],c[0]]))),
     field('日期',inp(form.value.date,v=>form.value.date=v,'','date'))]),
    h('div',{class:'grid g2'},[field('封面照片',sel(form.value.cover,v=>form.value.cover=v,store.photos.map(p=>[p.id,p.title]))),
     field('可见权限',sel(form.value.permission,v=>form.value.permission=v,[['全家可见','全家可见'],['仅管理员','仅管理员'],['仅自己','仅自己']]))]),
    field('描述',area(form.value.desc,v=>form.value.desc=v,3,'这件档案的来历')),
    h('p',{style:'font-weight:600'},'关联家人（多选）'),memberChips(store,form.value.members,id=>form.value.members=toggleIn(form.value.members,id)),
-   h('div',{class:'row',style:'margin-top:14px'},[h('button',{class:'btn',onClick:save},editingId.value?'保存修改':'新建档案'),
-    h('button',{class:'btn ghost',onClick:()=>show.value=false},'取消')])]):null,
-  detail.value?h('div',{class:'card',style:'margin:16px 0'},[
+   h('div',{class:'row',style:'margin-top:14px'},[h('button',{class:'btn',onClick:save},editingId.value?'保存修改':'添加档案'),
+    h('button',{class:'btn ghost',onClick:()=>show.value=false},'取消')])]):null
+ const detailNode=()=>detail.value?h('div',{class:'card',style:'margin:16px 0'},[
    h('div',{class:'between'},[h('h3',detail.value.title),
     h('div',{class:'row'},[h('button',{class:'btn soft',onClick:()=>openForm(detail.value)},'编辑'),
      h('button',{class:'btn ghost',onClick:()=>del(detail.value)},'删除'),
      h('button',{class:'btn ghost',onClick:()=>detailId.value=''},'关闭')])]),
    store.photo(detail.value.cover)?h(SafeImg,{src:store.photo(detail.value.cover).src,alt:detail.value.title,style:'border-radius:14px;width:100%;aspect-ratio:16/9;object-fit:cover;margin:10px 0'}):null,
-   h('p',{class:'sub'},`类型：${detail.value.type} · 日期：${detail.value.date}`),
+   h('p',{class:'sub'},`${norm(detail.value)} · ${detail.value.uploader||'家人'}上传 · ${detail.value.date}`),
    h('p',detail.value.desc||'暂无描述，点「编辑」补充来历。'),
    (detail.value.members||[]).length?h('p',{class:'sub'},'关联家人：'+detail.value.members.map(id=>store.member(id)?.name).filter(Boolean).join('、')):null,
    field('可见权限',sel(detail.value.permission||'全家可见',v=>{detail.value.permission=v;store.save();store.say('权限已改为 '+v)},
-    [['全家可见','全家可见'],['仅管理员','仅管理员'],['仅自己','仅自己']]))]):null,
-  list.value.length?h('div',{class:'grid g3',style:'margin-top:18px'},list.value.map(a=>h('button',{key:a.id,class:'card',style:'text-align:left',onClick:()=>detailId.value=a.id},
-   [store.photo(a.cover)?h(SafeImg,{src:store.photo(a.cover).src,alt:a.title,style:'border-radius:12px;aspect-ratio:16/9;object-fit:cover;width:100%'}):null,
-    h('h3',{style:'margin-top:10px'},a.title),h('p',{class:'sub'},a.type+' · '+a.date+' · '+(a.permission||'全家可见'))])))
-  :h('div',{class:'empty'},'这个分类下还没有档案。')])}}
+    [['全家可见','全家可见'],['仅管理员','仅管理员'],['仅自己','仅自己']]))]):null
+ return ()=>h('div',null,[h('div',{class:'between'},[head('家庭档案','证件、证书、历史文件与故事，分类长期保存。'),
+   h('div',{class:'row'},[h('button',{class:'btn ghost ai-side-toggle',onClick:()=>sideOpen.value=!sideOpen.value},'分类'),
+    h('button',{class:'btn',onClick:()=>openForm(null)},[h(Icon,{name:'plus',size:17}),'添加档案'])])]),
+  h('div',{class:'archive-wrap'},[
+   h('nav',{class:'cat-list'+(sideOpen.value?' open':''),'aria-label':'档案分类'},cats.map(([c,icon])=>
+    h('button',{key:c,class:cat.value===c?'on':'',onClick:()=>{cat.value=c;sideOpen.value=false}},
+     [h(Icon,{name:icon,size:20}),h('span',{style:'flex:1'},c),h('span',{class:'cat-count'},count(c))]))),
+   h('section',{class:'archive-main'},[
+    h('div',{class:'ai-search',style:'max-width:420px'},[h(Icon,{name:'search',size:17}),
+     h('input',{value:q.value,placeholder:'搜索档案标题、分类、上传成员',onInput:e=>q.value=e.target.value})]),
+    formNode(),detailNode(),
+    list.value.length?h('div',null,list.value.map(a=>h('div',{key:a.id,class:'file-row'},[
+     h('div',{class:'file-ic'},h(Icon,{name:catIcon(norm(a)),size:22})),
+     h('div',{style:'min-width:0;flex:1'},[h('b',a.title),h('span',{class:'file-desc'},a.desc||norm(a))]),
+     h('div',{class:'file-right'},[h('span',{class:'muted'},`${a.uploader||'家人'}上传 · ${a.date}`),
+      h('span',{class:'chip',style:'margin:0'},a.permission||'全家可见'),
+      h('button',{class:'btn soft',onClick:()=>detailId.value=a.id},a.permission==='仅管理员'?'解锁查看':'预览'),
+      h('button',{class:'btn ghost','aria-label':'更多操作',onClick:()=>openForm(a)},'编辑')])])))
+    :h('div',{class:'empty'},'这个分类下还没有档案，点「添加档案」收进来。')])])])}}
 export const StoriesView={setup(){const store=useStore(),router=useRouter()
  const show=ref(false),tab=ref('最新故事'),q=ref('')
  const form=ref({title:'',body:'',members:[],place:'',cover:''})

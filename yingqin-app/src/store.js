@@ -13,6 +13,8 @@ function load() {
         family: { ...seed.family, ...(parsed.family || {}) },
         settings: { ...seed.settings, ...(parsed.settings || {}) },
         interviewDraft: parsed.interviewDraft ?? null,
+        aiChats: Array.isArray(parsed.aiChats)&&parsed.aiChats.length?parsed.aiChats:seed.aiChats,
+        photos: Array.isArray(parsed.photos)?parsed.photos.map(ph=>{const sp=seed.photos.find(x=>x.id===ph.id);return sp&&/^https?:/.test(ph.src||'')?{...ph,src:sp.src}:ph}):seed.photos,
       }
     }
   } catch (e) { /* localStorage 不可用时用种子数据 */ }
@@ -92,5 +94,8 @@ export const useStore = defineStore('yingqin', {
     addArchive(a) { this.archives.unshift(a); this.save(); return a },
     addPlace(p) { this.places.push(p); this.save(); return p },
     addInterview(i) { this.interviews.unshift(i); this.save(); return i },
+    addAiChat(c) { this.aiChats.unshift(c); this.save(); return c },
+    updateAiChat(id, patch) { const c=this.aiChats.find(x=>x.id===id); if(c){Object.assign(c,patch); this.save()} return c },
+    deleteAiChat(id) { this.aiChats=this.aiChats.filter(x=>x.id!==id); this.save() },
   },
 })

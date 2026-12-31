@@ -1,5 +1,4 @@
-// M12 Mock 数据层：全部虚构家庭，与真实账户/数据库隔离。照片为固定 ID 的 Unsplash 演示素材（非随机），加载失败时本地占位降级，正式发布前替换为已授权本地素材。
-const U = (id,w=900)=>`https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=80`
+// M12 Mock 数据层：全部虚构家庭，与真实账户/数据库隔离。演示图为仓库内本地 SVG 素材（public/photos/p1-p16.svg，自有生成、无第三方版权），不依赖远程随机图片；正式发布前替换为已授权家庭摄影素材。
 export const PHOTOS_SEED = [
  ['p1','photo-1511895426328-dc8714191300','春节全家福','2026-02-17','老宅客厅',['m1','m2','m3','m4','m5','m6']],
  ['p2','photo-1609220136736-443140cffec6','院子里的午后','2025-10-03','奶奶家院子',['m1','m6']],
@@ -17,7 +16,7 @@ export const PHOTOS_SEED = [
  ['p14','photo-1522708323590-d24dbb6b0267','老房子的窗','1998-05-12','老宅',['m1','m2']],
  ['p15','photo-1517248135467-4c7edcad34c4','团圆饭','2026-02-16','老宅餐厅',['m1','m2','m3','m4']],
  ['p16','photo-1502082553048-f009c37129b9','春天的田野','2025-04-12','故乡',['m6']],
-].map(([id,img,title,date,place,members],i)=>({id,src:U(img),title,date,place,members,album:['a1','a1','a2','a2','a3','a3','a1','a2','a3','a4','a4','a3','a3','a4','a1','a4'][i],fav:i%5===0,desc:'这张照片背后的故事，等家人慢慢补上。'}))
+].map(([id,img,title,date,place,members],i)=>({id,src:'photos/'+id+'.svg',title,date,place,members,album:['a1','a1','a2','a2','a3','a3','a1','a2','a3','a4','a4','a3','a3','a4','a1','a4'][i],fav:i%5===0,desc:'这张照片背后的故事，等家人慢慢补上。'}))
 export function seedState(){ return {
  mode:'demo', loggedIn:false, user:{name:'陈小觉',role:'家庭管理员',initial:'觉',avatar:'',bio:'把家人的故事做成映亲的人。'},
  family:{name:'陈家',coverPhotoId:'p1',coverPos:50,inviteCode:'YQ-2026-CHEN'},
@@ -46,10 +45,24 @@ export function seedState(){ return {
   {id:'c1',title:'写给小满的十八岁',to:'m6',openDate:'2030-09-09',sealed:true,body:'（封存中，到期才能打开）',from:'陈小觉'},
   {id:'c2',title:'去年的除夕',to:'m5',openDate:'2026-02-17',sealed:false,body:'去年的我们说好，今年要把爷爷的故事录下来。我们做到了。',from:'王小梅'}],
  archives:[
-  {id:'ar1',type:'家书',title:'爷爷写给奶奶的第一封信',date:'1971-04-02',cover:'p14'},
-  {id:'ar2',type:'老照片',title:'老宅落成合影',date:'1986-10-01',cover:'p8'},
-  {id:'ar3',type:'证书',title:'爸爸的厨师证',date:'1999-06-18',cover:'p7'},
-  {id:'ar4',type:'录音档案',title:'奶奶唱的摇篮曲',date:'2025-12-01',cover:'p11'}],
+  {id:'ar1',type:'历史文件',title:'爷爷写给奶奶的第一封信',date:'1971-04-02',cover:'p14',desc:'家书 · 奶奶保存了六十年',uploader:'妈妈',permission:'全家可见',members:['m1','m2']},
+  {id:'ar2',type:'珍贵照片',title:'老宅落成合影',date:'1986-10-01',cover:'p8',desc:'老宅建成那天的全家合影',uploader:'爸爸',permission:'全家可见',members:['m1','m2','m3']},
+  {id:'ar3',type:'证书荣誉',title:'爸爸的厨师证',date:'1999-06-18',cover:'p7',desc:'证书荣誉 · 从业二十余年',uploader:'爸爸',permission:'全家可见',members:['m3']},
+  {id:'ar4',type:'家庭故事',title:'奶奶唱的摇篮曲',date:'2025-12-01',cover:'p11',desc:'录音转写稿 · 奶奶年轻时常唱',uploader:'小觉',permission:'全家可见',members:['m2']},
+  {id:'ar5',type:'重要证件',title:'全家户口簿',date:'2026-09-01',cover:'p1',desc:'重要证件 · 仅管理员可见',uploader:'小觉',permission:'仅管理员',members:[]},
+  {id:'ar6',type:'证书荣誉',title:'奶奶的教师荣誉证书',date:'2026-10-01',cover:'p11',desc:'证书荣誉 · 执教三十五周年',uploader:'妈妈',permission:'全家可见',members:['m2']},
+  {id:'ar7',type:'珍贵照片',title:'爷爷年轻时的军装照（修复版）',date:'2026-08-01',cover:'p14',desc:'珍贵照片 · 原件在老宅抽屉',uploader:'姑姑',permission:'全家可见',members:['m1']},
+  {id:'ar8',type:'家庭故事',title:'《老宅的故事》录音转写稿',date:'2026-11-01',cover:'p15',desc:'AI 采访整理稿',uploader:'小觉',permission:'全家可见',members:['m1','m2']}],
+ aiChats:[
+  {id:'chat1',title:'找去年春节的全家福',time:'刚刚',group:'recent',messages:[
+   {who:'me',text:'帮我找去年春节的全家福'},
+   {who:'ai',text:'找到了，这是去年春节在老宅客厅拍的全家福（示例检索，只用本机体验数据）。',photos:['p1','p15'],sources:['共享相册 · 春节团圆','2026-02-17']}]},
+  {id:'chat2',title:'整理爷爷年轻时的照片',time:'昨天',group:'recent',messages:[
+   {who:'me',text:'整理爷爷年轻时的照片'},
+   {who:'ai',text:'已按年代排好爷爷相关的照片（示例整理）。点照片可查看，确认后再保存到相册。',photos:['p14','p10','p9'],sources:['家庭档案 · 珍贵照片']}]},
+  {id:'chat3',title:'生成年度回忆录',time:'上周',group:'history',messages:[
+   {who:'me',text:'生成 2026 年度回忆录'},
+   {who:'ai',text:'年度回忆录草稿已生成（示例）：这一年的章节有春节团圆、妈妈的生日宴和团圆饭。',storyId:'s3',sources:['家庭故事 · 3 篇']}]}],
  places:[
   {id:'pl1',name:'老宅',x:38,y:42,desc:'三代人长大的地方',photos:['p1','p14','p15']},
   {id:'pl2',name:'青山湖',x:66,y:30,desc:'每年夏天都要去划船',photos:['p5','p9']},
