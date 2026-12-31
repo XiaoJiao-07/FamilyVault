@@ -1,0 +1,7740 @@
+{
+  "stage": "W11-VISUAL-AUDIT",
+  "base": "http://127.0.0.1:3290",
+  "timestamp": "2026-12-31T01:01:42.528Z",
+  "desktop": [
+    {
+      "key": "home",
+      "name": "首页",
+      "requestedPath": "/",
+      "finalPath": "/",
+      "screenshot": "desktop/home.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          },
+          {
+            "color": "#efe9eb",
+            "maxViewportRatio": 0.146
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.146
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "key": "albums",
+      "name": "家庭相册",
+      "requestedPath": "/yingqin/albums",
+      "finalPath": "/yingqin/albums",
+      "screenshot": "desktop/albums.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1513
+        ]
+      }
+    },
+    {
+      "key": "members-about",
+      "name": "家庭成员/关于(一级nav成员)",
+      "requestedPath": "/about",
+      "finalPath": "/about",
+      "screenshot": "desktop/members-about.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.756
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 11,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          2424
+        ]
+      }
+    },
+    {
+      "key": "graph",
+      "name": "家族图谱",
+      "requestedPath": "/graph",
+      "finalPath": "/graph",
+      "screenshot": "desktop/graph.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.756
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1106
+        ]
+      }
+    },
+    {
+      "key": "map",
+      "name": "记忆地图",
+      "requestedPath": "/map",
+      "finalPath": "/map",
+      "screenshot": "desktop/map.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.756
+          },
+          {
+            "color": "#e9e6df",
+            "maxViewportRatio": 0.756
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "key": "capsule",
+      "name": "时光胶囊",
+      "requestedPath": "/capsule",
+      "finalPath": "/capsule",
+      "screenshot": "desktop/capsule.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.593
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1485
+        ]
+      }
+    },
+    {
+      "key": "archive",
+      "name": "家庭档案",
+      "requestedPath": "/archive",
+      "finalPath": "/archive",
+      "screenshot": "desktop/archive.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.402
+          },
+          {
+            "color": "#e8e0d2",
+            "maxViewportRatio": 0.4
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.091
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [
+          {
+            "color": "#e8e0d2",
+            "ratio": 0.4,
+            "el": "iframe.arch-frame"
+          }
+        ],
+        "overflowXContainers": 7,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1277
+        ]
+      }
+    },
+    {
+      "key": "stories",
+      "name": "家庭故事",
+      "requestedPath": "/stories",
+      "finalPath": "/stories",
+      "screenshot": "desktop/stories.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "key": "interview",
+      "name": "AI采访",
+      "requestedPath": "/interview",
+      "finalPath": "/interview",
+      "screenshot": "desktop/interview.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "key": "trash",
+      "name": "回收站(侧栏底部)",
+      "requestedPath": "/yingqin/albums/trash",
+      "finalPath": "/yingqin/albums/trash",
+      "screenshot": "desktop/trash.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "key": "settings",
+      "name": "设置中心",
+      "requestedPath": "/yingqin/settings",
+      "finalPath": "/yingqin/settings",
+      "screenshot": "desktop/settings.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "key": "memory-hub",
+      "name": "记忆中心(收纳页)",
+      "requestedPath": "/yingqin/memory",
+      "finalPath": "/yingqin/memory",
+      "screenshot": "desktop/memory-hub.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "key": "me",
+      "name": "我的(手机底栏)",
+      "requestedPath": "/yingqin/me",
+      "finalPath": "/yingqin/me",
+      "screenshot": "desktop/me.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.359
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "key": "timeline",
+      "name": "家族年轮(二级收纳)",
+      "requestedPath": "/timeline",
+      "finalPath": "/timeline",
+      "screenshot": "desktop/timeline.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          2061
+        ]
+      }
+    },
+    {
+      "key": "heirloom",
+      "name": "传家宝(二级收纳)",
+      "requestedPath": "/heirloom",
+      "finalPath": "/heirloom",
+      "screenshot": "desktop/heirloom.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.756
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "key": "places",
+      "name": "记忆地点(二级收纳)",
+      "requestedPath": "/places",
+      "finalPath": "/places",
+      "screenshot": "desktop/places.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "key": "search",
+      "name": "搜索(二级入口)",
+      "requestedPath": "/search",
+      "finalPath": "/search",
+      "screenshot": "desktop/search.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.756
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 7,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "key": "album-detail",
+      "name": "相册详情",
+      "requestedPath": "/yingqin/albums/11",
+      "finalPath": "/yingqin/albums/11",
+      "screenshot": "desktop/album-detail.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.214
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "key": "auth-login",
+      "requestedPath": "/login",
+      "finalPath": "/login",
+      "screenshot": "desktop/auth-login.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.17
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 2,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      },
+      "loginBrandMarkSvg": {
+        "count": 1,
+        "svgs": [
+          {
+            "w": 40,
+            "h": 40,
+            "hasSquareRect": false,
+            "rectFill": null
+          }
+        ],
+        "bodyTextHead": "Yingqin映亲\n\nAI 家庭记忆与传承平台\n\n把家人的照片，\n放进同一个故事里。\n\n一个私密的家庭空间：共享相册、家族图谱、时光胶囊与家庭档案，由全家共同书"
+      }
+    },
+    {
+      "key": "auth-welcome",
+      "requestedPath": "/welcome",
+      "finalPath": "/welcome",
+      "screenshot": "desktop/auth-welcome.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [
+          {
+            "button": "button.van-button.van-button--primary.van-button--large",
+            "text": "开始使用映亲",
+            "btnRect": [
+              7230,
+              8610
+            ],
+            "containerRect": [
+              0,
+              1440
+            ],
+            "containerOverflowX": "hidden",
+            "container": "div.welcome-page"
+          },
+          {
+            "button": "button.van-button.van-button--primary.van-button--large",
+            "text": "开始使用映亲",
+            "btnRect": [
+              7230,
+              8610
+            ],
+            "containerRect": [
+              0,
+              1440
+            ],
+            "containerOverflowX": "hidden",
+            "container": "div.van-swipe.welcome-swipe"
+          }
+        ],
+        "offscreenButtons": [
+          {
+            "el": "button.van-button.van-button--primary.van-button--large",
+            "text": "开始使用映亲",
+            "rect": [
+              7230,
+              8610,
+              623,
+              673
+            ]
+          }
+        ],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    }
+  ],
+  "mobile": [
+    {
+      "key": "home",
+      "name": "首页",
+      "requestedPath": "/",
+      "finalPath": "/",
+      "screenshot": "mobile/home.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#efe9eb",
+            "maxViewportRatio": 0.247
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.247
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.07
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              24,
+              708,
+              132,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              141,
+              708,
+              249,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "svg",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              258,
+              708,
+              366,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a",
+            "text": "进入相册",
+            "rect": [
+              293,
+              824,
+              366,
+              868
+            ],
+            "overlapPxY": 20,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1691
+        ]
+      }
+    },
+    {
+      "key": "albums",
+      "name": "家庭相册",
+      "requestedPath": "/yingqin/albums",
+      "finalPath": "/yingqin/albums",
+      "screenshot": "mobile/albums.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.243
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.154
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册743648\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册491059\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册563541\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "陈家 · 三代同堂\n5 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "老照片修复\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          }
+        ],
+        "offscreenButtons": [
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册743648\n2 张照片",
+            "rect": [
+              314,
+              599,
+              365,
+              645
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册491059\n2 张照片",
+            "rect": [
+              314,
+              599,
+              657,
+              936
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册563541\n2 张照片",
+            "rect": [
+              314,
+              599,
+              948,
+              1228
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "陈家 · 三代同堂\n5 张照片",
+            "rect": [
+              314,
+              599,
+              1240,
+              1520
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "老照片修复\n2 张照片",
+            "rect": [
+              314,
+              599,
+              1532,
+              1811
+            ]
+          }
+        ],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a.yq-card",
+            "text": "W11删恢相册491059 0 张照片",
+            "rect": [
+              16,
+              657,
+              302,
+              936
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "a.yq-tab.is-center",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册491059 2 张照片",
+            "rect": [
+              314,
+              657,
+              599,
+              936
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "svg",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          2123
+        ]
+      }
+    },
+    {
+      "key": "members-about",
+      "name": "家庭成员/关于(一级nav成员)",
+      "requestedPath": "/about",
+      "finalPath": "/about",
+      "screenshot": "mobile/members-about.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          2643
+        ]
+      }
+    },
+    {
+      "key": "graph",
+      "name": "家族图谱",
+      "requestedPath": "/graph",
+      "finalPath": "/graph",
+      "screenshot": "mobile/graph.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1003
+        ]
+      }
+    },
+    {
+      "key": "map",
+      "name": "记忆地图",
+      "requestedPath": "/map",
+      "finalPath": "/map",
+      "screenshot": "mobile/map.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.934
+          },
+          {
+            "color": "#e9e6df",
+            "maxViewportRatio": 0.934
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.073
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a",
+            "text": "Leaflet",
+            "rect": [
+              264,
+              830,
+              315,
+              844
+            ],
+            "overlapPxY": 14,
+            "hitTarget": "div.sheet-head",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": false
+          },
+          {
+            "el": "button.list-add",
+            "text": "添加",
+            "rect": [
+              318,
+              798,
+              374,
+              831
+            ],
+            "overlapPxY": 33,
+            "hitTarget": "button.list-add",
+            "hitIsSelfOrChild": true,
+            "hitInsideTabbar": false
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          920
+        ]
+      }
+    },
+    {
+      "key": "capsule",
+      "name": "时光胶囊",
+      "requestedPath": "/capsule",
+      "finalPath": "/capsule",
+      "screenshot": "mobile/capsule.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1541
+        ]
+      }
+    },
+    {
+      "key": "archive",
+      "name": "家庭档案",
+      "requestedPath": "/archive",
+      "finalPath": "/archive",
+      "screenshot": "mobile/archive.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.362
+          },
+          {
+            "color": "#e8e0d2",
+            "maxViewportRatio": 0.359
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.128
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [
+          {
+            "color": "#e8e0d2",
+            "ratio": 0.359,
+            "el": "iframe.arch-frame"
+          }
+        ],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1272
+        ]
+      }
+    },
+    {
+      "key": "stories",
+      "name": "家庭故事",
+      "requestedPath": "/stories",
+      "finalPath": "/stories",
+      "screenshot": "mobile/stories.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.139
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 4,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1076
+        ]
+      }
+    },
+    {
+      "key": "interview",
+      "name": "AI采访",
+      "requestedPath": "/interview",
+      "finalPath": "/interview",
+      "screenshot": "mobile/interview.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.075
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.04
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 7,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "router-link-active router-link-exact-active yq-tab is-active is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          920
+        ]
+      }
+    },
+    {
+      "key": "trash",
+      "name": "回收站(侧栏底部)",
+      "requestedPath": "/yingqin/albums/trash",
+      "finalPath": "/yingqin/albums/trash",
+      "screenshot": "mobile/trash.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.07
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          974
+        ]
+      }
+    },
+    {
+      "key": "settings",
+      "name": "设置中心",
+      "requestedPath": "/yingqin/settings",
+      "finalPath": "/yingqin/settings",
+      "screenshot": "mobile/settings.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.234
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a.yq-settings__row.is-link",
+            "text": "记忆 ›",
+            "rect": [
+              37,
+              750,
+              353,
+              802
+            ],
+            "overlapPxY": 17,
+            "hitTarget": "path",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a.yq-settings__row.is-link",
+            "text": "回收站 ›",
+            "rect": [
+              37,
+              802,
+              353,
+              854
+            ],
+            "overlapPxY": 42,
+            "hitTarget": "span",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1421
+        ]
+      }
+    },
+    {
+      "key": "memory-hub",
+      "name": "记忆中心(收纳页)",
+      "requestedPath": "/yingqin/memory",
+      "finalPath": "/yingqin/memory",
+      "screenshot": "mobile/memory-hub.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.072
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 4,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a.yq-memory__card",
+            "text": "回收站 恢复已删除的相册与照片",
+            "rect": [
+              18,
+              743,
+              188,
+              881
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          987
+        ]
+      }
+    },
+    {
+      "key": "me",
+      "name": "我的(手机底栏)",
+      "requestedPath": "/yingqin/me",
+      "finalPath": "/yingqin/me",
+      "screenshot": "mobile/me.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.525
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          844
+        ]
+      }
+    },
+    {
+      "key": "timeline",
+      "name": "家族年轮(二级收纳)",
+      "requestedPath": "/timeline",
+      "finalPath": "/timeline",
+      "screenshot": "mobile/timeline.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.108
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          2298
+        ]
+      }
+    },
+    {
+      "key": "heirloom",
+      "name": "传家宝(二级收纳)",
+      "requestedPath": "/heirloom",
+      "finalPath": "/heirloom",
+      "screenshot": "mobile/heirloom.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          974
+        ]
+      }
+    },
+    {
+      "key": "places",
+      "name": "记忆地点(二级收纳)",
+      "requestedPath": "/places",
+      "finalPath": "/places",
+      "screenshot": "mobile/places.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.085
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 4,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          920
+        ]
+      }
+    },
+    {
+      "key": "search",
+      "name": "搜索(二级入口)",
+      "requestedPath": "/search",
+      "finalPath": "/search",
+      "screenshot": "mobile/search.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          974
+        ]
+      }
+    },
+    {
+      "key": "album-detail",
+      "name": "相册详情",
+      "requestedPath": "/yingqin/albums/11",
+      "finalPath": "/yingqin/albums/11",
+      "screenshot": "mobile/album-detail.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.336
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 4,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          974
+        ]
+      }
+    },
+    {
+      "key": "auth-login",
+      "requestedPath": "/login",
+      "finalPath": "/login",
+      "screenshot": "mobile/auth-login.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.472
+          },
+          {
+            "color": "#f0f0f3",
+            "maxViewportRatio": 0.049
+          },
+          {
+            "color": "#682337",
+            "maxViewportRatio": 0.047
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 2,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          847
+        ]
+      },
+      "loginBrandMarkSvg": {
+        "count": 1,
+        "svgs": [
+          {
+            "w": 40,
+            "h": 40,
+            "hasSquareRect": false,
+            "rectFill": null
+          }
+        ],
+        "bodyTextHead": "Yingqin映亲\n\nAI 家庭记忆与传承平台\n\n把家人的照片，\n放进同一个故事里。\n\n一个私密的家庭空间：共享相册、家族图谱、时光胶囊与家庭档案，由全家共同书"
+      }
+    },
+    {
+      "key": "auth-welcome",
+      "requestedPath": "/welcome",
+      "finalPath": "/welcome",
+      "screenshot": "mobile/auth-welcome.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [
+          {
+            "button": "button.van-button.van-button--primary.van-button--large",
+            "text": "开始使用映亲",
+            "btnRect": [
+              1980,
+              2310
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "hidden",
+            "container": "div.welcome-page"
+          },
+          {
+            "button": "button.van-button.van-button--primary.van-button--large",
+            "text": "开始使用映亲",
+            "btnRect": [
+              1980,
+              2310
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "hidden",
+            "container": "div.van-swipe.welcome-swipe"
+          }
+        ],
+        "offscreenButtons": [
+          {
+            "el": "button.van-button.van-button--primary.van-button--large",
+            "text": "开始使用映亲",
+            "rect": [
+              1980,
+              2310,
+              533,
+              583
+            ]
+          }
+        ],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          844
+        ]
+      }
+    }
+  ],
+  "modals": [
+    {
+      "device": "desktop",
+      "key": "family-switch",
+      "label": "顶栏家庭切换下拉",
+      "screenshot": "modals/d-family-switch.jpg",
+      "url": "/",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          },
+          {
+            "color": "#efe9eb",
+            "maxViewportRatio": 0.146
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.146
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "album-create",
+      "label": "新建相册弹窗",
+      "screenshot": "modals/d-album-create.jpg",
+      "url": "/yingqin/albums",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1577
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "interview-history",
+      "label": "AI采访历史记录弹窗/面板",
+      "screenshot": "modals/d-interview-history.jpg",
+      "url": "/interview",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.75
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [
+          {
+            "button": "div.van-overlay",
+            "text": "",
+            "btnRect": [
+              0,
+              1440
+            ],
+            "containerRect": [
+              393,
+              1313
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.interview-page"
+          }
+        ],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "capsule-create",
+      "label": "时光胶囊创建弹窗",
+      "screenshot": "modals/d-capsule-create.jpg",
+      "url": "/capsule",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.65
+          },
+          {
+            "color": "#682337",
+            "maxViewportRatio": 0.041
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [
+          {
+            "button": "div.van-overlay",
+            "text": "",
+            "btnRect": [
+              0,
+              1440
+            ],
+            "containerRect": [
+              393,
+              1313
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.capsule-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              393,
+              1313
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.capsule-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              393,
+              1313
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.capsule-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              393,
+              1313
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.capsule-page"
+          },
+          {
+            "button": "div.van-cell.van-cell--clickable.van-field",
+            "text": "解锁日期",
+            "btnRect": [
+              32,
+              1408
+            ],
+            "containerRect": [
+              393,
+              1313
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.capsule-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1372
+            ],
+            "containerRect": [
+              393,
+              1313
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.capsule-page"
+          },
+          {
+            "button": "button.van-button.van-button--primary.van-button--normal",
+            "text": "创建胶囊",
+            "btnRect": [
+              32,
+              1408
+            ],
+            "containerRect": [
+              393,
+              1313
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.capsule-page"
+          }
+        ],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1485
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "heirloom-create",
+      "label": "传家宝新增弹窗",
+      "screenshot": "modals/d-heirloom-create.jpg",
+      "url": "/heirloom",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.756
+          },
+          {
+            "color": "#682337",
+            "maxViewportRatio": 0.041
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 14,
+        "clippedButtons": [
+          {
+            "button": "div.van-overlay",
+            "text": "",
+            "btnRect": [
+              0,
+              1440
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.heirloom-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.heirloom-page"
+          },
+          {
+            "button": "div.van-cell.van-cell--clickable.van-field",
+            "text": "类型",
+            "btnRect": [
+              32,
+              1408
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.heirloom-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1372
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.heirloom-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.heirloom-page"
+          },
+          {
+            "button": "button.van-button.van-button--primary.van-button--normal",
+            "text": "保存",
+            "btnRect": [
+              32,
+              1408
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.heirloom-page"
+          }
+        ],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "graph-add-member",
+      "label": "家族图谱新增成员弹窗",
+      "screenshot": "modals/d-graph-add-member.jpg",
+      "url": "/graph",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.756
+          },
+          {
+            "color": "#682337",
+            "maxViewportRatio": 0.041
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [
+          {
+            "button": "div.van-overlay",
+            "text": "",
+            "btnRect": [
+              0,
+              1440
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              147,
+              1392
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          },
+          {
+            "button": "button.kin-pick.is-empty",
+            "text": "家里的哪位",
+            "btnRect": [
+              73,
+              169
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          },
+          {
+            "button": "button.kin-pick.is-empty",
+            "text": "什么人",
+            "btnRect": [
+              195,
+              263
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          },
+          {
+            "button": "button.van-button.van-button--primary.van-button--normal",
+            "text": "添加",
+            "btnRect": [
+              32,
+              1408
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.graph-page"
+          }
+        ],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1106
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "map-add-popup",
+      "label": "地图添加地点弹窗",
+      "screenshot": "modals/d-map-add-popup.jpg",
+      "url": "/map",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.76
+          },
+          {
+            "color": "#e9e6df",
+            "maxViewportRatio": 0.76
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.62
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.064
+          },
+          {
+            "color": "#682337",
+            "maxViewportRatio": 0.042
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 14,
+        "clippedButtons": [
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              29,
+              1325
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.map-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              40,
+              1348
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.map-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              131,
+              1408
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.map-page"
+          },
+          {
+            "button": "input.van-field__control",
+            "text": "",
+            "btnRect": [
+              131,
+              1408
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.map-page"
+          },
+          {
+            "button": "button.van-button.van-button--primary.van-button--normal",
+            "text": "保存地点",
+            "btnRect": [
+              16,
+              1424
+            ],
+            "containerRect": [
+              266,
+              1440
+            ],
+            "containerOverflowX": "clip",
+            "container": "div.map-page"
+          }
+        ],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          -5,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "family-switch",
+      "label": "顶栏家庭切换下拉",
+      "screenshot": "modals/m-family-switch.jpg",
+      "url": "/",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#efe9eb",
+            "maxViewportRatio": 0.247
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.247
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.107
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [
+          {
+            "el": "a",
+            "text": "家庭成员",
+            "rect": [
+              -105,
+              125,
+              135,
+              179
+            ]
+          },
+          {
+            "el": "a",
+            "text": "家庭邀请码",
+            "rect": [
+              -105,
+              125,
+              179,
+              223
+            ]
+          },
+          {
+            "el": "a",
+            "text": "切换或加入其他家庭",
+            "rect": [
+              -105,
+              125,
+              223,
+              267
+            ]
+          },
+          {
+            "el": "a",
+            "text": "设置",
+            "rect": [
+              -105,
+              125,
+              267,
+              311
+            ]
+          }
+        ],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              24,
+              708,
+              132,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              141,
+              708,
+              249,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "svg",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              258,
+              708,
+              366,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a",
+            "text": "进入相册",
+            "rect": [
+              293,
+              824,
+              366,
+              868
+            ],
+            "overlapPxY": 20,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1691
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "album-create",
+      "label": "新建相册弹窗",
+      "screenshot": "modals/m-album-create.jpg",
+      "url": "/yingqin/albums",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.243
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.154
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册743648\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册491059\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册563541\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "陈家 · 三代同堂\n5 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "老照片修复\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          }
+        ],
+        "offscreenButtons": [
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册743648\n2 张照片",
+            "rect": [
+              314,
+              599,
+              483,
+              763
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册491059\n2 张照片",
+            "rect": [
+              314,
+              599,
+              775,
+              1054
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册563541\n2 张照片",
+            "rect": [
+              314,
+              599,
+              1066,
+              1346
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "陈家 · 三代同堂\n5 张照片",
+            "rect": [
+              314,
+              599,
+              1358,
+              1638
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "老照片修复\n2 张照片",
+            "rect": [
+              314,
+              599,
+              1650,
+              1929
+            ]
+          }
+        ],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a.yq-card",
+            "text": "W11删恢相册491059 0 张照片",
+            "rect": [
+              16,
+              775,
+              302,
+              1054
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "a.yq-tab.is-center",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册491059 2 张照片",
+            "rect": [
+              314,
+              775,
+              599,
+              1054
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "svg",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          2241
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "interview-history",
+      "label": "AI采访历史记录弹窗/面板",
+      "screenshot": "modals/m-interview-history.jpg",
+      "url": "/interview",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.75
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.04
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "div.van-overlay",
+            "text": "",
+            "rect": [
+              0,
+              0,
+              390,
+              844
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "div.history-card",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": false
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "router-link-active router-link-exact-active yq-tab is-active is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          920
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "capsule-create",
+      "label": "时光胶囊创建弹窗",
+      "screenshot": "modals/m-capsule-create.jpg",
+      "url": "/capsule",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          },
+          {
+            "color": "#682337",
+            "maxViewportRatio": 0.044
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 7,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "div.van-overlay",
+            "text": "",
+            "rect": [
+              0,
+              0,
+              390,
+              844
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "div.van-popup.van-popup--round.van-popup--bottom",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": false
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1541
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "heirloom-create",
+      "label": "传家宝新增弹窗",
+      "screenshot": "modals/m-heirloom-create.jpg",
+      "url": "/heirloom",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          },
+          {
+            "color": "#682337",
+            "maxViewportRatio": 0.044
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 12,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "div.van-overlay",
+            "text": "",
+            "rect": [
+              0,
+              0,
+              390,
+              844
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "div.van-popup.van-popup--round.van-popup--bottom",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": false
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          974
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "graph-add-member",
+      "label": "家族图谱新增成员弹窗",
+      "screenshot": "modals/m-graph-add-member.jpg",
+      "url": "/graph",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "div.van-overlay",
+            "text": "",
+            "rect": [
+              0,
+              0,
+              390,
+              844
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "form.van-form",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": false
+          },
+          {
+            "el": "button.van-button.van-button--primary.van-button--normal",
+            "text": "添加",
+            "rect": [
+              32,
+              822,
+              358,
+              866
+            ],
+            "overlapPxY": 22,
+            "hitTarget": "button.van-button.van-button--primary.van-button--normal",
+            "hitIsSelfOrChild": true,
+            "hitInsideTabbar": false
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1003
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "map-add-popup",
+      "label": "地图添加地点弹窗",
+      "screenshot": "modals/m-map-add-popup.jpg",
+      "url": "/map",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.934
+          },
+          {
+            "color": "#e9e6df",
+            "maxViewportRatio": 0.934
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.62
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.073
+          },
+          {
+            "color": "#682337",
+            "maxViewportRatio": 0.048
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 12,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a",
+            "text": "Leaflet",
+            "rect": [
+              264,
+              830,
+              315,
+              844
+            ],
+            "overlapPxY": 14,
+            "hitTarget": "div.add-location-form",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": false
+          },
+          {
+            "el": "button.list-add",
+            "text": "添加",
+            "rect": [
+              318,
+              798,
+              374,
+              831
+            ],
+            "overlapPxY": 33,
+            "hitTarget": "div.add-location-form",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": false
+          },
+          {
+            "el": "button.van-button.van-button--primary.van-button--normal",
+            "text": "保存地点",
+            "rect": [
+              16,
+              745,
+              374,
+              789
+            ],
+            "overlapPxY": 4,
+            "hitTarget": "button.van-button.van-button--primary.van-button--normal",
+            "hitIsSelfOrChild": true,
+            "hitInsideTabbar": false
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          920
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "photo-viewer",
+      "label": "照片预览查看器",
+      "screenshot": "modals/d-photo-viewer.jpg",
+      "url": "/yingqin/albums/10",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.819
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.214
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "photo-viewer-info",
+      "label": "照片预览+信息面板",
+      "screenshot": "modals/d-photo-viewer-info.jpg",
+      "url": "/yingqin/albums/10",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.664
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.214
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "batch-toolbar",
+      "label": "照片勾选批量操作工具条",
+      "screenshot": "modals/d-batch-toolbar.jpg",
+      "url": "/yingqin/albums/10",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.214
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "delete-photo-confirm",
+      "label": "删除照片确认弹窗（随后取消）",
+      "screenshot": "modals/d-delete-photo-confirm.jpg",
+      "url": "/yingqin/albums/10",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.214
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "photo-viewer",
+      "label": "照片预览查看器",
+      "screenshot": "modals/m-photo-viewer.jpg",
+      "url": "/yingqin/albums/10",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.859
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.344
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          974
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "photo-viewer-info",
+      "label": "照片预览+信息面板",
+      "screenshot": "modals/m-photo-viewer-info.jpg",
+      "url": "/yingqin/albums/10",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.634
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.344
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          974
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "batch-toolbar",
+      "label": "照片勾选批量操作工具条",
+      "screenshot": "modals/m-batch-toolbar.jpg",
+      "url": "/yingqin/albums/10",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.28
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.04
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1017
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "delete-photo-confirm",
+      "label": "删除照片确认弹窗（随后取消）",
+      "screenshot": "modals/m-delete-photo-confirm.jpg",
+      "url": "/yingqin/albums/10",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#140c0e",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.28
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.04
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": false
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1017
+        ]
+      }
+    }
+  ],
+  "dark": [
+    {
+      "device": "desktop",
+      "key": "home",
+      "path": "/",
+      "screenshot": "dark/d-home.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#1d191c",
+            "maxViewportRatio": 0.185
+          },
+          {
+            "color": "#efe9eb",
+            "maxViewportRatio": 0.146
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.059
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "albums",
+      "path": "/yingqin/albums",
+      "screenshot": "dark/d-albums.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#1d191c",
+            "maxViewportRatio": 0.185
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.059
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1513
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "interview",
+      "path": "/interview",
+      "screenshot": "dark/d-interview.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#1d191c",
+            "maxViewportRatio": 0.185
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.059
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "settings",
+      "path": "/yingqin/settings",
+      "screenshot": "dark/d-settings.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#1d191c",
+            "maxViewportRatio": 0.185
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.116
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "capsule-old",
+      "path": "/capsule",
+      "screenshot": "dark/d-capsule-old.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.593
+          },
+          {
+            "color": "#1d191c",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1485
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "home",
+      "path": "/",
+      "screenshot": "dark/m-home.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#efe9eb",
+            "maxViewportRatio": 0.247
+          },
+          {
+            "color": "#1d191c",
+            "maxViewportRatio": 0.247
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.07
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              24,
+              708,
+              132,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              141,
+              708,
+              249,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "svg",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              258,
+              708,
+              366,
+              798
+            ],
+            "overlapPxY": 13,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a",
+            "text": "进入相册",
+            "rect": [
+              293,
+              824,
+              366,
+              868
+            ],
+            "overlapPxY": 20,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1691
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "albums",
+      "path": "/yingqin/albums",
+      "screenshot": "dark/m-albums.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.243
+          },
+          {
+            "color": "#1d191c",
+            "maxViewportRatio": 0.154
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册743648\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册491059\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册563541\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "陈家 · 三代同堂\n5 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "老照片修复\n2 张照片",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          }
+        ],
+        "offscreenButtons": [
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册743648\n2 张照片",
+            "rect": [
+              314,
+              599,
+              365,
+              645
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册491059\n2 张照片",
+            "rect": [
+              314,
+              599,
+              657,
+              936
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册563541\n2 张照片",
+            "rect": [
+              314,
+              599,
+              948,
+              1228
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "陈家 · 三代同堂\n5 张照片",
+            "rect": [
+              314,
+              599,
+              1240,
+              1520
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "老照片修复\n2 张照片",
+            "rect": [
+              314,
+              599,
+              1532,
+              1811
+            ]
+          }
+        ],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a.yq-card",
+            "text": "W11删恢相册491059 0 张照片",
+            "rect": [
+              16,
+              657,
+              302,
+              936
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "a.yq-tab.is-center",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册491059 2 张照片",
+            "rect": [
+              314,
+              657,
+              599,
+              936
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "svg",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          2123
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "interview",
+      "path": "/interview",
+      "screenshot": "dark/m-interview.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.075
+          },
+          {
+            "color": "#33222a",
+            "maxViewportRatio": 0.04
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 7,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "router-link-active router-link-exact-active yq-tab is-active is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          920
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "settings",
+      "path": "/yingqin/settings",
+      "screenshot": "dark/m-settings.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.234
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a.yq-settings__row.is-link",
+            "text": "记忆 ›",
+            "rect": [
+              37,
+              750,
+              353,
+              802
+            ],
+            "overlapPxY": 17,
+            "hitTarget": "path",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a.yq-settings__row.is-link",
+            "text": "回收站 ›",
+            "rect": [
+              37,
+              802,
+              353,
+              854
+            ],
+            "overlapPxY": 42,
+            "hitTarget": "span",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1421
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "capsule-old",
+      "path": "/capsule",
+      "screenshot": "dark/m-capsule-old.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#171416",
+        "htmlTheme": "dark",
+        "dominantSurfaces": [
+          {
+            "color": "#171416",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#211d20",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI 采访",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": null,
+        "mainRect": [
+          0,
+          0,
+          390,
+          1541
+        ]
+      }
+    }
+  ],
+  "en": [
+    {
+      "device": "desktop",
+      "key": "home",
+      "path": "/",
+      "screenshot": "en/d-home.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          },
+          {
+            "color": "#efe9eb",
+            "maxViewportRatio": 0.146
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.146
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 51,
+          "latinCharsInMain": 548,
+          "cjkRatio": 0.085,
+          "samples": [
+            "Thursday, December 31 · 陈家 added 6 new p",
+            "每一代人，共同书写一个故事。",
+            "日常大笑",
+            "Family cover from album “日常大笑” · 6 photo",
+            "W11删恢相册743648",
+            "W11验收相册743648",
+            "W11删恢相册491059",
+            "W11验收相册491059"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "settings",
+      "path": "/yingqin/settings",
+      "screenshot": "en/d-settings.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 26,
+          "latinCharsInMain": 518,
+          "cjkRatio": 0.048,
+          "samples": [
+            "简体中文",
+            "Yingqin 映亲 · 每一代人，共同书写一个故事。"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1024
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "interview",
+      "path": "/interview",
+      "screenshot": "en/d-interview.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 91,
+          "latinCharsInMain": 41,
+          "cjkRatio": 0.689,
+          "samples": [
+            "把家人的原话，一段段收好",
+            "提纲模式：没连接 AI，按问题一问一答记录就好",
+            "选择采访对象",
+            "体验外公W101",
+            "体验外公W101",
+            "W11布局测试家人",
+            "或添加新采访对象"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "albums",
+      "path": "/yingqin/albums",
+      "screenshot": "en/d-albums.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 9,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 49,
+          "latinCharsInMain": 248,
+          "cjkRatio": 0.165,
+          "samples": [
+            "W11删恢相册743648",
+            "W11验收相册743648",
+            "W11删恢相册491059",
+            "W11验收相册491059",
+            "W11删恢相册563541",
+            "W11验收相册563541",
+            "日常大笑",
+            "陈家 · 三代同堂",
+            "老照片修复",
+            "爷爷奶奶"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1513
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "capsule",
+      "path": "/capsule",
+      "screenshot": "en/d-capsule.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.593
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 123,
+          "latinCharsInMain": 32,
+          "cjkRatio": 0.794,
+          "samples": [
+            "给 未来的家人 · 2026-12-31 解锁",
+            "距离解锁还有 0 天",
+            "立即解锁",
+            "给 未来的家人 · 2026-12-31 解锁",
+            "距离解锁还有 0 天",
+            "立即解锁",
+            "给 未来的家人 · 2026-12-31 解锁",
+            "距离解锁还有 0 天",
+            "立即解锁",
+            "奶奶八十岁生日",
+            "给 奶奶 · 2027-01-19T12:00:00+08:00 解锁",
+            "距离解锁还有 20 天"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1485
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "heirloom",
+      "path": "/heirloom",
+      "screenshot": "en/d-heirloom.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.756
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 89,
+          "latinCharsInMain": 33,
+          "cjkRatio": 0.73,
+          "samples": [
+            "W11传家菜谱743648",
+            "W11 虚构菜谱：糯米粉三杯温水，慢火蒸二十分钟。",
+            "W11传家菜谱491059",
+            "W11 虚构菜谱：糯米粉三杯温水，慢火蒸二十分钟。",
+            "W11传家菜谱563541",
+            "W11 虚构菜谱：糯米粉三杯温水，慢火蒸二十分钟。"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1098
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "archive",
+      "path": "/archive",
+      "screenshot": "en/d-archive.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.402
+          },
+          {
+            "color": "#e8e0d2",
+            "maxViewportRatio": 0.4
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.091
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [
+          {
+            "color": "#e8e0d2",
+            "ratio": 0.4,
+            "el": "iframe.arch-frame"
+          }
+        ],
+        "overflowXContainers": 7,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 136,
+          "latinCharsInMain": 48,
+          "cjkRatio": 0.739,
+          "samples": [
+            "YINGQIN · 家庭档案",
+            "家族档案",
+            "把散在各处的记录装订成一份可以打印、可以发给家人的册子。原话照录，不改写。",
+            "时间跨度 1968 — 1985",
+            "档案还能更完整",
+            "3 位家人还没有小传",
+            "3 段口述还没标年份",
+            "成册预览",
+            "滑动查看",
+            "下载档案（HTML）",
+            "下载后是一个独立的 HTML 文件，双击就能在电脑或手机上打开，也可以用浏览器「"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1277
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "stories",
+      "path": "/stories",
+      "screenshot": "en/d-stories.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.185
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 176,
+          "latinCharsInMain": 38,
+          "cjkRatio": 0.822,
+          "samples": [
+            "段记录 · 42 条对话",
+            "段还没标年份",
+            "标上就能进「家族年轮」，和家人的出生、搬迁排在一起",
+            "W11草稿恢复验证：腊月二十九全家一起贴春联（743648）。",
+            "2秒 · 7 条对话",
+            "W11草稿恢复验证：腊月二十九全家一起贴春联（491059）。",
+            "2秒 · 7 条对话",
+            "W11草稿恢复验证：腊月二十九全家一起贴春联（563541）。",
+            "2秒 · 7 条对话",
+            "体验外公W101",
+            "语音留言 0:01",
+            "2秒 · 7 条对话"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1044
+        ]
+      }
+    },
+    {
+      "device": "desktop",
+      "key": "graph",
+      "path": "/graph",
+      "screenshot": "en/d-graph.jpg",
+      "metrics": {
+        "viewport": [
+          1440,
+          1024
+        ],
+        "docScrollWidth": 1440,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.756
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": null,
+        "tabbarOverlaps": [],
+        "centerAi": null,
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 58,
+          "latinCharsInMain": 33,
+          "cjkRatio": 0.637,
+          "samples": [
+            "这 3 位还没连起来",
+            "现在只是并排摆着。点一位家人，在详情里「家族关系 → ＋添加」写上谁是谁的谁，家"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          1440,
+          1106
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "home",
+      "path": "/",
+      "screenshot": "en/m-home.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#efe9eb",
+            "maxViewportRatio": 0.247
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.247
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.07
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 10,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              24,
+              731,
+              132,
+              821
+            ],
+            "overlapPxY": 36,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              141,
+              731,
+              249,
+              821
+            ],
+            "overlapPxY": 36,
+            "hitTarget": "svg",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "button.ph",
+            "text": "",
+            "rect": [
+              258,
+              731,
+              366,
+              821
+            ],
+            "overlapPxY": 36,
+            "hitTarget": "a.yq-tab",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 41,
+          "latinCharsInMain": 571,
+          "cjkRatio": 0.067,
+          "samples": [
+            "Thursday, December 31 · 陈家 added 6 new p",
+            "日常大笑",
+            "Family cover from album “日常大笑” · 6 photo",
+            "W11删恢相册743648",
+            "W11验收相册743648",
+            "W11删恢相册491059",
+            "W11验收相册491059"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          1739
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "settings",
+      "path": "/yingqin/settings",
+      "screenshot": "en/m-settings.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.234
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a.yq-settings__row.is-link",
+            "text": "Memories ›",
+            "rect": [
+              37,
+              750,
+              353,
+              802
+            ],
+            "overlapPxY": 17,
+            "hitTarget": "path",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a.yq-settings__row.is-link",
+            "text": "Trash ›",
+            "rect": [
+              37,
+              802,
+              353,
+              854
+            ],
+            "overlapPxY": 42,
+            "hitTarget": "span",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 26,
+          "latinCharsInMain": 529,
+          "cjkRatio": 0.047,
+          "samples": [
+            "简体中文",
+            "Yingqin 映亲 · 每一代人，共同书写一个故事。"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          1486
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "interview",
+      "path": "/interview",
+      "screenshot": "en/m-interview.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.075
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.04
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 7,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "router-link-active router-link-exact-active yq-tab is-active is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 91,
+          "latinCharsInMain": 52,
+          "cjkRatio": 0.636,
+          "samples": [
+            "把家人的原话，一段段收好",
+            "提纲模式：没连接 AI，按问题一问一答记录就好",
+            "选择采访对象",
+            "体验外公W101",
+            "体验外公W101",
+            "W11布局测试家人",
+            "或添加新采访对象"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          920
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "albums",
+      "path": "/yingqin/albums",
+      "screenshot": "en/m-albums.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.243
+          },
+          {
+            "color": "#f2f2f0",
+            "maxViewportRatio": 0.154
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册743648\n2 photos",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册491059\n2 photos",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "W11验收相册563541\n2 photos",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "陈家 · 三代同堂\n5 photos",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          },
+          {
+            "button": "a.yq-card",
+            "text": "老照片修复\n2 photos",
+            "btnRect": [
+              314,
+              599
+            ],
+            "containerRect": [
+              0,
+              390
+            ],
+            "containerOverflowX": "clip",
+            "container": "main.yq-scope.yq-page"
+          }
+        ],
+        "offscreenButtons": [
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册743648\n2 photos",
+            "rect": [
+              314,
+              599,
+              394,
+              674
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册491059\n2 photos",
+            "rect": [
+              314,
+              599,
+              686,
+              965
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册563541\n2 photos",
+            "rect": [
+              314,
+              599,
+              977,
+              1257
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "陈家 · 三代同堂\n5 photos",
+            "rect": [
+              314,
+              599,
+              1269,
+              1549
+            ]
+          },
+          {
+            "el": "a.yq-card",
+            "text": "老照片修复\n2 photos",
+            "rect": [
+              314,
+              599,
+              1561,
+              1840
+            ]
+          }
+        ],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [
+          {
+            "el": "a.yq-card",
+            "text": "W11删恢相册491059 0 photos",
+            "rect": [
+              16,
+              686,
+              302,
+              965
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "a.yq-tab.is-center",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          },
+          {
+            "el": "a.yq-card",
+            "text": "W11验收相册491059 2 photos",
+            "rect": [
+              314,
+              686,
+              599,
+              965
+            ],
+            "overlapPxY": 59,
+            "hitTarget": "svg",
+            "hitIsSelfOrChild": false,
+            "hitInsideTabbar": true
+          }
+        ],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 53,
+          "latinCharsInMain": 259,
+          "cjkRatio": 0.17,
+          "samples": [
+            "家庭相册",
+            "W11删恢相册743648",
+            "W11验收相册743648",
+            "W11删恢相册491059",
+            "W11验收相册491059",
+            "W11删恢相册563541",
+            "W11验收相册563541",
+            "日常大笑",
+            "陈家 · 三代同堂",
+            "老照片修复",
+            "爷爷奶奶"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          2152
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "capsule",
+      "path": "/capsule",
+      "screenshot": "en/m-capsule.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 3,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 123,
+          "latinCharsInMain": 43,
+          "cjkRatio": 0.741,
+          "samples": [
+            "给 未来的家人 · 2026-12-31 解锁",
+            "距离解锁还有 0 天",
+            "立即解锁",
+            "给 未来的家人 · 2026-12-31 解锁",
+            "距离解锁还有 0 天",
+            "立即解锁",
+            "给 未来的家人 · 2026-12-31 解锁",
+            "距离解锁还有 0 天",
+            "立即解锁",
+            "奶奶八十岁生日",
+            "给 奶奶 · 2027-01-19T12:00:00+08:00 解锁",
+            "距离解锁还有 20 天"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          1541
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "heirloom",
+      "path": "/heirloom",
+      "screenshot": "en/m-heirloom.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 8,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 89,
+          "latinCharsInMain": 44,
+          "cjkRatio": 0.669,
+          "samples": [
+            "W11传家菜谱743648",
+            "W11 虚构菜谱：糯米粉三杯温水，慢火蒸二十分钟。",
+            "W11传家菜谱491059",
+            "W11 虚构菜谱：糯米粉三杯温水，慢火蒸二十分钟。",
+            "W11传家菜谱563541",
+            "W11 虚构菜谱：糯米粉三杯温水，慢火蒸二十分钟。"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          974
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "archive",
+      "path": "/archive",
+      "screenshot": "en/m-archive.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.362
+          },
+          {
+            "color": "#e8e0d2",
+            "maxViewportRatio": 0.359
+          },
+          {
+            "color": "#f3e8ec",
+            "maxViewportRatio": 0.128
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [
+          {
+            "color": "#e8e0d2",
+            "ratio": 0.359,
+            "el": "iframe.arch-frame"
+          }
+        ],
+        "overflowXContainers": 5,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 136,
+          "latinCharsInMain": 59,
+          "cjkRatio": 0.697,
+          "samples": [
+            "YINGQIN · 家庭档案",
+            "家族档案",
+            "把散在各处的记录装订成一份可以打印、可以发给家人的册子。原话照录，不改写。",
+            "时间跨度 1968 — 1985",
+            "档案还能更完整",
+            "3 位家人还没有小传",
+            "3 段口述还没标年份",
+            "成册预览",
+            "滑动查看",
+            "下载档案（HTML）",
+            "下载后是一个独立的 HTML 文件，双击就能在电脑或手机上打开，也可以用浏览器「"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          1272
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "stories",
+      "path": "/stories",
+      "screenshot": "en/m-stories.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.139
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 4,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 176,
+          "latinCharsInMain": 49,
+          "cjkRatio": 0.782,
+          "samples": [
+            "段记录 · 42 条对话",
+            "段还没标年份",
+            "标上就能进「家族年轮」，和家人的出生、搬迁排在一起",
+            "W11草稿恢复验证：腊月二十九全家一起贴春联（743648）。",
+            "2秒 · 7 条对话",
+            "W11草稿恢复验证：腊月二十九全家一起贴春联（491059）。",
+            "2秒 · 7 条对话",
+            "W11草稿恢复验证：腊月二十九全家一起贴春联（563541）。",
+            "2秒 · 7 条对话",
+            "体验外公W101",
+            "语音留言 0:01",
+            "2秒 · 7 条对话"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          1076
+        ]
+      }
+    },
+    {
+      "device": "mobile",
+      "key": "graph",
+      "path": "/graph",
+      "screenshot": "en/m-graph.jpg",
+      "metrics": {
+        "viewport": [
+          390,
+          844
+        ],
+        "docScrollWidth": 390,
+        "horizontalOverflow": false,
+        "bodyBg": "#f8f8f7",
+        "htmlTheme": "light",
+        "dominantSurfaces": [
+          {
+            "color": "#f8f8f7",
+            "maxViewportRatio": 1
+          },
+          {
+            "color": "#ffffff",
+            "maxViewportRatio": 0.934
+          }
+        ],
+        "yellowSurfaces": [],
+        "warmBeigeSurfaces": [],
+        "overflowXContainers": 6,
+        "clippedButtons": [],
+        "offscreenButtons": [],
+        "tabbarInfo": {
+          "position": "fixed",
+          "rect": [
+            0,
+            785,
+            390,
+            844
+          ]
+        },
+        "tabbarOverlaps": [],
+        "centerAi": {
+          "tag": "a",
+          "cls": "yq-tab is-center",
+          "href": "/interview",
+          "text": "AI Interview",
+          "rect": [
+            156,
+            786,
+            234,
+            844
+          ],
+          "centerXOffset": 0,
+          "protrudesAboveTabbarPx": -1,
+          "hitSelfOrChild": true
+        },
+        "squareLogos": [],
+        "cjkStats": {
+          "cjkCharsInMain": 58,
+          "latinCharsInMain": 44,
+          "cjkRatio": 0.569,
+          "samples": [
+            "这 3 位还没连起来",
+            "现在只是并排摆着。点一位家人，在详情里「家族关系 → ＋添加」写上谁是谁的谁，家"
+          ]
+        },
+        "mainRect": [
+          0,
+          0,
+          390,
+          1003
+        ]
+      }
+    }
+  ],
+  "specialChecks": {
+    "desktopAlbumDetailHref": "/yingqin/albums/11",
+    "desktopDarkToggle": {
+      "theme": "dark",
+      "ls": "dark"
+    },
+    "desktopLangAfterSwitch": "en-US",
+    "mobileAlbumDetailHref": "/yingqin/albums/11",
+    "mobileCenterAiHome": {
+      "tag": "a",
+      "cls": "yq-tab is-center",
+      "href": "/interview",
+      "text": "AI 采访",
+      "rect": [
+        156,
+        786,
+        234,
+        844
+      ],
+      "centerXOffset": 0,
+      "protrudesAboveTabbarPx": -1,
+      "hitSelfOrChild": true
+    },
+    "mobileCenterAiClickPath": "/interview",
+    "mobileInterviewRecordClearance": {
+      "tabbarTop": 785,
+      "candidates": []
+    },
+    "mobileDarkToggle": {
+      "theme": "dark",
+      "ls": "dark"
+    },
+    "mobileLangAfterSwitch": "en-US",
+    "loginBrandMark": {
+      "brandText": "",
+      "svgs": [
+        {
+          "size": [
+            76,
+            76
+          ],
+          "parentClass": "welcome-icon",
+          "parentBg": "rgb(255, 255, 255)"
+        }
+      ]
+    },
+    "desktopPopulatedAlbumHref": "/yingqin/albums/10",
+    "desktopDeleteCancelledDialogGone": true,
+    "desktopBrandLogoSvg": {
+      "sidebar": {
+        "width": 38,
+        "height": 38,
+        "hasSquareRect": true,
+        "rectFill": "#682337",
+        "rectRx": "14"
+      },
+      "mobileTop": {
+        "width": 0,
+        "height": 0,
+        "hasSquareRect": true,
+        "rectFill": "#682337",
+        "rectRx": "14"
+      }
+    },
+    "mobilePopulatedAlbumHref": "/yingqin/albums/10",
+    "mobileAlbumDetailGrid": {
+      "className": "yq-grid",
+      "rectW": 358,
+      "templateCols": "115.328px 115.328px 115.344px",
+      "gap": "6px",
+      "parentClass": "",
+      "parentW": 358
+    },
+    "mobileAlbumsListGrid": {
+      "gridW": 358,
+      "cols": "285.656px 285.656px",
+      "chain": [
+        {
+          "cls": "yq-grid yq-grid--albums",
+          "w": 358,
+          "minW": "0px",
+          "overflowX": "visible"
+        },
+        {
+          "cls": "yq-scope yq-page",
+          "w": 390,
+          "minW": "0px",
+          "overflowX": "clip"
+        },
+        {
+          "cls": "yq-content",
+          "w": 390,
+          "minW": "0px",
+          "overflowX": "visible"
+        },
+        {
+          "cls": "yq-main",
+          "w": 390,
+          "minW": "0px",
+          "overflowX": "visible"
+        },
+        {
+          "cls": "yq-scope yq-shell",
+          "w": 390,
+          "minW": "0px",
+          "overflowX": "visible"
+        },
+        {
+          "cls": "app-container no-tabbar",
+          "w": 390,
+          "minW": "0px",
+          "overflowX": "visible"
+        }
+      ]
+    },
+    "mobileDeleteCancelledDialogGone": true,
+    "mobileBrandLogoSvg": {
+      "sidebar": {
+        "width": 0,
+        "height": 0,
+        "hasSquareRect": true,
+        "rectFill": "#682337",
+        "rectRx": "14"
+      },
+      "mobileTop": {
+        "width": 26,
+        "height": 26,
+        "hasSquareRect": true,
+        "rectFill": "#682337",
+        "rectRx": "14"
+      }
+    },
+    "desktopLoginBrandMarkSvg": {
+      "count": 1,
+      "svgs": [
+        {
+          "w": 40,
+          "h": 40,
+          "hasSquareRect": false,
+          "rectFill": null
+        }
+      ],
+      "bodyTextHead": "Yingqin映亲\n\nAI 家庭记忆与传承平台\n\n把家人的照片，\n放进同一个故事里。\n\n一个私密的家庭空间：共享相册、家族图谱、时光胶囊与家庭档案，由全家共同书"
+    },
+    "mobileLoginBrandMarkSvg": {
+      "count": 1,
+      "svgs": [
+        {
+          "w": 40,
+          "h": 40,
+          "hasSquareRect": false,
+          "rectFill": null
+        }
+      ],
+      "bodyTextHead": "Yingqin映亲\n\nAI 家庭记忆与传承平台\n\n把家人的照片，\n放进同一个故事里。\n\n一个私密的家庭空间：共享相册、家族图谱、时光胶囊与家庭档案，由全家共同书"
+    },
+    "mobileAlbumCardGeometry": {
+      "cardMinWidth": "auto",
+      "cardW": 286,
+      "children": [
+        {
+          "tag": "SPAN",
+          "cls": "media-fallback yq-card__cover",
+          "minW": "auto",
+          "w": 260,
+          "inner": null
+        },
+        {
+          "tag": "STRONG",
+          "cls": "",
+          "minW": "auto",
+          "w": 260,
+          "inner": null
+        },
+        {
+          "tag": "SMALL",
+          "cls": "",
+          "minW": "auto",
+          "w": 260,
+          "inner": null
+        }
+      ]
+    },
+    "mobileInterviewSessionRecord": {
+      "idleInitial": {
+        "present": true,
+        "text": "点击录音",
+        "rect": [
+          32,
+          686,
+          358,
+          734
+        ],
+        "tabbarTop": 785,
+        "clearancePx": 51,
+        "hitSelf": true,
+        "scrollY": 0
+      },
+      "idleScrolledToBtn": {
+        "present": true,
+        "text": "点击录音",
+        "rect": [
+          32,
+          686,
+          358,
+          734
+        ],
+        "tabbarTop": 785,
+        "clearancePx": 51,
+        "hitSelf": true,
+        "scrollY": 0
+      },
+      "recordingStop": {
+        "present": true,
+        "text": "停止录音",
+        "rect": [
+          32,
+          684,
+          358,
+          734
+        ],
+        "tabbarTop": 785,
+        "clearancePx": 51,
+        "hitSelf": true,
+        "scrollY": 0
+      },
+      "screenshots": [
+        "mobile/interview-session-record.jpg",
+        "mobile/interview-record-scrolled-bottom.jpg",
+        "mobile/interview-recording-stop.jpg"
+      ]
+    },
+    "mobileCenterFabExact": {
+      "fab": {
+        "x": 169,
+        "y": 765,
+        "w": 52,
+        "h": 52,
+        "protrudePx": 20
+      },
+      "tabbarTop": 785,
+      "topbarH": 56,
+      "iconBtns": [
+        {
+          "cls": "yq-avatar",
+          "w": 0,
+          "h": 0
+        },
+        {
+          "cls": "yq-topbar__family",
+          "w": 57,
+          "h": 44
+        },
+        {
+          "cls": "yq-icon-btn yq-search-icon",
+          "w": 20,
+          "h": 44
+        },
+        {
+          "cls": "yq-icon-btn is-disabled",
+          "w": 20,
+          "h": 44
+        },
+        {
+          "cls": "yq-icon-btn",
+          "w": 20,
+          "h": 44
+        },
+        {
+          "cls": "yq-logout yq-logout--top",
+          "w": 84,
+          "h": 44
+        },
+        {
+          "cls": "yq-avatar",
+          "w": 36,
+          "h": 36
+        }
+      ]
+    }
+  },
+  "original": [
+    {
+      "view": "dlogin",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dlogin-light.jpg"
+    },
+    {
+      "view": "dhome",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dhome-light.jpg"
+    },
+    {
+      "view": "dalbum",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dalbum-light.jpg"
+    },
+    {
+      "view": "ddetail",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-ddetail-light.jpg"
+    },
+    {
+      "view": "dphoto",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dphoto-light.jpg"
+    },
+    {
+      "view": "dupload",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dupload-light.jpg"
+    },
+    {
+      "view": "dmembers",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dmembers-light.jpg"
+    },
+    {
+      "view": "dgraph",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dgraph-light.jpg"
+    },
+    {
+      "view": "dmap",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dmap-light.jpg"
+    },
+    {
+      "view": "dcapsule",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dcapsule-light.jpg"
+    },
+    {
+      "view": "darchive",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-darchive-light.jpg"
+    },
+    {
+      "view": "dstory",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dstory-light.jpg"
+    },
+    {
+      "view": "dai",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dai-light.jpg"
+    },
+    {
+      "view": "dsettings",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dsettings-light.jpg"
+    },
+    {
+      "view": "dtrash",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dtrash-light.jpg"
+    },
+    {
+      "view": "msplash",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-msplash-light.jpg"
+    },
+    {
+      "view": "mlogin",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mlogin-light.jpg"
+    },
+    {
+      "view": "mhome",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mhome-light.jpg"
+    },
+    {
+      "view": "malbum",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-malbum-light.jpg"
+    },
+    {
+      "view": "mdetail",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mdetail-light.jpg"
+    },
+    {
+      "view": "mphoto",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mphoto-light.jpg"
+    },
+    {
+      "view": "mupload",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mupload-light.jpg"
+    },
+    {
+      "view": "mmemory",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mmemory-light.jpg"
+    },
+    {
+      "view": "mcapsule",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mcapsule-light.jpg"
+    },
+    {
+      "view": "mgraph",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mgraph-light.jpg"
+    },
+    {
+      "view": "mstory",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mstory-light.jpg"
+    },
+    {
+      "view": "marchive",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-marchive-light.jpg"
+    },
+    {
+      "view": "mmap",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mmap-light.jpg"
+    },
+    {
+      "view": "mmembers",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mmembers-light.jpg"
+    },
+    {
+      "view": "mme",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mme-light.jpg"
+    },
+    {
+      "view": "msettings",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-msettings-light.jpg"
+    },
+    {
+      "view": "melder",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-melder-light.jpg"
+    },
+    {
+      "view": "mai",
+      "theme": "light",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mai-light.jpg"
+    },
+    {
+      "view": "dhome",
+      "theme": "dark",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dhome-dark.jpg"
+    },
+    {
+      "view": "dai",
+      "theme": "dark",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dai-dark.jpg"
+    },
+    {
+      "view": "dalbum",
+      "theme": "dark",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dalbum-dark.jpg"
+    },
+    {
+      "view": "dsettings",
+      "theme": "dark",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-dsettings-dark.jpg"
+    },
+    {
+      "view": "mhome",
+      "theme": "dark",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mhome-dark.jpg"
+    },
+    {
+      "view": "mai",
+      "theme": "dark",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mai-dark.jpg"
+    },
+    {
+      "view": "mmemory",
+      "theme": "dark",
+      "size": [
+        390,
+        844
+      ],
+      "screenshot": "original/mob-mmemory-dark.jpg"
+    },
+    {
+      "view": "enhome",
+      "theme": "light",
+      "size": [
+        1440,
+        1024
+      ],
+      "screenshot": "original/desk-enhome-light.jpg"
+    }
+  ],
+  "errors": [],
+  "durationMs": 248961,
+  "desktopBottomClearance": [],
+  "mobileBottomClearance": [
+    {
+      "path": "/",
+      "screenshot": "mobile/home-bottom.jpg",
+      "scrolledToY": 847,
+      "maxScrollY": 847,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 13
+    },
+    {
+      "path": "/yingqin/albums",
+      "screenshot": "mobile/yingqin-albums-bottom.jpg",
+      "scrolledToY": 1279,
+      "maxScrollY": 1279,
+      "nearOrOverlappingButtons": [
+        {
+          "cls": "yq-card",
+          "text": "爷爷奶奶 2 张照片",
+          "bottom": 824,
+          "gapToTabbar": -39,
+          "hitSelf": true
+        }
+      ],
+      "sampleCount": 9
+    },
+    {
+      "path": "/about",
+      "screenshot": "mobile/about-bottom.jpg",
+      "scrolledToY": 1799,
+      "maxScrollY": 1799,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 4
+    },
+    {
+      "path": "/graph",
+      "screenshot": "mobile/graph-bottom.jpg",
+      "scrolledToY": 159,
+      "maxScrollY": 159,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 6
+    },
+    {
+      "path": "/map",
+      "screenshot": "mobile/map-bottom.jpg",
+      "scrolledToY": 76,
+      "maxScrollY": 76,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 8
+    },
+    {
+      "path": "/capsule",
+      "screenshot": "mobile/capsule-bottom.jpg",
+      "scrolledToY": 697,
+      "maxScrollY": 697,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 5
+    },
+    {
+      "path": "/archive",
+      "screenshot": "mobile/archive-bottom.jpg",
+      "scrolledToY": 428,
+      "maxScrollY": 428,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 7
+    },
+    {
+      "path": "/stories",
+      "screenshot": "mobile/stories-bottom.jpg",
+      "scrolledToY": 232,
+      "maxScrollY": 232,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 7
+    },
+    {
+      "path": "/interview",
+      "screenshot": "mobile/interview-bottom.jpg",
+      "scrolledToY": 76,
+      "maxScrollY": 76,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 6
+    },
+    {
+      "path": "/yingqin/settings",
+      "screenshot": "mobile/yingqin-settings-bottom.jpg",
+      "scrolledToY": 577,
+      "maxScrollY": 577,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 13
+    },
+    {
+      "path": "/yingqin/memory",
+      "screenshot": "mobile/yingqin-memory-bottom.jpg",
+      "scrolledToY": 143,
+      "maxScrollY": 143,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 16
+    },
+    {
+      "path": "/yingqin/me",
+      "screenshot": "mobile/yingqin-me-bottom.jpg",
+      "scrolledToY": 0,
+      "maxScrollY": 0,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 16
+    },
+    {
+      "path": "/heirloom",
+      "screenshot": "mobile/heirloom-bottom.jpg",
+      "scrolledToY": 130,
+      "maxScrollY": 130,
+      "nearOrOverlappingButtons": [],
+      "sampleCount": 4
+    }
+  ]
+}

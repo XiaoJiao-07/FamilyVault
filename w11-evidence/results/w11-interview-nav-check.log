@@ -1,0 +1,108 @@
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-w11-iv-nav-hMbPGj\\.familyvault-instance.lock","pid":24068,"noncePrefix":"918d2d76","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节
+{"level":"info","scope":"single-instance-lock","event":"instance_lock_held","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-w11-iv-nav-hMbPGj\\.familyvault-instance.lock","pid":24068,"noncePrefix":"918d2d76","acquiredAt":"2026-12-31T00:34:52.008Z","recoveredStale":false}
+🚀 FamilyVault Server running on http://localhost:0
+📝 Environment: production
+{
+  "stage": "W11-INTERVIEW-NAV-CHECK",
+  "testedSha": "",
+  "timestamp": "2026-12-31T00:35:10.302Z",
+  "total": 3,
+  "pass": 3,
+  "results": [
+    {
+      "id": "W11-NAV-LOCATORS-DESKTOP-AND-MOBILE",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "desktop": {
+          "back": {
+            "visible": true,
+            "rect": {
+              "x": 427,
+              "y": 109,
+              "w": 44,
+              "h": 44
+            },
+            "hitSelf": true
+          },
+          "hist": {
+            "visible": true,
+            "rect": {
+              "x": 1200,
+              "y": 113,
+              "w": 79,
+              "h": 36
+            },
+            "hitSelf": true
+          },
+          "vanNavVisible": 0,
+          "historyOpened": true,
+          "historyClosed": true
+        },
+        "mobile": {
+          "back": {
+            "visible": true,
+            "rect": {
+              "x": 18,
+              "y": 83,
+              "w": 44,
+              "h": 44
+            },
+            "hitSelf": true
+          },
+          "hist": {
+            "visible": true,
+            "rect": {
+              "x": 293,
+              "y": 87,
+              "w": 79,
+              "h": 36
+            },
+            "hitSelf": true
+          },
+          "vanNavVisible": 0,
+          "historyOpened": true,
+          "historyClosed": true
+        }
+      }
+    },
+    {
+      "id": "W11-NAV-HISTORY-PLAYBACK-AND-BACK-CLEAN",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "cards": 1,
+        "audioCount": 1,
+        "playResult": {
+          "found": true,
+          "paused": false,
+          "currentTime": 0.191123,
+          "src": true
+        },
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "W11-NAV-BACK-GUARD-NOT-WEAKENED",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "cleanBackOk": true,
+        "dialogVisible": true,
+        "pathnameOnDialog": "/interview",
+        "meOnDialog": 200,
+        "unsafeBeforeCancel": 1,
+        "afterCancel": {
+          "pathname": "/interview",
+          "meStatus": 200,
+          "unsafeVisible": true
+        },
+        "pageErrors": []
+      }
+    }
+  ]
+}

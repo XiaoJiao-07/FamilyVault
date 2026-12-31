@@ -112,6 +112,8 @@ export class StorageManager {
     this.status = 'idle' // idle | syncing | error | offline
     this.lastSyncedAt = null
     this.hydrated = false
+    this.hydrateInFlight = null
+    this.hydrateInFlightForce = false
     this.timers = new Map()
     // 【第四轮】所有已发出的上传任务 Promise（含串行排队等待中的任务）
     this.inFlight = new Set()
@@ -1109,9 +1111,12 @@ export class StorageManager {
         if (!retried) {
           const conflictGuard = this.uploadGuard(fid, token, epoch, inFlightOptions)
           if (conflictGuard) return pushResult(false, key, conflictGuard, 409)
-          const localValue = this.get(key, null)
-          // 服务端值作为基准，仅并入本地独有的记录，避免把旧值覆盖回去
-          const merged = mergeArrays(payload?.data, localValue) ?? localValue
+          // 备份覆盖恢复（options.overwrite=true）：以备份快照为准，不做并集合并，避免把备份后新增项合并回来；
+          // 常规同步仍采用「服务端值为基准并入本地独有项」，防止并发编辑互相覆盖。
+          const localValue = options.overwrite === true ? value : this.get(key, null)
+          const merged = options.overwrite === true
+            ? value
+            : (mergeArrays(payload?.data, localValue) ?? localValue)
           try {
             this.store.setItem(scopeKey(fid, key), JSON.stringify(merged))
             const nextMeta = this.readMeta(fid)
@@ -1263,6 +1268,34 @@ export class StorageManager {
    * 安全修复：仅拉取，不再执行 localOnly 自动上传。
    */
   async hydrate(force = false) {
+    // 并发 hydrate 共享同一在途请求，避免多个迟到 GET 交错覆盖本地缓存与版本 meta；
+    // 但若已有非强制请求在途而新调用要求 force=true（如家庭切换后强制拉新家庭），
+    // 必须等前者落定后再补一次强制拉取，绝不能把切换前的 GET 结果当作强制同步结果。
+    if (this.hydrateInFlight) {
+      if (force && !this.hydrateInFlightForce) {
+        return this.hydrateInFlight.then(() => this.hydrate(true))
+      }
+      return this.hydrateInFlight
+    }
+    this.hydrateInFlightForce = force
+    const task = this._hydrateImpl(force).finally(() => {
+      if (this.hydrateInFlight === task) {
+        this.hydrateInFlight = null
+        this.hydrateInFlightForce = false
+      }
+    })
+    this.hydrateInFlight = task
+    return task
+  }
+
+  /** 等待当前正在执行的 hydrate 完成（无在途 hydrate 时立即返回），供覆盖式导入先避让竞态 */
+  async whenHydrated() {
+    if (this.hydrateInFlight) {
+      try { await this.hydrateInFlight } catch { /* hydrate 内部已收敛为结果对象 */ }
+    }
+  }
+
+  async _hydrateImpl(force = false) {
     const token = this.token()
     const epoch = this.sessionEpoch
     // 【第三十七阶段】隔离阻断期间禁止任何家庭数据同步（含只读 hydrate）

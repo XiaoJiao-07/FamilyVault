@@ -86,7 +86,7 @@ async function openHistoryFirstAndPlay(page) {
   await page.keyboard.press('Escape').catch(() => {})
   await page.goto(`${BASE}/interview`, { waitUntil: 'domcontentloaded' })
   await page.locator('.interview-page').waitFor({ state: 'visible', timeout: 15000 })
-  await page.locator('.van-nav-bar__right').click()
+  await page.locator('[data-testid="interview-history"]').click()
   await page.locator('.history-panel').waitFor({ state: 'visible', timeout: 8000 })
   const cards = await page.locator('.history-card').count()
   await page.locator('.history-card').first().click()

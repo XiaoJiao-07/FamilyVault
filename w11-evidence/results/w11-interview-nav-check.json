@@ -1,0 +1,100 @@
+{
+  "stage": "W11-INTERVIEW-NAV-CHECK",
+  "testedSha": "",
+  "timestamp": "2026-12-31T00:35:10.302Z",
+  "total": 3,
+  "pass": 3,
+  "results": [
+    {
+      "id": "W11-NAV-LOCATORS-DESKTOP-AND-MOBILE",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "desktop": {
+          "back": {
+            "visible": true,
+            "rect": {
+              "x": 427,
+              "y": 109,
+              "w": 44,
+              "h": 44
+            },
+            "hitSelf": true
+          },
+          "hist": {
+            "visible": true,
+            "rect": {
+              "x": 1200,
+              "y": 113,
+              "w": 79,
+              "h": 36
+            },
+            "hitSelf": true
+          },
+          "vanNavVisible": 0,
+          "historyOpened": true,
+          "historyClosed": true
+        },
+        "mobile": {
+          "back": {
+            "visible": true,
+            "rect": {
+              "x": 18,
+              "y": 83,
+              "w": 44,
+              "h": 44
+            },
+            "hitSelf": true
+          },
+          "hist": {
+            "visible": true,
+            "rect": {
+              "x": 293,
+              "y": 87,
+              "w": 79,
+              "h": 36
+            },
+            "hitSelf": true
+          },
+          "vanNavVisible": 0,
+          "historyOpened": true,
+          "historyClosed": true
+        }
+      }
+    },
+    {
+      "id": "W11-NAV-HISTORY-PLAYBACK-AND-BACK-CLEAN",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "cards": 1,
+        "audioCount": 1,
+        "playResult": {
+          "found": true,
+          "paused": false,
+          "currentTime": 0.191123,
+          "src": true
+        },
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "W11-NAV-BACK-GUARD-NOT-WEAKENED",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "cleanBackOk": true,
+        "dialogVisible": true,
+        "pathnameOnDialog": "/interview",
+        "meOnDialog": 200,
+        "unsafeBeforeCancel": 1,
+        "afterCancel": {
+          "pathname": "/interview",
+          "meStatus": 200,
+          "unsafeVisible": true
+        },
+        "pageErrors": []
+      }
+    }
+  ]
+}

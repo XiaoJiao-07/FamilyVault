@@ -1,0 +1,74 @@
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-w10-exit-guard-UeBd3x\\.familyvault-instance.lock","pid":14832,"noncePrefix":"c15117fb","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节
+{"level":"info","scope":"single-instance-lock","event":"instance_lock_held","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-w10-exit-guard-UeBd3x\\.familyvault-instance.lock","pid":14832,"noncePrefix":"c15117fb","acquiredAt":"2026-12-31T00:35:11.492Z","recoveredStale":false}
+🚀 FamilyVault Server running on http://localhost:0
+📝 Environment: production
+{
+  "stage": "W10-EXIT-GUARD-CHECK",
+  "testedSha": "",
+  "distFlag": "VITE_YINGQIN_UI=1, VITE_YINGQIN_UI_ACCEPTANCE=1",
+  "timestamp": "2026-12-31T00:35:29.991Z",
+  "total": 3,
+  "pass": 3,
+  "results": [
+    {
+      "id": "W10-LOGOUT-MEMORY-UNSAFE",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "meBefore": 200,
+        "afterClickUrl": "http://127.0.0.1:65055/interview",
+        "dialogVisible": true,
+        "dialogText": "有原声尚未可靠保存\n有 1 段原声只暂存在本页内存，离开页面可能丢失。可先点「先去处理」，重试保存到本机或重新上传；若仍要离开，将只保留文字并丢弃这些原声。\n留在本页\n仅保留文字并离开",
+        "meAfterClickStatus": 200,
+        "unsafeRowAfterClick": 1,
+        "cancelResult": {
+          "url": "http://127.0.0.1:65055/interview",
+          "meStatus": 200,
+          "unsafeRowVisible": true
+        },
+        "confirmResult": {
+          "landedPath": "/login",
+          "tokenClearedLocally": true,
+          "oldTokenMeStatusAfterLogout": 401
+        },
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "W10-LOGOUT-UPLOAD-INFLIGHT",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "meBefore": 200,
+        "during": {
+          "pathname": "/interview",
+          "meStatus": 200,
+          "unsafeOrUploadingText": false
+        },
+        "afterRelease": {
+          "pathname": "/interview",
+          "meStatus": 200,
+          "toastOrBanner": []
+        },
+        "pageErrors": []
+      }
+    },
+    {
+      "id": "W10-SIDEBAR-NAV-UNSAFE",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "navCount": 1,
+        "dialogVisible": true,
+        "pathnameAfterCancel": "/interview",
+        "unsafeVisible": true,
+        "meStatus": 200,
+        "pageErrors": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "stage": "W11-IMPORT-RESTORE-VERIFY",
+  "timestamp": "2026-12-31T00:54:50.496Z",
+  "pass": true,
+  "detail": {
+    "beforeImportTitles": [
+      "导入后应消失B",
+      "备份原有传家宝A"
+    ],
+    "serverTitlesAfterFastImport": [
+      "备份原有传家宝A"
+    ],
+    "toastHasDone": true,
+    "toastHasPendingFail": false,
+    "toastMatches": [
+      "数据恢复完成"
+    ],
+    "uiHasA": true,
+    "uiHasB": false,
+    "uiSnippet": "全部\n菜谱\n手艺\n家训\n菜谱\n备份原有传家宝A\n导入恢复验证内容\n匿名\n2026/12/31",
+    "fastImportRestoredOnServerAndUi": true,
+    "pushFailureHonest": true
+  }
+}

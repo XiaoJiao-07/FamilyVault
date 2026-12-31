@@ -1,0 +1,19 @@
+PASS F01-LOGIN-HOME-SHELL (32225ms)
+PASS F02-ALBUM-FULL-LIFECYCLE (21141ms)
+PASS F03-INTERVIEW-DRAFT-AUDIO-SAVE (15264ms)
+PASS F04-STORIES-YEAR-EXPORT (4183ms)
+PASS F05-MEMORY-HUB-AND-MODULES (27599ms)
+PASS F06-ARCHIVE-SETTINGS-LOGOUT (7663ms)
+PASS F07-REGISTER-FAMILY-SWITCH-ARCHIVE (8194ms)
+PASS F08-CMD-RESTART-PERSISTENCE (22352ms)
+{"level":"info","scope":"single-instance-lock","event":"lock_acquired","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-w11-restore-nkAwN8\\.familyvault-instance.lock","pid":37656,"noncePrefix":"e933e336","recoveredStale":false,"previousOwner":null,"staleReason":null,"filesystem":{"type":"unverified","mountPoint":null,"supported":true,"verified":false,"reason":"platform-unverified"},"directorySyncOk":true}
+✅ 首次部署已完成：已创建初始管理员账号（凭证来自环境变量，不写入日志）
+🏠 已为 admin 创建家庭「家族管理员的家」（邀请码不写入日志）
+✅ Database initialized successfully
+ℹ️ 部署模式：单实例（SQLite/sql.js 单写者）；不支持多副本/多实例共享同一数据库，详见运行手册第 14 节
+{"level":"info","scope":"single-instance-lock","event":"instance_lock_held","lockDir":"C:\\Users\\16560\\AppData\\Local\\Temp\\fv-w11-restore-nkAwN8\\.familyvault-instance.lock","pid":37656,"noncePrefix":"e933e336","acquiredAt":"2026-12-31T01:01:22.897Z","recoveredStale":false}
+🚀 FamilyVault Server running on http://localhost:0
+📝 Environment: production
+PASS F09-ISOLATED-IMPORT-AND-MEDIA-RESTORE (12885ms)
+final 3290 health = 200
+SUMMARY 9/9

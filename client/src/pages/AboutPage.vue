@@ -556,6 +556,52 @@ const handleCloudBackup = async () => {
   }
 }
 
+/**
+ * 覆盖式备份恢复（JSON 导入与云端恢复共用，纯 script 逻辑，不涉及 UI 变更）：
+ * 1. 等待启动 hydrate 落定，避免迟到的 GET 覆盖刚写入的数据；
+ * 2. 恢复备份包含的键（overwrite 模式：遇 409 版本冲突也以备份为准，不做并集合并）；
+ * 3. 备份导出时不存在、导出后才新增的键（备份缺失键）一并重置为空值并上云，确保真正回到备份快照；
+ * 4. 显式检查 storage.push 返回的 r.ok（push 永不 reject），失败如实计入 failedCount，绝不误报完成。
+ */
+const applyBackupRestore = async (data) => {
+  const LOCAL_KEYS = ['welcome_shown', 'dark_mode', 'search_history', 'user_settings', 'current_user', 'interview_draft']
+  if (typeof storage.whenHydrated === 'function') await storage.whenHydrated()
+
+  const localBefore = storage.getAll ? storage.getAll() : {}
+  let remoteKeys = []
+  try {
+    const res = await dataAPI.getAll()
+    if (res?.success) remoteKeys = Object.keys(res.data || {})
+  } catch { /* 远端键列表读取失败不阻断本地恢复，已有键仍会逐一推送 */ }
+
+  const entries = Object.entries(data || {}).filter(([k]) => !LOCAL_KEYS.includes(k))
+  const inBackup = new Set(entries.map(([k]) => k))
+  const missingKeys = [...new Set([...Object.keys(localBefore), ...remoteKeys])]
+    .filter((k) => !LOCAL_KEYS.includes(k) && !inBackup.has(k))
+
+  storage.setAll(Object.fromEntries(entries))
+  for (const key of missingKeys) storage.remove(key)
+
+  const failedKeys = []
+  for (const [key, value] of entries) {
+    try {
+      const r = await storage.push(key, value, false, { overwrite: true })
+      if (!r || r.ok !== true) failedKeys.push(key)
+    } catch {
+      failedKeys.push(key)
+    }
+  }
+  for (const key of missingKeys) {
+    try {
+      const r = await storage.push(key, null, false, { overwrite: true })
+      if (!r || r.ok !== true) failedKeys.push(key)
+    } catch {
+      failedKeys.push(key)
+    }
+  }
+  return { failedCount: failedKeys.length, failedKeys }
+}
+
 const handleCloudRestore = async () => {
   if (cloudRestoring.value) return
   if (!(await ensureCloudAccount('云端恢复'))) return
@@ -571,14 +617,10 @@ const handleCloudRestore = async () => {
       title: '确认云端恢复',
       message: `将用云端备份覆盖当前 ${Object.keys(data).length} 类数据，建议先导出留档。`
     })
-    storage.setAll(data)
     showToast('已恢复，正在同步…')
-    const LOCAL_KEYS = ['welcome_shown', 'dark_mode', 'search_history', 'user_settings', 'current_user']
-    for (const [key, value] of Object.entries(data)) {
-      if (LOCAL_KEYS.includes(key)) continue
-      try { await storage.push(key, value) } catch { /* 单键失败不阻断 */ }
-    }
-    showToast('云端恢复完成')
+    const { failedCount } = await applyBackupRestore(data)
+    if (failedCount) showToast(`有 ${failedCount} 项数据尚未恢复完成，请稍后重试`)
+    else showToast('云端恢复完成')
   } catch (err) {
     if (err !== 'cancel') showToast('恢复失败：' + (err?.message || '请检查网络'))
   } finally {
@@ -605,16 +647,11 @@ const handleFileSelect = async (event) => {
     } catch {
       return
     }
-    storage.setAll(data)
+    // 先等待当前页面启动时仍在进行的 hydrate 落定，避免迟到的 GET 快照覆盖刚导入的数据
     showToast('已导入，正在同步到云端…')
-    // 立即逐键显式上云：不能等防抖，也不触发 hydrate——
-    // 否则 hydrate 会拉到云端旧数据，把刚导入的内容覆盖回空（导入竞态）
-    const LOCAL_KEYS = ['welcome_shown', 'dark_mode', 'search_history', 'user_settings', 'current_user']
-    for (const [key, value] of Object.entries(data)) {
-      if (LOCAL_KEYS.includes(key)) continue
-      try { await storage.push(key, value) } catch { /* 单键失败不阻断 */ }
-    }
-    showToast('数据恢复完成')
+    const { failedCount } = await applyBackupRestore(data)
+    if (failedCount) showToast(`有 ${failedCount} 项数据尚未恢复完成，请稍后重试`)
+    else showToast('数据恢复完成')
   } catch (err) {
     showToast('导入失败：' + (err?.message || '文件无效'))
   }
