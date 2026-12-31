@@ -313,6 +313,13 @@ test('W16 real interview original: consent, original bytes, repeat-safe upload, 
   assert.equal((await post(q,null)).status,401)
   assert.equal((await post('expectedFamilyId='+fid+'&recordingId='+id)).status,400)
   assert.equal((await post(q.replace('expectedFamilyId='+fid,'expectedFamilyId='+outside.fid))).status,409)
+  const slashForm=new FormData();slashForm.append('audio',file,file.name)
+  const slash=await fetch(base+'/api/upload/interview-audio/?recordingId='+id+'&consent=family-share-v1',{
+    method:'POST',headers:{Authorization:'Bearer '+owner.api.getToken()},body:slashForm})
+  assert.ok([400,404].includes(slash.status),'alternate route spelling must not bypass expected family')
+  const legacyForm=new FormData();legacyForm.append('audio',file,file.name)
+  const legacy=await fetch(base+'/api/upload/audio',{method:'POST',headers:{Authorization:'Bearer '+owner.api.getToken()},body:legacyForm})
+  assert.equal(legacy.status,400)
   const saved=await owner.api.saveInterviewAudio(fid,file,id,{consent:true})
   assert.equal(saved.transcriptionStatus,'not-requested')
   assert.equal(Object.hasOwn(saved,'transcription'),false)
