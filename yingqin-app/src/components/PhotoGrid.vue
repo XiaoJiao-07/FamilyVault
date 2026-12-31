@@ -202,8 +202,9 @@ async function batchMove() {
       for(const id of ids){
         if(disposed||openedScope!==store.draftScope)break
         const p=store.photo(id)
-        if(p?.albumIds?.includes(target)||await store.addPhotoToAlbum(id,target))ok++;else failed.push(id)
+        if(p?.albumIds?.includes(target)||await store.addPhotoToAlbum(id,target,{refresh:false}))ok++;else failed.push(id)
       }
+      if(openedScope===store.draftScope && ok){await store.refreshMedia();if(store.favoritePage&&openedScope===store.draftScope)await store.refreshFavorites()}
       if(!disposed&&openedScope===store.draftScope){
         store.say('已关联 '+ok+' 张（含原有）'+(failed.length?'，失败 '+failed.length+' 张，可重试':''))
         picked.value=new Set(failed);if(!failed.length)exitSelect()
