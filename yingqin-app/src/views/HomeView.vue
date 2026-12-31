@@ -11,8 +11,9 @@
     <div><b>{{store.family.name}} · {{store.coverPhoto.title}}</b>
     <span>家庭封面 · {{coverMeta}}</span></div>
     <div v-if="canManageCover" class="cover-actions">
-     <button class="edit" :disabled="coverBusy" @click="pickCover">更换封面</button>
-     <button class="edit" :disabled="coverBusy" @click="crop">调整裁剪</button>
+     <button v-if="real && store.homeCoverError" class="edit" :disabled="coverBusy" @click="store.refreshHomeCover()">刷新封面</button>
+     <button class="edit" :disabled="coverBusy || (real && !store.homeCoverReady)" @click="pickCover">更换封面</button>
+     <button class="edit" :disabled="coverBusy || (real && !store.homeCoverReady)" @click="crop">调整裁剪</button>
     </div>
    </figcaption>
   </figure>
