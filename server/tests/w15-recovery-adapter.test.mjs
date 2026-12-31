@@ -58,3 +58,25 @@ test('W15 favorites pagination is server-side, and stale or mismatched results f
   release(response({data:{mediaId:11,familyId:9,favorite:true}}))
   await assert.rejects(pending,{code:'stale-scope'})
 })
+
+const homeCoverFixture={familyId:9,version:'v1',position:80,cover:{mediaId:11,url:'/api/upload/test.png',title:'test'}}
+test('W15 independent home cover read and versioned crop write',async()=>{
+  const {api,calls}=await setup(()=>response({data:homeCoverFixture}))
+  assert.equal((await api.getFamilyHomeCover(9)).cover.mediaId,11)
+  assert.equal(calls[1].url,'/api/albums/home-cover?expectedFamilyId=9')
+  assert.equal((await api.setFamilyHomeCover(9,{mediaId:11,position:80,baseVersion:null})).position,80)
+  assert.equal(calls[2].options.method,'PUT')
+  assert.deepEqual(JSON.parse(calls[2].options.body),{expectedFamilyId:9,mediaId:11,position:80,baseVersion:null})
+})
+test('W15 home cover rejects foreign-family, invalid crop and revoked-session response',async()=>{
+  const foreign=await setup(()=>response({data:{...homeCoverFixture,familyId:8}}))
+  await assert.rejects(foreign.api.getFamilyHomeCover(9),{code:'stale-scope'})
+  const malformed=await setup(()=>response({data:{...homeCoverFixture,position:101}}))
+  await assert.rejects(malformed.api.getFamilyHomeCover(9),{status:409})
+  let release
+  const delayed=await setup(()=>new Promise(r=>release=r))
+  const pending=delayed.api.getFamilyHomeCover(9)
+  delayed.api.clearSession()
+  release(response({data:homeCoverFixture}))
+  await assert.rejects(pending,{code:'stale-scope'})
+})
