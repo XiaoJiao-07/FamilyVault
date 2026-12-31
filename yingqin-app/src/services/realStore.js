@@ -174,6 +174,7 @@ function blankState() {
     albums: [],
     mediaLoading: false, mediaError: '', mediaPage: 0, mediaRequest: 0,
     albumTotal: 0, photoTotal: 0,
+    homeCover: null, homeCoverVersion: null, homeCoverPos: 50, homeCoverReady: false, homeCoverLoading: false, homeCoverSaving: false, homeCoverError: '', homeCoverRequest: 0,
     favoritePhotos: [], favoritePage: 0, favoriteTotal: 0, favoriteRequest: 0, favoriteLoading: false, favoriteError: '', favoriteSaving: false,
     stories: [],
     capsules: [],
@@ -221,7 +222,8 @@ export const useRealStore = defineStore('yingqin-real', {
     photo: s => id => s.photos.find(p => p.id === id) || s.favoritePhotos.find(p=>p.id===id),
     member: s => id => s.members.find(m => m.id === id),
     album: s => id => s.albums.find(a => a.id === id),
-    coverPhoto: () => null,
+    coverPhoto: s => s.homeCover,
+    coverPosition: s => s.homeCoverPos,
     unread: () => 0,
     viewer: s => s.members.find(m => m.id === s.viewerId) || null,
     kinship: s => targetId => {
@@ -283,6 +285,7 @@ export const useRealStore = defineStore('yingqin-real', {
         this.interviewDraft = null
         this.albums = []
         this.photos = []
+        this.homeCover=null;this.homeCoverVersion=null;this.homeCoverPos=50;this.homeCoverReady=false;this.homeCoverLoading=false;this.homeCoverSaving=false;this.homeCoverError='';this.homeCoverRequest++
         this.favoritePhotos = []; this.favoritePage = 0; this.favoriteTotal = 0; this.favoriteRequest++; this.favoriteLoading = false; this.favoriteError = ''; this.favoriteSaving = false
         this.trash = []; this.trashPage = 0; this.trashTotal = 0; this.trashLoading = false; this.trashError = ''; this.trashRequest++
         this.mediaRequest++
@@ -420,6 +423,45 @@ export const useRealStore = defineStore('yingqin-real', {
     resetDemo() { this.notReal('重置体验数据') },
     async clearDemoData() { this.notReal('清除体验数据') },
     updatePhoto() { return this.notReal('照片编辑') },
+    applyHomeCover(data) {
+      this.homeCoverVersion=data.version
+      this.homeCoverPos=data.position
+      this.homeCover=data.cover?{id:'media-'+data.cover.mediaId,mediaId:data.cover.mediaId,src:data.cover.url,title:data.cover.title,date:String(data.cover.createdAt||'').slice(0,10),place:''}:null
+      this.homeCoverReady=true;this.homeCoverError=''
+    },
+    async refreshHomeCover() {
+      const scope=this.draftScope
+      if(!scope||this.homeCoverSaving)return false
+      const seq=++this.homeCoverRequest
+      this.homeCoverLoading=true;this.homeCoverError=''
+      try {
+        const data=await getRealClient().getFamilyHomeCover(this.realIdentity.family.id)
+        if(this.draftScope!==scope||this.homeCoverRequest!==seq)return false
+        this.applyHomeCover(data)
+        return true
+      }catch(error){
+        if(this.draftScope===scope&&this.homeCoverRequest===seq){this.homeCoverReady=false;this.homeCover=null;this.homeCoverError=error?.message||'家庭封面读取失败'}
+        return false
+      }finally{if(this.draftScope===scope&&this.homeCoverRequest===seq)this.homeCoverLoading=false}
+    },
+    async saveHomeCover(mediaId,position,baseVersion) {
+      const scope=this.draftScope
+      if(!scope||this.user.familyRole!=='owner'||!this.homeCoverReady||this.homeCoverSaving)return false
+      this.homeCoverSaving=true;this.homeCoverRequest++;this.homeCoverLoading=false
+      try{
+        const data=await getRealClient().setFamilyHomeCover(this.realIdentity.family.id,{mediaId,position,baseVersion})
+        if(this.draftScope!==scope)return false
+        this.applyHomeCover(data)
+        return true
+      }catch(error){
+        if(this.draftScope===scope&&!isStaleScopeError(error)){
+          this.homeCoverReady=false
+          this.homeCoverError=error?.message||'保存失败，请刷新'
+          this.say(this.homeCoverError)
+        }
+        return false
+      }finally{if(this.draftScope===scope)this.homeCoverSaving=false}
+    },
     async refreshMedia({ more = false } = {}) {
       const scope = this.draftScope
       const familyId = this.realIdentity?.family?.id
@@ -432,7 +474,8 @@ export const useRealStore = defineStore('yingqin-real', {
         const api = getRealClient()
         const [albums, photos] = await Promise.all([
           api.listSharedAlbums(familyId, { page }),
-          api.listSharedPhotos(familyId, { page })
+          api.listSharedPhotos(familyId, { page }),
+          more ? Promise.resolve(false) : this.refreshHomeCover()
         ])
         if (this.draftScope !== scope || this.mediaRequest !== seq) return false
         const a = albums.items.map(mapSharedAlbum)
