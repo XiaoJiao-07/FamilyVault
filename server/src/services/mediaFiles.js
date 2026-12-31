@@ -88,6 +88,19 @@ export function registerMediaFilePersisted(db, params = {}, options = {}) {
         return { ok: false, status: 409, body: { success: false, reason: 'family-scope-changed', message: '当前家庭已切换，请刷新后重试' } }
       }
     }
+    // W16: one client recording ID maps to one original within the authenticated uploader/family.
+    if(params.interviewRecordingId){
+      const previous=queryOne(db,`SELECT * FROM media_files WHERE family_id=? AND uploaded_by=? AND kind='audio'
+        AND original_name LIKE ? LIMIT 1`,[familyId,userId,'yingqin-interview-'+params.interviewRecordingId+'.%'])
+      if(previous){
+        if(previous.sha256!==sha256||Number(previous.size)!==Number(params.size)){
+          return {ok:false,status:409,body:{success:false,reason:'recording-id-conflict',message:'录音编号已用于其他原声'}}
+        }
+        return {ok:true,status:200,reused:true,data:{id:Number(previous.id),filename:previous.filename,
+          originalName:previous.original_name,mimeType:previous.mime_type,size:Number(previous.size),
+          kind:'audio',familyId,sha256}}
+      }
+    }
     if (queryOne(db, 'SELECT id FROM media_files WHERE filename = ?', [filename])) {
       return { ok: false, status: 409, body: { success: false, message: '媒体文件已存在' } }
     }
