@@ -737,6 +737,23 @@ export function createRealApiAdapter({
     return data
   }
 
+  function validateHomeCover(data,familyId) {
+    assertAlbumFamily(data,familyId)
+    if(!(data.version===null||typeof data.version==='string')||!Number.isInteger(data.position)||data.position<0||data.position>100||
+      !(data.cover===null||(Number.isSafeInteger(data.cover?.mediaId)&&data.cover.mediaId>0&&typeof data.cover.url==='string')))throw new RealApiError('首页封面响应无效',{status:409})
+    return data
+  }
+  async function getFamilyHomeCover(familyId) {
+    const expectedFamilyId=expectedAlbumFamily(familyId)
+    const payload=await request('/api/albums/home-cover',{query:{expectedFamilyId}})
+    return validateHomeCover(payload.data,expectedFamilyId)
+  }
+  async function setFamilyHomeCover(familyId,{mediaId,position,baseVersion}) {
+    const expectedFamilyId=expectedAlbumFamily(familyId)
+    const payload=await request('/api/albums/home-cover',{method:'PUT',body:{expectedFamilyId,mediaId:mediaId===null?null:positiveAlbumId(mediaId),position,baseVersion}})
+    return validateHomeCover(payload.data,expectedFamilyId)
+  }
+
   async function createSharedAlbum(familyId, { name, description = '' }) {
     const expectedFamilyId = expectedAlbumFamily(familyId)
     const payload = await request('/api/albums', { method: 'POST', body: { name, description, expectedFamilyId } })
@@ -897,6 +914,8 @@ export function createRealApiAdapter({
     listSharedAlbums,
     listSharedPhotos,
     setSharedPhotoFavorite,
+    getFamilyHomeCover,
+    setFamilyHomeCover,
     createSharedAlbum,
     updateSharedAlbum,
     uploadSharedImage,
