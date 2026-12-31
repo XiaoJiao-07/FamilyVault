@@ -522,19 +522,21 @@ export const useRealStore = defineStore('yingqin-real', {
       if (this.draftScope !== scope) throw Object.assign(new Error('家庭已切换'), { code: 'stale-scope' })
       return id
     },
-    async mediaMutation(action) {
+    async mediaMutation(action,{refresh=true}={}) {
       const scope = this.draftScope
       if (!scope) return false
       try {
         await action(getRealClient(), this.realIdentity.family.id)
         if (this.draftScope !== scope) return false
+        if(!refresh)return true
         const refreshed = await this.refreshMedia()
+        if(this.draftScope===scope && this.favoritePage)await this.refreshFavorites()
         if (this.draftScope !== scope) return false
         if (!refreshed) this.say('操作已保存，列表刷新失败，请手动刷新')
         return true
       } catch (error) {
         if (this.draftScope !== scope || isStaleScopeError(error)) return false
-        if (error?.status === 409) await this.refreshMedia()
+        if (refresh && error?.status === 409) await this.refreshMedia()
         if (this.draftScope === scope) this.say(error?.message || '操作失败，请重试')
         return false
       }
@@ -543,10 +545,10 @@ export const useRealStore = defineStore('yingqin-real', {
       if (this.user.familyRole !== 'owner' || !this.album(id) || !Number.isSafeInteger(baseVersion)) return false
       return this.mediaMutation((api,fid)=>api.deleteSharedAlbum(fid,id,baseVersion))
     },
-    async addPhotoToAlbum(photoId, albumId) {
+    async addPhotoToAlbum(photoId, albumId, options = {}) {
       const p = this.photo(photoId)
       if (!p || !this.album(albumId) || p.albumIds.includes(String(albumId))) return false
-      return this.mediaMutation((api,fid)=>api.attachSharedImage(fid,albumId,p.mediaId))
+      return this.mediaMutation((api,fid)=>api.attachSharedImage(fid,albumId,p.mediaId),options)
     },
     async removePhotoFromAlbum(photoId, albumId, baseVersion) {
       const p = this.photo(photoId)
