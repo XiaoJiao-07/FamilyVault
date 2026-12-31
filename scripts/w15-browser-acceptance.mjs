@@ -188,10 +188,22 @@ try{
   assert.deepEqual(isolation,{otherAccount:null,otherFamily:null,otherUsername:null,overwriteRejected:true,storageRejected:true,wrongDelete:false,kept:true,bytes:[1,2,3],deleted:true})
   record('real IndexedDB scoped read, no overwrite, conditional cleanup and failure rejection')
   stage='W17 stopped interview audio recovery'
+  // Real account registration creates a household, not necessarily a person profile.
+  // Explicitly create a synthetic interviewee in the owner family and select that profile.
+  const intervieweeName='W17 合成测试受访者'
+  const personResponse=await fetch(api.base+'/api/yingqin/persons',{
+    method:'POST',headers:api.jsonHeaders(owner.token),
+    body:JSON.stringify({displayName:intervieweeName,gender:'male',birthDate:'1972-04-10'})
+  })
+  assert.equal(personResponse.status,201,'synthetic interviewee creation')
+  const person=(await personResponse.json()).data
+  assert.ok(person?.id,'real person identity required')
   // Chromium supplies synthetic audio, never a person's microphone.
   await desktop.context().grantPermissions(['microphone'],{origin:web.base})
   await open(desktop,'/ai/interview')
+  await desktop.getByRole('heading',{name:intervieweeName,exact:true}).click()
   await desktop.getByRole('button',{name:'开始采访',exact:true}).click()
+  await expectVisible(desktop.getByRole('heading',{name:new RegExp('正在采访 '+intervieweeName)}))
   const consent=desktop.getByRole('checkbox',{name:/受访者同意录音/})
   await consent.check()
   await desktop.getByRole('button',{name:'开始真实录音'}).click()
@@ -239,6 +251,10 @@ try{
   record('no uncaught browser page errors')
   console.log(JSON.stringify({status:'PASS',steps,errors},null,2))
 }catch(error){
+  // Preserve only synthetic interview test UI for diagnosis; never capture real data.
+  if(stage.startsWith('W17')&&contexts[0]?.pages()[0]){
+    await capture(contexts[0].pages()[0],'w17-failed-stage').catch(()=>{})
+  }
   console.error(JSON.stringify({status:'FAIL',stage,steps,errors,message:error.message},null,2))
   process.exitCode=1
 }finally{
