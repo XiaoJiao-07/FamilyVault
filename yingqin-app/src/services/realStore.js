@@ -185,6 +185,7 @@ function blankState() {
     notifications: [],
     interviews: [],
     trash: [],
+    trashPage: 0, trashTotal: 0, trashLoading: false, trashError: '', trashRequest: 0,
     activity: [],
     interviewDraft: null,
     settings: { theme: 'light', fontSize: 'standard', elder: false, lang: 'zh', notify: true, aiAssist: true },
@@ -281,6 +282,7 @@ export const useRealStore = defineStore('yingqin-real', {
         this.interviewDraft = null
         this.albums = []
         this.photos = []
+        this.trash = []; this.trashPage = 0; this.trashTotal = 0; this.trashLoading = false; this.trashError = ''; this.trashRequest++
         this.mediaRequest++
         this.mediaPage = 0
         this.albumTotal = 0
@@ -518,10 +520,72 @@ export const useRealStore = defineStore('yingqin-real', {
       if (this.draftScope !== scope) throw Object.assign(new Error('家庭已切换'), { code: 'stale-scope' })
       return id
     },
-    deleteAlbum() { return this.notReal('相册删除') },
+    async mediaMutation(action) {
+      const scope = this.draftScope
+      if (!scope) return false
+      try {
+        await action(getRealClient(), this.realIdentity.family.id)
+        if (this.draftScope !== scope) return false
+        const refreshed = await this.refreshMedia()
+        if (this.draftScope !== scope) return false
+        if (!refreshed) this.say('操作已保存，列表刷新失败，请手动刷新')
+        return true
+      } catch (error) {
+        if (this.draftScope !== scope || isStaleScopeError(error)) return false
+        if (error?.status === 409) await this.refreshMedia()
+        if (this.draftScope === scope) this.say(error?.message || '操作失败，请重试')
+        return false
+      }
+    },
+    async deleteAlbum(id, baseVersion) {
+      if (this.user.familyRole !== 'owner' || !this.album(id) || !Number.isSafeInteger(baseVersion)) return false
+      return this.mediaMutation((api,fid)=>api.deleteSharedAlbum(fid,id,baseVersion))
+    },
+    async addPhotoToAlbum(photoId, albumId) {
+      const p = this.photo(photoId)
+      if (!p || !this.album(albumId) || p.albumIds.includes(String(albumId))) return false
+      return this.mediaMutation((api,fid)=>api.attachSharedImage(fid,albumId,p.mediaId))
+    },
+    async removePhotoFromAlbum(photoId, albumId, baseVersion) {
+      const p = this.photo(photoId)
+      const link = p?.albumLinks?.find(a=>String(a.albumId)===String(albumId))
+      if (!link || !Number.isSafeInteger(baseVersion)) return false
+      if (this.user.familyRole !== 'owner' && Number(link.uploadedBy?.id) !== Number(this.realIdentity?.account?.id)) return false
+      return this.mediaMutation((api,fid)=>api.removeSharedPhoto(fid,albumId,link.itemId,baseVersion))
+    },
+    async refreshTrash({more=false}={}) {
+      const scope = this.draftScope
+      if (!scope || (more && (this.trashLoading || this.trash.length >= this.trashTotal))) return false
+      const page = more ? this.trashPage + 1 : 1, seq = ++this.trashRequest
+      this.trashLoading = true; this.trashError = ''
+      try {
+        const data = await getRealClient().listSharedTrash(this.realIdentity.family.id,{page})
+        if (this.draftScope !== scope || this.trashRequest !== seq) return false
+        const rows = [
+          ...data.albums.map(a=>({id:'album-'+a.id, kind:'相册', title:a.name, deletedAt:a.deletedAt, albumId:a.id, itemId:null})),
+          ...data.items.map(p=>({id:'item-'+p.id, kind:'相册照片关联', title:p.media?.originalName||'照片', deletedAt:p.deletedAt, albumId:p.albumId, itemId:p.id}))
+        ]
+        this.trash = more ? mergeById(this.trash,rows) : rows
+        this.trashPage = page
+        this.trashTotal = Number(data.pagination?.albumTotal||0)+Number(data.pagination?.itemTotal||0)
+        return true
+      } catch(error) {
+        if(this.draftScope===scope && this.trashRequest===seq && !isStaleScopeError(error)) this.trashError=error?.message||'回收站读取失败'
+        return false
+      } finally {
+        if(this.draftScope===scope && this.trashRequest===seq) this.trashLoading=false
+      }
+    },
     addPhoto() { return this.notReal('照片上传') },
     deletePhoto() { return this.notReal('照片删除') },
-    restoreTrash() { return this.notReal('回收站恢复') },
+    async restoreTrash(id) {
+      const scope = this.draftScope, row = this.trash.find(t=>t.id===id)
+      if (!row || !scope || (row.itemId==null && this.user.familyRole!=='owner')) return false
+      const ok = await this.mediaMutation((api,fid)=>api.restoreSharedTrash(fid,row.albumId,row.itemId))
+      if (this.draftScope !== scope) return false
+      if(ok) await this.refreshTrash()
+      return ok && this.draftScope===scope
+    },
     purgeTrash() { return this.notReal('回收站清理') },
     toggleFav() { return this.notReal('收藏') },
     addStory() { return this.notReal('故事保存') },
