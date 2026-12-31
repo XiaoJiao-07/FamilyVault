@@ -2,6 +2,7 @@
  * 数据库表结构（单一来源）
  * 生产初始化与内存测试共用，避免测试用「简化 schema」掩盖真实外键问题。
  */
+import { migrateLegacyKinshipData } from '../services/kinship/migration.js'
 /**
  * 登录会话表（第二十阶段）：媒体签名链接绑定会话，支持退出登录/会话失效后立即撤销。
  * - id 为会话令牌（sid）的 SHA-256 摘要，数据库泄露也无法直接还原 URL 中的 sid；
@@ -83,6 +84,105 @@ export const ALBUM_SCHEMA_SQL = `
     );
     CREATE INDEX IF NOT EXISTS idx_album_items_album ON family_album_items(album_id, deleted_at, captured_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_album_items_family ON family_album_items(family_id, deleted_at, uploaded_by);
+  `
+
+/**
+ * W13（Schema v5）身份与亲属关系模型增量表（纯新增，不修改/不删除既有表或既有数据）：
+ * - persons：家庭人物档案（姓名/性别/出生日期等独立字段，不混用账号昵称）；
+ * - person_account_links：人物与登录账户关联（family_id + user_id 唯一；link_status = unconfirmed/confirmed，
+ *   未经本人确认绝不作为称谓计算观察者）；
+ * - person_relationships：人物之间关系（parent/adoptive_parent/step_parent/spouse/sibling），家庭作用域复合外键；
+ * - personal_aliases：当前用户对某个人物的私人称呼（按 family_id + owner_user_id 隔离，仅本人可见）；
+ * - kinship_migration_audit：旧图谱数据迁移审计（只记录计数/跳过原因，不含敏感凭证）。
+ */
+export const KINSHIP_SCHEMA_SQL = `
+    CREATE TABLE IF NOT EXISTS persons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      family_id INTEGER NOT NULL,
+      display_name TEXT NOT NULL,
+      gender TEXT CHECK (gender IS NULL OR gender IN ('male', 'female')),
+      birth_date TEXT,
+      death_date TEXT,
+      is_deceased INTEGER NOT NULL DEFAULT 0,
+      hometown TEXT,
+      occupation TEXT,
+      bio TEXT,
+      avatar TEXT,
+      legacy_member_id TEXT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (family_id, legacy_member_id),
+      UNIQUE (id, family_id),
+      FOREIGN KEY (family_id) REFERENCES families(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_persons_family ON persons(family_id);
+
+    CREATE TABLE IF NOT EXISTS person_account_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      family_id INTEGER NOT NULL,
+      person_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      link_status TEXT NOT NULL DEFAULT 'unconfirmed' CHECK (link_status IN ('unconfirmed', 'confirmed')),
+      source TEXT NOT NULL DEFAULT 'manual',
+      linked_by INTEGER,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      linked_at DATETIME,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (family_id, person_id, user_id),
+      UNIQUE (family_id, user_id),
+      FOREIGN KEY (family_id) REFERENCES families(id),
+      FOREIGN KEY (person_id, family_id) REFERENCES persons(id, family_id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (linked_by) REFERENCES users(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_person_links_person ON person_account_links(person_id);
+    CREATE INDEX IF NOT EXISTS idx_person_links_user ON person_account_links(family_id, user_id);
+    -- 同一家庭同一人物最多只能被一个账号 confirmed 认领（未确认的旧数据关联不受此约束）
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_person_links_one_confirmed
+      ON person_account_links(family_id, person_id) WHERE link_status = 'confirmed';
+
+    CREATE TABLE IF NOT EXISTS person_relationships (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      family_id INTEGER NOT NULL,
+      from_person_id INTEGER NOT NULL,
+      to_person_id INTEGER NOT NULL,
+      relation_type TEXT NOT NULL CHECK (relation_type IN ('parent', 'adoptive_parent', 'step_parent', 'spouse', 'sibling')),
+      status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'pending')),
+      source TEXT NOT NULL DEFAULT 'manual',
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (family_id, from_person_id, to_person_id, relation_type),
+      CHECK (from_person_id <> to_person_id),
+      FOREIGN KEY (family_id) REFERENCES families(id),
+      FOREIGN KEY (from_person_id, family_id) REFERENCES persons(id, family_id) ON DELETE CASCADE,
+      FOREIGN KEY (to_person_id, family_id) REFERENCES persons(id, family_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_person_rels_family ON person_relationships(family_id);
+
+    CREATE TABLE IF NOT EXISTS personal_aliases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      family_id INTEGER NOT NULL,
+      owner_user_id INTEGER NOT NULL,
+      target_person_id INTEGER NOT NULL,
+      alias TEXT NOT NULL,
+      locale TEXT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (family_id, owner_user_id, target_person_id),
+      FOREIGN KEY (family_id) REFERENCES families(id),
+      FOREIGN KEY (owner_user_id) REFERENCES users(id),
+      FOREIGN KEY (target_person_id, family_id) REFERENCES persons(id, family_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_personal_aliases_owner ON personal_aliases(family_id, owner_user_id);
+
+    CREATE TABLE IF NOT EXISTS kinship_migration_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      family_id INTEGER NOT NULL,
+      action TEXT NOT NULL,
+      detail TEXT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_kinship_migration_audit_family ON kinship_migration_audit(family_id);
   `
 
 export const SCHEMA_SQL = `
@@ -302,7 +402,7 @@ export const SCHEMA_SQL = `
     CREATE INDEX IF NOT EXISTS idx_memberships_user ON family_memberships(user_id);
     CREATE INDEX IF NOT EXISTS idx_family_data_family ON family_data(family_id);
     CREATE INDEX IF NOT EXISTS idx_media_family ON media_files(family_id);
-  ` + AUTH_SESSIONS_SQL + ALBUM_SCHEMA_SQL
+  ` + AUTH_SESSIONS_SQL + ALBUM_SCHEMA_SQL + KINSHIP_SCHEMA_SQL
 
 /**
  * 数据库 Schema 版本与迁移机制（第十一阶段）：
@@ -311,13 +411,15 @@ export const SCHEMA_SQL = `
  * - 版本 2：补全 media_files.sha256 列与 family_join_archives 表（纯增量、可重复执行）；
  * - 版本 3（第二十阶段）：新增 auth_sessions 表与索引，支持会话绑定的媒体授权撤销（纯增量、可重复执行）；
  * - 版本 4（第四十九阶段）：新增 family_albums / family_album_items 家庭共享相册表与索引（纯增量、可重复执行）；
+ * - 版本 5（W13）：新增身份与亲属关系模型表（persons/person_account_links/person_relationships/personal_aliases/
+ *   kinship_migration_audit），并只读扫描既有 family_data 的旧图谱数据派生迁移（不改旧数据；可回滚）；
  * - 所有建表 + 迁移 + 版本号更新在同一 SQLite 事务内完成，任一步失败整体 ROLLBACK，
  *   内存数据库回到迁移前状态；启动流程在 applySchema 成功前不会保存数据库文件，
  *   因此不会产生「半完成数据库」覆盖原文件；
  * - 已处于目标版本时不重复执行迁移；若数据库版本高于当前代码支持版本（降级场景）
  *   直接拒绝启动，要求使用快照/升级后的版本恢复，避免旧代码误写新结构。
  */
-export const CURRENT_SCHEMA_VERSION = 4
+export const CURRENT_SCHEMA_VERSION = 5
 export const BASELINE_SCHEMA_VERSION = 1
 
 const SCHEMA_MIGRATIONS_TABLE_SQL = `
@@ -395,6 +497,16 @@ export function applyAlbumSchemaMigration(database) {
   database.run(ALBUM_SCHEMA_SQL)
 }
 
+/**
+ * 版本 5 增量迁移（幂等）：新增 W13 身份与亲属关系模型表，并把旧 family_data 的只读旧图谱数据
+ * 迁移为 persons / person_relationships / unconfirmed person_account_links（不改动旧数据）。
+ * 注意：该函数本身不做事务控制；正式启动迁移由 applySchema() 在事务中调用。
+ */
+export function applyKinshipSchemaMigration(database) {
+  database.run(KINSHIP_SCHEMA_SQL)
+  return migrateLegacyKinshipData(database)
+}
+
 export const SCHEMA_MIGRATIONS = [
   {
     version: 2,
@@ -415,6 +527,13 @@ export const SCHEMA_MIGRATIONS = [
     description: '新增 family_albums / family_album_items 家庭共享相册表与索引（纯增量、幂等）',
     up(database) {
       applyAlbumSchemaMigration(database)
+    }
+  },
+  {
+    version: 5,
+    description: '新增 W13 身份与亲属关系模型表并只读迁移旧图谱数据（纯新增、可回滚）',
+    up(database) {
+      applyKinshipSchemaMigration(database)
     }
   }
 ]

@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { seedState } from './data.js'
 import { kinshipLabel, kinshipSub, customKey } from './lib/kinship.js'
+import { getActiveMode } from './services/realMode.js'
+import { useRealStore } from './services/realStore.js'
 const KEY = 'yingqin-m12-demo-v1'
 function load() {
   try {
@@ -29,7 +31,7 @@ function load() {
 }
 let uid = 1000
 export const nid = p => p + (++uid) + Date.now().toString(36)
-export const useStore = defineStore('yingqin', {
+const useDemoStore = defineStore('yingqin', {
   state: () => ({ ...load(), toast: '', modal: null }),
   getters: {
     photo: s => id => s.photos.find(p => p.id === id),
@@ -43,8 +45,14 @@ export const useStore = defineStore('yingqin', {
     kinshipSub: s => target => kinshipSub({ members: s.members, viewerId: s.viewerId, target, mode: s.kinshipMode, customNames: s.customNames }),
   },
   actions: {
+    // 存储操作必须明确返回成败：调用方（如采访草稿退出）据此决定是否提示成功/允许退出
     save() {
-      try { localStorage.setItem(KEY, JSON.stringify({ ...this.$state, toast: '', modal: null })) } catch (e) { /* 存储不可用时界面仍可用 */ }
+      try {
+        localStorage.setItem(KEY, JSON.stringify({ ...this.$state, toast: '', modal: null }))
+        return true
+      } catch (e) {
+        return false
+      }
     },
     say(t) { this.toast = t; setTimeout(() => { if (this.toast === t) this.toast = '' }, 2600) },
     ask(modal) { this.modal = modal },
@@ -75,7 +83,14 @@ export const useStore = defineStore('yingqin', {
       const p = this.photo(id); if (!p) return null
       Object.assign(p, patch); this.save(); return p
     },
-    setInterviewDraft(draft) { this.interviewDraft = draft; this.save() },
+    setInterviewDraft(draft) {
+      const previous = this.interviewDraft
+      this.interviewDraft = draft
+      if (this.save()) return true
+      // 写入失败时回滚内存中的草稿变更，避免界面误以为已保存成功
+      this.interviewDraft = previous
+      return false
+    },
     addAlbum(name, desc, visibility) {
       const a = { id: nid('a'), name, desc: desc || '', cover: this.photos[0]?.id, visibility: visibility || '全家可见' }
       this.albums.unshift(a); this.save(); return a
@@ -108,7 +123,11 @@ export const useStore = defineStore('yingqin', {
     purgeTrash(id) { this.trash = this.trash.filter(t => t.id !== id); this.save() },
     toggleFav(id) { const p = this.photo(id); if (p) { p.fav = !p.fav; this.save() } },
     addMember(m) { this.members.push(m); this.save(); return m },
-    addStory(s) { this.stories.unshift(s); this.save(); return s },
+    addStory(s) {
+      this.stories.unshift(s)
+      if (!this.save()) { this.stories = this.stories.filter(x => x.id !== s.id); return null }
+      return s
+    },
     addCapsule(c) { this.capsules.unshift(c); this.save(); return c },
     setViewer(id) { if (this.member(id)) { this.viewerId = id; this.save() } },
     setKinshipMode(mode) { this.kinshipMode = mode === 'custom' ? 'custom' : 'system'; this.save() },
@@ -120,9 +139,19 @@ export const useStore = defineStore('yingqin', {
     },
     addArchive(a) { this.archives.unshift(a); this.save(); return a },
     addPlace(p) { this.places.push(p); this.save(); return p },
-    addInterview(i) { this.interviews.unshift(i); this.save(); return i },
+    addInterview(i) {
+      this.interviews.unshift(i)
+      if (!this.save()) { this.interviews = this.interviews.filter(x => x.id !== i.id); return null }
+      return i
+    },
     addAiChat(c) { this.aiChats.unshift(c); this.save(); return c },
     updateAiChat(id, patch) { const c=this.aiChats.find(x=>x.id===id); if(c){Object.assign(c,patch); this.save()} return c },
     deleteAiChat(id) { this.aiChats=this.aiChats.filter(x=>x.id!==id); this.save() },
   },
 })
+
+/** W14 模式路由：体验模式返回 Muse Mock store；真实模式返回独立真实 store（数据源隔离） */
+export function useStore(...args) {
+  return getActiveMode() === 'real' ? useRealStore(...args) : useDemoStore(...args)
+}
+export { useDemoStore }

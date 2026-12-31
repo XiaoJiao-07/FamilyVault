@@ -1,0 +1,71 @@
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/16560/WorkBuddy/2026-12-26-16-02-12/FamilyVault-w14-integration/yingqin-app[39m
+
+ [32m✓[39m tests/w13-real-api-scope.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m tests/w13-real-api.test.mjs [2m([22m[2m12 tests[22m[2m)[22m[32m 27[2mms[22m[39m
+ [32m✓[39m tests/m123.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+[90mstderr[2m | tests/w14-interview-reliability.test.mjs[2m > [22m[2mW14 采访草稿保存可靠性[2m > [22m[2m存储空间不足：保存失败不得提示成功或退出，必须保留编辑内容
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+ [32m✓[39m tests/w14-real-mode.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[32m 67[2mms[22m[39m
+[90mstderr[2m | tests/w14-interview-reliability.test.mjs[2m > [22m[2mW14 采访草稿保存可靠性[2m > [22m[2m存储不可用：写入异常同样阻断退出且不丢失内容
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/m13.test.mjs[2m > [22m[2mM13 AI 采访退出机制[2m > [22m[2m准备阶段可返回上一层；进行阶段有继续/暂停/保存退出/放弃退出
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/w14-interview-reliability.test.mjs[2m > [22m[2mW14 采访草稿保存可靠性[2m > [22m[2m保存失败后重试：恢复存储后再次保存成功并退出
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/m13.test.mjs[2m > [22m[2mM13 AI 采访退出机制[2m > [22m[2m保存草稿并退出回到 AI 页且草稿保留；放弃需二次确认并清除
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/w14-interview-reliability.test.mjs[2m > [22m[2mW14 采访草稿保存可靠性[2m > [22m[2m保存成功后退出：草稿落盘且可恢复
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/m13.test.mjs[2m > [22m[2mM13 AI 采访退出机制[2m > [22m[2m保存草稿并退出回到 AI 页且草稿保留；放弃需二次确认并清除
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/w14-interview-reliability.test.mjs[2m > [22m[2mW14 采访草稿保存可靠性[2m > [22m[2m保存成功后退出：草稿落盘且可恢复
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/m13.test.mjs[2m > [22m[2mM13 AI 采访退出机制[2m > [22m[2m完成阶段有查看故事/完成并返回/历史/再采访；历史可返回
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/w14-interview-reliability.test.mjs[2m > [22m[2mW14 采访草稿保存可靠性[2m > [22m[2m录音过程中请求退出：暂停并保存录音进度，不调用 cancelRec 丢弃当前录音
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/w14-interview-reliability.test.mjs[2m > [22m[2mW14 采访草稿保存可靠性[2m > [22m[2m录音过程中请求退出：暂停并保存录音进度，不调用 cancelRec 丢弃当前录音
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/w14-interview-reliability.test.mjs[2m > [22m[2mW14 采访草稿保存可靠性[2m > [22m[2m生成故事失败后恢复：整理失败与保存失败均保留内容且可重试
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+ [32m✓[39m tests/w14-interview-reliability.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[32m 261[2mms[22m[39m
+[90mstderr[2m | tests/m124.test.mjs[2m > [22m[2mM12.4 新用户无内容与其他页面固定下标[2m > [22m[2m成员为空时 AI 采访不使用幽灵默认成员，草稿为空可进入
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+ [32m✓[39m tests/m124.test.mjs [2m([22m[2m17 tests[22m[2m)[22m[33m 326[2mms[22m[39m
+[90mstderr[2m | tests/m12.test.mjs[2m > [22m[2m表单与联动（消除表面交互）[2m > [22m[2mAI 采访可走完并生成故事、草稿可恢复
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+ [32m✓[39m tests/m12.test.mjs [2m([22m[2m14 tests[22m[2m)[22m[33m 431[2mms[22m[39m
+   [33m[2m✓[22m[39m 种子数据与路由[2m > [22m全部路由可切换且渲染非空 [33m 311[2mms[22m[39m
+ [32m✓[39m tests/m13.test.mjs [2m([22m[2m13 tests[22m[2m)[22m[33m 636[2mms[22m[39m
+   [33m[2m✓[22m[39m M13 家族图谱拖动与工具栏[2m > [22m拖动画布后不误触人物详情，单击仍可选人 [33m 348[2mms[22m[39m
+[90mstderr[2m | tests/m122.test.mjs[2m > [22m[2mM12.2 AI 采访完整流程与草稿刷新恢复[2m > [22m[2m开始采访→回答→整理→手动编辑标题正文→刷新恢复整理页→保存→家庭故事可见
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+[90mstderr[2m | tests/m122.test.mjs[2m > [22m[2mM12.2 AI 采访完整流程与草稿刷新恢复[2m > [22m[2m开始采访→回答→整理→手动编辑标题正文→刷新恢复整理页→保存→家庭故事可见
+[22m[39m[Vue Router warn]: No active route record was found when calling `onBeforeRouteLeave()`. Make sure you call this function inside a component child of <router-view>. Maybe you called it inside of App.vue?
+
+ [32m✓[39m tests/m122.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[33m 1940[2mms[22m[39m
+   [33m[2m✓[22m[39m M12.2 二级侧边栏[2m > [22mYingqin AI 新建对话、发送消息得到模拟回复并持久化、删除会话 [33m 672[2mms[22m[39m
+   [33m[2m✓[22m[39m M12.2 AI 采访完整流程与草稿刷新恢复[2m > [22m开始采访→回答→整理→手动编辑标题正文→刷新恢复整理页→保存→家庭故事可见 [33m 828[2mms[22m[39m
+   [33m[2m✓[22m[39m M12.2 其他完整流程[2m > [22m真实模拟文件选择上传：选文件后照片入相册且 Blob 存 IndexedDB [33m 313[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m9 passed[39m[22m[90m (9)[39m
+[2m      Tests [22m [1m[32m89 passed[39m[22m[90m (89)[39m
+[2m   Start at [22m 12:09:26
+[2m   Duration [22m 5.18s[2m (transform 912ms, setup 0ms, collect 8.60s, tests 3.72s, environment 10.78s, prepare 1.81s)[22m
+

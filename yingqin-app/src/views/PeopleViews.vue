@@ -36,17 +36,38 @@
 
     <div class="card kinship-bar">
       <div class="row wrap-gap">
-        <label class="kinship-field"><span>当前视角</span>
-          <select class="input" :value="store.viewerId" @change="store.setViewer($event.target.value)">
-            <option v-for="m in viewerOptions" :key="m.id" :value="m.id">{{ m.name }}</option>
-          </select></label>
+        <template v-if="store.mode==='demo'">
+          <label class="kinship-field"><span>当前视角</span>
+            <select class="input" :value="store.viewerId" @change="store.setViewer($event.target.value)">
+              <option v-for="m in viewerOptions" :key="m.id" :value="m.id">{{ m.name }}</option>
+            </select></label>
+        </template>
+        <template v-else>
+          <div class="kinship-field"><span>当前身份（服务端已确认）</span>
+            <div class="row wrap-gap">
+              <span class="badge account">{{ store.viewer ? store.viewer.name : '尚未确认人物身份' }}</span>
+              <button v-if="!store.viewer" class="btn soft" :disabled="linkBusy" @click="confirmMyLink">{{ linkBusy ? '确认中…' : '确认我的人物身份' }}</button>
+              <button v-else class="btn ghost" :disabled="linkBusy" @click="unlinkMyIdentity">解除关联</button>
+            </div>
+          </div>
+        </template>
         <div class="kinship-field"><span>称谓方式</span>
           <div class="row">
             <button class="chip" :class="{ on: store.kinshipMode === 'system' }" @click="store.setKinshipMode('system')">系统称谓</button>
             <button class="chip" :class="{ on: store.kinshipMode === 'custom' }" @click="store.setKinshipMode('custom')">自定义称呼</button>
           </div></div>
       </div>
-      <p class="muted">称谓会随视角变化：以{{ store.viewer?.name || '我' }}的视角看家人。自定义称呼只影响当前视角，可在成员详情里修改。</p>
+      <p v-if="store.mode==='demo'" class="muted">称谓会随视角变化：以{{ store.viewer?.name || '我' }}的视角看家人。自定义称呼只影响当前视角，可在成员详情里修改。</p>
+      <p v-else class="muted">真实模式以当前认证账户的服务端已确认身份计算称谓，不能模拟其他成员视角；自定义称呼只影响当前账户。</p>
+      <div v-if="store.mode==='real' && !store.viewer" class="row wrap-gap" style="margin-top:10px">
+        <label class="kinship-field"><span>选择代表你的人物档案</span>
+          <select class="input" v-model="linkCandidate">
+            <option value="" disabled>请选择一位家庭人物</option>
+            <option v-for="m in linkCandidates" :key="m.id" :value="m.id">{{ m.name }}{{ m.kind==='deceased'?'（已故，不可认领）':'' }}</option>
+          </select></label>
+        <button class="btn" :disabled="!linkCandidate || linkBusy" @click="confirmMyLink">{{ linkBusy ? '确认中…' : '确认为我的身份' }}</button>
+        <p v-if="store.pendingLink" class="muted">检测到迁移待确认关联：{{ store.member('p'+store.pendingLink.personId)?.name || '待确认人物' }}，需本人确认后才生效。</p>
+      </div>
     </div>
 
     <div class="row wrap-gap toolbar">
@@ -384,12 +405,12 @@
             </div>
           </form>
 
-          <div class="row wrap-gap actions">
+          <div v-if="store.mode==='demo'" class="row wrap-gap actions">
             <button class="btn ghost" @click="showEditRel ? (showEditRel = false) : openEditRel()">
               {{ showEditRel ? '收起关系编辑' : '编辑关系' }}</button>
           </div>
 
-          <form v-if="showEditRel" class="sub-form" @submit.prevent="saveEditRel">
+          <form v-if="showEditRel && store.mode==='demo'" class="sub-form" @submit.prevent="saveEditRel">
             <h3>编辑「{{ selected.name }}」的关系</h3>
             <label class="f"><span>称谓</span><input class="input" v-model.trim="editRel.relation" /></label>
             <label class="f"><span>辈分（0=曾祖辈，1=祖辈，2=父母辈，3=我们这一代，4=子女辈）</span>
@@ -560,14 +581,48 @@ const PeopleView = {
       return !!(r.spouse || r.parents.length || r.children.length || r.siblings.length)
     }
     const countByKind = kind => store.members.filter(m => m.kind === kind).length
-    const viewerOptions = computed(() => store.members.filter(m => m.kind === 'account'))
+    const viewerOptions = computed(() => store.mode === 'real'
+      ? store.members.filter(m => m.id === store.viewerId)
+      : store.members.filter(m => m.kind === 'account'))
+    const linkCandidates = computed(() => store.members.filter(m => m.kind !== 'account'))
+    const linkCandidate = ref('')
+    const linkBusy = ref(false)
+    watch(linkCandidates, list => {
+      if (!linkCandidate.value || !list.some(m => m.id === linkCandidate.value)) {
+        const pending = store.pendingLink?.personId ? 'p' + store.pendingLink.personId : ''
+        linkCandidate.value = (pending && list.some(m => m.id === pending) && list.find(m => m.id === pending)?.kind !== 'deceased')
+          ? pending : (list.find(m => m.kind !== 'deceased')?.id || '')
+      }
+    }, { immediate: true })
+    async function confirmMyLink() {
+      const id = String(linkCandidate.value || '').replace(/^p/, '')
+      if (!id) return store.say('请选择要确认的人物')
+      linkBusy.value = true
+      try {
+        await store.confirmSelfLink(Number(id))
+        store.say('已确认你的家庭人物身份，称谓已按此身份计算')
+      } catch (e) {
+        store.say(e?.message || '确认关联失败，请重试')
+      } finally { linkBusy.value = false }
+    }
+    async function unlinkMyIdentity() {
+      store.ask({ title: '解除人物关联？', body: '解除后当前账户不再以该人物身份计算称谓；人物资料与家庭权限均不受影响。', ok: '解除', onOk: async () => {
+        try { await store.unlinkSelf(); store.say('已解除人物关联') } catch (e) { store.say(e?.message || '解除失败') }
+      } })
+    }
     const customName = ref('')
     watch(() => [route.params.id, store.viewerId, store.kinshipMode], () => {
       const m = detailMember.value
       customName.value = m ? (store.customNames[`${store.viewerId}:${m.id}`] || '') : ''
     })
-    function saveCustomName() {
+    async function saveCustomName() {
       const m = detailMember.value; if (!m) return
+      if (store.mode === 'real') {
+        const ok = await store.setCustomName(m.id, customName.value)
+        if (!ok) return
+        store.say(customName.value ? `已保存称呼「${customName.value}」，只影响当前账户` : '已恢复系统称谓')
+        return
+      }
       store.setCustomName(m.id, customName.value)
       store.say(customName.value ? `已保存称呼「${customName.value}」，只影响当前视角` : '已恢复系统称谓')
     }
@@ -585,20 +640,21 @@ const PeopleView = {
     function invite() {
       store.ask({
         title: '邀请家人',
-        body: `邀请码：${store.family.inviteCode}\n家人注册后输入邀请码即可加入（体验模拟）。`,
+        body: `邀请码：${store.family.inviteCode}\n家人注册后输入邀请码即可加入（${store.mode === 'real' ? '真实家庭邀请码' : '体验模拟'}）。`,
         ok: '复制邀请码',
         onOk: () => { navigator.clipboard?.writeText(store.family.inviteCode); store.say('邀请码已复制') },
       })
     }
-    function submitAddMember() {
+    async function submitAddMember() {
       if (!memberForm.name) return store.say('请填写姓名')
       if (!Number.isInteger(memberForm.gen)) return store.say('辈分请填写整数')
       normalizeKindRole(memberForm)
-      const member = store.addMember({
+      const member = await store.addMember({
         id: nid('m'), name: memberForm.name, relation: memberForm.relation || '家人',
         gen: memberForm.gen, role: memberForm.role, kind: memberForm.kind,
         birth: memberForm.birth || '', bio: memberForm.bio || '', partner: null, parents: [], siblings: [],
       })
+      if (!member) return
       Object.assign(memberForm, blankMemberForm())
       showAdd.value = false
       store.say(`已添加「${member.name}」，可在家族图谱里建立关系`)
@@ -630,12 +686,22 @@ const PeopleView = {
       })
       editing.value = true
     }
-    function saveEdit() {
+    async function saveEdit() {
       const m = detailMember.value
       if (!m) return
       if (!editForm.name) return store.say('请填写姓名')
       if (!Number.isInteger(editForm.gen)) return store.say('辈分请填写整数')
       normalizeKindRole(editForm)
+      if (store.mode === 'real') {
+        const updated = await store.updateMember(m.id, {
+          name: editForm.name, birth: editForm.birth || '', bio: editForm.bio || '',
+          sex: editForm.sex ?? undefined, kind: editForm.kind,
+        })
+        if (!updated) return
+        editing.value = false
+        store.say('资料已保存')
+        return
+      }
       // 只写入表单内容，绝不自动追加文字
       Object.assign(m, {
         name: editForm.name, relation: editForm.relation || '家人', birth: editForm.birth || '',
@@ -724,7 +790,6 @@ const PeopleView = {
     let pinch = null
     function onPointerDown(e) {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch (err) { /* 个别环境不支持捕获时仍可拖动 */ }
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()]
         pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), k: transform.k }
@@ -753,7 +818,11 @@ const PeopleView = {
       if (!drag || e.pointerId !== drag.id) return
       const dx = e.clientX - drag.startX
       const dy = e.clientY - drag.startY
-      if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 6) {
+        drag.moved = true
+        // 仅在真正拖动时捕获指针：pointerdown 即捕获会把 click 重定向到 svg，导致节点点选失效
+        try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch (err) { /* 个别环境不支持捕获时仍可拖动 */ }
+      }
       if (drag.moved) {
         e.preventDefault() // 拖动画布时不选中姓名/称谓文字
         window.getSelection?.()?.removeAllRanges?.()
@@ -857,9 +926,37 @@ const PeopleView = {
       showEditRel.value = false
       Object.assign(relForm, { mode: 'new', existingId: '', name: '', relation: kind, birth: '', bio: '' })
     }
-    function submitAddRelative() {
+    function realRelationSpec(kind, fromId, toId) {
+      if (kind === '父母') return { fromPersonId: toId, toPersonId: fromId, relationType: 'parent' }
+      if (kind === '子女') return { fromPersonId: fromId, toPersonId: toId, relationType: 'parent' }
+      if (kind === '配偶') return { fromPersonId: fromId, toPersonId: toId, relationType: 'spouse' }
+      return { fromPersonId: fromId, toPersonId: toId, relationType: 'sibling' }
+    }
+    async function submitAddRelative() {
       const sel = selected.value
       if (!sel || !addKind.value) return
+      if (store.mode === 'real') {
+        let targetId = relForm.existingId
+        if (relForm.mode === 'new') {
+          if (!relForm.name) return store.say('请填写姓名')
+          const created = await store.addMember({
+            id: nid('m'), name: relForm.name, sex: '', birth: relForm.birth || '',
+            bio: relForm.bio || '', kind: 'relative'
+          })
+          if (!created) return
+          targetId = created.id
+        } else {
+          if (!targetId) return store.say('请选择要关联的已有成员')
+        }
+        const ok = await store.addRelationship(realRelationSpec(addKind.value, sel.id, targetId))
+        if (!ok) return
+        const kind = addKind.value
+        addKind.value = null
+        selId.value = targetId
+        store.say(`已把「${memberById(targetId)?.name || '人物'}」设为「${sel.name}」的${kind}`)
+        nextTick(() => centerOnNode(targetId))
+        return
+      }
       let person
       if (relForm.mode === 'existing') {
         if (!relForm.existingId) return store.say('请选择要关联的已有成员')
@@ -959,10 +1056,18 @@ const PeopleView = {
         else if (!memberById(unlinkedForms[m.id].targetId)) unlinkedForms[m.id].targetId = fallback?.id || ''
       })
     }, { immediate: true })
-    function submitLink(m) {
+    async function submitLink(m) {
       const form = unlinkedForms[m.id]
       if (!form?.targetId) return store.say('请选择要关联的家人')
       const target = memberById(form.targetId)
+      if (store.mode === 'real') {
+        const ok = await store.addRelationship(realRelationSpec(form.kind, form.targetId, m.id))
+        if (!ok) return
+        selId.value = m.id
+        store.say(`「${m.name}」已作为「${target.name}」的${form.kind}进入图谱`)
+        nextTick(() => centerOnNode(m.id))
+        return
+      }
       const result = addRelative(store.members, form.targetId, form.kind, m.id)
       if (!result) return store.say('无法建立该关系：可能父母已满 2 位、对方已有配偶，或与现有关系冲突')
       store.save()
@@ -974,7 +1079,7 @@ const PeopleView = {
     onMounted(() => { if (props.view === 'graph') nextTick(fitView) })
     watch(mode, value => { if (value === 'graph') nextTick(fitView) })
     watch(() => store.members.length, () => {
-      if (selId.value && !memberById(selId.value)) selId.value = layout.value.nodes[0]?.id || null
+      if (!selId.value || !memberById(selId.value)) selId.value = layout.value.nodes[0]?.id || null
     })
 
     return {
@@ -982,7 +1087,9 @@ const PeopleView = {
       ROLE_OPTIONS, KIND_OPTIONS, KIND_FILTERS, RELATION_KINDS,
       genLabel, initial, assetUrl, shortName, ageText, kindLabel, kindClass,
       relationsOf, explicitSiblings, hasRelSummary, countByKind,
-      showAdd, memberQuery, kindFilter, memberForm, filteredMembers, invite, submitAddMember, viewerOptions, customName, saveCustomName, clearCustomName,
+      showAdd, memberQuery, kindFilter, memberForm, filteredMembers, invite, submitAddMember, viewerOptions,
+      linkCandidates, linkCandidate, linkBusy, confirmMyLink, unlinkMyIdentity,
+      customName, saveCustomName, clearCustomName,
       detailMember, detailPhotos, detailStories, detailInterviews, detailTimeline,
       editing, editForm, openEdit, saveEdit,
       mode, layout, unlinkedMembers, selId, selected, selPhotos, selStories, selInterviews,

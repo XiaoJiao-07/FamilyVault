@@ -1,0 +1,218 @@
+// W14 真实多账号整合验证：真实注册/加入家庭/人物关系/动态称谓/私人称呼/会话与隔离
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { startRealServer, makeUsername } from './helpers/real-server.mjs'
+
+let ctx, base, prevFlag, demoKeyBefore
+
+before(async () => {
+  prevFlag = process.env.YINGQIN_SELF_REGISTRATION_ENABLED
+  process.env.YINGQIN_SELF_REGISTRATION_ENABLED = '1'
+  demoKeyBefore = typeof localStorage !== 'undefined' ? localStorage.getItem('yingqin-m12-demo-v1') : null
+  ctx = await startRealServer()
+  base = ctx.base
+})
+after(async () => {
+  if (ctx) await ctx.close()
+  if (prevFlag === undefined) delete process.env.YINGQIN_SELF_REGISTRATION_ENABLED
+  else process.env.YINGQIN_SELF_REGISTRATION_ENABLED = prevFlag
+  if (typeof localStorage !== 'undefined' && demoKeyBefore === null) localStorage.removeItem('yingqin-m12-demo-v1')
+})
+
+async function req(path, { method = 'GET', token, body } = {}) {
+  const headers = { Accept: 'application/json' }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (token) { headers.Authorization = `Bearer ${token}`; headers['X-Auth-Token'] = token }
+  const response = await fetch(`${base}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body)
+  })
+  return { status: response.status, body: await response.json().catch(() => null) }
+}
+
+async function selfRegister(prefix, familyName) {
+  const r = await req('/api/yingqin/onboarding/register', {
+    method: 'POST',
+    body: { username: makeUsername(prefix), displayName: prefix, password: 'W14-Passw0rd-2026', familyName }
+  })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.ok(r.body.token)
+  return r.body
+}
+
+test('W14 自助注册默认关闭，显式开启后可注册并创建真实家庭', async () => {
+  const saved = process.env.YINGQIN_SELF_REGISTRATION_ENABLED
+  delete process.env.YINGQIN_SELF_REGISTRATION_ENABLED
+  const denied = await req('/api/yingqin/onboarding/register', {
+    method: 'POST',
+    body: { username: makeUsername('blocked'), displayName: '阻止', password: 'W14-Passw0rd-2026', familyName: '测试' }
+  })
+  assert.equal(denied.status, 403)
+  assert.equal(denied.body.reason, 'self-registration-disabled')
+  process.env.YINGQIN_SELF_REGISTRATION_ENABLED = saved
+})
+
+test('W14 三账号真实家庭：父亲/儿子/女儿动态称谓、出生顺序与私人称呼独立性', async () => {
+  // 账号 A 先注册并创建家庭（虚构测试数据，不接触真实家庭库）
+  const A = await selfRegister('A_father', 'W14测试家庭')
+  const B = await selfRegister('B_son', 'B临时家庭')
+  const C = await selfRegister('C_daughter', 'C临时家庭')
+  assert.equal(A.family.name, 'W14测试家庭')
+  assert.ok(A.family.inviteCode)
+
+  // B、C 用真实邀请码加入 A 的家庭（显式确认归档旧临时家庭）
+  const jB = await req('/api/family/join', { method: 'POST', token: B.token, body: { code: A.family.inviteCode, confirmArchive: true } })
+  const jC = await req('/api/family/join', { method: 'POST', token: C.token, body: { code: A.family.inviteCode, confirmArchive: true } })
+  assert.equal(jB.status, 200)
+  assert.equal(jC.status, 200)
+  assert.equal(jB.body.data.id, A.family.id)
+  assert.equal(jC.body.data.id, A.family.id)
+
+  // 创建真实人物（父亲、儿子、女儿、母亲）与关系，不自动绑定任何账户
+  const mkPerson = async (displayName, gender, birthDate) => {
+    const r = await req('/api/yingqin/persons', {
+      method: 'POST', token: A.token, body: { displayName, gender, birthDate }
+    })
+    assert.equal(r.status, 201, JSON.stringify(r.body))
+    return r.body.data
+  }
+  const father = await mkPerson('测试父亲', 'male', '1972-04-10')
+  const mother = await mkPerson('测试母亲', 'female', '1974-08-20')
+  const son = await mkPerson('测试儿子', 'male', '2000-01-15')
+  const daughter = await mkPerson('测试女儿', 'female', '2003-06-08')
+
+  const mkRel = async (fromPersonId, toPersonId, relationType) => {
+    const r = await req('/api/yingqin/relationships', {
+      method: 'POST', token: A.token, body: { fromPersonId, toPersonId, relationType }
+    })
+    assert.equal(r.status, 201, JSON.stringify(r.body))
+  }
+  await mkRel(father.id, mother.id, 'spouse')
+  await mkRel(father.id, son.id, 'parent')
+  await mkRel(mother.id, son.id, 'parent')
+  await mkRel(father.id, daughter.id, 'parent')
+  await mkRel(mother.id, daughter.id, 'parent')
+
+  // 各账号本人确认关联（不代他人确认）
+  for (const [who, person] of [[A, father], [B, son], [C, daughter]]) {
+    const id = await req('/api/yingqin/identity', { token: who.token })
+    assert.equal(id.body.data.viewerPersonId, null, '确认前不得自动绑定')
+    const link = await req('/api/yingqin/person-links/confirm', {
+      method: 'POST', token: who.token, body: { personId: person.id }
+    })
+    assert.equal(link.status, 200, JSON.stringify(link.body))
+    assert.equal(link.body.data.created, true)
+  }
+
+  const term = async (who, target) => {
+    const r = await req(`/api/yingqin/kinship/term?targetPersonId=${target.id}`, { token: who.token })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    return r.body.data
+  }
+  // A=父亲
+  assert.equal((await term(A, son)).relationCode, 'son')
+  assert.equal((await term(A, daughter)).relationCode, 'daughter')
+  assert.equal((await term(A, father)).relationCode, 'self')
+  // B=儿子（姐姐/妹妹按出生顺序：女儿 2003 晚于儿子 2000 → 妹妹）
+  assert.equal((await term(B, father)).relationCode, 'father')
+  assert.equal((await term(B, daughter)).relationCode, 'younger_sister')
+  assert.equal((await term(B, son)).relationCode, 'self')
+  // C=女儿（儿子 2000 早于女儿 2003 → 哥哥）
+  assert.equal((await term(C, father)).relationCode, 'father')
+  assert.equal((await term(C, son)).relationCode, 'older_brother')
+
+  // 私人称呼：账号 B 将父亲设为「老爸」，账号 C 与账号 A 不受影响
+  const alias = await req(`/api/yingqin/aliases/${father.id}`, {
+    method: 'PUT', token: B.token, body: { alias: '老爸' }
+  })
+  assert.equal(alias.status, 200)
+  assert.equal((await term(B, father)).displayName, '老爸')
+  assert.equal((await term(B, father)).customAlias, '老爸')
+  assert.equal((await term(B, father)).relationCode, 'father')
+  assert.equal((await term(C, father)).customAlias, null)
+  assert.equal((await term(C, father)).displayName, '父亲')
+  assert.equal((await term(A, father)).displayName, '我')
+  const aliasesB = await req('/api/yingqin/aliases', { token: B.token })
+  const aliasesC = await req('/api/yingqin/aliases', { token: C.token })
+  assert.equal(aliasesB.body.data.length, 1)
+  assert.equal(aliasesC.body.data.length, 0)
+
+  // 会话恢复、退出登录与重新登录
+  const me = await req('/api/auth/me', { token: B.token })
+  assert.equal(me.status, 200)
+  assert.equal(me.body.user.familyId, A.family.id)
+  const out = await req('/api/auth/logout', { method: 'POST', token: B.token })
+  assert.equal(out.status, 200)
+  assert.equal((await req('/api/auth/me', { token: B.token })).status, 401)
+  const relogin = await req('/api/auth/login', {
+    method: 'POST', body: { username: B.user.username, password: 'W14-Passw0rd-2026' }
+  })
+  assert.equal(relogin.status, 200)
+  assert.equal((await term(relogin.body, father)).customAlias, '老爸')
+
+  // 跨家庭隔离：D 在独立家庭无法读取 A 家庭的人物/称谓/称呼
+  const D = await selfRegister('D_other', 'D独立家庭')
+  assert.equal((await req(`/api/yingqin/persons/${father.id}`, { token: D.token })).status, 404)
+  assert.equal((await req(`/api/yingqin/kinship/term?targetPersonId=${father.id}`, { token: D.token })).status, 404)
+  assert.equal((await req(`/api/yingqin/aliases/${father.id}`, { method: 'PUT', token: D.token, body: { alias: '篡改' } })).status, 404)
+  const dTerms = await req('/api/yingqin/kinship/terms', { token: D.token })
+  assert.equal(dTerms.body.data.terms.length, 0)
+
+  // 家庭权限与人物认领分离：A 是 owner，B/C 为 member；C 不能调用 owner 专用改名接口
+  const fam = await req('/api/family', { token: C.token })
+  assert.equal(fam.body.role, 'member')
+  const rename = await req('/api/family', { method: 'PUT', token: C.token, body: { name: '篡改家庭名' } })
+  assert.equal(rename.status, 403)
+  const linkAgain = await req('/api/yingqin/person-links/confirm', {
+    method: 'POST', token: C.token, body: { personId: son.id }
+  })
+  assert.equal(linkAgain.status, 409)
+  assert.equal(linkAgain.body.reason, 'link-conflict')
+  // 无关联的新账号认领已被确认的人物 → person-already-linked
+  const E = await selfRegister('E_newcomer', 'E临时家庭')
+  await req('/api/family/join', { method: 'POST', token: E.token, body: { code: A.family.inviteCode, confirmArchive: true } })
+  const claimTaken = await req('/api/yingqin/person-links/confirm', {
+    method: 'POST', token: E.token, body: { personId: son.id }
+  })
+  assert.equal(claimTaken.status, 409)
+  assert.equal(claimTaken.body.reason, 'person-already-linked')
+})
+
+test('W14 前端真实状态映射：M13 展示文案、空状态与体验模式缓存隔离', async () => {
+  const { mapRealSnapshot } = await import('../yingqin-app/src/services/realStore.js')
+  const mapped = mapRealSnapshot({
+    identity: {
+      account: { id: 7, username: 'son_01', displayName: '儿子' },
+      family: { id: 11, name: 'W14测试家庭', role: 'member', memberCount: 3 },
+      viewerPersonId: 2
+    },
+    family: { id: 11, name: 'W14测试家庭', inviteCode: 'W14FAKE', members: [] },
+    persons: [
+      { id: 1, displayName: '父亲', gender: 'male', birthDate: '1972-04-10', linkedAccounts: [] },
+      { id: 2, displayName: '儿子', gender: 'male', birthDate: '2000-01-15', linkedAccounts: [{ userId: 7, linkStatus: 'confirmed' }] },
+      { id: 3, displayName: '女儿', gender: 'female', birthDate: '2003-06-08', linkedAccounts: [] }
+    ],
+    relationships: [
+      { fromPersonId: 1, toPersonId: 2, relationType: 'parent' },
+      { fromPersonId: 1, toPersonId: 3, relationType: 'parent' }
+    ],
+    terms: {
+      terms: [
+        { targetPersonId: 1, relationCode: 'father', displayName: '父亲', computedDisplayName: '父亲', customAlias: null, resolutionStatus: 'resolved' },
+        { targetPersonId: 2, relationCode: 'self', displayName: '我', computedDisplayName: '我', customAlias: null, resolutionStatus: 'resolved' },
+        { targetPersonId: 3, relationCode: 'younger_sister', displayName: '妹妹', computedDisplayName: '妹妹', customAlias: null, resolutionStatus: 'resolved' }
+      ]
+    },
+    aliases: []
+  })
+  assert.equal(mapped.viewerId, 'p2')
+  assert.equal(mapped.terms.p1.displayName, '爸爸')
+  assert.equal(mapped.terms.p3.displayName, '妹妹')
+  assert.equal(mapped.members.find(m => m.id === 'p1').parents.length, 0)
+  assert.equal(mapped.members.find(m => m.id === 'p2').parents[0], 'p1')
+  assert.equal(mapped.members.find(m => m.id === 'p2').kind, 'account')
+  assert.equal(mapped.members.find(m => m.id === 'p3').kind, 'relative')
+  assert.equal(mapped.user.role, '家人')
+  assert.ok(typeof localStorage === 'undefined' || localStorage.getItem('yingqin-m12-demo-v1') === null)
+})
