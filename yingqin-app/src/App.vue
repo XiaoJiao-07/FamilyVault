@@ -37,7 +37,7 @@
   </div>
   <div v-if="store.mode==='real'" class="demo-banner"><span>真实模式 · 账户、家庭、人物与动态称谓来自服务端；照片、故事、胶囊等尚未接入真实服务</span><button @click="go('/members')">确认我的身份</button></div>
   <div v-else class="demo-banner"><span>体验模式 · 虚构家庭数据，与真实账户隔离，所有保存均为本地模拟</span><button @click="store.resetDemo()">重置体验数据</button></div>
-  <router-view/>
+  <router-view :key="store.mode==='real' ? (store.draftScope || 'real-unbound') : 'demo'"/>
  </main>
  <nav class="bottomnav">
   <router-link to="/" :class="{on:active('/')}"><Icon name="home"/>首页</router-link>
