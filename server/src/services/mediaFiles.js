@@ -9,6 +9,7 @@
 
 import { runPersistedMutation } from '../models/database.js'
 import { isSafeMediaFilename } from './mediaIntegrity.js'
+import { getAuthSession } from './authSessions.js'
 
 function queryOne(db, sql, params = []) {
   const stmt = db.prepare(sql)
@@ -75,6 +76,17 @@ export function registerMediaFilePersisted(db, params = {}, options = {}) {
     const userId = Number(params.userId)
     if (!Number.isInteger(familyId) || familyId <= 0 || !Number.isInteger(userId) || userId <= 0) {
       return { ok: false, status: 400, body: { success: false, message: '媒体归属信息无效' } }
+    }
+    // A W15 upload may spend time receiving and hashing a file. Recheck both
+    // membership and session inside the persisted mutation, immediately before INSERT.
+    if (params.expectedFamilyId !== undefined) {
+      if (!getAuthSession(db, params.sessionId, { userId }).ok) {
+        return { ok: false, status: 401, body: { success: false, reason: 'unauthorized', message: '登录已失效，请重新登录' } }
+      }
+      const membership = queryOne(db, 'SELECT family_id FROM family_memberships WHERE user_id = ?', [userId])
+      if (Number(params.expectedFamilyId) !== familyId || Number(membership?.family_id) !== familyId) {
+        return { ok: false, status: 409, body: { success: false, reason: 'family-scope-changed', message: '当前家庭已切换，请刷新后重试' } }
+      }
     }
     if (queryOne(db, 'SELECT id FROM media_files WHERE filename = ?', [filename])) {
       return { ok: false, status: 409, body: { success: false, message: '媒体文件已存在' } }
