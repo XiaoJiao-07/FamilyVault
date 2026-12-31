@@ -10,7 +10,7 @@
 import { defineStore } from 'pinia'
 import { getRealClient } from './realClient.js'
 import { isStaleScopeError } from './realApi.js'
-import { clearRealSessionArtifacts, REAL_DRAFT_STORAGE_KEY } from './realMode.js'
+import { clearRealSessionArtifacts, realDraftScope, readRealDraft, writeRealDraft } from './realMode.js'
 
 const REAL_ID = id => `p${id}`
 const NUM_ID = id => String(id || '').replace(/^p/, '')
@@ -189,6 +189,7 @@ const ageText = m => {
 export const useRealStore = defineStore('yingqin-real', {
   state: () => blankState(),
   getters: {
+    draftScope: s => s.loggedIn ? realDraftScope(s.realIdentity) : null,
     photo: s => id => s.photos.find(p => p.id === id),
     member: s => id => s.members.find(m => m.id === id),
     album: s => id => s.albums.find(a => a.id === id),
@@ -210,10 +211,7 @@ export const useRealStore = defineStore('yingqin-real', {
     /** 真实模式只持久化采访草稿到 sessionStorage 独立键，绝不写体验模式 localStorage */
     save() {
       try {
-        if (typeof sessionStorage === 'undefined') return false
-        if (this.interviewDraft) sessionStorage.setItem(REAL_DRAFT_STORAGE_KEY, JSON.stringify(this.interviewDraft))
-        else sessionStorage.removeItem(REAL_DRAFT_STORAGE_KEY)
-        return true
+        return typeof sessionStorage !== 'undefined' && writeRealDraft(sessionStorage, this.draftScope, this.interviewDraft)
       } catch {
         return false
       }
@@ -222,13 +220,12 @@ export const useRealStore = defineStore('yingqin-real', {
     ask(modal) { this.modal = modal },
     restoreLocalDraft() {
       try {
-        const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(REAL_DRAFT_STORAGE_KEY) : null
-        const parsed = raw ? JSON.parse(raw) : null
-        this.interviewDraft = parsed && typeof parsed === 'object' ? parsed : null
+        this.interviewDraft = typeof sessionStorage !== 'undefined' ? readRealDraft(sessionStorage, this.draftScope) : null
       } catch { this.interviewDraft = null }
       return this.interviewDraft
     },
-    setInterviewDraft(draft) {
+    setInterviewDraft(draft, expectedScope = this.draftScope) {
+      if (!expectedScope || expectedScope !== this.draftScope) return false
       const previous = this.interviewDraft
       this.interviewDraft = draft
       if (this.save()) return true
@@ -240,6 +237,7 @@ export const useRealStore = defineStore('yingqin-real', {
       Object.assign(this.$state, blankState())
     },
     async applySnapshot(snapshot) {
+      const previousScope = this.draftScope
       const mapped = mapRealSnapshot(snapshot)
       this.realIdentity = mapped.identity
       this.viewerId = mapped.viewerId
@@ -253,6 +251,10 @@ export const useRealStore = defineStore('yingqin-real', {
       this.realRelationships = mapped.relationships
       this.realAliases = mapped.aliases
       this.loggedIn = Boolean(mapped.identity?.account)
+      if (this.draftScope !== previousScope) {
+        this.interviewDraft = null
+        this.restoreLocalDraft()
+      }
       return mapped
     },
     async bootstrap() {
@@ -272,13 +274,11 @@ export const useRealStore = defineStore('yingqin-real', {
     },
     async login({ username, password }) {
       const result = await getRealClient().login({ username, password })
-      this.restoreLocalDraft()
       await this.bootstrap()
       return result
     },
     async selfRegister({ username, displayName, password, familyName }) {
       const result = await getRealClient().selfRegister({ username, displayName, password, familyName })
-      this.restoreLocalDraft()
       await this.bootstrap()
       return result
     },
