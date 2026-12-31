@@ -1,7 +1,7 @@
 import express from 'express'
 import { getDatabase } from '../models/database.js'
 import { createAuthGuard } from './auth.js'
-import { writeFamilyDataPersisted, FAMILY_HOME_COVER_KEY } from '../services/familyData.js'
+import { writeFamilyDataPersisted, FAMILY_HOME_COVER_KEY, isReservedInterviewKey } from '../services/familyData.js'
 
 /**
  * 家庭数据同步接口
@@ -96,7 +96,7 @@ export function createDataRouter(deps = {}) {
       const rows = queryAll(req.db, 'SELECT * FROM family_data WHERE family_id = ?', [req.familyId])
       const data = {}
       for (const row of rows) {
-        if(row.data_key === FAMILY_HOME_COVER_KEY) continue
+        if(row.data_key === FAMILY_HOME_COVER_KEY || isReservedInterviewKey(row.data_key)) continue
         let parsed = null
         try {
           parsed = row.value === null ? null : JSON.parse(row.value)
@@ -116,7 +116,7 @@ export function createDataRouter(deps = {}) {
   /** 读取单条 */
   router.get('/:key', async (req, res) => {
     try {
-      if(req.params.key===FAMILY_HOME_COVER_KEY)return res.status(404).json({success:false,message:'数据键不存在'})
+      if(req.params.key===FAMILY_HOME_COVER_KEY||isReservedInterviewKey(req.params.key))return res.status(404).json({success:false,message:'数据键不存在'})
       const row = queryOne(
         req.db,
         'SELECT * FROM family_data WHERE family_id = ? AND data_key = ?',

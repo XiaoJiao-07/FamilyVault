@@ -808,6 +808,34 @@ export function createRealApiAdapter({
     return {items:payload.data.map(item=>assertAlbumFamily(item,expectedFamilyId)),pagination:payload.pagination}
   }
 
+  function expectedInterviewScope(familyId,accountId=state.identity?.account?.id){
+    const expectedFamilyId=expectedAlbumFamily(familyId)
+    const expectedAccountId=Number(accountId)
+    if(!Number.isSafeInteger(expectedAccountId)||expectedAccountId<=0||Number(state.identity?.account?.id)!==expectedAccountId)throw staleScopeError('采访账号已切换')
+    return {expectedFamilyId,expectedAccountId}
+  }
+  async function publishInterview(familyId,record,{expectedAccountId=state.identity?.account?.id}={}){
+    const scope=expectedInterviewScope(familyId,expectedAccountId)
+    const payload=await request('/api/yingqin/interviews',{method:'POST',body:{...record,...scope}})
+    const data=assertAlbumFamily(payload.data,scope.expectedFamilyId)
+    if(data.recordId!==record.recordId||Number(data.authorId)!==scope.expectedAccountId)throw staleScopeError('采访发布响应归属无效')
+    return {record:data,replayed:payload.replayed===true}
+  }
+  async function listPublishedInterviews(familyId,{page=1,pageSize=20,expectedAccountId=state.identity?.account?.id}={}){
+    const scope=expectedInterviewScope(familyId,expectedAccountId)
+    const payload=await request('/api/yingqin/interviews',{query:{...scope,page,pageSize}})
+    assertAlbumFamily(payload,scope.expectedFamilyId)
+    if(!Array.isArray(payload.data))throw new RealApiError('采访记录列表响应无效')
+    return {items:payload.data.map(item=>assertAlbumFamily(item,scope.expectedFamilyId)),pagination:payload.pagination}
+  }
+  async function getPublishedInterview(familyId,recordId,{expectedAccountId=state.identity?.account?.id}={}){
+    const scope=expectedInterviewScope(familyId,expectedAccountId)
+    const payload=await request('/api/yingqin/interviews/'+encodeURIComponent(recordId),{query:scope})
+    const data=assertAlbumFamily(payload.data,scope.expectedFamilyId)
+    if(data.recordId!==recordId)throw staleScopeError('采访详情响应无效')
+    return data
+  }
+
   async function recoverSharedImage(familyId, file) {
     const expectedFamilyId = expectedAlbumFamily(familyId)
     const scope = captureContextScope()
@@ -944,6 +972,9 @@ export function createRealApiAdapter({
     updateSharedAlbum,
     uploadSharedImage,
     saveInterviewAudio,
+    publishInterview,
+    listPublishedInterviews,
+    getPublishedInterview,
     listInterviewAudio,
     recoverSharedImage,
     attachSharedImage,
