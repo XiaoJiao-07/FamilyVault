@@ -13,6 +13,8 @@ import { isStaleWrite, isFamilyScopeMismatch } from '../utils/dataGuard.js'
 import { runPersistedMutation } from '../models/database.js'
 import { MAX_FAMILY_VALUE_BYTES, MAX_FAMILY_KEY_LENGTH, BODY_LIMIT_MESSAGES } from '../config/limits.js'
 
+// Reserved shared setting; only the authenticated album cover service may mutate it.
+export const FAMILY_HOME_COVER_KEY = 'yingqin.home.cover.v1'
 function queryOne(db, sql, params = []) {
   const stmt = db.prepare(sql)
   try {
@@ -40,6 +42,9 @@ export function writeFamilyData(db, { familyId, userId, key, body }) {
     return { status: 400, body: { success: false, message: '数据键无效' } }
   }
 
+  if (dataKey === FAMILY_HOME_COVER_KEY) {
+    return {status:403,body:{success:false,reason:'reserved-family-key',message:'家庭封面只能通过专用接口修改'}}
+  }
   const payload = body && typeof body === 'object' ? body : {}
   const expectedFamilyId = payload.expectedFamilyId ?? null
 
