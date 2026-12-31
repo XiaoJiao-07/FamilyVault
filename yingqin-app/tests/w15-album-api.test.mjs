@@ -57,3 +57,42 @@ describe('W15 shared album API scope', () => {
     await expect(pending).rejects.toMatchObject({ code: 'stale-scope' })
   })
 })
+
+describe('W15 recoverable shared album operations', () => {
+  it('deletes an album with its captured version and expected family', async () => {
+    const {api,calls}=await setup(()=>response({data:{id:2,familyId:9}}))
+    await api.deleteSharedAlbum(9,2,4)
+    expect(calls[1].options.method).toBe('DELETE')
+    expect(JSON.parse(calls[1].options.body)).toMatchObject({baseVersion:4,expectedFamilyId:9})
+  })
+  it('removes only the chosen album association', async () => {
+    const {api,calls}=await setup(()=>response({data:{id:11,albumId:2,familyId:9}}))
+    await api.removeSharedPhoto(9,2,11,4)
+    expect(calls[1].url).toBe('/api/albums/2/photos/11')
+    expect(JSON.parse(calls[1].options.body)).toMatchObject({baseVersion:4,expectedFamilyId:9})
+  })
+  it('rejects a mismatched removed association', async () => {
+    const {api}=await setup(()=>response({data:{id:12,albumId:2,familyId:9}}))
+    await expect(api.removeSharedPhoto(9,2,11,4)).rejects.toMatchObject({code:'stale-scope'})
+  })
+  it('rejects a foreign-family trash item', async () => {
+    const {api}=await setup(()=>response({familyId:9,data:{albums:[],items:[{familyId:8}]}}))
+    await expect(api.listSharedTrash(9)).rejects.toMatchObject({code:'stale-scope'})
+  })
+  it('restores album and photo association via separate endpoints', async () => {
+    const {api,calls}=await setup(()=>response({data:{familyId:9}}))
+    await api.restoreSharedTrash(9,2)
+    await api.restoreSharedTrash(9,2,11)
+    expect(calls[1].url).toBe('/api/albums/2/restore')
+    expect(calls[2].url).toBe('/api/albums/2/photos/11/restore')
+    expect(JSON.parse(calls[2].options.body)).toEqual({expectedFamilyId:9})
+  })
+  it('rejects delayed trash responses after logout', async () => {
+    let release
+    const {api}=await setup(()=>new Promise(resolve=>{release=resolve}))
+    const pending=api.listSharedTrash(9)
+    api.clearSession()
+    release(response({familyId:9,data:{albums:[],items:[]}}))
+    await expect(pending).rejects.toMatchObject({code:'stale-scope'})
+  })
+})
