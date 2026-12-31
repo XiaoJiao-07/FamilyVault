@@ -67,7 +67,7 @@
 
 <script setup>
 import { ref, computed, onUnmounted } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useStore, nid } from '../store.js'
 import { putBlob } from '../lib/idb.js'
 
@@ -83,10 +83,15 @@ const recoverOnly = ref(false)
 const targetAlbum = computed(() => props.albumId || selectedAlbum.value)
 const openedScope = real ? store.draftScope : null
 let disposed = false
-onUnmounted(() => { disposed = true })
-onBeforeRouteLeave(() => {
-  if (real && busy.value) { store.say('正在处理照片，请等待本次上传完成'); return false }
-})
+onUnmounted(() => { disposed = true; window.removeEventListener('beforeunload',beforeUnload) })
+function hasActiveUpload() { return real && busy.value && openedScope === store.draftScope }
+function beforeUnload(e) { if(hasActiveUpload()){e.preventDefault();e.returnValue=''} }
+function blockDuringUpload() {
+  if (hasActiveUpload()) { store.say('正在处理照片，请等待本次上传完成'); return false }
+}
+onBeforeRouteLeave(blockDuringUpload)
+onBeforeRouteUpdate(blockDuringUpload)
+window.addEventListener('beforeunload',beforeUnload)
 const inputEl = ref(null)
 const dragging = ref(false)
 const items = ref([])
@@ -175,7 +180,7 @@ async function processOne(it) {
     } catch (e) {
       it.status = 'error'
       it.progress = it.mediaId ? 70 : 0
-      it.uncertain = !it.mediaId && (e?.status === 0 || e?.status >= 500 ||
+      it.uncertain = !it.mediaId && (e?.status === 0 || (e?.status >= 200 && e?.status < 300) || e?.status >= 500 ||
         e?.code === 'stale-scope' || e?.code === 'upload-uncertain' || e?.name !== 'RealApiError')
       it.error = it.recoverOnly && !it.mediaId ? (e?.message || '未找到可恢复原图，未重复上传') : it.uncertain ? '上传结果未确认，可点击查找原图，不会重复上传。'
         : it.mediaId ? '原图已上传，加入相册失败，可重试关联：' + (e?.message || '')
