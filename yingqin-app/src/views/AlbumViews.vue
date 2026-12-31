@@ -37,6 +37,18 @@ function matchPhoto(store, p, q) {
 }
 
 // 删除相册：mode='keep' 照片保留到全部照片；mode='trash' 照片一并进回收站。
+function confirmRealAlbumDelete(store, album, onDone) {
+  const scope = store.draftScope, version = album.version, id = album.id
+  if(store.user.familyRole !== 'owner') return
+  store.ask({title:`删除相册「${album.name}」？`,body:'相册将移入回收站。原图不会被删除，其他相册中的关联不受影响。仅存在于此相册的照片将在恢复相册后重新显示。',ok:'移入回收站',onOk:async()=>{
+    if(store.draftScope!==scope) return
+    if(await store.deleteAlbum(id,version)) {
+      if(store.draftScope!==scope)return
+      store.say('相册已移入回收站')
+      onDone?.()
+    }
+  }})
+}
 function performDeleteAlbum(store, album, mode) {
   const photos = store.photos.filter((p) => p.album === album.id)
   if (mode === 'trash') photos.forEach((p) => store.deletePhoto(p.id))
@@ -179,8 +191,8 @@ export const AlbumsView = defineComponent({
               h('div', { class: 'row' }, [
                 h('button', { class: 'btn ghost', style: 'padding:7px 14px', onClick: () => startEdit(a) }, '编辑'),
                 h('button', {
-                  class: 'btn ghost', style: 'padding:7px 14px;color:var(--danger)', disabled: real, title: real ? '真实相册删除与回收站尚未接入' : '',
-                  onClick: () => { deletingId.value = a.id; editingId.value = ''; deleteMode.value = 'keep' },
+                  class: 'btn ghost', style: 'padding:7px 14px;color:var(--danger)', disabled: real && store.user.familyRole !== 'owner', title: real ? '仅家庭拥有者可删除共享相册' : '',
+                  onClick: () => { if(real) return confirmRealAlbumDelete(store,a); deletingId.value = a.id; editingId.value = ''; deleteMode.value = 'keep' },
                 }, '删除相册')]),
               editingId.value === a.id ? h('div', { class: 'card', style: 'margin-top:12px' }, [
                 h('h3', '编辑相册'),
@@ -253,8 +265,8 @@ export const AlbumDetailView = defineComponent({
         h('div', { class: 'row' }, [
           h('button', { class: 'btn ghost', onClick: startEdit }, '编辑相册'),
           h('button', {
-            class: 'btn ghost', style: 'color:var(--danger)', disabled: real, title: real ? '真实相册删除与回收站尚未接入' : '',
-            onClick: () => { deleting.value = true; editing.value = false; deleteMode.value = 'keep' },
+            class: 'btn ghost', style: 'color:var(--danger)', disabled: real && store.user.familyRole !== 'owner', title: real ? '仅家庭拥有者可删除共享相册' : '',
+            onClick: () => { if(real) return confirmRealAlbumDelete(store,album.value,()=>router.push('/albums')); deleting.value = true; editing.value = false; deleteMode.value = 'keep' },
           }, '删除相册')])]),
       editing.value ? h('div', { class: 'card', style: 'margin:14px 0' }, [
         h('h3', '编辑相册（名称 / 简介 / 可见范围）'),
