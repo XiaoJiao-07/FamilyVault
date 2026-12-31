@@ -215,7 +215,7 @@ export function createUploadRouter(deps = {}) {
       req.familyId = Number(membership.family_id)
       // W15: the new shared-album client binds each image upload to its expected
       // family before multipart parsing. This is a consistency check, not authorization.
-      if (req.path === '/image' && req.query.expectedFamilyId !== undefined) {
+      if (req.path === '/interview-audio' || (req.path === '/image' && req.query.expectedFamilyId !== undefined)) {
         const raw = req.query.expectedFamilyId
         if (typeof raw !== 'string' || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
           return res.status(400).json({ success: false, reason: 'invalid-expected-family', message: '预期家庭标识无效' })
@@ -309,6 +309,7 @@ export function createUploadRouter(deps = {}) {
       familyId: req.familyId,
       userId: Number(req.user.sub),
       sha256,
+      ...(req.interviewRecordingId ? {interviewRecordingId:req.interviewRecordingId} : {}),
       ...(req.expectedUploadFamily ? { expectedFamilyId: req.expectedUploadFamily, sessionId: req.user.sid } : {})
     }, persistenceOptions)
 
@@ -320,12 +321,13 @@ export function createUploadRouter(deps = {}) {
       }
     }
 
+    if(registered.reused)cleanupFailedUpload(file)
     return {
       ok: true,
       status: 200,
       data: {
         ...registered.data,
-        url: urlForClient ? signedUrlFor(req, file.filename) : null,
+        url: urlForClient ? signedUrlFor(req, registered.data.filename) : null,
         sha256,
         kind: type.kind,
         size: file.size,
@@ -404,6 +406,68 @@ export function createUploadRouter(deps = {}) {
       console.error('image recovery lookup failed:',error?.message)
       return res.status(500).json({success:false,reason:'recovery-failed',message:'原图查找失败，请稍后重试'})
     }
+  })
+
+  // W16: save original only; never invoke transcription or external AI here.
+  const recordingIdPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+  function interviewConsent(req,res,next){
+    const id=req.query.recordingId
+    if(req.query.consent!=='family-share-v1'||typeof id!=='string'||!recordingIdPattern.test(id)){
+      return res.status(400).json({success:false,reason:'recording-consent-required',message:'需要有效录音编号及家庭共享授权'})
+    }
+    req.interviewRecordingId=id
+    next()
+  }
+  router.post('/interview-audio',requireAuth,withFamily,interviewConsent,upload.single('audio'),async(req,res)=>{
+    res.setHeader('Cache-Control',MEDIA_CACHE_CONTROL)
+    let persisted=false
+    try{
+      const file=req.file
+      if(!file)return res.status(400).json({success:false,message:'请选择原声录音'})
+      const type=resolveType(file)
+      if(type?.kind!=='audio'||file.originalname!=='yingqin-interview-'+req.interviewRecordingId+type.ext||
+        file.size<=0||file.size>10*1024*1024){
+        cleanupFailedUpload(file)
+        return res.status(400).json({success:false,reason:'invalid-interview-audio',message:'录音格式、编号或大小无效（上限10MB）'})
+      }
+      const result=await persistUploadedMedia(req,file,'audio')
+      if(!result.ok){cleanupFailedUpload(file);return res.status(result.status).json(result.body)}
+      persisted=true
+      // Reused results must still reference intact originals.
+      const originalPath=resolveMediaPath(resolveUploadDir(),result.data.filename)
+      const check=originalPath?await inspectMediaFile(originalPath,{size:result.data.size,sha256:result.data.sha256}):null
+      if(check?.status!=='ok')return res.status(409).json({success:false,reason:'recording-integrity-failed',message:'原声完整性检查失败，请联系维护人员'})
+      if(!getAuthSession(req.db,req.user.sid,{userId:Number(req.user.sub)}).ok||
+        Number(queryOne(req.db,'SELECT family_id FROM family_memberships WHERE user_id=?',[Number(req.user.sub)])?.family_id)!==req.familyId){
+        return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭或登录状态已变化'})
+      }
+      return res.json({success:true,data:{...result.data,recordingId:req.interviewRecordingId,transcriptionStatus:'not-requested'}})
+    }catch(error){
+      if(!persisted)cleanupFailedUpload(req.file)
+      console.error('interview original save failed:',error?.message)
+      return res.status(500).json({success:false,message:'保存原声失败'})
+    }
+  })
+  router.get('/interview-audio',requireAuth,withFamily,(req,res)=>{
+    res.setHeader('Cache-Control',MEDIA_CACHE_CONTROL)
+    if(String(req.familyId)!==req.query.expectedFamilyId)return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭已切换'})
+    const page=Number(req.query.page??1)
+    if(!Number.isSafeInteger(page)||page<1||page>10000)return res.status(400).json({success:false,message:'分页无效'})
+    const args=[req.familyId,Number(req.user.sub)]
+    const where="family_id=? AND uploaded_by=? AND kind='audio' AND original_name LIKE 'yingqin-interview-%'"
+    const total=Number(queryOne(req.db,'SELECT COUNT(*) AS c FROM media_files WHERE '+where,args)?.c||0)
+    const stmt=req.db.prepare('SELECT * FROM media_files WHERE '+where+' ORDER BY id DESC LIMIT 50 OFFSET ?')
+    try{
+      stmt.bind([...args,(page-1)*50])
+      const items=[]
+      while(stmt.step()){
+        const row=stmt.getAsObject()
+        items.push({id:Number(row.id),familyId:req.familyId,recordingId:String(row.original_name).slice(18,54),
+          filename:row.filename,mimeType:row.mime_type,size:Number(row.size),createdAt:row.created_at,
+          url:signedUrlFor(req,row.filename),transcriptionStatus:'not-requested'})
+      }
+      return res.json({success:true,familyId:req.familyId,data:items,pagination:{page,pageSize:50,total}})
+    }finally{stmt.free()}
   })
 
   /** 上传音频并转文字 */
