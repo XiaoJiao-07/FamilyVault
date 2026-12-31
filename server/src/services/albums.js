@@ -16,6 +16,8 @@
 import { runPersistedMutation } from '../models/database.js'
 import { signMediaPath, DEFAULT_SIGN_TTL } from './mediaAccess.js'
 import { getAuthSession } from './authSessions.js'
+import { FAMILY_HOME_COVER_KEY } from './familyData.js'
+import { randomUUID } from 'node:crypto'
 
 export const ALBUM_LIMITS = {
   nameMaxLength: 60,
@@ -1009,6 +1011,54 @@ export function setAlbumCoverPersisted(db, params = {}, options = {}) {
     const row = loadAlbumRow(db, membership.familyId, albumId)
     return ok(serializeAlbum(row, ctx))
   }, options)
+}
+
+// Home cover is independent of every album cover, and the original is never cropped on disk.
+function visibleCoverMedia(db,familyId,mediaId) {
+  return queryOne(db,`SELECT m.* FROM media_files m WHERE m.family_id=? AND m.id=? AND m.kind='image'
+    AND EXISTS (SELECT 1 FROM family_album_items i
+      JOIN family_albums a ON a.id=i.album_id AND a.family_id=i.family_id AND a.deleted_at IS NULL
+      WHERE i.family_id=m.family_id AND i.media_id=m.id AND i.deleted_at IS NULL)`,[familyId,mediaId])
+}
+function homeCoverRecord(db,familyId) {
+  return queryOne(db,'SELECT value,version FROM family_data WHERE family_id=? AND data_key=?',[familyId,FAMILY_HOME_COVER_KEY])
+}
+function serializeHomeCover(db,membership,sessionId,record) {
+  let value=null
+  try{value=JSON.parse(record?.value||'null')}catch{}
+  const mediaId=parsePositiveId(value?.mediaId)
+  const position=Number.isInteger(value?.position)&&value.position>=0&&value.position<=100?value.position:50
+  const row=mediaId?visibleCoverMedia(db,membership.familyId,mediaId):null
+  const url=row?signedMediaUrl({userId:membership.userId,sessionId},row.filename,membership.familyId):null
+  return {
+    familyId:membership.familyId,version:record?.version??null,position,
+    cover:row&&url?{mediaId:Number(row.id),title:row.original_name||'家庭封面',url,createdAt:row.created_at}:null
+  }
+}
+export function getFamilyHomeCover(db,params={}) {
+  const membership=resolveMembership(db,params.userId)
+  if(!membership)return membershipRequired()
+  if(parsePositiveId(params.expectedFamilyId)!==membership.familyId)return fail(409,'family-scope-mismatch','家庭已切换，请刷新')
+  return ok(serializeHomeCover(db,membership,params.sessionId,homeCoverRecord(db,membership.familyId)))
+}
+export function setFamilyHomeCoverPersisted(db,params={},options={}) {
+  return persist(db,()=>{
+    const membership=resolveMembership(db,params.userId)
+    if(!membership)return membershipRequired()
+    if(!getAuthSession(db,params.sessionId,{userId:membership.userId}).ok)return fail(401,'unauthorized','登录已失效')
+    if(parsePositiveId(params.expectedFamilyId)!==membership.familyId)return fail(409,'family-scope-mismatch','家庭已切换，请刷新')
+    if(!isOwner(membership))return fail(403,'home-cover-forbidden','仅家庭拥有者可修改首页封面')
+    const record=homeCoverRecord(db,membership.familyId)
+    if(!Object.hasOwn(params,'baseVersion')||params.baseVersion!==(record?.version??null))return fail(409,'version-mismatch','首页封面已被修改，请刷新后重试')
+    const mediaId=params.mediaId===null?null:parsePositiveId(params.mediaId)
+    if((params.mediaId!==null&&!mediaId)||!Number.isInteger(params.position)||params.position<0||params.position>100)return fail(400,'invalid-home-cover','封面照片或裁剪位置无效')
+    if(mediaId&&!visibleCoverMedia(db,membership.familyId,mediaId))return fail(404,'media-not-found','封面必须是当前家庭共享相册中的照片')
+    const version=randomUUID(),value=JSON.stringify({mediaId,position:params.position})
+    db.run(`INSERT INTO family_data(family_id,data_key,value,version,updated_by,updated_at)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(family_id,data_key) DO UPDATE SET value=excluded.value,version=excluded.version,
+      updated_by=excluded.updated_by,updated_at=excluded.updated_at`,[membership.familyId,FAMILY_HOME_COVER_KEY,value,version,membership.userId,nowIso()])
+    return ok(serializeHomeCover(db,membership,params.sessionId,{value,version}))
+  },options)
 }
 
 /** 相册回收站：owner 可见全部已删除相册/照片；普通成员仅可见自己创建/贡献的已删除内容 */
