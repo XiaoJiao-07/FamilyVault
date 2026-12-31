@@ -309,8 +309,12 @@ test('W16 real interview original: consent, original bytes, repeat-safe upload, 
     const form=new FormData();form.append('audio',blob,blob.name)
     return fetch(base+'/api/upload/interview-audio?'+query,{method:'POST',headers:token?{Authorization:'Bearer '+token}:{},body:form})
   }
-  const q='expectedFamilyId='+fid+'&recordingId='+id+'&consent=family-share-v1'
+  const accountId=Number(owner.snapshot.identity.account.id)
+  const q='expectedFamilyId='+fid+'&expectedAccountId='+accountId+'&recordingId='+id+'&consent=family-share-v1'
   assert.equal((await post(q,null)).status,401)
+  assert.equal((await post(q.replace('&expectedAccountId='+accountId,''))).status,400)
+  assert.equal((await post(q.replace('expectedAccountId='+accountId,'expectedAccountId='+member.snapshot.identity.account.id))).status,409)
+  await assert.rejects(owner.api.saveInterviewAudio(fid,file,id,{consent:true,expectedAccountId:member.snapshot.identity.account.id}),{code:'stale-scope'})
   assert.equal((await post('expectedFamilyId='+fid+'&recordingId='+id)).status,400)
   assert.equal((await post(q.replace('expectedFamilyId='+fid,'expectedFamilyId='+outside.fid))).status,409)
   const slashForm=new FormData();slashForm.append('audio',file,file.name)
@@ -338,6 +342,13 @@ test('W16 real interview original: consent, original bytes, repeat-safe upload, 
   assert.equal((await member.api.listInterviewAudio(fid,{recordingId:id})).items.length,0)
   assert.equal((await outside.api.listInterviewAudio(outside.fid)).items.length,0)
   await assert.rejects(outside.api.listInterviewAudio(fid),{code:'stale-scope'})
+  for(const client of [owner,member]){
+    const deleted=await fetch(base+'/api/upload/'+encodeURIComponent(saved.filename),{method:'DELETE',headers:{Authorization:'Bearer '+client.api.getToken()}})
+    assert.equal(deleted.status,409)
+    assert.equal((await deleted.json()).reason,'interview-original-protected')
+  }
+  const protectedBytes=await fetch(new URL(list.items[0].url,base))
+  assert.deepEqual(Buffer.from(await protectedBytes.arrayBuffer()),wav)
   const signed=list.items[0].url
   await owner.api.logout()
   assert.equal((await fetch(new URL(signed,base))).status,401)

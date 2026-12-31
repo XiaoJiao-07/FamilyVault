@@ -79,7 +79,7 @@ try{
   stage='preview'
   const previewServer=await preview({root:appRoot,configFile:path.join(appRoot,'vite.config.js'),mode:'production',build:{outDir},preview:{host:'127.0.0.1',port:0,strictPort:true,proxy:{'/api':{target:api.base,changeOrigin:true}}}})
   web={server:previewServer.httpServer,base:'http://127.0.0.1:'+previewServer.httpServer.address().port}
-  browser=await chromium.launch({headless:true})
+  browser=await chromium.launch({headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']})
   stage='isolated fixtures'
   const owner=await api.register('w15owner'),member=await api.register('w15member'),foreign=await api.register('w15foreign')
   await join(member,owner)
@@ -164,10 +164,97 @@ try{
   await open(desktop,'/favorites')
   await expectVisible(desktop.getByText(photoName,{exact:true}))
   record('UI soft delete and restore retains original and favorite')
+  stage='W17 same-profile local original isolation'
+  const moduleUrl=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64')
+  const recorderModule=moduleUrl(fs.readFileSync(path.join(appRoot,'src/lib/interviewRecorder.js'),'utf8'))
+  const draftModule=moduleUrl(fs.readFileSync(path.join(appRoot,'src/lib/interviewAudioDraft.js'),'utf8').replace("'./interviewRecorder.js'",JSON.stringify(recorderModule)))
+  const isolation=await desktop.evaluate(async url=>{
+    const {createOriginalDraftStore,originalDraftKey}=await import(url)
+    const d=createOriginalDraftStore(),key=originalDraftKey('99999:99999','synthetic-owner')
+    const id='a25e2e77-a8cc-41f7-b808-d9aaa086f4a1',otherId='125e2e77-a8cc-41f7-b808-d9aaa086f4a1'
+    const draft={id,file:new File([new Uint8Array([1,2,3])],'yingqin-interview-'+id+'.webm',{type:'audio/webm'}),createdAt:Date.now(),duration:1}
+    await d.save(key,draft)
+    const otherAccount=await d.read(originalDraftKey('99998:99999','synthetic-other'))
+    const otherFamily=await d.read(originalDraftKey('99999:99998','synthetic-owner'))
+    const otherUsername=await d.read(originalDraftKey('99999:99999','synthetic-other'))
+    let overwriteRejected=false,storageRejected=false
+    try{await d.save(key,{...draft,id:otherId,file:new File(['other'],'yingqin-interview-'+otherId+'.webm',{type:'audio/webm'})})}catch{overwriteRejected=true}
+    try{await createOriginalDraftStore({indexedDB:null}).save(key,draft)}catch{storageRejected=true}
+    const wrongDelete=await d.remove(key,otherId),kept=(await d.read(key)).id===id
+    const bytes=Array.from(new Uint8Array(await (await d.read(key)).file.arrayBuffer()))
+    await d.remove(key,id)
+    return {otherAccount,otherFamily,otherUsername,overwriteRejected,storageRejected,wrongDelete,kept,bytes,deleted:await d.read(key)===null}
+  },draftModule)
+  assert.deepEqual(isolation,{otherAccount:null,otherFamily:null,otherUsername:null,overwriteRejected:true,storageRejected:true,wrongDelete:false,kept:true,bytes:[1,2,3],deleted:true})
+  record('real IndexedDB scoped read, no overwrite, conditional cleanup and failure rejection')
+  stage='W17 stopped interview audio recovery'
+  // Real account registration creates a household, not necessarily a person profile.
+  // Explicitly create a synthetic interviewee in the owner family and select that profile.
+  const intervieweeName='W17 合成测试受访者'
+  const personResponse=await fetch(api.base+'/api/yingqin/persons',{
+    method:'POST',headers:api.jsonHeaders(owner.token),
+    body:JSON.stringify({displayName:intervieweeName,gender:'male',birthDate:'1972-04-10'})
+  })
+  assert.equal(personResponse.status,201,'synthetic interviewee creation')
+  const person=(await personResponse.json()).data
+  assert.ok(person?.id,'real person identity required')
+  // Chromium supplies synthetic audio, never a person's microphone.
+  await desktop.context().grantPermissions(['microphone'],{origin:web.base})
+  await open(desktop,'/ai/interview')
+  await desktop.getByRole('heading',{name:intervieweeName,exact:true}).click()
+  await desktop.getByRole('button',{name:'开始采访',exact:true}).click()
+  await expectVisible(desktop.getByRole('heading',{name:new RegExp('正在采访 '+intervieweeName)}))
+  const consent=desktop.getByRole('checkbox',{name:/受访者同意录音/})
+  await consent.check()
+  await desktop.getByRole('button',{name:'开始真实录音'}).click()
+  await expectVisible(desktop.getByRole('button',{name:'停止录音',exact:true}))
+  await desktop.waitForTimeout(1300)
+  await desktop.getByRole('button',{name:'停止录音',exact:true}).click()
+  await expectVisible(desktop.getByText(/本机原声草稿已保存/))
+  const firstName=await desktop.getByRole('link',{name:'下载原声'}).getAttribute('download')
+  assert.match(firstName,/^yingqin-interview-.*\.(webm|mp4|ogg)$/)
+  const firstBytes=await desktop.locator('audio').first().evaluate(async el=>Array.from(new Uint8Array(await (await fetch(el.src)).arrayBuffer())))
+  assert.ok(firstBytes.length>0)
+  desktop.once('dialog',dialog=>dialog.accept())
+  await desktop.reload({waitUntil:'domcontentloaded'})
+  await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
+  await expectVisible(desktop.getByText(/已找回之前的原声/))
+  assert.equal(await desktop.getByRole('link',{name:'下载原声'}).getAttribute('download'),firstName)
+  const recoveredBytes=await desktop.locator('audio').first().evaluate(async el=>Array.from(new Uint8Array(await (await fetch(el.src)).arrayBuffer())))
+  assert.deepEqual(recoveredBytes,firstBytes)
+  assert.equal(await consent.isChecked(),false)
+  assert.ok(await desktop.getByRole('button',{name:'保存原声到家庭'}).isDisabled())
+  await consent.check()
+  // Simulate a failed request without altering any real backend files.
+  const rejectOnce=route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({success:false,message:'合成测试：暂时不可用'})})
+  await desktop.route('**/api/upload/interview-audio?*',rejectOnce,{times:1})
+  await desktop.getByRole('button',{name:'保存原声到家庭'}).click()
+  await expectVisible(desktop.getByText(/原声仍保留，可重试同一录音或下载/))
+  assert.equal(await desktop.getByRole('link',{name:'下载原声'}).getAttribute('download'),firstName)
+  await desktop.getByRole('button',{name:'保存原声到家庭'}).click()
+  await expectVisible(desktop.getByText('已找回并保存原声，可在原声列表查看',{exact:true}))
+  await desktop.getByRole('link',{name:'下载原声'}).waitFor({state:'detached'})
+  await desktop.getByRole('button',{name:'开始真实录音'}).waitFor({state:'visible'})
+  await desktop.waitForFunction(()=>Array.from(document.querySelectorAll('audio')).some(a=>a.src.includes('/api/upload/')))
+  const uri=await desktop.locator('audio').first().getAttribute('src')
+  const uploadBytes=await desktop.evaluate(async url=>Array.from(new Uint8Array(await (await fetch(url)).arrayBuffer())),uri)
+  assert.deepEqual(uploadBytes,firstBytes)
+  await desktop.getByRole('button',{name:'保存草稿并退出',exact:true}).click()
+  await desktop.waitForURL(/#\/ai$/,{timeout})
+  await open(desktop,'/ai/interview')
+  await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
+  await expectVisible(desktop.getByRole('button',{name:'开始真实录音'}))
+  assert.equal(await desktop.getByText(/已找回之前的原声/).count(),0)
+  await capture(desktop,'w17-original-recovery-completed')
+  record('synthetic microphone, stopped draft reload, explicit consent, failed upload retry, original bytes and exit')
   assert.deepEqual(errors,[],'browser page errors')
   record('no uncaught browser page errors')
   console.log(JSON.stringify({status:'PASS',steps,errors},null,2))
 }catch(error){
+  // Preserve only synthetic interview test UI for diagnosis; never capture real data.
+  if(stage.startsWith('W17')&&contexts[0]?.pages()[0]){
+    await capture(contexts[0].pages()[0],'w17-failed-stage').catch(()=>{})
+  }
   console.error(JSON.stringify({status:'FAIL',stage,steps,errors,message:error.message},null,2))
   process.exitCode=1
 }finally{

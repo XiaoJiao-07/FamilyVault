@@ -414,6 +414,9 @@ export function createUploadRouter(deps = {}) {
     const raw=req.query.expectedFamilyId
     if(typeof raw!=='string'||!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(Number(raw)))return res.status(400).json({success:false,reason:'invalid-expected-family',message:'预期家庭标识无效'})
     if(Number(raw)!==req.familyId)return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭已切换'})
+    const account=req.query.expectedAccountId
+    if(typeof account!=='string'||!/^[1-9]\d*$/.test(account)||!Number.isSafeInteger(Number(account)))return res.status(400).json({success:false,reason:'invalid-expected-account',message:'预期录音账号无效'})
+    if(Number(account)!==Number(req.user.sub))return res.status(409).json({success:false,reason:'account-scope-changed',message:'录音账号已切换'})
     req.expectedUploadFamily=Number(raw)
     const id=req.query.recordingId
     if(req.query.consent!=='family-share-v1'||typeof id!=='string'||!recordingIdPattern.test(id)){
