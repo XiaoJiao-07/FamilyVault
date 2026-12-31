@@ -2,7 +2,7 @@
   <section class="card" style="margin:16px 0">
     <h3 v-if="!readOnly">真实原声录制</h3>
     <template v-if="!readOnly">
-    <p class="sub">请先取得受访者同意。原声保存后属于当前家庭，家庭成员可访问媒体。暂不调用语音识别或外部 AI；可手动填写受访者原话。</p>
+    <p class="sub">请先取得受访者同意。原声保存后属于当前家庭，家庭成员可访问媒体。保存原声时不会自动调用语音识别；如需机器转写，可保存后单独授权，也可手动填写受访者原话。</p>
     <label class="row"><input v-model="consent" type="checkbox" :disabled="state!=='idle'"/> 受访者同意录音并在本家庭共享</label>
     <div class="row" style="flex-wrap:wrap;justify-content:center;margin:12px 0">
       <button v-if="state==='idle'" class="rec" :disabled="!consent || !scope" aria-label="开始真实录音" @click="start"><Icon name="mic" :size="36"/></button>
