@@ -864,10 +864,10 @@ test('C35 照片排序按拍摄时间与添加时间稳定工作，跨页分页�
 })
 
 test('W15 recovery: explicit original lookup is scoped to uploader, family, fingerprint, and never-associated media', async () => {
-  const owner = await register('recover_owner')
-  const member = await register('recover_member')
+  const owner = await register('recO')
+  const member = await register('recM')
   await joinFamily(member, await getFamilyInviteCode(owner.token))
-  const other = await register('recover_other')
+  const other = await register('recX')
   const filename = 'recover-original.png'
   const fp = { expectedFamilyId: owner.familyId, sha256: PNG_SHA256, size: PNG.length, originalName: filename }
   const endpoint = '/api/upload/recover-image'
