@@ -13,8 +13,9 @@ function load() {
         family: { ...seed.family, ...(parsed.family || {}) },
         settings: { ...seed.settings, ...(parsed.settings || {}) },
         interviewDraft: parsed.interviewDraft ?? null,
+        members: Array.isArray(parsed.members)?parsed.members.map(m=>{const sm=seed.members.find(x=>x.id===m.id);return sm&&!m.avatar?{...m,avatar:sm.avatar}:m}):seed.members,
         aiChats: Array.isArray(parsed.aiChats)&&parsed.aiChats.length?parsed.aiChats:seed.aiChats,
-        photos: Array.isArray(parsed.photos)?parsed.photos.map(ph=>{const sp=seed.photos.find(x=>x.id===ph.id);return sp&&/^https?:/.test(ph.src||'')?{...ph,src:sp.src}:ph}):seed.photos,
+        photos: Array.isArray(parsed.photos)?parsed.photos.map(ph=>{const sp=seed.photos.find(x=>x.id===ph.id);return sp&&(/^(https?:|photos\/)/.test(ph.src||'')||/\.svg$/.test(ph.src||''))?{...ph,src:sp.src}:ph}):seed.photos,
       }
     }
   } catch (e) { /* localStorage 不可用时用种子数据 */ }

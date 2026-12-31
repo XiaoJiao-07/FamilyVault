@@ -66,7 +66,7 @@ function invite(){fam.value=false;store.ask({title:'邀请家人',body:`把邀�
 function confirm(){const m=store.modal;store.modal=null;m.onOk&&m.onOk()}
 watchEffect(()=>{document.documentElement.dataset.theme=store.settings.theme;document.documentElement.dataset.font=store.settings.fontSize;document.documentElement.dataset.elder=store.settings.elder?'1':'0'})
 watchEffect(async()=>{const a=store.user.avatar; if(!a){avatarUrl.value='';return}
- if(a.startsWith('idb:')){try{const {getObjectURL}=await import('./lib/idb.js');avatarUrl.value=await getObjectURL(a.slice(4))||''}catch(e){avatarUrl.value=''}} else avatarUrl.value=a})
+ if(a.startsWith('idb:')){try{const {getObjectURL}=await import('./lib/idb.js');avatarUrl.value=await getObjectURL(a.slice(4))||''}catch(e){avatarUrl.value=''}} else { const {resolveAsset}=await import('./assets/photos.js'); avatarUrl.value=resolveAsset(a) }})
 function createFamily(){if(!newFamily.value.trim())return store.say('请填写家庭名称')
  store.family.name=newFamily.value.trim();store.family.inviteCode='YQ-'+Math.random().toString(36).slice(2,6).toUpperCase();store.save();fam.value=false;store.say('已创建并切换到「'+store.family.name+'」（模拟）')}
 function joinFamily(){if(!/^YQ-[A-Za-z0-9-]+$/.test(joinCode.value.trim()))return store.say('邀请码格式不正确，应为 YQ- 开头')

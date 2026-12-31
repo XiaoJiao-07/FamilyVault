@@ -225,7 +225,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   draftBanner(),
   step.value==='choose'?h('div',null,[h('h2','1. 选择采访对象'),
    h('div',{class:'grid g4'},store.members.filter(m=>m.kind!=='deceased').map(m=>h('button',{key:m.id,class:'card',style:'text-align:left;outline:'+(memberId.value===m.id?'2px solid var(--burgundy)':'none'),onClick:()=>memberId.value=m.id},
-    [h('span',{class:'avatar'},m.name.slice(-1)),h('h3',{style:'margin-top:8px'},m.name),h('p',{class:'sub'},m.relation+(m.bio?' · '+m.bio:''))]))),
+    [m.avatar?h(SafeImg,{src:m.avatar,alt:m.name,style:'width:42px;height:42px;border-radius:50%;object-fit:cover;margin:0 auto'}):h('span',{class:'avatar'},m.name.slice(-1)),h('h3',{style:'margin-top:8px'},m.name),h('p',{class:'sub'},m.relation+(m.bio?' · '+m.bio:''))]))),
    h('button',{class:'btn ghost',style:'margin-top:12px',onClick:()=>showCustomMember.value=!showCustomMember.value},showCustomMember.value?'收起自定义对象':'＋ 自定义采访对象'),
    showCustomMember.value?h('div',{class:'card',style:'margin-top:12px;max-width:560px'},[h('h3','添加采访对象'),
     field('姓名 *',inp(cm.value.name,v=>cm.value.name=v,'例如：外婆')),

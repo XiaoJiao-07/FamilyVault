@@ -43,7 +43,7 @@
     <div v-if="filteredMembers.length" class="grid g3">
       <button v-for="m in filteredMembers" :key="m.id" class="card member-card" @click="router.push('/members/' + m.id)">
         <div class="row">
-          <span class="avatar" :class="{ deceased: m.kind === 'deceased' }">{{ initial(m) }}</span>
+          <span class="avatar" :class="{ deceased: m.kind === 'deceased' }"><SafeImg v-if="m.avatar" :src="m.avatar" :alt="m.name" class="avatar-img" /><template v-else>{{ initial(m) }}</template></span>
           <div class="grow">
             <h3>{{ m.name }}</h3>
             <p class="sub">{{ m.relation || '家人' }} · {{ genLabel(m.gen) }}<template v-if="ageText(m)"> · {{ ageText(m) }}</template></p>
@@ -66,7 +66,7 @@
     <template v-if="detailMember">
       <div class="card detail-head">
         <div class="row">
-          <span class="avatar big" :class="{ deceased: detailMember.kind === 'deceased' }">{{ initial(detailMember) }}</span>
+          <span class="avatar big" :class="{ deceased: detailMember.kind === 'deceased' }"><SafeImg v-if="detailMember.avatar" :src="detailMember.avatar" :alt="detailMember.name" class="avatar-img" /><template v-else>{{ initial(detailMember) }}</template></span>
           <div class="grow">
             <h1>{{ detailMember.name }}</h1>
             <p class="sub">与我的关系：{{ detailMember.relation || '家人' }} · {{ genLabel(detailMember.gen) }}
@@ -188,7 +188,7 @@
         <input class="input search-input" v-model.trim="searchQ" placeholder="搜索人物定位" @keyup.enter="locateSearch" />
         <div v-if="searchQ && searchResults.length" class="search-results card">
           <button v-for="m in searchResults" :key="m.id" class="listitem" @click="locateMember(m)">
-            <span class="avatar small">{{ initial(m) }}</span>
+            <span class="avatar small"><SafeImg v-if="m.avatar" :src="m.avatar" :alt="m.name" class="avatar-img" /><template v-else>{{ initial(m) }}</template></span>
             <span class="grow">{{ m.name }} <span class="muted">{{ m.relation }} · {{ kindLabel(m) }}</span></span>
           </button>
         </div>
@@ -224,8 +224,9 @@
               :transform="`translate(${n.x} ${n.y})`" @click="selectNode(n.id)">
               <title>{{ n.member.name }} · {{ n.member.relation }} · {{ kindLabel(n.member) }}</title>
               <rect x="-62" y="-54" width="124" height="108" rx="16" class="node-card" />
-              <circle cx="0" cy="-24" r="20" class="node-avatar" :class="{ deceased: n.member.kind === 'deceased' }" />
-              <text x="0" y="-17" text-anchor="middle" class="node-initial">{{ initial(n.member) }}</text>
+              <clipPath :id="'clip-' + n.id"><circle cx="0" cy="-24" r="20" /></clipPath>
+              <image v-if="n.member.avatar" :href="assetUrl(n.member.avatar)" x="-20" y="-44" width="40" height="40" preserveAspectRatio="xMidYMid slice" :clip-path="'url(#clip-' + n.id + ')'" />
+              <template v-else><circle cx="0" cy="-24" r="20" class="node-avatar" :class="{ deceased: n.member.kind === 'deceased' }" /><text x="0" y="-17" text-anchor="middle" class="node-initial">{{ initial(n.member) }}</text></template>
               <text x="0" y="18" text-anchor="middle" class="node-name">{{ shortName(n.member.name) }}</text>
               <text x="0" y="38" text-anchor="middle" class="node-sub">{{ nodeSub(n.member) }}</text>
               <circle v-if="n.member.kind === 'account'" cx="50" cy="-42" r="5" class="account-dot" />
@@ -265,7 +266,7 @@
       <aside class="card panel">
         <template v-if="selected">
           <div class="row">
-            <span class="avatar big" :class="{ deceased: selected.kind === 'deceased' }">{{ initial(selected) }}</span>
+            <span class="avatar big" :class="{ deceased: selected.kind === 'deceased' }"><SafeImg v-if="selected.avatar" :src="selected.avatar" :alt="selected.name" class="avatar-img" /><template v-else>{{ initial(selected) }}</template></span>
             <div class="grow">
               <h3>{{ selected.name }}</h3>
               <p class="sub">{{ selected.relation || '家人' }} · {{ genLabel(selected.gen) }}
@@ -426,7 +427,7 @@
       <div class="grid g2">
         <div v-for="m in unlinkedMembers" :key="m.id" class="card">
           <div class="row">
-            <span class="avatar">{{ initial(m) }}</span>
+            <span class="avatar"><SafeImg v-if="m.avatar" :src="m.avatar" :alt="m.name" class="avatar-img" /><template v-else>{{ initial(m) }}</template></span>
             <div class="grow">
               <h3>{{ m.name }}</h3>
               <p class="sub">{{ m.relation || '关系待确认' }} · {{ kindLabel(m) }}</p>
@@ -460,6 +461,8 @@ import Icon from '../components/Icon.vue'
 import SafeImg from '../components/SafeImg.vue'
 import { useStore, nid } from '../store.js'
 import { layoutGraph } from '../lib/graph.js'
+import { resolveAsset } from '../assets/photos.js'
+const assetUrl = src => resolveAsset(src)
 import { addRelative, unlinkRelation, setParents, setSpouse, hasAnyRelation, RELATION_KINDS } from '../lib/relations.js'
 
 const ROLE_OPTIONS = ['管理员', '家人', '未加入', '已故', '待关联']
@@ -913,7 +916,7 @@ const PeopleView = {
     return {
       store, router, view: props.view,
       ROLE_OPTIONS, KIND_OPTIONS, KIND_FILTERS, RELATION_KINDS,
-      genLabel, initial, shortName, ageText, kindLabel, kindClass,
+      genLabel, initial, assetUrl, shortName, ageText, kindLabel, kindClass,
       relationsOf, explicitSiblings, hasRelSummary, countByKind,
       showAdd, memberQuery, kindFilter, memberForm, filteredMembers, invite, submitAddMember,
       detailMember, detailPhotos, detailStories, detailInterviews, detailTimeline,
@@ -948,10 +951,11 @@ export const GraphView = defineComponent({
 .grow { flex: 1; min-width: 0; }
 .block { display: block; }
 .toolbar { margin: 16px 0; align-items: flex-start; }
-.search-input { max-width: 260px; }
+.search-input { max-width: 260px; width: min(260px, 100%); }
 .form-card { margin: 18px 0; }
-.form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 18px; }
-.member-card { text-align: left; width: 100%; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.member-card { text-align: left; width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.avatar-img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
 .member-card h3, .panel h3 { margin: 0; }
 .avatar.big { width: 76px; height: 76px; font-size: 32px; }
 .avatar.small { width: 34px; height: 34px; font-size: 15px; }
@@ -1006,7 +1010,7 @@ export const GraphView = defineComponent({
 .tree-other-title { margin-top: 22px; }
 .panel { position: sticky; top: 18px; }
 .panel-title { margin: 20px 0 8px; }
-.thumb-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.thumb-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .thumb-btn { padding: 0; text-align: left; font-size: 12px; color: var(--muted); }
 .thumb-btn .thumb { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; }
 .thumb-btn span { display: block; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

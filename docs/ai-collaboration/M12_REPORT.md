@@ -81,3 +81,23 @@ ChatGPT 复核后继续 PR #27 / `muse/m12-complete-app`，不推倒重来。
 - 演示图为本地 SVG 场景素材，非真实家庭摄影；发布前替换已授权素材。
 - 真实后端未接入，AI/录音/保存均为明确标识的模拟。
 - CI 以 PR #27 实际运行为准。未合并 main、未部署。
+
+## M12.3 体验素材与视觉收尾（2026-12-31，基线 3b1a28b）
+
+继续 PR #27 / `muse/m12-complete-app`，不重新设计、不接入真实后端。
+
+### 完成
+1. **真实摄影素材替换几何 SVG**：删除 `public/photos/p1.svg`–`p16.svg` 几何占位图。16 张照片全部为摄影风格本地素材且不重复：12 张复用最初 HTML 设计原稿内嵌的中国家庭摄影图，4 张（湖边野餐/划船去对岸/老房子的窗/春天的田野）为本阶段 AI 生成原创写实图（非真实人物）。成员头像 m1–m7 由原稿照片裁切，与全家福人物一致；成员卡片/详情/图谱节点/AI 采访选人/个人账户均显示照片头像。来源与授权记录见 `docs/ai-collaboration/M12_ASSETS.md`。因 GitHub 连接器快照推送仅支持 UTF-8 文本、二进制 JPEG 无法直接推送，素材以 data URI 保存在 `yingqin-app/src/assets/photos.js`（本地离线、不依赖远程图床）；`scripts/extract-photos.mjs` 可还原为 `public/photos/*.jpg` 文件。旧缓存 `photos/*.svg`/远程图自动迁移。
+2. **登录页 404 根因**：页面无 favicon，浏览器请求 `/favicon.ico` 404。已内嵌酒红品牌 SVG favicon（data URI），不再产生该请求。
+3. **横向溢出根因**：网格列 `1fr` 等于 `minmax(auto,1fr)`，卡片内容最小宽度撑破列宽（成员页桌面/手机、图谱手机）。全部网格（g2/g3/g4、home-grid、settings、AI/档案二级栏、msg-photos、form-grid、thumb-grid）改为 `minmax(0,1fr)`，`.card`/flex 子项补 `min-width:0`，成员卡长词换行，搜索框宽度 `min(260px,100%)`。未使用全局 `overflow:hidden` 掩盖。
+4. **原稿一致性终检**：首页背景 #FBFBFD、搜索栏无分割线、Logo B「并肩」酒红方形、266px 白侧边栏、左下个人账户、相册照片、图谱节点连线、AI/档案二级侧边栏、手机五栏底栏均保持 M12.2 已核对状态，未重新设计。
+
+### 验证（本机实跑）
+- `npm test` **27/27 通过**（原 22 + 新增 `tests/m123.test.mjs` 5 项：16 图 7 头像为本地 JPEG 且不重复、种子引用可解析、旧 SVG 缓存迁移、网格 minmax 且无全局 overflow 掩盖、favicon 内嵌）。
+- `npm run build` 成功；本地预览 HTTP 200，登录页含内嵌 favicon。
+
+### 未完成 / 未验证（如实）
+- 真实浏览器逐页截图与真机横向溢出实测本机仍无法取得（Chromium 环境策略拦截），交 WorkBuddy 本地复跑；溢出修复为代码根因修复 + 样式断言测试，未宣称实机通过。
+- 原稿 12 张摄影图正式发布前须复核原始出处与肖像授权；4 张 AI 生成图仅作演示。
+- 素材以 data URI 存代码为连接器限制下的本地方案，WorkBuddy 接入时应还原为文件素材。
+- CI 以 PR #27 实际运行为准。未合并 main、未部署、未动真实数据。

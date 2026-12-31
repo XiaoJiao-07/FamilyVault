@@ -5,6 +5,7 @@
 <script setup>
 import { ref, watch, onUnmounted } from 'vue'
 import { resolveSrc, isIdbSrc } from '../lib/idb.js'
+import { resolveAsset } from '../assets/photos.js'
 
 const props = defineProps({
   src: { type: String, default: '' },
@@ -12,7 +13,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['load', 'error'])
 
-// 本地 SVG 占位：酒红/暖灰渐变 + 标题文字。禁止随机图床兜底，失败只降级一次。
+// 加载失败降级占位（仅失败时出现，不作正式素材）：禁止随机图床兜底，失败只降级一次。
 function placeholder(title) {
   const text = String(title || '映亲照片').slice(0, 18)
   const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -52,7 +53,7 @@ async function apply(src) {
     else { displaySrc.value = placeholder(props.alt); degraded = true; emit('error') }
     return
   }
-  displaySrc.value = src
+  displaySrc.value = resolveAsset(src)
 }
 
 function onError() {
