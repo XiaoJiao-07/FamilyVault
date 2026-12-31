@@ -781,6 +781,38 @@ export function createRealApiAdapter({
     return assertAlbumFamily(payload.data, expectedFamilyId)
   }
 
+  async function deleteSharedAlbum(familyId, albumId, baseVersion) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId)
+    const payload = await request('/api/albums/' + id, { method: 'DELETE', body: { expectedFamilyId, baseVersion } })
+    return assertAlbumFamily(payload.data, expectedFamilyId)
+  }
+
+  async function removeSharedPhoto(familyId, albumId, itemId, baseVersion) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId), item = positiveAlbumId(itemId)
+    const payload = await request('/api/albums/' + id + '/photos/' + item, { method: 'DELETE', body: { expectedFamilyId, baseVersion } })
+    const data = assertAlbumFamily(payload.data, expectedFamilyId)
+    if (Number(data.albumId) !== id || Number(data.id) !== item) throw staleScopeError('移除响应不一致')
+    return data
+  }
+
+  async function listSharedTrash(familyId, {page = 1, pageSize = 100} = {}) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const payload = await request('/api/albums/trash', {query:{expectedFamilyId,page,pageSize}})
+    assertAlbumFamily(payload, expectedFamilyId)
+    if (!Array.isArray(payload.data?.albums) || !Array.isArray(payload.data?.items)) throw new RealApiError('回收站响应格式无效')
+    return {albums:payload.data.albums.map(a=>assertAlbumFamily(a,expectedFamilyId)),items:payload.data.items.map(p=>assertAlbumFamily(p,expectedFamilyId)),pagination:payload.pagination}
+  }
+
+  async function restoreSharedTrash(familyId, albumId, itemId = null) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(albumId)
+    const path = '/api/albums/' + id + (itemId == null ? '' : '/photos/' + positiveAlbumId(itemId)) + '/restore'
+    const payload = await request(path, {method:'POST',body:{expectedFamilyId}})
+    return assertAlbumFamily(payload.data, expectedFamilyId)
+  }
+
   /** 只读调试/测试快照：不返回令牌明文 */
   function getCacheSnapshot() {
     return {
@@ -840,6 +872,10 @@ export function createRealApiAdapter({
     uploadSharedImage,
     attachSharedImage,
     setSharedAlbumCover,
+    deleteSharedAlbum,
+    removeSharedPhoto,
+    listSharedTrash,
+    restoreSharedTrash,
     bootstrap
   }
 }
