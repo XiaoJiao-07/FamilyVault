@@ -453,8 +453,11 @@ export function createUploadRouter(deps = {}) {
     if(String(req.familyId)!==req.query.expectedFamilyId)return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭已切换'})
     const page=Number(req.query.page??1)
     if(!Number.isSafeInteger(page)||page<1||page>10000)return res.status(400).json({success:false,message:'分页无效'})
+    const id=req.query.recordingId
+    if(id!==undefined&&(typeof id!=='string'||!recordingIdPattern.test(id)))return res.status(400).json({success:false,message:'录音编号无效'})
     const args=[req.familyId,Number(req.user.sub)]
-    const where="family_id=? AND uploaded_by=? AND kind='audio' AND original_name LIKE 'yingqin-interview-%'"
+    let where="family_id=? AND uploaded_by=? AND kind='audio' AND original_name LIKE 'yingqin-interview-%'"
+    if(id!==undefined){where+=' AND original_name LIKE ?';args.push('yingqin-interview-'+id+'.%')}
     const total=Number(queryOne(req.db,'SELECT COUNT(*) AS c FROM media_files WHERE '+where,args)?.c||0)
     const stmt=req.db.prepare('SELECT * FROM media_files WHERE '+where+' ORDER BY id DESC LIMIT 50 OFFSET ?')
     try{
