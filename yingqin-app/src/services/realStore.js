@@ -501,7 +501,7 @@ export const useRealStore = defineStore('yingqin-real', {
     },
     // A queue item holds its captured scope and album; retry attach with the
     // existing media id instead of uploading the original twice.
-    async uploadAlbumImage(file, albumId, { scope, mediaId, onMedia } = {}) {
+    async uploadAlbumImage(file, albumId, { scope, mediaId, onMedia, recoverOnly = false } = {}) {
       if (!scope || scope !== this.draftScope || !this.album(albumId)) {
         throw Object.assign(new Error('家庭或相册已变化，请重新选择'), { code: 'stale-scope' })
       }
@@ -509,7 +509,7 @@ export const useRealStore = defineStore('yingqin-real', {
       const api = getRealClient()
       let id = mediaId
       if (!id) {
-        const media = await api.uploadSharedImage(familyId, file)
+        const media = recoverOnly ? await api.recoverSharedImage(familyId,file) : await api.uploadSharedImage(familyId, file)
         id = Number(media.id)
         if (!Number.isSafeInteger(id) || id <= 0) throw Object.assign(new Error('上传结果不完整，不能自动重传'), { code: 'upload-uncertain' })
         if (this.draftScope !== scope) throw Object.assign(new Error('家庭已切换'), { code: 'stale-scope' })
