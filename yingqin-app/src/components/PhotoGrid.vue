@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="row toolbar">
+    <div v-if="store.mode !== 'real'" class="row toolbar">
       <button v-if="!selecting" type="button" class="btn ghost small" @click="enterSelect()">选择（批量管理）</button>
       <template v-else>
         <b>已选 {{ picked.size }} 项</b>
@@ -21,6 +21,7 @@
       <span v-if="!selecting && photos.length" class="muted">单击查看大图，长按或右键进入选择模式</span>
     </div>
 
+    <p v-else class="muted">真实照片可预览、下载及设置相册封面；收藏、移动和批量删除暂未接入真实服务。</p>
     <div v-if="photos.length" class="grid g4">
       <div
         v-for="(p, i) in photos"
@@ -50,7 +51,7 @@
         <SafeImg v-else :src="isVideo(p) ? '' : p.src" :alt="p.title" />
         <span v-if="isVideo(p)" class="video-badge">▶ 视频</span>
         <button
-          v-if="!selecting"
+          v-if="!selecting && store.mode !== 'real'"
           type="button"
           class="fav-btn"
           :class="{ on: p.fav }"
@@ -120,6 +121,7 @@ onUnmounted(() => videoUrls.forEach((u) => URL.revokeObjectURL(u)))
 let pressTimer = null
 let longPressed = false
 function pressStart(p) {
+  if (store.mode === 'real') return
   longPressed = false
   pressCancel()
   pressTimer = setTimeout(() => {
@@ -144,6 +146,7 @@ function toggle(id) {
   picked.value = next
 }
 function enterSelect(id) {
+  if (store.mode === 'real') return
   selecting.value = true
   if (id) toggle(id)
 }
