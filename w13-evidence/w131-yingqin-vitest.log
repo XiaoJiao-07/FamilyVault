@@ -1,0 +1,19 @@
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/16560/WorkBuddy/2026-12-26-16-02-12/FamilyVault-w13-real-business/yingqin-app[39m
+
+ [32m✓[39m tests/w13-real-api.test.mjs [2m([22m[2m12 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+ [32m✓[39m tests/w13-real-api-scope.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m tests/m123.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/m124.test.mjs [2m([22m[2m17 tests[22m[2m)[22m[32m 245[2mms[22m[39m
+ [32m✓[39m tests/m12.test.mjs [2m([22m[2m14 tests[22m[2m)[22m[33m 328[2mms[22m[39m
+ [32m✓[39m tests/m122.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[33m 1901[2mms[22m[39m
+   [33m[2m✓[22m[39m M12.2 二级侧边栏[2m > [22mYingqin AI 新建对话、发送消息得到模拟回复并持久化、删除会话 [33m 669[2mms[22m[39m
+   [33m[2m✓[22m[39m M12.2 AI 采访完整流程与草稿刷新恢复[2m > [22m开始采访→回答→整理→手动编辑标题正文→刷新恢复整理页→保存→家庭故事可见 [33m 803[2mms[22m[39m
+   [33m[2m✓[22m[39m M12.2 其他完整流程[2m > [22m真实模拟文件选择上传：选文件后照片入相册且 Blob 存 IndexedDB [33m 309[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m6 passed[39m[22m[90m (6)[39m
+[2m      Tests [22m [1m[32m65 passed[39m[22m[90m (65)[39m
+[2m   Start at [22m 11:31:50
+[2m   Duration [22m 4.80s[2m (transform 758ms, setup 0ms, collect 4.28s, tests 2.53s, environment 6.14s, prepare 1.04s)[22m
+
+EXIT:0

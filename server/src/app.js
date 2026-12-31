@@ -17,6 +17,7 @@ import capsuleRoutes from './routes/capsule.js'
 import uploadRoutes from './routes/upload.js'
 import albumRoutes from './routes/albums.js'
 import geoRoutes from './routes/geo.js'
+import yingqinRoutes from './routes/yingqin.js'
 
 // Import database
 import { initDatabase, getPersistenceState, closeDatabase } from './models/database.js'
@@ -73,6 +74,8 @@ export function createApp(options = {}) {
   app.use('/api/upload', uploadRoutes)
   app.use('/api/albums', albumRoutes)
   app.use('/api/geo', geoRoutes)
+  // W13：真实业务接入基础（身份/人物/关系/动态称谓/个人称呼），全部鉴权 + 当前家庭作用域
+  app.use('/api/yingqin', yingqinRoutes)
 
   // Health check：健康状态必须反映持久化健康与只读降级（第三十五阶段）
   // - 正常：200 {status:'ok', persistence:{healthy:true, degraded:false,...}}
