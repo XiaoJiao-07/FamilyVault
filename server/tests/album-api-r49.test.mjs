@@ -692,19 +692,19 @@ test('C29 空文件上传被拒绝（0 字节 PNG）：415 且不产生媒体文
 test('C30 数据库迁移可重复执行：重复 applySchema 不重复记录迁移、相册表结构保持一致', async () => {
   const initSqlJs = (await import('sql.js')).default
   const { applySchema, getUserVersion, CURRENT_SCHEMA_VERSION, SCHEMA_MIGRATIONS } = await import('../src/models/schema.js')
-  assert.equal(CURRENT_SCHEMA_VERSION, 4)
-  assert.deepEqual(SCHEMA_MIGRATIONS.map(m => m.version), [2, 3, 4])
+  assert.equal(CURRENT_SCHEMA_VERSION, 5)
+  assert.deepEqual(SCHEMA_MIGRATIONS.map(m => m.version), [2, 3, 4, 5])
   const SQL = await initSqlJs()
   const db = new SQL.Database()
   db.run('PRAGMA foreign_keys = ON')
   const first = applySchema(db)
-  assert.equal(first.toVersion, 4)
-  assert.equal(first.applied, 3)
+  assert.equal(first.toVersion, 5)
+  assert.equal(first.applied, 4)
   const countBefore = db.exec('SELECT COUNT(*) FROM schema_migrations')[0].values[0][0]
   for (let i = 0; i < 3; i += 1) {
     const again = applySchema(db)
     assert.equal(again.applied, 0)
-    assert.equal(getUserVersion(db), 4)
+    assert.equal(getUserVersion(db), 5)
   }
   const countAfter = db.exec('SELECT COUNT(*) FROM schema_migrations')[0].values[0][0]
   assert.equal(countAfter, countBefore)
