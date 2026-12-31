@@ -6,19 +6,21 @@
  </div>
  <div class="home-grid"><div class="home-main">
   <figure v-if="store.coverPhoto" class="cover">
-   <SafeImg :src="store.coverPhoto.src" :alt="store.coverPhoto.title" :style="{objectPosition:`50% ${store.family.coverPos}%`}"/>
+   <SafeImg :src="store.coverPhoto.src" :alt="store.coverPhoto.title" :style="{objectPosition:`50% ${currentCoverPos}%`}"/>
    <figcaption>
     <div><b>{{store.family.name}} · {{store.coverPhoto.title}}</b>
     <span>家庭封面 · {{coverMeta}}</span></div>
-    <div class="cover-actions">
-     <button class="edit" @click="pickCover">更换封面</button>
-     <button class="edit" @click="crop">调整裁剪</button>
+    <div v-if="canManageCover" class="cover-actions">
+     <button class="edit" :disabled="coverBusy" @click="pickCover">更换封面</button>
+     <button class="edit" :disabled="coverBusy" @click="crop">调整裁剪</button>
     </div>
    </figcaption>
   </figure>
   <section v-else class="cover cover-empty">
-   <div><b>还没有家庭封面</b><span>{{store.mode==='real'?'家庭首页封面尚未接入真实存储；相册封面可单独设置。':'上传第一张照片后，就能把它设为'+store.family.name+'的封面。'}}</span>
-   <router-link to="/photos" class="edit">上传照片</router-link></div>
+   <div><b>还没有家庭封面</b><span>{{real?(store.homeCoverLoading?'正在读取家庭封面…':store.homeCoverError||'选择共享照片作为家庭封面，与相册封面独立。'):'上传第一张照片后，就能把它设为'+store.family.name+'的封面。'}}</span>
+   <button v-if="real && store.homeCoverError" class="edit" :disabled="coverBusy" @click="store.refreshHomeCover()">刷新封面</button>
+   <button v-if="canManageCover && store.photos.length && (!real || store.homeCoverReady)" class="edit" :disabled="coverBusy" @click="pickCover">选择封面</button>
+   <router-link v-if="!store.photos.length" to="/photos" class="edit">上传照片</router-link></div>
   </section>
 
   <section class="sec">
@@ -77,22 +79,33 @@
  </aside></div>
 </div>
 <PhotoViewer v-if="view!==null&&viewerPhotos.length" :photos="viewerPhotos" :index="view" @close="view=null"/>
-<div v-if="picking" class="modal-wrap" @click.self="picking=false"><div class="modal" style="width:min(760px,100%)"><h3>选择家庭封面照片</h3>
+<div v-if="picking" class="modal-wrap" @click.self="!coverBusy && (picking=false)"><div class="modal" style="width:min(760px,100%)"><h3>选择家庭封面照片</h3>
  <p class="sub">家庭首页封面与相册封面分开保存，互不影响。</p>
- <div v-if="store.photos.length" class="grid g3"><div v-for="p in store.photos" :key="p.id" class="photo" @click="choose(p)"><SafeImg :src="p.src" :alt="p.title"/><div class="cap">{{p.title}}</div></div></div>
+ <div v-if="store.photos.length" class="grid g3"><div v-for="p in store.photos" :key="p.id" class="photo" role="button" tabindex="0" @keydown.enter.prevent="choose(p)" @click="choose(p)"><SafeImg :src="p.src" :alt="p.title"/><div class="cap">{{p.title}}</div></div></div>
  <div v-else class="empty">还没有照片可选，先去相册上传一张吧。</div>
- <button class="btn ghost" style="margin-top:16px" @click="picking=false">取消</button></div></div>
-<div v-if="cropping&&store.coverPhoto" class="modal-wrap" @click.self="cropping=false"><div class="modal"><h3>调整家庭封面裁剪位置</h3>
+ <p v-if="real && store.homeCoverError" class="sub" role="alert">{{store.homeCoverError}}</p>
+ <button v-if="real && store.mediaHasMore" class="btn ghost" :disabled="store.mediaLoading || coverBusy" @click="store.refreshMedia({more:true})">加载更多照片</button>
+ <button v-if="real && store.homeCoverError" class="btn ghost" :disabled="coverBusy" @click="reloadCover">刷新后重新选择</button>
+ <button class="btn ghost" style="margin-top:16px" :disabled="coverBusy" @click="picking=false">取消</button></div></div>
+<div v-if="cropping&&store.coverPhoto" class="modal-wrap" @click.self="!coverBusy && (cropping=false)"><div class="modal"><h3>调整家庭封面裁剪位置</h3>
  <p class="sub">拖动滑杆调整封面照片的垂直取景位置，实时预览。</p>
- <div class="hero" style="min-height:220px"><SafeImg :src="store.coverPhoto.src" :alt="store.coverPhoto.title" :style="{objectPosition:`50% ${cropPos}%`}"/></div>
- <label class="f"><span>垂直位置 {{cropPos}}%</span><input type="range" min="0" max="100" v-model.number="cropPos" style="width:100%"/></label>
- <div class="row" style="justify-content:flex-end"><button class="btn ghost" @click="cropping=false">取消</button>
- <button class="btn" @click="saveCrop">保存裁剪</button></div></div></div>
+ <figure class="cover" style="margin:12px 0"><SafeImg :src="store.coverPhoto.src" :alt="store.coverPhoto.title" :style="{objectPosition:`50% ${cropPos}%`}"/></figure>
+ <label class="f"><span>垂直位置 {{cropPos}}%</span><input type="range" min="0" max="100" v-model.number="cropPos" :disabled="coverBusy" style="width:100%"/></label>
+ <p v-if="real && store.homeCoverError" class="sub" role="alert">{{store.homeCoverError}}</p>
+ <div class="row" style="justify-content:flex-end"><button v-if="real && store.homeCoverError" class="btn ghost" :disabled="coverBusy" @click="reloadCover">刷新封面</button><button class="btn ghost" :disabled="coverBusy" @click="cropping=false">取消</button>
+ <button class="btn" :disabled="coverBusy || (real && !store.homeCoverReady)" @click="saveCrop">保存裁剪</button></div></div></div>
 </template>
 <script setup>
-import { ref, computed } from 'vue'; import Icon from '../components/Icon.vue'; import PhotoViewer from '../components/PhotoViewer.vue'; import SafeImg from '../components/SafeImg.vue'; import { useStore } from '../store.js'
+import { ref, computed, onMounted } from 'vue'; import Icon from '../components/Icon.vue'; import PhotoViewer from '../components/PhotoViewer.vue'; import SafeImg from '../components/SafeImg.vue'; import { useStore } from '../store.js'
 import { onThisDay, upcomingAnniversaries, parseDateParts } from '../lib/home.js'
 const store=useStore(),view=ref(null),viewerPhotos=ref([]),picking=ref(false),cropping=ref(false),cropPos=ref(50)
+const real=store.mode==='real'
+const canManageCover=computed(()=>!real||store.user.familyRole==='owner')
+const coverBusy=computed(()=>real&&(store.homeCoverSaving||store.homeCoverLoading))
+const currentCoverPos=computed(()=>real?store.coverPosition:store.family.coverPos)
+const openedScope=real?store.draftScope:null
+const editVersion=ref(null),cropMedia=ref(null)
+onMounted(()=>{if(real && !store.homeCoverReady && !store.homeCoverLoading)store.refreshHomeCover()})
 const now=new Date()
 const greeting=computed(()=>{const h=now.getHours();return h<6?'夜深了':h<12?'早上好':h<18?'下午好':'晚上好'})
 const todayLabel=`${now.getMonth()+1} 月 ${now.getDate()} 日，星期${'日一二三四五六'[now.getDay()]}`
@@ -125,8 +138,33 @@ const dayOf=v=>parseDateParts(v)?.day??''
 const monthOf=v=>parseDateParts(v)?.month??''
 function viewToday(){if(!todayPhoto.value)return;viewerPhotos.value=[todayPhoto.value];view.value=0}
 function openRecent(i){viewerPhotos.value=recent.value;view.value=i}
-function pickCover(){picking.value=true}
-function choose(p){if(store.mode==='real')return store.say('家庭封面设置尚未接入真实服务');store.family.coverPhotoId=p.id;store.save();picking.value=false;store.say('家庭封面已更换（模拟保存）')}
-function crop(){cropPos.value=store.family.coverPos;cropping.value=true}
-function saveCrop(){if(store.mode==='real')return store.say('封面裁剪尚未接入真实服务');store.family.coverPos=cropPos.value;store.save();cropping.value=false;store.say('封面裁剪位置已保存（模拟）')}
+function pickCover(){
+ if(!canManageCover.value||coverBusy.value)return
+ if(real&&!store.homeCoverReady)return store.say('请刷新家庭封面后重试')
+ editVersion.value=real?store.homeCoverVersion:null
+ picking.value=true
+}
+async function choose(p){
+ if(real){
+  if(coverBusy.value||!canManageCover.value||openedScope!==store.draftScope||!store.homeCoverReady)return
+  if(await store.saveHomeCover(p.mediaId,50,editVersion.value)&&openedScope===store.draftScope){picking.value=false;store.say('家庭封面已更换')}
+  return
+ }
+ store.family.coverPhotoId=p.id;store.save();picking.value=false;store.say('家庭封面已更换（模拟保存）')
+}
+function crop(){
+ if(!canManageCover.value||coverBusy.value||!store.coverPhoto)return
+ if(real&&!store.homeCoverReady)return store.say('请刷新家庭封面后重试')
+ cropPos.value=currentCoverPos.value;editVersion.value=real?store.homeCoverVersion:null;cropMedia.value=store.coverPhoto.mediaId
+ cropping.value=true
+}
+async function saveCrop(){
+ if(real){
+  if(coverBusy.value||openedScope!==store.draftScope||!store.homeCoverReady)return
+  if(await store.saveHomeCover(cropMedia.value,cropPos.value,editVersion.value)&&openedScope===store.draftScope){cropping.value=false;store.say('封面裁剪位置已保存')}
+  return
+ }
+ store.family.coverPos=cropPos.value;store.save();cropping.value=false;store.say('封面裁剪位置已保存（模拟）')
+}
+async function reloadCover(){picking.value=false;cropping.value=false;await store.refreshHomeCover()}
 </script>
