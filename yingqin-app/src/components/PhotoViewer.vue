@@ -13,14 +13,14 @@
         <button type="button" aria-haspopup="menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">更多 ⋯</button>
         <div v-if="menuOpen" class="menu" role="menu">
           <button type="button" @click="run(setAlbumCover)">设为相册封面</button>
-          <button type="button" @click="run(setFamilyCover)">设为家庭封面</button>
-          <button type="button" @click="run(toggleFav)">{{ photo.fav ? '取消收藏' : '收藏' }}</button>
-          <button type="button" @click="openPanel('album')">添加到其他相册</button>
-          <button type="button" @click="openPanel('edit')">编辑照片信息</button>
-          <button type="button" @click="openPanel('story')">关联故事</button>
+          <button v-if="store.mode !== 'real'" type="button" @click="run(setFamilyCover)">设为家庭封面</button>
+          <button v-if="store.mode !== 'real'" type="button" @click="run(toggleFav)">{{ photo.fav ? '取消收藏' : '收藏' }}</button>
+          <button v-if="store.mode !== 'real'" type="button" @click="openPanel('album')">添加到其他相册</button>
+          <button v-if="store.mode !== 'real'" type="button" @click="openPanel('edit')">编辑照片信息</button>
+          <button v-if="store.mode !== 'real'" type="button" @click="openPanel('story')">关联故事</button>
           <button type="button" @click="run(startInterview)">发起 AI 采访</button>
           <button type="button" @click="run(download)">下载</button>
-          <button type="button" class="danger-item" @click="openPanel('delete')">删除</button>
+          <button v-if="store.mode !== 'real'" type="button" class="danger-item" @click="openPanel('delete')">删除</button>
         </div>
       </div>
     </div>
@@ -45,8 +45,8 @@
     />
 
     <div class="bar">
-      <button type="button" @click="toggleFav">{{ photo.fav ? '♥ 已收藏' : '♡ 收藏' }}</button>
-      <button type="button" @click="openPanel('edit')">编辑信息</button>
+      <button v-if="store.mode !== 'real'" type="button" @click="toggleFav">{{ photo.fav ? '♥ 已收藏' : '♡ 收藏' }}</button>
+      <button v-if="store.mode !== 'real'" type="button" @click="openPanel('edit')">编辑信息</button>
       <button type="button" @click="startInterview">发起 AI 采访</button>
       <button type="button" @click="download">下载</button>
     </div>
@@ -147,7 +147,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { useStore } from '../store.js'
 import { resolveSrc } from '../lib/idb.js'
 import SafeImg from './SafeImg.vue'
@@ -159,6 +159,7 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 const store = useStore()
 const router = useRouter()
+const route = useRoute()
 
 const i = ref(Math.min(Math.max(props.index, 0), Math.max(props.photos.length - 1, 0)))
 const ts = ref(0)
@@ -235,10 +236,17 @@ function openPanel(name) {
   panel.value = name
 }
 
-function setAlbumCover() {
-  const a = store.album(photo.value.album)
+async function setAlbumCover() {
+  const p = photo.value
+  const routeId = String(route.params.id || '')
+  const albumId = store.mode === 'real' && p.albumIds?.includes(routeId) ? routeId : p.album
+  const a = store.album(albumId)
   if (!a) { store.say('这张照片还没归入相册，先添加到相册再设封面'); return }
-  a.cover = photo.value.id
+  if (store.mode === 'real') {
+    if (await store.setAlbumCover(a.id, p.mediaId, a.version)) store.say('已设为「'+a.name+'」封面')
+    return
+  }
+  a.cover = p.id
   store.save()
   store.say('已设为相册封面')
 }
@@ -308,7 +316,7 @@ async function download() {
   a.click()
   a.remove()
   if (url.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(url), 4000)
-  store.say('已开始下载')
+  store.say('已发起下载')
 }
 
 function confirmDelete() {
