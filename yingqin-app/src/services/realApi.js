@@ -798,9 +798,9 @@ export function createRealApiAdapter({
     return data
   }
 
-  async function listInterviewAudio(familyId,{page=1}={}) {
+  async function listInterviewAudio(familyId,{page=1,recordingId}={}) {
     const expectedFamilyId=expectedAlbumFamily(familyId)
-    const payload=await request('/api/upload/interview-audio',{query:{expectedFamilyId,page}})
+    const payload=await request('/api/upload/interview-audio',{query:{expectedFamilyId,page,recordingId}})
     assertAlbumFamily(payload,expectedFamilyId)
     if(!Array.isArray(payload.data))throw new RealApiError('原声列表格式无效')
     return {items:payload.data.map(item=>assertAlbumFamily(item,expectedFamilyId)),pagination:payload.pagination}
