@@ -98,12 +98,13 @@ describe('W14 真实模式数据源隔离与 M13 页面绑定', () => {
     setActiveMode('real')
     const store = useStore()
     expect(getActiveMode()).toBe('real')
+    await store.applySnapshot(SNAPSHOT)
     const draft = { memberId: 'p201', turns: [{ who: 'family', text: '真实模式编辑内容' }] }
     expect(store.setInterviewDraft(draft)).toBe(true)
-    expect(sessionStorage.getItem('yingqin-real-interview-draft-v1')).toContain('真实模式编辑内容')
+    expect(sessionStorage.getItem('yingqin-real-interview-draft-v1:101:9')).toContain('真实模式编辑内容')
     expect(localStorage.getItem('yingqin-m12-demo-v1')).toBeNull()
     store.clearSession()
-    expect(sessionStorage.getItem('yingqin-real-interview-draft-v1')).toBeNull()
+    expect(sessionStorage.getItem('yingqin-real-interview-draft-v1:101:9')).toBeNull()
     expect(localStorage.getItem('yingqin-m12-demo-v1')).toBeNull()
   })
 
