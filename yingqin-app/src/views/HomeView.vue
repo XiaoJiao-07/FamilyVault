@@ -17,7 +17,7 @@
    </figcaption>
   </figure>
   <section v-else class="cover cover-empty">
-   <div><b>还没有家庭封面</b><span>上传第一张照片后，就能把它设为{{store.family.name}}的封面。</span>
+   <div><b>还没有家庭封面</b><span>{{store.mode==='real'?'家庭首页封面尚未接入真实存储；相册封面可单独设置。':'上传第一张照片后，就能把它设为'+store.family.name+'的封面。'}}</span>
    <router-link to="/photos" class="edit">上传照片</router-link></div>
   </section>
 
@@ -29,6 +29,7 @@
      <SafeImg :src="p.src" :alt="p.title"/><div class="cap">{{p.title}} · {{p.date}}</div>
     </div>
    </div>
+   <div v-else-if="store.mode==='real' && (store.mediaLoading || store.mediaError)" class="home-empty">{{store.mediaError || '正在读取家庭照片…'}}</div>
    <div v-else class="home-empty">还没有照片，<router-link to="/photos">上传第一张</router-link>，让家人的瞬间留在这里。</div>
   </section>
 
@@ -37,10 +38,11 @@
     <router-link to="/albums">进入相册<Icon name="chev" :size="15"/></router-link></div>
    <div v-if="homeAlbums.length" class="album-row">
     <router-link v-for="a in homeAlbums" :key="a.id" :to="'/albums/'+a.id" class="album">
-     <div class="ph"><SafeImg :src="albumCover(a)?.src" :alt="a.name"/></div>
+     <div class="ph"><SafeImg :src="a.coverSrc || albumCover(a)?.src" :alt="a.name"/></div>
      <b>{{a.name}}</b><span>{{albumMeta(a)}}</span>
     </router-link>
    </div>
+   <div v-else-if="store.mode==='real' && (store.mediaLoading || store.mediaError)" class="home-empty">{{store.mediaError || '正在读取共享相册…'}}</div>
    <div v-else class="home-empty">还没有共享相册，<router-link to="/albums">新建一个相册</router-link>，邀请家人一起维护。</div>
   </section>
  </div>
@@ -102,9 +104,10 @@ const coverMeta=computed(()=>{const p=store.coverPhoto;if(!p)return ''
 // 最近上传：新照片由 addPhoto 置于队首，取前 4 张一行；不足 4 张按实际数量显示。
 const recent=computed(()=>store.photos.slice(0,4))
 const homeAlbums=computed(()=>store.albums.slice(0,4))
-const albumPhotos=id=>store.photos.filter(p=>p.album===id)
+const albumPhotos=id=>store.photos.filter(p=>p.album===id||p.albumIds?.includes(id))
 const albumCover=a=>store.photo(a.cover)||albumPhotos(a.id)[0]||null
 function albumMeta(a){
+  if(store.mode==='real')return a.itemCount+' 张 · 全家可见'
   const ps=albumPhotos(a.id)
   const members=new Set(ps.flatMap(p=>p.members||[])).size
   return members?`${ps.length} 张 · ${members} 位成员`:`${ps.length} 张 · ${a.visibility||'全家可见'}`
