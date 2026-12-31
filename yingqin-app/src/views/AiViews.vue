@@ -342,7 +342,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
        real&&t.audio&&playingIdx.value===i&&playingUrl.value?h('audio',{key:playingUrl.value,src:playingUrl.value,controls:true,autoplay:true,style:'width:100%'}):null,
        t.audio&&!real?h('button',{class:'btn ghost',onClick:()=>startRec(i)},'重新录制这一段'):null,
        h('button',{class:'btn ghost',disabled:recordingActive.value,onClick:()=>{playbackSeq++;playingIdx.value=-1;playingUrl.value='';turns.value.splice(i,1);persistDraft()}},real&&t.audio?'移除草稿引用（原声保留）':'删除这条')]):null])])),
-   real?h(InterviewOriginal,{library:true,onActive:v=>recordingActive.value=v,onSaved:record=>{if(staleDraftScope())return;turns.value.push({who:'family',text:'',audio:true,...record});if(!persistDraft())store.say('原声已保存，文字草稿写入失败；可从原声列表找回')}}):h('button',{class:'rec'+(recState.value==='recording'?' on':''),onClick:()=>recState.value==='idle'?startRec():recState.value==='recording'?pauseRec():resumeRec(),'aria-label':'录音'},
+   real?h(InterviewOriginal,{library:true,onActive:v=>recordingActive.value=v,onSaved:record=>{if(staleDraftScope())return;if(!turns.value.some(t=>t.recordingId===record.recordingId))turns.value.push({who:'family',text:'',audio:true,...record});if(!persistDraft())store.say('原声已保存，文字草稿写入失败；可从原声列表找回')}}):h('button',{class:'rec'+(recState.value==='recording'?' on':''),onClick:()=>recState.value==='idle'?startRec():recState.value==='recording'?pauseRec():resumeRec(),'aria-label':'录音'},
     h(Icon,{name:recState.value==='recording'?'pause':'mic',size:36})),
    !real?h('p',{style:'text-align:center'},recState.value==='recording'?`录音中 ${seconds.value} 秒 · 点大按钮暂停`
      :recState.value==='paused'?`已暂停 ${seconds.value} 秒 · 点大按钮继续，或停止并转写`:'点大按钮开始录音（模拟），长辈也能轻松操作'):null,

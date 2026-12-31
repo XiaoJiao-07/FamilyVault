@@ -167,6 +167,12 @@ export function deleteMediaFilePersisted(db, { filename, familyId } = {}, option
     if (!row) {
       return { ok: false, status: 404, body: { success: false, message: '文件不存在' } }
     }
+    // Interview originals may be referenced by more than one draft/record.
+    // Until an explicit authorized deletion/retention workflow checks those references,
+    // the generic family media delete route must not remove an original.
+    if(row.kind==='audio'&&String(row.original_name||'').startsWith('yingqin-interview-')){
+      return {ok:false,status:409,body:{success:false,reason:'interview-original-protected',message:'采访原声暂不支持通过通用媒体接口删除'}}
+    }
     db.run('DELETE FROM media_files WHERE id = ? AND family_id = ?', [row.id, fid])
     return { ok: true, status: 200, row }
   }, {
