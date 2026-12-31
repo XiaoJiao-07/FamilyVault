@@ -784,6 +784,28 @@ export function createRealApiAdapter({
     return assertAlbumFamily(payload.data, expectedFamilyId)
   }
 
+  async function saveInterviewAudio(familyId,file,recordingId,{consent=false}={}) {
+    const expectedFamilyId=expectedAlbumFamily(familyId)
+    if(!consent||typeof recordingId!=='string'||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(recordingId)||
+       !file||!file.type?.startsWith('audio/')||file.size<=0||file.size>10*1024*1024)
+      throw new RealApiError('请确认家庭共享授权及有效录音',{status:400})
+    const multipart=new FormData()
+    multipart.append('audio',file,file.name)
+    const payload=await request('/api/upload/interview-audio',{method:'POST',query:{expectedFamilyId,recordingId,consent:'family-share-v1'},multipart})
+    const data=assertAlbumFamily(payload.data,expectedFamilyId)
+    if(data.recordingId!==recordingId||data.kind!=='audio'||data.size!==file.size||data.transcriptionStatus!=='not-requested'||
+       !Number.isSafeInteger(data.id)||typeof data.url!=='string')throw new RealApiError('原声保存结果未确认，请重试同一录音',{status:409})
+    return data
+  }
+
+  async function listInterviewAudio(familyId,{page=1}={}) {
+    const expectedFamilyId=expectedAlbumFamily(familyId)
+    const payload=await request('/api/upload/interview-audio',{query:{expectedFamilyId,page}})
+    assertAlbumFamily(payload,expectedFamilyId)
+    if(!Array.isArray(payload.data))throw new RealApiError('原声列表格式无效')
+    return {items:payload.data.map(item=>assertAlbumFamily(item,expectedFamilyId)),pagination:payload.pagination}
+  }
+
   async function recoverSharedImage(familyId, file) {
     const expectedFamilyId = expectedAlbumFamily(familyId)
     const scope = captureContextScope()
@@ -919,6 +941,8 @@ export function createRealApiAdapter({
     createSharedAlbum,
     updateSharedAlbum,
     uploadSharedImage,
+    saveInterviewAudio,
+    listInterviewAudio,
     recoverSharedImage,
     attachSharedImage,
     setSharedAlbumCover,
