@@ -14,6 +14,10 @@
       刷新页面后仍可查看；清除浏览器数据后将丢失。
     </p>
 
+    <label v-if="real" class="sub">
+      <input v-model="recoverOnly" type="checkbox" :disabled="busy" />
+      找回未关联原图（重新选择原始照片，仅查找服务器已保存的文件，不重复上传）
+    </label>
     <div
       class="dropzone"
       :class="{ over: dragging }"
@@ -48,7 +52,7 @@
         <div class="progress"><i :style="{ width: it.progress + '%' }"></i></div>
         <p v-if="it.status === 'error'" class="err">
           {{ it.error }}
-          <button type="button" class="btn ghost small" @click="retry(it)" :disabled="busy || it.uncertain || !it.supported">重试</button>
+          <button type="button" class="btn ghost small" @click="retry(it)" :disabled="busy || !it.supported">{{ real && (it.uncertain || it.recoverOnly) ? '查找原图' : '重试' }}</button>
           <button type="button" class="btn ghost small" @click="remove(it)">移除</button>
         </p>
       </li>
@@ -75,6 +79,7 @@ const emit = defineEmits(['done'])
 const store = useStore()
 const real = store.mode === 'real'
 const selectedAlbum = ref('')
+const recoverOnly = ref(false)
 const targetAlbum = computed(() => props.albumId || selectedAlbum.value)
 const openedScope = real ? store.draftScope : null
 let disposed = false
@@ -133,7 +138,7 @@ function enqueue(files) {
       size: file.size,
       kind: kind || 'photo',
       supported: real ? kind === 'photo' : !!kind,
-      scope: openedScope, albumId: targetAlbum.value, mediaId: null, uncertain: false,
+      scope: openedScope, albumId: targetAlbum.value, mediaId: null, uncertain: false, recoverOnly: real && recoverOnly.value,
       status: 'waiting',
       progress: 0,
       error: '',
@@ -161,7 +166,7 @@ async function processOne(it) {
     }
     try {
       await store.uploadAlbumImage(it.file, it.albumId, {
-        scope: it.scope, mediaId: it.mediaId,
+        scope: it.scope, mediaId: it.mediaId, recoverOnly: it.recoverOnly,
         onMedia: id => { it.mediaId = id; it.progress = 70 },
       })
       it.progress = 100
@@ -172,7 +177,7 @@ async function processOne(it) {
       it.progress = it.mediaId ? 70 : 0
       it.uncertain = !it.mediaId && (e?.status === 0 || e?.status >= 500 ||
         e?.code === 'stale-scope' || e?.code === 'upload-uncertain' || e?.name !== 'RealApiError')
-      it.error = it.uncertain ? '上传结果未确认，暂不重复上传，请刷新相册或联系维护人员。'
+      it.error = it.recoverOnly && !it.mediaId ? (e?.message || '未找到可恢复原图，未重复上传') : it.uncertain ? '上传结果未确认，可点击查找原图，不会重复上传。'
         : it.mediaId ? '原图已上传，加入相册失败，可重试关联：' + (e?.message || '')
         : '上传失败：' + (e?.message || '请检查后重试')
       return false
@@ -235,7 +240,9 @@ async function run() {
 }
 
 async function retry(it) {
-  if (busy.value || it.status === 'done' || it.uncertain || !it.supported || (real && it.scope !== store.draftScope)) return
+  if (busy.value || it.status === 'done' || !it.supported || (real && it.scope !== store.draftScope)) return
+  if(real && it.uncertain) it.recoverOnly = true
+  it.uncertain = false
   it.status = 'waiting'
   it.progress = 0
   await run()
