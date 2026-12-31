@@ -256,7 +256,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
  }
  function applyTranscript(t){
   if(!real||staleDraftScope()||!turns.value.includes(t)||!t.asrCandidate||String(t.text||'').trim())return
-  t.text=t.asrCandidate;t.asrReviewed=true
+  t.text=t.asrCandidate;t.asrAdopted=true
   if(!persistDraft())store.say('文字已填入，草稿保存失败，请重试')
  }
  function finish(){if(recordingActive.value)return store.say('请先保存或放弃当前原声');if(busy.value)return;cancelRec();busy.value=true;organizeError.value=''
