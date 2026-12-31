@@ -94,10 +94,10 @@ async function joinFamily(user, inviteCode) {
   return res.json
 }
 
-async function uploadPng(token, buffer = PNG, filename = 'photo.png') {
+async function uploadPng(token, buffer = PNG, filename = 'photo.png', query = '') {
   const form = new FormData()
   form.append('image', new Blob([buffer], { type: 'image/png' }), filename)
-  const res = await fetch(`${base}/api/upload/image`, {
+  const res = await fetch(`${base}/api/upload/image${query}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body: form
@@ -861,4 +861,43 @@ test('C35 照片排序按拍摄时间与添加时间稳定工作，跨页分页�
   assert.deepEqual(ids, capturedDesc.json.data.map(i => i.id))
   const addedDesc = await listPhotos(world.ownerA.token, album.id, '?sort=added_desc')
   assert.equal(addedDesc.json.data.length, 3)
+})
+
+test('W15 recovery: explicit original lookup is scoped to uploader, family, fingerprint, and never-associated media', async () => {
+  const owner = await register('recover_owner')
+  const member = await register('recover_member')
+  await joinFamily(member, await getFamilyInviteCode(owner.token))
+  const other = await register('recover_other')
+  const filename = 'recover-original.png'
+  const fp = { expectedFamilyId: owner.familyId, sha256: PNG_SHA256, size: PNG.length, originalName: filename }
+  const endpoint = '/api/upload/recover-image'
+  const before = countUploadFiles()
+  const wrongUpload = await uploadPng(owner.token, PNG, filename, '?expectedFamilyId=' + other.familyId)
+  assert.equal(wrongUpload.status, 409)
+  assert.equal(countUploadFiles(), before)
+  const uploaded = await uploadPng(owner.token, PNG, filename, '?expectedFamilyId=' + owner.familyId)
+  assert.equal(uploaded.status, 200, JSON.stringify(uploaded.json))
+  assert.equal((await request(null,'POST',endpoint,fp)).status,401)
+  assert.equal((await request(member.token,'POST',endpoint,fp)).status,404)
+  assert.equal((await request(other.token,'POST',endpoint,fp)).status,409)
+  assert.equal((await request(other.token,'POST',endpoint,{...fp,expectedFamilyId:other.familyId})).status,404)
+  assert.equal((await request(owner.token,'POST',endpoint,{...fp,sha256:'wrong'})).status,400)
+  assert.equal((await request(owner.token,'POST',endpoint,{...fp,originalName:'different.png'})).status,404)
+  const recovered = await request(owner.token,'POST',endpoint,fp)
+  assert.equal(recovered.status,200,JSON.stringify(recovered.json))
+  assert.equal(recovered.json.data.id, uploaded.json.data.id)
+  assert.equal(recovered.json.data.sha256, PNG_SHA256)
+  assert.equal(Object.hasOwn(recovered.json.data,'filename'),false)
+  assert.equal(countUploadFiles(),before+1)
+  const album = await createAlbum(owner.token,'恢复测试相册')
+  const attached = await addPhoto(owner.token,album.id,recovered.json.data.id,{expectedFamilyId:owner.familyId})
+  assert.equal(attached.status,200)
+  assert.equal((await request(owner.token,'POST',endpoint,fp)).status,404)
+  const one = await uploadPng(owner.token, PNG, filename, '?expectedFamilyId=' + owner.familyId)
+  const two = await uploadPng(owner.token, PNG, filename, '?expectedFamilyId=' + owner.familyId)
+  assert.equal(one.status,200); assert.equal(two.status,200)
+  const ambiguous = await request(owner.token,'POST',endpoint,fp)
+  assert.equal(ambiguous.status,409)
+  assert.equal(ambiguous.json.reason,'recovery-ambiguous')
+  assert.equal(countUploadFiles(),before+3)
 })
