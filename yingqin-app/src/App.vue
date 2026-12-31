@@ -62,7 +62,7 @@ const nav=[['/','home','首页'],['/albums','image','家庭相册'],['/members',
 const active=p=>p==='/'?route.path==='/':route.path.startsWith(p)
 function go(p){acct.value=false;fam.value=false;router.push(p)}
 function logout(){store.logout();router.push('/login')}
-function invite(){fam.value=false;store.ask({title:'邀请家人',body:`把邀请码发给家人：${store.family.inviteCode}\n（体验模式模拟，真实邀请由 WorkBuddy 接入）`,ok:'复制邀请码',onOk:()=>{navigator.clipboard?.writeText(store.family.inviteCode);store.say('邀请码已复制')}})}
+function invite(){fam.value=false;store.ask({title:'邀请家人',body:`把邀请码发给家人：${store.family.inviteCode}\n（体验模式）`,ok:'复制邀请码',onOk:()=>{navigator.clipboard?.writeText(store.family.inviteCode);store.say('邀请码已复制')}})}
 function confirm(){const m=store.modal;store.modal=null;m.onOk&&m.onOk()}
 watchEffect(()=>{document.documentElement.dataset.theme=store.settings.theme;document.documentElement.dataset.font=store.settings.fontSize;document.documentElement.dataset.elder=store.settings.elder?'1':'0'})
 watchEffect(async()=>{const a=store.user.avatar; if(!a){avatarUrl.value='';return}
@@ -70,6 +70,6 @@ watchEffect(async()=>{const a=store.user.avatar; if(!a){avatarUrl.value='';retur
 function createFamily(){if(!newFamily.value.trim())return store.say('请填写家庭名称')
  store.family.name=newFamily.value.trim();store.family.inviteCode='YQ-'+Math.random().toString(36).slice(2,6).toUpperCase();store.save();fam.value=false;store.say('已创建并切换到「'+store.family.name+'」（模拟）')}
 function joinFamily(){if(!/^YQ-[A-Za-z0-9-]+$/.test(joinCode.value.trim()))return store.say('邀请码格式不正确，应为 YQ- 开头')
- fam.value=false;store.say('已通过邀请码加入家庭（模拟，真实加入由 WorkBuddy 接入）')}
+ fam.value=false;store.say('已通过邀请码加入家庭（体验模式）')}
 if(!store.loggedIn && route.name!=='login') router.replace('/login')
 </script>

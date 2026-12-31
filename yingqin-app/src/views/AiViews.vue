@@ -1,5 +1,5 @@
 <script>
-import { ref, computed, h, onUnmounted, watch } from 'vue'; import { useRoute, useRouter } from 'vue-router'
+import { ref, computed, h, onMounted, onUnmounted, watch } from 'vue'; import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import Icon from '../components/Icon.vue'; import SafeImg from '../components/SafeImg.vue'; import PhotoViewer from '../components/PhotoViewer.vue'
 import { useStore, nid } from '../store.js'
 const field=(label,node)=>h('label',{class:'f'},[h('span',label),node])
@@ -39,7 +39,7 @@ export const AiCenterView={setup(){const router=useRouter(),store=useStore()
    return{text:`在本机体验相册里找到 ${list.length} 张相关照片（示例检索，未调用真实模型）。点照片可放大查看。`,photos:list.map(p=>p.id),sources:['共享相册',list.map(p=>p.date).join(' / ')]}}
   if(/回忆录|年度|回忆/.test(text))return{text:'已为你生成回忆示例：这一年的团圆、生日和旅行都在下面，点故事卡可以打开阅读。',photos:store.photos.slice(0,3).map(p=>p.id),storyId:store.stories[0]?.id,sources:['家庭故事','共享相册']}
   if(/整理|故事/.test(text)){const s=store.stories[0];return{text:`我把零散记录整理成了一篇故事草稿示例：《${s?.title||'家庭记忆'}》。点下方故事卡查看，也可以去「AI 整理」粘贴自己的记录。`,storyId:s?.id,sources:['家庭故事']}}
-  if(/修复|老照片/.test(text))return{text:'老照片修复是示例体验：选一张老照片，我会给出提亮去黄的预览，真实修复需接入模型且不上传原图。',photos:[store.photos.find(p=>p.id==='p14')?.id].filter(Boolean),sources:['家庭档案 · 珍贵照片']}
+  if(/修复|老照片/.test(text))return{text:'老照片修复是示例体验：选一张老照片，我会给出提亮去黄的预览，修复效果为示例预览，不上传原图。',photos:[store.photos.find(p=>p.id==='p14')?.id].filter(Boolean),sources:['家庭档案 · 珍贵照片']}
   const m=store.members.find(x=>text.includes(x.name))
   if(m)return{text:`${m.name}（${m.relation}）：${m.bio} 相关照片在下面，点开可看。`,photos:store.photos.filter(p=>p.members.includes(m.id)).slice(0,3).map(p=>p.id),sources:['家庭成员','共享相册']}
   return{text:`收到「${text}」。这是示例体验：我只根据本机体验数据回答，不调用真实付费 AI。试试让我找照片、整理故事，或开始一次 AI 采访。`,sources:['体验模式 · 本机数据']}}
@@ -57,7 +57,7 @@ export const AiCenterView={setup(){const router=useRouter(),store=useStore()
   h('button',{class:'ai-thread-del','aria-label':'删除对话',onClick:()=>delChat(c)},h(Icon,{name:'trash',size:16}))])
  const quick=[['开始 AI 采访','/ai/interview'],['AI 整理故事','/ai/organize'],['搜照片','/ai/search'],['智能相册','/ai/album'],['生成回忆录','/ai/yearbook'],['老照片修复','/ai/restore']]
  return ()=>h('div',null,[h('div',{class:'between'},[h('div',null,[h('h1','Yingqin AI'),
-   h('p',{class:'sub'},'帮家人记录、整理与传承。未接入真实模型的功能均为明确标识的示例体验。')]),
+   h('p',{class:'sub'},'帮家人记录、整理与传承。')]),
    h('button',{class:'btn ghost ai-side-toggle',onClick:()=>sideOpen.value=!sideOpen.value},'对话列表')]),
   store.settings.aiAssist===false?h('div',{class:'card',style:'margin-top:16px'},[h('h3','AI 功能已关闭'),
    h('p',{class:'sub'},'你已在设置中关闭 AI 功能。开启后才能使用采访与整理。'),
@@ -116,12 +116,12 @@ export const AiToolView={setup(){const store=useStore(),route=useRoute(),router=
    else if(id==='yearbook'){const y=q||'2026';const ps=store.photos.filter(p=>p.date.startsWith(y)),ss=store.stories.filter(s=>s.date.startsWith(y))
     hits.value=ps.slice(0,6);result.value=`《${store.family.name} ${y} 年度回忆录》示例大纲：这一年留下 ${ps.length} 张照片、${ss.length} 篇故事。章节：${ps.map(p=>p.title).join('、')||'暂无照片'}。`}
    else if(id==='restore'){const p=store.photo(pickId.value);hits.value=p?[p]:[]
-    result.value=p?`已对《${p.title}》（${p.date}）生成修复示例：下方左侧为原图、右侧为提亮去黄后的预览效果。真实修复需接入模型，当前不上传照片。`:'请先选择一张照片。'}
+    result.value=p?`已对《${p.title}》（${p.date}）生成修复示例：下方左侧为原图、右侧为提亮去黄后的预览效果。当前为示例预览，不上传照片。`:'请先选择一张照片。'}
    else if(id==='people'){const m=store.members.find(x=>q&&x.name.includes(q))||store.members[0]
     if(!m){hits.value=[];result.value='还没有家人，先在「我的家人」添加成员，再来整理人物与事件。'}
     else{hits.value=store.photos.filter(p=>(p.members||[]).includes(m.id))
     result.value=`人物整理示例：${m.name}（${m.relation}）出现在 ${hits.value.length} 张照片中：${hits.value.map(p=>p.title).join('、')||'暂无'}。相关故事 ${store.stories.filter(s=>(s.members||[]).includes(m.id)).length} 篇。`}}
-   else result.value=`「${tool.value[1]}」示例结果已按输入「${q||'默认'}」生成。真实能力接入后，这里会显示家人授权范围内的数据处理结果。`
+   else result.value=`「${tool.value[1]}」示例结果已按输入「${q||'默认'}」生成。结果只来自你授权的家庭数据。`
   },600)}
  function saveOrganized(){const body=result.value.replace(/^整理草稿（示例）：\n标题建议：《[^》]*》\n正文：/,'').replace(/\n共整理.*$/,'')
   const s=store.addStory({id:nid('s'),title:'AI 整理草稿 · '+new Date().toISOString().slice(0,10),author:store.user.name,date:new Date().toISOString().slice(0,10),cover:hits.value[0]?.id||store.photos[0]?.id,body,members:[],fav:false,comments:[]})
@@ -160,6 +160,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
  const member=computed(()=>store.member(memberId.value)||{name:'家人',relation:''})
  const selPhotos=computed(()=>photoIds.value.map(id=>store.photo(id)).filter(Boolean))
  function persistDraft(){if(pendingDraft.value||step.value==='done'||step.value==='history')return
+  if(!turns.value.length&&!orgTitle.value&&!orgBody.value&&!draftText.value.trim())return // 无内容不落草稿（放弃后不复活）
   const d={memberId:memberId.value,topic:topic.value,customTopic:customTopic.value,photoIds:[...photoIds.value],mode:mode.value,outline:[...outline.value],turns:JSON.parse(JSON.stringify(turns.value)),step:step.value,orgTitle:orgTitle.value,orgBody:orgBody.value,draftText:draftText.value,updatedAt:new Date().toISOString()};try{if(store.setInterviewDraft)store.setInterviewDraft(d);else{store.interviewDraft=d;store.save()}}catch(e){}}
  watch([memberId,topic,customTopic,photoIds,mode,outline,turns,step,orgTitle,orgBody,draftText],persistDraft,{deep:true})
  function restoreDraft(){const d=pendingDraft.value;if(!d)return
@@ -218,17 +219,42 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   try{if(store.setInterviewDraft)store.setInterviewDraft(null);else{store.interviewDraft=null;store.save()}}catch(e){}}
  function delInterview(i){store.ask({title:'删除这条采访记录？',body:`${store.member(i.member)?.name||''} · ${i.topic}，删除后不可恢复（已保存的故事不受影响）。`,ok:'删除',
   onOk:()=>{store.interviews=store.interviews.filter(x=>x.id!==i.id);store.save();store.say('采访记录已删除')}})}
- onUnmounted(()=>clearInterval(timer.value))
+ // ---- 采访生命周期：退出机制 ----
+ const hasContent=()=>turns.value.length>0||!!orgTitle.value||!!orgBody.value||!!draftText.value.trim()
+ let leaveBypass=false
+ function exitToAi(){leaveBypass=true;router.push('/ai')}
+ function saveDraftExit(){cancelRec();persistDraft();store.say('草稿已保存，下次进入采访可恢复');exitToAi()}
+ function abandonExit(){store.ask({title:'放弃这次采访？',body:'放弃后，本次采访的对话与整理内容将被清除，无法恢复。已保存到家庭故事的内容不受影响。',ok:'放弃并退出',onOk:()=>{
+  cancelRec();turns.value=[];orgTitle.value='';orgBody.value='';draftText.value='';pendingDraft.value=null
+  try{if(store.setInterviewDraft)store.setInterviewDraft(null);else{store.interviewDraft=null;store.save()}}catch(e){}
+  store.say('已放弃本次采访');exitToAi()}})}
+ function pauseInterview(){if(recState.value==='recording')pauseRec();persistDraft();store.say('采访已暂停，草稿已保存到本机')}
+ function againInterview(){turns.value=[];orgTitle.value='';orgBody.value='';draftText.value='';savedStory.value=null;step.value='choose'}
+ // 浏览器返回 / 移动端返回 / 点其他导航：录音、转写整理、保存中先确认，未保存内容先落草稿
+ onBeforeRouteLeave(to=>{
+  if(leaveBypass||step.value==='done'||step.value==='history'||step.value==='choose')return true
+  if(recState.value!=='idle'||busy.value){
+   store.ask({title:'采访还没结束',body:(recState.value!=='idle'?'正在录音中。':'正在整理中。')+'离开前先保存草稿，内容不会丢失；也可以留下来继续采访。',ok:'保存草稿并退出',onOk:()=>{
+    cancelRec();persistDraft();leaveBypass=true;router.push(to.fullPath)}})
+   return false}
+  if(hasContent())persistDraft()
+  return true})
+ const beforeUnload=e=>{if(recState.value!=='idle'||busy.value){e.preventDefault();e.returnValue='采访还没结束，确定要离开吗？'}}
+ onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
+ onUnmounted(()=>{clearInterval(timer.value);window.removeEventListener('beforeunload',beforeUnload)})
  const draftBanner=()=>pendingDraft.value?h('div',{class:'card',style:'margin:16px 0;border:2px solid var(--gold)'},[
   h('h3','发现未完成的采访草稿'),h('p',{class:'sub'},`对象：${store.member(pendingDraft.value.memberId)?.name||'家人'} · 主题：${pendingDraft.value.topic||''} · 已有 ${(pendingDraft.value.turns||[]).length} 条对话 · 阶段：${{choose:'选择对象',talk:'采访中',organize:'整理故事（标题正文已保存）'}[pendingDraft.value.step]||'采访中'}${pendingDraft.value.updatedAt?' · 保存于 '+pendingDraft.value.updatedAt.slice(0,16).replace('T',' '):''}`),
   h('div',{class:'row'},[h('button',{class:'btn',onClick:restoreDraft},'恢复草稿'),h('button',{class:'btn ghost',onClick:discardDraft},'丢弃草稿')])]):null
- return ()=>h('div',null,[h('div',{class:'between'},[h('div',null,[h('h1','AI 采访'),h('p',{class:'sub'},'模拟采访与真实采访隔离：此处录音、转写与保存均为本地模拟，不破坏真实采访机制。草稿自动保存在本机。')]),
-   h('button',{class:'btn ghost',onClick:()=>step.value='history'},'采访历史')]),
+ return ()=>h('div',null,[h('div',{class:'between',style:'flex-wrap:wrap'},[h('div',null,[h('h1','AI 采访'),h('p',{class:'sub'},'陪家人慢慢讲，把原声和故事一起留下来。草稿会自动保存在本机，随时可以退出再回来。')]),
+   h('div',{class:'row',style:'flex-wrap:wrap'},[
+    h('button',{class:'btn ghost',onClick:()=>step.value==='history'?(step.value='choose'):saveDraftExit()},'← 返回 Yingqin AI'),
+    step.value==='history'?h('button',{class:'btn ghost',onClick:()=>step.value='choose'},'返回采访')
+     :h('button',{class:'btn ghost',onClick:()=>{cancelRec();persistDraft();step.value='history'}},'采访历史')])]),
   draftBanner(),
   step.value==='choose'?h('div',null,[h('h2','1. 选择采访对象'),
    store.members.filter(m=>m.kind!=='deceased').length?null:h('p',{class:'sub'},'还没有家人，可以先添加一位自定义采访对象，或去「我的家人」添加成员。'),
    h('div',{class:'grid g4'},store.members.filter(m=>m.kind!=='deceased').map(m=>h('button',{key:m.id,class:'card',style:'text-align:left;outline:'+(memberId.value===m.id?'2px solid var(--burgundy)':'none'),onClick:()=>memberId.value=m.id},
-    [m.avatar?h(SafeImg,{src:m.avatar,alt:m.name,style:'width:42px;height:42px;border-radius:50%;object-fit:cover;margin:0 auto'}):h('span',{class:'avatar'},m.name.slice(-1)),h('h3',{style:'margin-top:8px'},m.name),h('p',{class:'sub'},m.relation+(m.bio?' · '+m.bio:''))]))),
+    [m.avatar?h(SafeImg,{src:m.avatar,alt:m.name,style:'width:42px;height:42px;border-radius:50%;object-fit:cover;margin:0 auto'}):h('span',{class:'avatar'},m.name.slice(-1)),h('h3',{style:'margin-top:8px'},m.name),h('p',{class:'sub'},store.kinshipSub(m)+(m.bio?' · '+m.bio:''))]))),
    h('button',{class:'btn ghost',style:'margin-top:12px',onClick:()=>showCustomMember.value=!showCustomMember.value},showCustomMember.value?'收起自定义对象':'＋ 自定义采访对象'),
    showCustomMember.value?h('div',{class:'card',style:'margin-top:12px;max-width:560px'},[h('h3','添加采访对象'),
     field('姓名 *',inp(cm.value.name,v=>cm.value.name=v,'例如：外婆')),
@@ -249,7 +275,9 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    :h('p',{class:'sub'},'智能模式：AI 会根据回答内容追问细节（模拟生成，不调用真实模型）。'),
    h('label',{class:'row',style:'margin:16px 0'},[h('input',{type:'checkbox',checked:failSim.value,onChange:e=>{failSim.value=e.target.checked;failedOnce.value=false}}),
     h('span','模拟保存/整理失败（首次失败后可重试，用于体验容错）')]),
-   h('button',{class:'btn',style:'margin-top:6px',onClick:start},turns.value.length?'继续采访':'开始采访')]):null,
+   h('div',{class:'row',style:'margin-top:6px;flex-wrap:wrap'},[
+    h('button',{class:'btn ghost',onClick:exitToAi},'← 返回上一层'),
+    h('button',{class:'btn',onClick:start},turns.value.length?'继续采访':'开始采访')])]):null,
   step.value==='talk'?h('div',{class:'card',style:'max-width:860px;margin:18px auto'},[
    h('div',{class:'between'},[h('h3',`正在采访 ${member.value.name} · ${topic.value}`),h('span',{class:'muted'},'草稿已自动保存到本机')]),
    selPhotos.value.length?h('div',{class:'grid g4',style:'margin:12px 0'},selPhotos.value.map((p,i)=>h('div',{key:p.id,class:'photo',onClick:()=>viewer.value=i},
@@ -271,9 +299,12 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
     h('button',{class:'btn',onClick:stopRec},'停止并转写'),h('button',{class:'btn ghost',onClick:cancelRec},'取消录音')]):null,
    h('div',{class:'row',style:'margin-top:14px'},[h('input',{class:'input',value:draftText.value,onInput:e=>draftText.value=e.target.value,placeholder:'也可以打字回答',onKeydown:e=>e.key==='Enter'&&sendText()}),
     h('button',{class:'btn ghost',onClick:sendText},'发送'),h('button',{class:'btn soft',onClick:askFollow},'AI 追问')]),
-   h('div',{class:'row',style:'margin-top:16px;justify-content:space-between;flex-wrap:wrap'},[
-    h('button',{class:'btn ghost',onClick:()=>{cancelRec();persistDraft();step.value='choose';store.say('草稿已保存，下次进入可恢复')}},'暂停并保存草稿'),
-    h('button',{class:'btn',disabled:busy.value,onClick:finish},busy.value?'整理中…':'结束采访，整理故事')])]):null,
+   h('div',{class:'row',style:'margin-top:16px;flex-wrap:wrap'},[
+    h('button',{class:'btn soft',onClick:()=>store.say('继续采访中，点大按钮录音或打字回答')},'继续采访'),
+    h('button',{class:'btn ghost',onClick:pauseInterview},'暂停采访'),
+    h('button',{class:'btn ghost',onClick:saveDraftExit},'保存草稿并退出'),
+    h('button',{class:'btn ghost',style:'color:var(--danger)',onClick:abandonExit},'放弃采访并退出'),
+    h('button',{class:'btn',style:'margin-left:auto',disabled:busy.value,onClick:finish},busy.value?'整理中…':'结束采访，整理故事')])]):null,
   step.value==='organize'?h('div',{class:'card',style:'max-width:860px;margin:18px auto'},[h('h3','AI 整理结果（示例，可编辑）'),
    organizeError.value?h('div',{class:'card',style:'background:var(--blush);margin-bottom:14px'},[h('p',organizeError.value),
     h('button',{class:'btn',onClick:retryOrganize},'重试整理')]):null,
@@ -282,13 +313,18 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    selPhotos.value.length?h('div',null,[h('p',{class:'sub'},'封面（点选一张）：'),photoGrid(selPhotos.value,photoIds.value.slice(0,1),id=>{photoIds.value=[id,...photoIds.value.filter(x=>x!==id)]})]):null,
    h('p',{class:'sub'},'保存后可在「家庭故事」查看；原声与文字稿一起记录在采访历史中（模拟）。'),
    h('div',{class:'row',style:'flex-wrap:wrap'},[h('button',{class:'btn ghost',onClick:()=>step.value='talk'},'继续采访'),
+    h('button',{class:'btn ghost',onClick:saveDraftExit},'保存草稿并退出'),
+    h('button',{class:'btn ghost',style:'color:var(--danger)',onClick:abandonExit},'放弃并退出'),
     h('button',{class:'btn',onClick:save},'保存到家庭故事')])]):null,
   step.value==='done'?h('div',{class:'card',style:'max-width:640px;margin:30px auto;text-align:center'},[h(Icon,{name:'check',size:44}),
    h('h2','采访完成'),h('p',{class:'sub'},`故事《${savedStory.value?.title}》已保存到家庭故事（模拟保存）。`),
-   h('div',{class:'row',style:'justify-content:center;flex-wrap:wrap'},[h('button',{class:'btn',onClick:()=>router.push('/stories/'+savedStory.value.id)},'查看故事'),
-    h('button',{class:'btn ghost',onClick:()=>{step.value='history'}},'采访历史'),
-    h('button',{class:'btn ghost',onClick:()=>step.value='choose'},'再采访一位家人')])]):null,
-  step.value==='history'?h('div',null,[h('h2','采访历史'),
+   h('div',{class:'row',style:'justify-content:center;flex-wrap:wrap'},[h('button',{class:'btn',onClick:()=>router.push('/stories/'+savedStory.value.id)},'查看家庭故事'),
+    h('button',{class:'btn soft',onClick:exitToAi},'完成并返回'),
+    h('button',{class:'btn ghost',onClick:()=>{step.value='history'}},'查看采访历史'),
+    h('button',{class:'btn ghost',onClick:againInterview},'再采访一位家人')])]):null,
+  step.value==='history'?h('div',null,[h('div',{class:'row',style:'flex-wrap:wrap;margin-top:14px'},[
+    h('button',{class:'btn ghost',onClick:()=>step.value='choose'},'← 返回采访'),
+    h('button',{class:'btn ghost',onClick:exitToAi},'返回 Yingqin AI')]),h('h2','采访历史'),
    store.interviews.length?store.interviews.map(i=>h('div',{key:i.id,class:'card',style:'margin-bottom:12px'},[
     h('div',{class:'between'},[h('h3',`${store.member(i.member)?.name||'家人'} · ${i.topic}`),
      h('div',{class:'row'},[h('button',{class:'btn soft',onClick:()=>expanded.value=expanded.value===i.id?'':i.id},expanded.value===i.id?'收起':'详情'),

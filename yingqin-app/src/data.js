@@ -18,7 +18,7 @@ export const PHOTOS_SEED = [
  ['p16','春天的田野','2025-04-12','故乡','a3',['m2','m6']],
 ].map(([id,title,date,place,album,members],i)=>({id,src:'asset:'+id,title,date,place,album,members,fav:i%5===0,desc:'这张照片背后的故事，等家人慢慢补上。'}))
 export function seedState(){ return {
- mode:'demo', loggedIn:false, user:{name:'陈小觉',role:'家庭管理员',initial:'觉',avatar:'avatar:m5',bio:'把家人的故事做成映亲的人。'},
+ mode:'demo', loggedIn:false, viewerId:'m5', kinshipMode:'system', customNames:{}, user:{name:'陈小觉',role:'家庭管理员',initial:'觉',avatar:'avatar:m5',bio:'把家人的故事做成映亲的人。'},
  family:{name:'陈家',coverPhotoId:'p1',coverPos:50,inviteCode:'YQ-2026-CHEN'},
  settings:{theme:'light',fontSize:'standard',elder:false,lang:'zh',notify:true,aiAssist:true,quality:'原图优先',privacyShare:false,aiConsent:true,remindDays:3,autoBackup:false},
  albums:[
@@ -28,22 +28,26 @@ export function seedState(){ return {
   {id:'a4',name:'老照片修复计划',cover:'p14',desc:'把褪色的记忆重新擦亮',visibility:'仅管理员'}],
  photos:JSON.parse(JSON.stringify(PHOTOS_SEED)),
  members:[
-  {id:'m1',name:'陈国强',relation:'爷爷',gen:1,role:'家人',kind:'account',birth:'1948-03-12',avatar:'avatar:m1',bio:'年轻时在供销社工作，爱讲老街的故事。',partner:'m2',parents:[]},
-  {id:'m2',name:'李秀兰',relation:'奶奶',gen:1,role:'家人',kind:'account',birth:'1951-07-08',avatar:'avatar:m2',bio:'种了一辈子花，阳台是她的花园。',partner:'m1',parents:[]},
-  {id:'m3',name:'陈建军',relation:'爸爸',gen:2,role:'管理员',kind:'account',birth:'1975-11-20',avatar:'avatar:m3',bio:'家里的大厨，团圆饭都出自他手。',partner:'m4',parents:['m1','m2']},
-  {id:'m4',name:'王小梅',relation:'妈妈',gen:2,role:'管理员',kind:'account',birth:'1977-05-16',avatar:'avatar:m4',bio:'小学老师，保存着全家几十年的相册。',partner:'m3',parents:[]},
-  {id:'m5',name:'陈小觉',relation:'我',gen:3,role:'管理员',kind:'account',birth:'2003-03-17',avatar:'avatar:m5',bio:'把家人的故事做成映亲的人。',partner:null,parents:['m3','m4']},
-  {id:'m6',name:'陈小满',relation:'妹妹',gen:3,role:'家人',kind:'account',birth:'2012-09-09',avatar:'avatar:m6',bio:'喜欢画画，梦想是当插画师。',partner:null,parents:['m3','m4']},
-  {id:'m7',name:'陈小雨',relation:'堂姐',gen:3,role:'未加入',kind:'relative',birth:'2000-01-30',avatar:'avatar:m7',bio:'在外地工作，过年才回来。',partner:null,parents:[]},
-  {id:'m8',name:'陈阿公',relation:'曾祖父',gen:0,role:'已故',kind:'deceased',birth:'1920-02-02',bio:'家族里最早留下照片的人。',partner:null,parents:[]},
-  {id:'m9',name:'待关联亲属',relation:'关系待确认',gen:2,role:'待关联',kind:'unlinked',birth:'',bio:'从老照片里认出来，还没确认关系。',partner:null,parents:[]}],
+  {id:'m1',sex:'M',name:'陈国强',relation:'爷爷',gen:1,role:'家人',kind:'account',birth:'1948-03-12',avatar:'avatar:m1',bio:'年轻时在供销社工作，爱讲老街的故事。',partner:'m2',parents:['m8']},
+  {id:'m2',sex:'F',name:'李秀兰',relation:'奶奶',gen:1,role:'家人',kind:'account',birth:'1951-07-08',avatar:'avatar:m2',bio:'种了一辈子花，阳台是她的花园。',partner:'m1',parents:[]},
+  {id:'m3',sex:'M',name:'陈建军',relation:'爸爸',gen:2,role:'管理员',kind:'account',birth:'1975-11-20',avatar:'avatar:m3',bio:'家里的大厨，团圆饭都出自他手。',partner:'m4',parents:['m1','m2']},
+  {id:'m4',sex:'F',name:'王小梅',relation:'妈妈',gen:2,role:'管理员',kind:'account',birth:'1977-05-16',avatar:'avatar:m4',bio:'小学老师，保存着全家几十年的相册。',partner:'m3',parents:[]},
+  {id:'m5',sex:'M',name:'陈小觉',relation:'我',gen:3,role:'管理员',kind:'account',birth:'2003-03-17',avatar:'avatar:m5',bio:'把家人的故事做成映亲的人。',partner:null,parents:['m3','m4']},
+  {id:'m6',sex:'F',name:'陈小满',relation:'妹妹',gen:3,role:'家人',kind:'account',birth:'2012-09-09',avatar:'avatar:m6',bio:'喜欢画画，梦想是当插画师。',partner:null,parents:['m3','m4']},
+  {id:'m7',sex:'F',name:'陈小雨',relation:'堂姐',gen:3,role:'未加入',kind:'relative',birth:'2000-01-30',avatar:'avatar:m7',bio:'在外地工作，过年才回来。',partner:null,parents:[]},
+  {id:'m8',sex:'M',name:'陈阿公',relation:'曾祖父',gen:0,role:'已故',kind:'deceased',birth:'1920-02-02',bio:'家族里最早留下照片的人。',partner:null,parents:[]},
+  {id:'m9',sex:'',name:'待关联亲属',relation:'关系待确认',gen:2,role:'待关联',kind:'unlinked',birth:'',bio:'从老照片里认出来，还没确认关系。',partner:null,parents:[]}],
  stories:[
   {id:'s1',title:'爷爷的第一辆自行车',author:'陈国强',date:'2026-12-20',cover:'p10',body:'一九七二年，我攒了八个月工资，买下那辆凤凰牌自行车。骑回村里那天，整条老街的人都出来看。后来它载过你奶奶，载过你爸上学，最后停在老宅的屋檐下，陪了我们四十年。',members:['m1','m2'],fav:true,comments:[{by:'陈小满',text:'爷爷，下次带我去看那辆车！'}]},
   {id:'s2',title:'妈妈保存的相册',author:'王小梅',date:'2026-11-02',cover:'p14',body:'这本相册从我结婚那年开始记。照片会褪色，但每张背面的字不会——谁在哪一年、站在哪里，我都写下来了。现在把它们搬进映亲，希望你们以后也能这样记下去。',members:['m4'],fav:false,comments:[]},
   {id:'s3',title:'除夕夜的饺子',author:'陈建军',date:'2026-02-17',cover:'p15',body:'我们家的饺子有个规矩：最后一锅里包一枚硬币。去年小满吃到了，今年轮到谁，还没揭晓。',members:['m3','m6'],fav:false,comments:[{by:'陈小觉',text:'今年肯定是我。'}]}],
  capsules:[
-  {id:'c1',title:'写给小满的十八岁',to:'m6',openDate:'2030-09-09',sealed:true,body:'（封存中，到期才能打开）',from:'陈小觉'},
-  {id:'c2',title:'去年的除夕',to:'m5',openDate:'2026-02-17',sealed:false,body:'去年的我们说好，今年要把爷爷的故事录下来。我们做到了。',from:'王小梅'}],
+  {id:'c1',title:'写给小满的十八岁',to:'m6',toType:'member',from:'陈小觉',fromId:'m5',createdAt:'2026-09-09',openDate:'2030-09-09',sealed:true,occasion:'成年纪念',cover:'p11',photos:['p11'],audios:[{id:'au1',title:'哥哥的一段话',duration:48}],videos:[],body:'小满，十八岁快乐。写这封信的时候你十四岁，还在为数学作业发愁。等你打开它，希望你已经去了想去的地方，也还记得奶奶院子里的花。',contributions:[],replies:[]},
+  {id:'c2',title:'去年的除夕',to:'m5',toType:'member',from:'王小梅',fromId:'m4',createdAt:'2025-12-31',openDate:'2026-02-17',sealed:false,openedAt:'2026-02-17',occasion:'自定义日期',cover:'p15',photos:['p15'],audios:[{id:'au2',title:'妈妈除夕夜的留言',duration:32}],videos:[],body:'去年的我们说好，今年要把爷爷的故事录下来。我们做到了。',contributions:[],replies:[]},
+  {id:'c3',title:'奶奶写给小觉的春天',to:'m5',toType:'member',from:'李秀兰',fromId:'m2',createdAt:'2026-12-20',openDate:'2027-03-20',sealed:true,occasion:'自定义日期',cover:'p2',photos:['p2','p16'],audios:[{id:'au3',title:'奶奶哼的摇篮曲',duration:65}],videos:[],body:'小觉，春天院子里的花开了，记得回来看看。奶奶给你留了种子，种在阳台上。',contributions:[],replies:[]},
+  {id:'c4',title:'全家写给爷爷奶奶的金婚',to:'family',toType:'family',from:'陈家全家人',fromId:'m3',createdAt:'2026-12-25',openDate:'2027-05-20',sealed:true,occasion:'结婚纪念日',cover:'p1',photos:['p1'],audios:[],videos:[],body:'',common:true,contributions:[{byId:'m3',text:'爸、妈，谢谢你们把这个家撑了五十年。'},{byId:'m4',text:'愿你们身体健康，慢慢变老。'}],replies:[]}],
+ capsuleDrafts:[
+  {id:'cd1',title:'写给十年后的自己',to:'m5',toType:'self',from:'陈小觉',fromId:'m5',createdAt:'2026-12-30',openDate:'2036-12-31',sealed:false,draft:true,occasion:'自定义日期',cover:'',photos:[],audios:[],videos:[],body:'十年后的我，你还记得为什么做映亲吗……（草稿，还没写完）',contributions:[],replies:[]}],
  archives:[
   {id:'ar1',type:'历史文件',title:'爷爷写给奶奶的第一封信',date:'1971-04-02',cover:'p14',desc:'家书 · 奶奶保存了六十年',uploader:'妈妈',permission:'全家可见',members:['m1','m2']},
   {id:'ar2',type:'珍贵照片',title:'老宅落成合影',date:'1986-10-01',cover:'p8',desc:'老宅建成那天的全家合影',uploader:'爸爸',permission:'全家可见',members:['m1','m2','m3']},

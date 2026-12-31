@@ -19,10 +19,10 @@
   <label class="f"><span>新密码（至少 8 位）</span><input class="input" type="password" v-model="resetPwd"/></label>
   <p v-if="resetErr" class="err">{{resetErr}}</p>
   <div class="row"><button class="btn" @click="doReset">重置密码</button><button class="btn ghost" @click="forgotMode=false">取消</button></div>
-  <p class="muted">真实密码重置由 WorkBuddy 接入认证系统，此处不采集真实密码。</p></div>
+  <p class="muted">此处不采集真实密码。</p></div>
  <button class="btn" style="width:100%;justify-content:center;margin-top:16px" @click="submit">{{tab==='login'?'登录':tab==='register'?'注册并创建家庭':'加入家庭'}}</button>
  <button class="btn soft" style="width:100%;justify-content:center;margin-top:12px" @click="demo">进入体验模式（虚构家庭）</button>
- <p class="muted" style="text-align:center;margin-top:18px">手机号 / 验证码登录为预留入口，真实认证由 WorkBuddy 接入。<br>
+ <p class="muted" style="text-align:center;margin-top:18px">手机号 / 验证码登录即将开放。<br>
  <button class="muted" @click="doc('用户协议')">用户协议</button> · <button class="muted" @click="doc('隐私政策')">隐私政策</button></p>
 </div></div>
 <div v-if="store.toast" class="toast">{{store.toast}}</div>

@@ -7,7 +7,7 @@ const field=(label,node)=>h('label',{class:'f'},[h('span',label),node])
 const inp=(v,set,ph='',type='text')=>h('input',{class:'input',type,value:v,placeholder:ph,onInput:e=>set(e.target.value)})
 const area=(v,set,rows=4,ph='')=>h('textarea',{class:'input',rows,value:v,placeholder:ph,onInput:e=>set(e.target.value)})
 const sel=(v,set,opts)=>h('select',{class:'input',value:v,onChange:e=>set(e.target.value)},opts.map(([val,t])=>h('option',{key:val,value:val},t)))
-function memberChips(store,selected,toggle){return h('div',null,store.members.map(m=>h('button',{key:m.id,class:'chip'+(selected.includes(m.id)?' on':''),onClick:()=>toggle(m.id)},m.name+' · '+m.relation)))}
+function memberChips(store,selected,toggle){return h('div',null,store.members.map(m=>h('button',{key:m.id,class:'chip'+(selected.includes(m.id)?' on':''),onClick:()=>toggle(m.id)},m.name+' · '+store.kinship(m.id))))}
 function photoPicker(store,selected,toggle){return h('div',{class:'grid g4'},store.photos.map(p=>h('button',{key:p.id,class:'photo',style:'text-align:left;outline:'+(selected.includes(p.id)?'3px solid var(--burgundy)':'none'),onClick:()=>toggle(p.id)},
  [h(SafeImg,{src:p.src,alt:p.title}),h('div',{class:'cap'},(selected.includes(p.id)?'✓ ':'')+p.title)])))}
 const toggleIn=(arr,id)=>arr.includes(id)?arr.filter(x=>x!==id):[...arr,id]
@@ -30,7 +30,7 @@ export const MapView={setup(){const store=useStore(),router=useRouter()
   showForm.value=false}
  function del(p){store.ask({title:'删除地点「'+p.name+'」？',body:'只删除地图标记与关联，不删除照片本身。',ok:'删除',
   onOk:()=>{store.places=store.places.filter(x=>x.id!==p.id);store.save();selId.value=store.places[0]?.id;store.say('地点已删除')}})}
- return ()=>h('div',null,[h('div',{class:'between'},[head('记忆地图','故乡、老宅与走过的路。当前为模拟地图体验，预留地图服务接入接口。'),
+ return ()=>h('div',null,[h('div',{class:'between'},[head('记忆地图','故乡、老宅与走过的路。故乡、老宅与走过的路都在这里。'),
    h('button',{class:'btn',onClick:()=>openForm(null)},'添加地点')]),
   h('div',{class:'row',style:'margin:14px 0;flex-wrap:wrap'},
    [h('input',{class:'input',placeholder:'搜索地点名称或描述',value:q.value,onInput:e=>q.value=e.target.value,style:'max-width:260px'}),
@@ -57,49 +57,167 @@ export const MapView={setup(){const store=useStore(),router=useRouter()
    :h('p',{class:'sub'},'还没有关联照片，点「编辑」添加。'),
    h('button',{class:'btn ghost',style:'margin-top:12px',onClick:()=>router.push('/ai/interview')},'围绕这个地点发起采访')]):null,
   viewer.value>=0&&selPlace.value?h(PhotoViewer,{photos:(selPlace.value.photos||[]).map(id=>store.photo(id)).filter(Boolean),index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
-export const CapsulesView={setup(){const store=useStore()
- const show=ref(false),editingId=ref(''),expanded=ref(''),err=ref('')
- const form=ref({title:'',to:'',openDate:'2030-01-01',body:'',photos:[]})
- function openForm(c){editingId.value=c?c.id:'';err.value=''
-  form.value=c?{title:c.title,to:c.to,openDate:c.openDate,body:c.body,photos:[...(c.photos||[])]}:{title:'',to:store.members[0]?.id||'',openDate:'2030-01-01',body:'',photos:[]};show.value=true}
- function save(){err.value=''
-  if(!form.value.title.trim()){err.value='请填写胶囊标题。';return}
-  if(!form.value.body.trim()){err.value='请写下想说的话。';return}
-  if(!form.value.openDate){err.value='请选择开启日期。';return}
-  if(editingId.value){const c=store.capsules.find(x=>x.id===editingId.value)
-   Object.assign(c,{title:form.value.title.trim(),to:form.value.to,openDate:form.value.openDate,body:form.value.body,photos:[...form.value.photos],sealed:daysUntil(form.value.openDate)>0})
-   store.save();store.say('胶囊已更新')}
-  else{store.addCapsule({id:nid('c'),title:form.value.title.trim(),to:form.value.to,openDate:form.value.openDate,body:form.value.body,photos:[...form.value.photos],sealed:daysUntil(form.value.openDate)>0,from:store.user.name})
-   store.say(daysUntil(form.value.openDate)>0?'胶囊已封存，到期前不可打开':'胶囊已创建（开启日期已到，可立即打开）')}
-  show.value=false}
- function open(c){const d=daysUntil(c.openDate)
-  if(d>0){expanded.value=c.id;store.say(`还没到开启时间：${c.openDate}，还有 ${d} 天（模拟也不绕过时间限制）`);return}
-  c.sealed=false;store.save();expanded.value=c.id}
- function del(c){store.ask({title:'删除胶囊「'+c.title+'」？',body:'删除后不可恢复。',ok:'删除',
-  onOk:()=>{store.capsules=store.capsules.filter(x=>x.id!==c.id);store.save();store.say('胶囊已删除')}})}
- return ()=>h('div',null,[h('div',{class:'between'},[head('时光胶囊','把今天的话，留给未来的家人。到期前不可打开，模拟也不绕过。'),
-   h('button',{class:'btn',onClick:()=>openForm(null)},'创建胶囊')]),
-  show.value?h('div',{class:'card',style:'margin:16px 0'},[h('h3',editingId.value?'编辑胶囊':'创建时光胶囊'),
-   field('标题 *',inp(form.value.title,v=>form.value.title=v,'例如：写给小满的十八岁')),
-   field('接收人',sel(form.value.to,v=>form.value.to=v,store.members.map(m=>[m.id,m.name+'（'+m.relation+'）']))),
-   field('开启日期 *',inp(form.value.openDate,v=>form.value.openDate=v,'','date')),
-   h('p',{class:'muted'},form.value.openDate?(daysUntil(form.value.openDate)>0?`距离开启还有 ${daysUntil(form.value.openDate)} 天，封存后到期前不可查看正文。`:'开启日期已到或已过，保存后可立即打开。'):''),
-   field('想说的话 *',area(form.value.body,v=>form.value.body=v,4,'写给未来家人的话')),
-   h('p',{style:'font-weight:600'},'附带照片（多选，已选 '+form.value.photos.length+' 张）'),
-   photoPicker(store,form.value.photos,id=>form.value.photos=toggleIn(form.value.photos,id)),
-   err.value?h('p',{style:'color:var(--danger)'},err.value):null,
-   h('div',{class:'row',style:'margin-top:14px'},[h('button',{class:'btn',onClick:save},editingId.value?'保存修改':'封存胶囊'),
-    h('button',{class:'btn ghost',onClick:()=>show.value=false},'取消')])]):null,
-  h('div',{class:'grid g2',style:'margin-top:18px'},store.capsules.map(c=>{const d=daysUntil(c.openDate),locked=d>0
-   return h('div',{key:c.id,class:'card'},[h(Icon,{name:'capsule',size:30}),h('h3',{style:'margin-top:8px'},c.title),
-    h('p',{class:'sub'},`来自 ${c.from} · 写给 ${store.member(c.to)?.name||''} · ${c.openDate} 开启`),
-    h('p',locked?`尚未开启，还有 ${d} 天。正文已封存，不可提前查看。`:(c.sealed?'已到开启时间，可以打开了。':c.body)),
-    expanded.value===c.id&&!locked?h('div',null,[h('p',{style:'white-space:pre-line'},c.body),
-     (c.photos||[]).length?h('div',{class:'grid g4'},c.photos.map(id=>store.photo(id)).filter(Boolean).map(p=>h('div',{key:p.id,class:'photo'},[h(SafeImg,{src:p.src,alt:p.title}),h('div',{class:'cap'},p.title)]))):null]):null,
-    h('div',{class:'row',style:'margin-top:10px;flex-wrap:wrap'},[
-     h('button',{class:'btn soft',onClick:()=>open(c)},locked?'尝试开启（会被拦截）':(expanded.value===c.id?'收起':'打开查看')),
-     h('button',{class:'btn ghost',onClick:()=>openForm(c)},'编辑'),
-     h('button',{class:'btn ghost',onClick:()=>del(c)},'删除')])])}))])}}
+export const CapsulesView={setup(){const store=useStore(),router=useRouter()
+ const cat=ref('all'),q=ref(''),show=ref(false),editingDraftId=ref(''),expanded=ref(''),opening=ref(''),menuId=ref(''),err=ref(''),confirmSeal=ref(false),viewer=ref(-1),viewerPhotos=ref([])
+ const replyText=ref(''),blessingText=ref(''),playingAudio=ref('')
+ const blankForm=()=>({title:'',toType:'member',to:store.members.find(m=>m.id!==store.viewerId)?.id||'',occasion:'自定义日期',openDate:'2030-01-01',body:'',photos:[],audios:[],videos:[],cover:''})
+ const form=ref(blankForm()),mediaTitle=ref('')
+ const me=computed(()=>store.viewerId)
+ const isMine=c=>c.fromId?c.fromId===me.value:c.from===store.viewer?.name
+ const isReceived=c=>c.toType==='family'||c.to==='family'||c.to===me.value
+ const isOpened=c=>!c.sealed||daysUntil(c.openDate)<=0
+ const cats=[['all','全部胶囊','capsule'],['received','我收到的','heart'],['mine','我创建的','edit'],['waiting','等待开启','clock'],['opened','已开启','book'],['drafts','草稿','file']]
+ const inCat=(c,k)=>k==='all'?true:k==='received'?isReceived(c):k==='mine'?isMine(c):k==='waiting'?!isOpened(c):k==='opened'?isOpened(c):false
+ const count=k=>k==='drafts'?store.capsuleDrafts.length:store.capsules.filter(c=>inCat(c,k)).length
+ const personName=id=>id==='family'?'全家人':(store.member(id)?.name||'家人')
+ const personSub=id=>id==='family'?'共同开启':store.kinship(id)
+ const matches=c=>{if(!q.value)return true
+  const hay=c.title+personName(c.fromId)+personName(c.to)+(isOpened(c)?c.body:'') // 未到期正文不进搜索
+  return hay.includes(q.value)}
+ const list=computed(()=>cat.value==='drafts'?store.capsuleDrafts.filter(matches)
+  :store.capsules.filter(c=>inCat(c,cat.value)&&matches(c)))
+ const fmtDate=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(d||'');return m?`${m[1]}年${+m[2]}月${+m[3]}日`:(d||'')}
+ const progress=c=>{const a=new Date((c.createdAt||c.openDate)+'T00:00:00'),b=new Date(c.openDate+'T00:00:00'),now=new Date()
+  if(!(b>a))return 100;return Math.min(100,Math.max(2,Math.round((now-a)/(b-a)*100)))}
+ function openForm(draft){err.value='';confirmSeal.value=false;editingDraftId.value=draft?draft.id:''
+  form.value=draft?{title:draft.title,toType:draft.toType||'member',to:draft.to,occasion:draft.occasion||'自定义日期',openDate:draft.openDate,body:draft.body,photos:[...(draft.photos||[])],audios:[...(draft.audios||[])],videos:[...(draft.videos||[])],cover:draft.cover||''}:blankForm()
+  show.value=true}
+ function applyOccasion(o){form.value.occasion=o;const today=new Date()
+  const iso=d=>d.toISOString().slice(0,10)
+  const nextYearly=(md)=>{const[y,m,dd]=md.split('-').map(Number);let d=new Date(today.getFullYear(),m-1,dd);if(d<=today)d=new Date(today.getFullYear()+1,m-1,dd);return iso(d)}
+  const target=store.member(form.value.to)
+  if(o==='生日祝福'&&target?.birth)form.value.openDate=nextYearly(target.birth)
+  else if(o==='成年纪念'&&target?.birth){const[y,m,dd]=target.birth.split('-').map(Number);form.value.openDate=iso(new Date(y+18,m-1,dd))}
+  else if(o==='结婚纪念日'){const a=store.anniversaries.find(x=>/结婚/.test(x.title));if(a)form.value.openDate=nextYearly(a.date)}
+  else if(o==='写给未来的自己'){form.value.toType='self';form.value.to=me.value}}
+ function validate(){err.value=''
+  if(!form.value.title.trim())err.value='请填写胶囊标题。'
+  else if(!form.value.body.trim()&&form.value.toType!=='family')err.value='请写下想说的话。'
+  else if(!form.value.openDate)err.value='请选择开启日期。'
+  else if(form.value.toType==='member'&&!store.member(form.value.to))err.value='请选择收件人。'
+  return !err.value}
+ function buildCapsule(draft){const f=form.value
+  return{id:editingDraftId.value||nid('c'),title:f.title.trim(),to:f.toType==='family'?'family':f.toType==='self'?me.value:f.to,
+   toType:f.toType,from:store.viewer?.name||store.user.name,fromId:me.value,createdAt:new Date().toISOString().slice(0,10),
+   openDate:f.openDate,occasion:f.occasion,cover:f.cover||f.photos[0]||'',photos:[...f.photos],audios:[...f.audios],videos:[...f.videos],
+   body:f.body,common:f.toType==='family',contributions:f.toType==='family'&&f.body.trim()?[{byId:me.value,text:f.body.trim()}]:[],
+   replies:[],sealed:!draft&&daysUntil(f.openDate)>0,draft:!!draft}}
+ function saveDraft(){if(!form.value.title.trim()){err.value='先给草稿起个标题吧。';return}
+  const c=buildCapsule(true)
+  if(editingDraftId.value){const i=store.capsuleDrafts.findIndex(x=>x.id===editingDraftId.value);if(i>=0)store.capsuleDrafts[i]=c}
+  else store.capsuleDrafts.unshift(c)
+  store.save();show.value=false;cat.value='drafts';store.say('草稿已保存，随时可以回来继续写')}
+ function seal(){if(!validate())return
+  if(!confirmSeal.value){confirmSeal.value=true;return}
+  const c=buildCapsule(false)
+  if(editingDraftId.value)store.capsuleDrafts=store.capsuleDrafts.filter(x=>x.id!==editingDraftId.value)
+  store.addCapsule(c);show.value=false;confirmSeal.value=false;cat.value='waiting'
+  store.say(daysUntil(c.openDate)>0?`已封存，将在${fmtDate(c.openDate)}开启`:'已创建，开启日期已到，可以打开了')}
+ function openLetter(c){if(daysUntil(c.openDate)>0)return
+  opening.value=c.id
+  setTimeout(()=>{c.sealed=false;c.openedAt=c.openedAt||new Date().toISOString().slice(0,10);store.save();opening.value='';expanded.value=c.id},650)}
+ function withdraw(c){store.ask({title:'撤回这封信？',body:'撤回后它会回到草稿箱，可以修改后重新封存。',ok:'撤回',onOk:()=>{
+  store.capsules=store.capsules.filter(x=>x.id!==c.id);store.capsuleDrafts.unshift({...c,draft:true,sealed:false});store.save();cat.value='drafts';store.say('已撤回草稿箱')}})}
+ function del(c,isDraft){store.ask({title:'删除胶囊「'+c.title+'」？',body:'删除后不可恢复。',ok:'删除',onOk:()=>{
+  if(isDraft)store.capsuleDrafts=store.capsuleDrafts.filter(x=>x.id!==c.id)
+  else store.capsules=store.capsules.filter(x=>x.id!==c.id)
+  store.save();store.say('胶囊已删除')}})}
+ function addMedia(kind){const t=mediaTitle.value.trim()||(kind==='audios'?'一段原声':'一段视频')
+  form.value[kind].push({id:nid(kind==='audios'?'au':'vd'),title:t,duration:kind==='audios'?30:15});mediaTitle.value=''}
+ function contribute(c){if(!blessingText.value.trim())return store.say('先写下你的祝福')
+  c.contributions=c.contributions||[];c.contributions.push({byId:me.value,text:blessingText.value.trim()});blessingText.value='';store.save();store.say('祝福已封存，开启那天一起读')}
+ function reply(c){if(!replyText.value.trim())return
+  c.replies=c.replies||[];c.replies.push({byId:me.value,text:replyText.value.trim(),date:new Date().toISOString().slice(0,10)});replyText.value='';store.save();store.say('回信已保存')}
+ function saveToStory(c){const s=store.addStory({id:nid('s'),title:c.title,author:personName(c.fromId),date:new Date().toISOString().slice(0,10),
+   cover:c.cover||(c.photos||[])[0]||store.photos[0]?.id,body:c.body||(c.contributions||[]).map(x=>personName(x.byId)+'：'+x.text).join('\n'),
+   members:[c.fromId,c.to].filter(id=>store.member(id)),fav:false,comments:[]})
+  store.say('已保存到家庭故事');router.push('/stories/'+s.id)}
+ const avatarOf=id=>{const m=store.member(id)
+  return m?.avatar?h(SafeImg,{src:m.avatar,alt:m.name,class:'cap-avatar'}):h('span',{class:'avatar cap-avatar-fallback'},id==='family'?'家':(m?.name||'家').slice(-1))}
+ const personLine=(label,id)=>h('span',{class:'cap-person'},[avatarOf(id),h('span',null,[h('small',label),h('b',personName(id)),h('small',' · '+personSub(id))])])
+ const mediaCounts=c=>[['照片',(c.photos||[]).length],['录音',(c.audios||[]).length],['视频',(c.videos||[]).length]]
+  .filter(([,n])=>n>0).map(([t,n])=>`${t} ${n}`).join(' · ')
+ const letterBody=c=>h('div',{class:'letter-open'},[
+  c.body?h('p',{class:'letter-text'},c.body):null,
+  (c.contributions||[]).length?h('div',null,[h('h4','家人共同的祝福'),
+   ...c.contributions.map((x,i)=>h('p',{key:i,class:'letter-text'},personName(x.byId)+'（'+store.kinship(x.byId)+'）：'+x.text))]):null,
+  (c.photos||[]).length?h('div',{class:'grid g4'},c.photos.map(id=>store.photo(id)).filter(Boolean).map((p,i)=>
+   h('div',{key:p.id,class:'photo',onClick:()=>{viewerPhotos.value=c.photos.map(x=>store.photo(x)).filter(Boolean);viewer.value=i}},
+    [h(SafeImg,{src:p.src,alt:p.title}),h('div',{class:'cap'},p.title)]))):null,
+  (c.audios||[]).map(a=>h('div',{key:a.id,class:'row cap-media'},[h(Icon,{name:'mic',size:18}),h('span',{style:'flex:1'},a.title+(a.duration?` · ${a.duration} 秒`:'') ),
+   h('button',{class:'btn soft',onClick:()=>playingAudio.value=playingAudio.value===a.id?'':a.id},playingAudio.value===a.id?'暂停':'播放原声')])),
+  (c.videos||[]).map(v=>h('div',{key:v.id,class:'row cap-media'},[h(Icon,{name:'play',size:18}),h('span',{style:'flex:1'},v.title+(v.duration?` · ${v.duration} 秒`:'') ),
+   h('button',{class:'btn soft',onClick:()=>store.say('视频将在开启后播放')},'播放视频')])),
+  (c.replies||[]).map((r,i)=>h('p',{key:'r'+i,class:'letter-reply'},personName(r.byId)+' 的回信：'+r.text)),
+  h('div',{class:'row',style:'margin-top:12px;flex-wrap:wrap'},[
+   h('input',{class:'input',style:'flex:1;min-width:180px',value:replyText.value,placeholder:'写一封回信…',onInput:e=>replyText.value=e.target.value}),
+   h('button',{class:'btn soft',onClick:()=>reply(c)},'回信'),
+   h('button',{class:'btn ghost',onClick:()=>saveToStory(c)},'保存到家庭故事')])])
+ const card=(c,isDraft)=>{const d=daysUntil(c.openDate),locked=!isDraft&&d>0,opened=!isDraft&&!locked
+  return h('article',{key:c.id,class:'card letter-card'+(opening.value===c.id?' opening':'')},[
+   h('div',{class:'letter-head'},[h('span',{class:'letter-seal'},h(Icon,{name:'capsule',size:22})),
+    h('div',{style:'min-width:0;flex:1'},[h('h3',c.title),
+     h('p',{class:'muted'},(c.occasion?c.occasion+' · ':'')+(isDraft?'草稿 · 还没有封存':locked?'等待开启':c.openedAt?'已于'+fmtDate(c.openedAt)+'开启':'可以开启了'))]),
+    h('div',{class:'cap-menu-wrap'},[h('button',{class:'btn ghost','aria-label':'更多操作',onClick:()=>menuId.value=menuId.value===c.id?'':c.id},'···'),
+     menuId.value===c.id?h('div',{class:'cap-menu'},[
+      isDraft?h('button',{onClick:()=>{menuId.value='';openForm(c)}},'继续编辑'):null,
+      !isDraft&&locked&&isMine(c)?h('button',{onClick:()=>{menuId.value='';withdraw(c)}},'撤回'):null,
+      h('button',{class:'danger-text',onClick:()=>{menuId.value='';del(c,isDraft)}},'删除')]):null])]),
+   h('div',{class:'cap-people'},[personLine('寄件人',c.fromId),h('span',{class:'cap-arrow'},'→'),personLine('收件人',c.to)]),
+   h('p',{class:'muted cap-dates'},`写于 ${fmtDate(c.createdAt)||'—'} · ${fmtDate(c.openDate)}开启${mediaCounts(c)?' · '+mediaCounts(c):''}`),
+   locked?h('div',null,[h('p',{class:'cap-wait'},`将在${fmtDate(c.openDate)}开启`),
+     h('p',{class:'muted'},`距离开启还有 ${d} 天`),
+     h('div',{class:'progress cap-progress'},h('i',{style:{width:progress(c)+'%'}})),
+     c.common?h('div',null,[h('p',{class:'muted'},`已有 ${(c.contributions||[]).length} 位家人写下祝福，开启那天一起读。`),
+      h('div',{class:'row',style:'flex-wrap:wrap'},[h('input',{class:'input',style:'flex:1;min-width:180px',value:blessingText.value,placeholder:'也写一句祝福封存进去…',onInput:e=>blessingText.value=e.target.value}),
+       h('button',{class:'btn soft',onClick:()=>contribute(c)},'加入祝福')])]):null]):null,
+   isDraft?h('div',{class:'row',style:'margin-top:10px'},[h('button',{class:'btn soft',onClick:()=>openForm(c)},'继续写'),
+     h('button',{class:'btn ghost',onClick:()=>del(c,true)},'删除草稿')]):null,
+   opened&&expanded.value!==c.id?h('button',{class:'btn',style:'margin-top:10px',onClick:()=>openLetter(c)},opening.value===c.id?'正在开启…':'打开信封'):null,
+   opened&&expanded.value===c.id?h('div',null,[letterBody(c),
+     h('button',{class:'btn ghost',style:'margin-top:12px',onClick:()=>expanded.value=''},'收起信件')]):null])}
+ return ()=>h('div',null,[h('div',{class:'between',style:'flex-wrap:wrap'},[head('时光胶囊','把今天的话，留给未来的家人。'),
+   h('button',{class:'btn',onClick:()=>openForm(null)},'写给未来')]),
+  h('div',{class:'capsule-wrap'},[
+   h('nav',{class:'cat-list capsule-cats','aria-label':'胶囊分类'},cats.map(([k,label,icon])=>
+    h('button',{key:k,class:cat.value===k?'on':'',onClick:()=>cat.value=k},
+     [h(Icon,{name:icon,size:20}),h('span',{style:'flex:1'},label),h('span',{class:'cat-count'},count(k))]))),
+   h('section',{class:'archive-main'},[
+    h('div',{class:'ai-search',style:'max-width:420px'},[h(Icon,{name:'search',size:17}),
+     h('input',{value:q.value,placeholder:'搜索胶囊标题、寄件人、收件人',onInput:e=>q.value=e.target.value})]),
+    show.value?h('div',{class:'card',style:'margin:16px 0'},[h('h3',editingDraftId.value?'继续写这封信':'写给未来'),
+     h('p',{style:'font-weight:600'},'写给谁'),
+     h('div',null,[['self','未来的自己'],['member','指定家人'],['family','全家共同胶囊']].map(([v,t])=>
+      h('button',{key:v,class:'chip'+(form.value.toType===v?' on':''),onClick:()=>{form.value.toType=v;if(v==='self')form.value.to=me.value}},t))),
+     form.value.toType==='member'?field('收件人',sel(form.value.to,v=>form.value.to=v,
+       store.members.filter(m=>m.kind!=='deceased').map(m=>[m.id,m.name+'（'+store.kinship(m.id)+'）']))):null,
+     field('标题 *',inp(form.value.title,v=>form.value.title=v,'例如：写给小满的十八岁')),
+     h('p',{style:'font-weight:600'},'开启时机'),
+     h('div',null,['生日祝福','成年纪念','结婚纪念日','自定义日期'].map(o=>
+      h('button',{key:o,class:'chip'+(form.value.occasion===o?' on':''),onClick:()=>applyOccasion(o)},o))),
+     field('开启日期 *',inp(form.value.openDate,v=>form.value.openDate=v,'','date')),
+     h('p',{class:'muted'},form.value.openDate?(daysUntil(form.value.openDate)>0?`将在${fmtDate(form.value.openDate)}开启，距离开启还有 ${daysUntil(form.value.openDate)} 天。封存后正文不可修改、不可提前查看。`:'开启日期已到，封存后可以立即打开。'):''),
+     field(form.value.toType==='family'?'你的祝福':'想说的话 *',area(form.value.body,v=>form.value.body=v,5,'写给未来家人的话')),
+     h('p',{style:'font-weight:600'},'附带照片（多选，已选 '+form.value.photos.length+' 张）'),
+     store.photos.length?photoPicker(store,form.value.photos,id=>{form.value.photos=toggleIn(form.value.photos,id);if(!form.value.cover)form.value.cover=id}):h('p',{class:'muted'},'还没有照片，可跳过。'),
+     form.value.photos.length?field('信封封面',sel(form.value.cover,v=>form.value.cover=v,form.value.photos.map(id=>[id,store.photo(id)?.title||id]))):null,
+     h('p',{style:'font-weight:600'},'录音与视频'),
+     h('div',{class:'row',style:'flex-wrap:wrap'},[h('input',{class:'input',style:'flex:1;min-width:160px',value:mediaTitle.value,placeholder:'例如：奶奶的一段话',onInput:e=>mediaTitle.value=e.target.value}),
+      h('button',{class:'btn soft',onClick:()=>addMedia('audios')},'添加录音'),
+      h('button',{class:'btn soft',onClick:()=>addMedia('videos')},'添加视频')]),
+     (form.value.audios.length||form.value.videos.length)?h('p',{class:'muted'},
+       [...form.value.audios.map(a=>'录音：'+a.title),...form.value.videos.map(v=>'视频：'+v.title)].join(' · ')):null,
+     confirmSeal.value?h('div',{class:'card',style:'background:var(--blush);margin-top:14px'},[
+       h('h3','确认封存'),h('p',`「${form.value.title}」将写给${form.value.toType==='family'?'全家人':personName(form.value.to)}，在${fmtDate(form.value.openDate)}开启。封存后正文不可修改、不可提前查看，可以撤回。`),
+       h('div',{class:'row'},[h('button',{class:'btn',onClick:seal},'确认封存'),h('button',{class:'btn ghost',onClick:()=>confirmSeal.value=false},'再想想')])]):null,
+     err.value?h('p',{style:'color:var(--danger)'},err.value):null,
+     h('div',{class:'row',style:'margin-top:14px;flex-wrap:wrap'},[
+      h('button',{class:'btn',onClick:seal},confirmSeal.value?'确认封存':'封存胶囊'),
+      h('button',{class:'btn soft',onClick:saveDraft},'保存草稿'),
+      h('button',{class:'btn ghost',onClick:()=>show.value=false},'取消')])]):null,
+    list.value.length?h('div',{class:'letter-list'},list.value.map(c=>card(c,cat.value==='drafts')))
+     :h('div',{class:'empty'},cat.value==='drafts'?'草稿箱是空的。点「写给未来」，先写几句存起来。':'这里还没有胶囊。点「写给未来」，给家人留一封信。')])]),
+  viewer.value>=0&&viewerPhotos.value.length?h(PhotoViewer,{photos:viewerPhotos.value,index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
 export const ArchiveView={setup(){const store=useStore(),router=useRouter()
  const cats=[['全部档案','archive'],['重要证件','shield'],['证书荣誉','award'],['历史文件','file'],['珍贵照片','image'],['家庭故事','book'],['人物档案','users'],['录音档案','mic'],['视频档案','play'],['传家宝','gift'],['家庭大事记','timeline']]
  const alias={'证书':'证书荣誉','家书':'历史文件','老照片':'珍贵照片','家庭文档':'历史文件','家庭证书':'证书荣誉'}
@@ -225,7 +343,7 @@ export const StoryDetailView={setup(){const store=useStore(),route=useRoute(),ro
   h('p',{style:'font-size:17px;line-height:1.9;white-space:pre-line'},s.value.body),
   h('div',{class:'card',style:'margin:18px 0'},[h('div',{class:'row'},[
     h('button',{class:'btn soft',onClick:togglePlay},playing.value?'⏸ 暂停原声（模拟）':'▶ 听原声（模拟）'),
-    h('span',{class:'muted'},playing.value?'播放中 '+progress.value+'%':'原声为模拟播放状态，真实录音待接入')]),
+    h('span',{class:'muted'},playing.value?'播放中 '+progress.value+'%':'原声播放')]),
    h('div',{class:'progress',style:'margin-top:10px'},[h('i',{style:'width:'+progress.value+'%'})])]),
   h('div',{class:'row',style:'margin:18px 0;flex-wrap:wrap'},[
    h('button',{class:'btn soft',onClick:()=>{s.value.fav=!s.value.fav;store.save();store.say(s.value.fav?'已收藏':'已取消收藏')}},s.value.fav?'♥ 已收藏':'收藏故事'),

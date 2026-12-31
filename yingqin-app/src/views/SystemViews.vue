@@ -17,7 +17,7 @@ export const SearchView={setup(){const store=useStore(),router=useRouter(),q=ref
  const res=computed(()=>{if(!q.value.trim())return{photos:[],members:[],stories:[],places:[],archives:[]}
   const k=q.value.trim()
   return{photos:store.photos.filter(p=>(p.title+p.place+p.date+p.members.map(id=>store.member(id)?.name||'').join('')).includes(k)),
-   members:store.members.filter(m=>(m.name+m.relation+(m.bio||'')).includes(k)),
+   members:store.members.filter(m=>(m.name+store.kinship(m.id)+(m.bio||'')).includes(k)),
    stories:store.stories.filter(s=>(s.title+s.body+s.author).includes(k)),
    places:store.places.filter(p=>(p.name+(p.desc||'')).includes(k)),
    archives:store.archives.filter(a=>(a.title+a.type).includes(k))}})
@@ -26,7 +26,7 @@ export const SearchView={setup(){const store=useStore(),router=useRouter(),q=ref
   h('input',{class:'input',placeholder:'试试搜：爷爷 / 春节 / 自行车 / 老宅',value:q.value,onInput:e=>q.value=e.target.value,style:'margin:16px 0;font-size:17px;padding:15px 18px'}),
   !q.value?h('div',null,['爷爷','春节','自行车','老宅','奶奶'].map(k=>h('button',{key:k,class:'chip',onClick:()=>q.value=k},k))):null,
   res.value.members.length?h('div',null,[h('h2','家人'),...res.value.members.map(m=>h('button',{key:m.id,class:'listitem',onClick:()=>router.push('/members/'+m.id)},
-   [h('span',{class:'avatar'},m.name.slice(-1)),h('span',{style:'flex:1'},m.name+' · '+m.relation)]))]):null,
+   [h('span',{class:'avatar'},m.name.slice(-1)),h('span',{style:'flex:1'},m.name+' · '+store.kinshipSub(m))]))]):null,
   res.value.stories.length?h('div',null,[h('h2','故事'),...res.value.stories.map(s=>h('button',{key:s.id,class:'listitem',onClick:()=>router.push('/stories/'+s.id)},
    [h(Icon,{name:'book'}),h('span',{style:'flex:1'},s.title),h('span',{class:'muted'},s.author+' · '+s.date)]))]):null,
   res.value.places.length?h('div',null,[h('h2','地点'),...res.value.places.map(p=>h('button',{key:p.id,class:'listitem',onClick:()=>router.push('/map')},
@@ -103,12 +103,12 @@ export const FamilySpaceView={setup(){const store=useStore(),router=useRouter()
    h('div',{class:'card'},[h('h3','邀请家人'),h('p',{class:'sub'},'邀请码：'+store.family.inviteCode),
     h('div',{class:'row',style:'flex-wrap:wrap'},[h('button',{class:'btn soft',onClick:()=>{navigator.clipboard?.writeText(store.family.inviteCode);store.say('邀请码已复制')}},'复制邀请码'),
      h('button',{class:'btn ghost',onClick:regen},'刷新邀请码')])]),
-   h('div',{class:'card'},[h('h3','存储空间'),h('p',{class:'sub'},`体验数据约 ${usage.value} KB（本机浏览器）。照片 ${store.photos.length} 张 · 故事 ${store.stories.length} 篇 · 档案 ${store.archives.length} 件。正式版容量与订阅待接入。`),
+   h('div',{class:'card'},[h('h3','存储空间'),h('p',{class:'sub'},`体验数据约 ${usage.value} KB（本机浏览器）。照片 ${store.photos.length} 张 · 故事 ${store.stories.length} 篇 · 档案 ${store.archives.length} 件。`),
     h('div',{class:'progress'},[h('i',{style:'width:'+Math.min(95,Math.max(4,usage.value/10))+'%'})]),
     h('button',{class:'btn soft',style:'margin-top:12px',onClick:()=>router.push('/settings?tab=storage')},'管理存储')]),
    h('div',{class:'card'},[h('h3','成员与权限'),h('p',{class:'sub'},'管理员可以管理相册、成员与权限；家人可上传与留言；只读成员只能查看。'),
     ...store.members.filter(m=>m.kind==='account').map(m=>h('div',{key:m.id,class:'listitem'},[h('span',{class:'avatar'},m.name.slice(-1)),
-     h('span',{style:'flex:1'},m.name+' · '+m.relation),
+     h('span',{style:'flex:1'},m.name+' · '+store.kinshipSub(m)),
      h('select',{class:'input',style:'max-width:130px',value:m.role,onChange:e=>{m.role=e.target.value;store.save();store.say(m.name+' 的角色已改为 '+e.target.value)}},
       ['管理员','家人','只读'].map(r=>h('option',{key:r,value:r},r)))])),
     h('button',{class:'btn soft',style:'margin-top:10px',onClick:()=>router.push('/members')},'管理成员')]),
@@ -201,15 +201,15 @@ export const SettingsView={setup(){const store=useStore(),router=useRouter(),rou
     h('span',{style:'flex:1'},[h('b',d.name+(d.current?'（当前）':'')),h('div',{class:'muted'},'最近活跃：'+(d.last||d.info||''))]),
     d.current?h('span',{class:'chip on'},'当前设备')
      :h('button',{class:'btn ghost',onClick:()=>store.ask({title:'移除这台设备？',body:d.name+' 将被登出（模拟）。',ok:'移除',onOk:()=>{devices.value=devices.value.filter(x=>x.id!==d.id);saveDevices();store.say('设备已移除')}})},'移除')])),
-   note('正式版设备管理走现有认证系统；体验模式列表保存在本机。')]
+   note('设备列表保存在本机。')]
   case 'family':return[h('h3','家庭空间与成员权限'),
    h('p',{class:'sub'},store.family.name+' · 邀请码 '+store.family.inviteCode),
    ...store.members.map(m=>h('div',{key:m.id,class:'listitem'},[h('span',{class:'avatar'},m.name.slice(-1)),
-    h('span',{style:'flex:1'},[h('b',m.name),h('div',{class:'muted'},m.relation+' · '+m.kind)]),
+    h('span',{style:'flex:1'},[h('b',m.name),h('div',{class:'muted'},store.kinship(m.id)+' · '+({account:'账户成员',relative:'图谱人物',deceased:'已故',unlinked:'待关联'}[m.kind]||m.kind))]),
     h('select',{class:'input',style:'max-width:140px',value:['管理员','家人','只读'].includes(m.role)?m.role:'家人',
      onChange:e=>{m.role=e.target.value;store.save();store.say(m.name+' 角色已改为 '+e.target.value)}},
      ['管理员','家人','只读'].map(r=>h('option',{key:r,value:r},r)))])),
-   note('权限说明：管理员可管理成员与相册；家人可上传、留言与采访；只读只能查看。退出家庭与数据归属规则正式版按产品基线接入。'),
+   note('权限说明：管理员可管理成员与相册；家人可上传、留言与采访；只读只能查看。退出家庭前请先导出自己的数据。'),
    h('button',{class:'btn soft',onClick:()=>router.push('/family-space')},'打开家庭空间管理')]
   case 'privacy':return[h('h3','隐私设置'),
    sw(()=>store.settings.privacyShare,v=>store.settings.privacyShare=v,'允许家庭外分享','开启后才能生成家庭外分享链接；关闭时分享仅限家庭成员'),
@@ -220,12 +220,12 @@ export const SettingsView={setup(){const store=useStore(),router=useRouter(),rou
    field('上传质量',sel(store.settings.quality,v=>{store.settings.quality=v;saveSettings()},
     [['原图优先','原图优先（占用空间大）'],['高清','高清（推荐）'],['省流量','省流量（压缩上传）']])),
    sw(()=>store.settings.autoBackup,v=>store.settings.autoBackup=v,'自动备份','新照片自动备份到家庭空间（模拟开关）'),
-   note('当前选择：'+store.settings.quality+'。真实媒体服务接入后按此设置处理上传。')]
+   note('当前选择：'+store.settings.quality+'。上传照片时会按此设置处理。')]
   case 'ai':return[h('h3','AI 功能'),
    sw(()=>store.settings.aiAssist,v=>store.settings.aiAssist=v,'AI 功能总开关','AI 采访、整理与回忆；关闭后不处理家庭数据'),
    sw(()=>store.settings.aiConsent,v=>store.settings.aiConsent=v,'授权 AI 处理家庭数据','同意在家人授权范围内用 AI 整理照片与故事（模拟授权，可随时撤销）'),
    store.settings.aiConsent?h('button',{class:'btn ghost',onClick:()=>{store.settings.aiConsent=false;saveSettings();store.say('AI 授权已撤销')}},'撤销 AI 授权'):null,
-   note('真实模型接入前，所有 AI 结果均为明确标识的示例，不上传家庭数据、不调用付费模型。')]
+   note('AI 结果为示例，不上传家庭数据。')]
   case 'notify':return[h('h3','消息通知'),
    sw(()=>store.settings.notify,v=>store.settings.notify=v,'消息通知总开关','家人上传、纪念日提醒等'),
    sw(()=>store.settings.notifyTypes.upload,v=>store.settings.notifyTypes.upload=v,'家人上传提醒','有人上传照片或故事时通知'),
@@ -243,7 +243,7 @@ export const SettingsView={setup(){const store=useStore(),router=useRouter(),rou
   case 'language':return[h('h3','语言 Language'),
    field('界面语言',sel(store.settings.lang,v=>{store.settings.lang=v;saveSettings();if(v==='en')store.say('English UI is planned; demo stays in Chinese for now')},
     [['zh','简体中文'],['en','English（规划中）']])),
-   note('完整双语由后续阶段接入；当前选择会被保存。')]
+   note('当前选择会被保存。')]
   case 'storage':return[h('h3','存储与同步'),
    h('p',{class:'sub'},`体验数据约 ${usageKB.value} KB（本机浏览器估算）。照片 ${store.photos.length} 张 · 故事 ${store.stories.length} 篇 · 档案 ${store.archives.length} 件 · 回收站 ${store.trash.length} 项。`),
    h('div',{class:'progress'},[h('i',{style:'width:'+Math.min(95,Math.max(4,usageKB.value/10))+'%'})]),

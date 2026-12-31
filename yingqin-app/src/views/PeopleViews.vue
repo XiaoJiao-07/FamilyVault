@@ -34,6 +34,21 @@
         <button class="btn ghost" type="button" @click="showAdd = false">取消</button></div>
     </form>
 
+    <div class="card kinship-bar">
+      <div class="row wrap-gap">
+        <label class="kinship-field"><span>当前视角</span>
+          <select class="input" :value="store.viewerId" @change="store.setViewer($event.target.value)">
+            <option v-for="m in viewerOptions" :key="m.id" :value="m.id">{{ m.name }}</option>
+          </select></label>
+        <div class="kinship-field"><span>称谓方式</span>
+          <div class="row">
+            <button class="chip" :class="{ on: store.kinshipMode === 'system' }" @click="store.setKinshipMode('system')">系统称谓</button>
+            <button class="chip" :class="{ on: store.kinshipMode === 'custom' }" @click="store.setKinshipMode('custom')">自定义称呼</button>
+          </div></div>
+      </div>
+      <p class="muted">称谓会随视角变化：以{{ store.viewer?.name || '我' }}的视角看家人。自定义称呼只影响当前视角，可在成员详情里修改。</p>
+    </div>
+
     <div class="row wrap-gap toolbar">
       <input class="input search-input" v-model.trim="memberQuery" placeholder="搜索姓名或称谓" />
       <button v-for="f in KIND_FILTERS" :key="f.value" class="chip" :class="{ on: kindFilter === f.value }"
@@ -46,7 +61,7 @@
           <span class="avatar" :class="{ deceased: m.kind === 'deceased' }"><SafeImg v-if="m.avatar" :src="m.avatar" :alt="m.name" class="avatar-img" /><template v-else>{{ initial(m) }}</template></span>
           <div class="grow">
             <h3>{{ m.name }}</h3>
-            <p class="sub">{{ m.relation || '家人' }} · {{ genLabel(m.gen) }}<template v-if="ageText(m)"> · {{ ageText(m) }}</template></p>
+            <p class="sub">{{ store.kinshipSub(m) }} · {{ genLabel(m.gen) }}</p>
           </div>
         </div>
         <div class="badges">
@@ -69,9 +84,14 @@
           <span class="avatar big" :class="{ deceased: detailMember.kind === 'deceased' }"><SafeImg v-if="detailMember.avatar" :src="detailMember.avatar" :alt="detailMember.name" class="avatar-img" /><template v-else>{{ initial(detailMember) }}</template></span>
           <div class="grow">
             <h1>{{ detailMember.name }}</h1>
-            <p class="sub">与我的关系：{{ detailMember.relation || '家人' }} · {{ genLabel(detailMember.gen) }}
-              <template v-if="detailMember.birth"> · 生于 {{ detailMember.birth }}</template>
-              <template v-if="ageText(detailMember)"> · {{ ageText(detailMember) }}</template></p>
+            <p class="sub">{{ store.kinshipSub(detailMember) }} · {{ genLabel(detailMember.gen) }}
+              <template v-if="detailMember.birth"> · 生于 {{ detailMember.birth }}</template></p>
+            <form v-if="store.kinshipMode === 'custom' && detailMember.id !== store.viewerId" class="custom-name" @submit.prevent="saveCustomName">
+              <label class="f"><span>我对 TA 的称呼（仅当前视角）</span>
+                <input class="input" v-model.trim="customName" :placeholder="'系统称谓：' + store.kinship(detailMember.id)" /></label>
+              <div class="row"><button class="btn soft" type="submit">保存称呼</button>
+                <button class="btn ghost" type="button" @click="clearCustomName">恢复系统称谓</button></div>
+            </form>
             <div class="badges">
               <span class="badge" :class="kindClass(detailMember)">{{ kindLabel(detailMember) }}</span>
               <span v-if="detailMember.role === '管理员'" class="badge admin">管理员</span>
@@ -189,27 +209,21 @@
         <div v-if="searchQ && searchResults.length" class="search-results card">
           <button v-for="m in searchResults" :key="m.id" class="listitem" @click="locateMember(m)">
             <span class="avatar small"><SafeImg v-if="m.avatar" :src="m.avatar" :alt="m.name" class="avatar-img" /><template v-else>{{ initial(m) }}</template></span>
-            <span class="grow">{{ m.name }} <span class="muted">{{ m.relation }} · {{ kindLabel(m) }}</span></span>
+            <span class="grow">{{ m.name }} <span class="muted">{{ store.kinship(m.id) }} · {{ kindLabel(m) }}</span></span>
           </button>
         </div>
         <div v-else-if="searchQ" class="search-results card"><p class="muted pad">没有找到「{{ searchQ }}」。</p></div>
       </div>
       <button class="btn ghost" @click="locateSearch">定位</button>
-      <template v-if="mode === 'graph'">
-        <button class="btn ghost" @click="zoomBy(1.2)">放大</button>
-        <button class="btn ghost" @click="zoomBy(1 / 1.2)">缩小</button>
-        <span class="muted">{{ Math.round(transform.k * 100) }}%</span>
-        <button class="btn ghost" @click="resetView">恢复视图</button>
-        <button class="btn ghost" @click="centerSelected">自动居中</button>
-        <button class="btn ghost" @click="fitView">适应屏幕</button>
-      </template>
+      <button v-if="mode === 'graph'" class="btn ghost" @click="fitView">适应屏幕</button>
     </div>
 
     <div class="home-grid graph-layout">
       <!-- 画布 / 家谱树 -->
       <div v-if="mode === 'graph'" ref="svgWrap" class="graph-wrap graph-canvas">
         <svg class="graph-svg" @wheel.prevent="onWheel" @pointerdown="onPointerDown"
-          @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
+          @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp"
+          @lostpointercapture="onPointerUp" @dragstart.prevent>
           <defs>
             <pattern id="yq-dots" width="22" height="22" patternUnits="userSpaceOnUse">
               <circle cx="1.4" cy="1.4" r="1.4" class="dot" />
@@ -222,10 +236,10 @@
               :class="['edge', e.type, { hot: edgeHot(e) }]" />
             <g v-for="n in layout.nodes" :key="n.id" class="node" :class="{ on: selId === n.id }"
               :transform="`translate(${n.x} ${n.y})`" @click="selectNode(n.id)">
-              <title>{{ n.member.name }} · {{ n.member.relation }} · {{ kindLabel(n.member) }}</title>
+              <title>{{ n.member.name }} · {{ store.kinship(n.member.id) }} · {{ kindLabel(n.member) }}</title>
               <rect x="-62" y="-54" width="124" height="108" rx="16" class="node-card" />
               <clipPath :id="'clip-' + n.id"><circle cx="0" cy="-24" r="20" /></clipPath>
-              <image v-if="n.member.avatar" :href="assetUrl(n.member.avatar)" x="-20" y="-44" width="40" height="40" preserveAspectRatio="xMidYMid slice" :clip-path="'url(#clip-' + n.id + ')'" />
+              <image v-if="n.member.avatar" draggable="false" :href="assetUrl(n.member.avatar)" x="-20" y="-44" width="40" height="40" preserveAspectRatio="xMidYMid slice" :clip-path="'url(#clip-' + n.id + ')'" />
               <template v-else><circle cx="0" cy="-24" r="20" class="node-avatar" :class="{ deceased: n.member.kind === 'deceased' }" /><text x="0" y="-17" text-anchor="middle" class="node-initial">{{ initial(n.member) }}</text></template>
               <text x="0" y="18" text-anchor="middle" class="node-name">{{ shortName(n.member.name) }}</text>
               <text x="0" y="38" text-anchor="middle" class="node-sub">{{ nodeSub(n.member) }}</text>
@@ -234,6 +248,14 @@
           </g>
         </svg>
         <p v-if="!layout.nodes.length" class="empty">图谱里还没有人物，先在「我的家人」添加成员。</p>
+        <div class="graph-float-tools" aria-label="图谱视图工具">
+          <button @click="zoomBy(1.2)" aria-label="放大">＋</button>
+          <span>{{ Math.round(transform.k * 100) }}%</span>
+          <button @click="zoomBy(1 / 1.2)" aria-label="缩小">－</button>
+          <button class="wide" @click="resetView">恢复视图</button>
+          <button class="wide" @click="centerSelected">自动居中</button>
+          <button class="wide" @click="fitView">适应屏幕</button>
+        </div>
       </div>
 
       <div v-else class="card tree-card">
@@ -244,7 +266,7 @@
             {{ collapsed[row.member.id] ? '▸' : '▾' }}</button>
           <span v-else class="tree-toggle placeholder">·</span>
           <button class="tree-name" :class="{ on: selId === row.member.id }" @click="selectNode(row.member.id)">
-            {{ row.member.name }} <span class="muted">{{ row.member.relation }} · {{ genLabel(row.member.gen) }}</span>
+            {{ row.member.name }} <span class="muted">{{ store.kinship(row.member.id) }} · {{ genLabel(row.member.gen) }}</span>
           </button>
           <span v-if="row.spouse" class="muted">配偶
             <button class="link-btn" @click="selectNode(row.spouse.id)">{{ row.spouse.name }}</button></span>
@@ -255,7 +277,7 @@
           <div v-for="m in treeData.other" :key="m.id" class="tree-row">
             <span class="tree-toggle placeholder">·</span>
             <button class="tree-name" :class="{ on: selId === m.id }" @click="selectNode(m.id)">
-              {{ m.name }} <span class="muted">{{ m.relation }} · {{ genLabel(m.gen) }}</span></button>
+              {{ m.name }} <span class="muted">{{ store.kinship(m.id) }} · {{ genLabel(m.gen) }}</span></button>
             <span class="badge" :class="kindClass(m)">{{ kindLabel(m) }}</span>
           </div>
         </template>
@@ -269,9 +291,8 @@
             <span class="avatar big" :class="{ deceased: selected.kind === 'deceased' }"><SafeImg v-if="selected.avatar" :src="selected.avatar" :alt="selected.name" class="avatar-img" /><template v-else>{{ initial(selected) }}</template></span>
             <div class="grow">
               <h3>{{ selected.name }}</h3>
-              <p class="sub">{{ selected.relation || '家人' }} · {{ genLabel(selected.gen) }}
-                <template v-if="selected.birth"> · 生于 {{ selected.birth }}</template>
-                <template v-if="ageText(selected)"> · {{ ageText(selected) }}</template></p>
+              <p class="sub">{{ store.kinshipSub(selected) }} · {{ genLabel(selected.gen) }}
+                <template v-if="selected.birth"> · 生于 {{ selected.birth }}</template></p>
               <div class="badges">
                 <span class="badge" :class="kindClass(selected)">{{ kindLabel(selected) }}</span>
                 <span v-if="selected.role === '管理员'" class="badge admin">管理员</span>
@@ -353,7 +374,7 @@
               <select class="input" v-model="relForm.existingId">
                 <option value="" disabled>请选择</option>
                 <option v-for="m in addCandidates" :key="m.id" :value="m.id">
-                  {{ m.name }}（{{ m.relation }} · {{ kindLabel(m) }}）</option>
+                  {{ m.name }}（{{ store.kinship(m.id) }} · {{ kindLabel(m) }}）</option>
               </select>
               <span v-if="!addCandidates.length" class="muted">没有可关联的成员（可能都已有关关系或已有配偶）。</span>
             </label>
@@ -376,14 +397,14 @@
             <label class="f"><span>配偶</span>
               <select class="input" v-model="editRel.spouseId">
                 <option value="">无配偶</option>
-                <option v-for="m in spouseCandidates" :key="m.id" :value="m.id">{{ m.name }}（{{ m.relation }}）</option>
+                <option v-for="m in spouseCandidates" :key="m.id" :value="m.id">{{ m.name }}（{{ store.kinship(m.id) }}）</option>
               </select></label>
             <div class="f">
               <span class="f-label">父母（最多选 2 位，已选 {{ editRel.parentIds.length }} 位）</span>
               <label v-for="m in parentCandidates" :key="m.id" class="check-row">
                 <input type="checkbox" :value="m.id" v-model="editRel.parentIds"
                   :disabled="!editRel.parentIds.includes(m.id) && editRel.parentIds.length >= 2" />
-                {{ m.name }} <span class="muted">{{ m.relation }} · {{ genLabel(m.gen) }}</span>
+                {{ m.name }} <span class="muted">{{ store.kinship(m.id) }} · {{ genLabel(m.gen) }}</span>
               </label>
               <p v-if="!parentCandidates.length" class="muted">没有可选择的父母人选。</p>
             </div>
@@ -438,7 +459,7 @@
           <form v-if="unlinkedForms[m.id]" class="link-form" @submit.prevent="submitLink(m)">
             <span>「{{ m.name }}」是</span>
             <select class="input inline" v-model="unlinkedForms[m.id].targetId">
-              <option v-for="t in linkTargets" :key="t.id" :value="t.id">{{ t.name }}（{{ t.relation }}）</option>
+              <option v-for="t in linkTargets" :key="t.id" :value="t.id">{{ t.name }}（{{ store.kinship(t.id) }}）</option>
             </select>
             <span>的</span>
             <select class="input inline" v-model="unlinkedForms[m.id].kind">
@@ -539,6 +560,18 @@ const PeopleView = {
       return !!(r.spouse || r.parents.length || r.children.length || r.siblings.length)
     }
     const countByKind = kind => store.members.filter(m => m.kind === kind).length
+    const viewerOptions = computed(() => store.members.filter(m => m.kind === 'account'))
+    const customName = ref('')
+    watch(() => [route.params.id, store.viewerId, store.kinshipMode], () => {
+      const m = detailMember.value
+      customName.value = m ? (store.customNames[`${store.viewerId}:${m.id}`] || '') : ''
+    })
+    function saveCustomName() {
+      const m = detailMember.value; if (!m) return
+      store.setCustomName(m.id, customName.value)
+      store.say(customName.value ? `已保存称呼「${customName.value}」，只影响当前视角` : '已恢复系统称谓')
+    }
+    function clearCustomName() { customName.value = ''; saveCustomName() }
 
     // ---------- 我的家人 ----------
     const showAdd = ref(false)
@@ -548,7 +581,7 @@ const PeopleView = {
     const memberForm = reactive(blankMemberForm())
     const filteredMembers = computed(() => store.members.filter(m =>
       (kindFilter.value === 'all' || m.kind === kindFilter.value) &&
-      (!memberQuery.value || m.name.includes(memberQuery.value) || String(m.relation || '').includes(memberQuery.value))))
+      (!memberQuery.value || m.name.includes(memberQuery.value) || String(m.relation || '').includes(memberQuery.value) || store.kinship(m.id).includes(memberQuery.value))))
     function invite() {
       store.ask({
         title: '邀请家人',
@@ -635,7 +668,7 @@ const PeopleView = {
       layout.value.nodes.forEach(n => { if (!rows.has(n.gen)) rows.set(n.gen, { gen: n.gen, y: n.y, label: genLabel(n.gen) }) })
       return [...rows.values()]
     })
-    const nodeSub = m => `${m.relation || '家人'}${m.kind === 'deceased' ? ' · 已故' : ageText(m) ? ' · ' + ageText(m) : ''}`
+    const nodeSub = m => `${store.kinship(m.id)}${m.kind === 'deceased' ? ' · 已故' : ageText(m) ? ' · ' + ageText(m) : ''}`
     const edgeHot = e => !!selId.value && (e.from === selId.value || e.to === selId.value ||
       (Array.isArray(e.parents) && e.parents.includes(selId.value)))
 
@@ -687,20 +720,51 @@ const PeopleView = {
     }
     let drag = null
     let suppressClickUntil = 0
+    const pointers = new Map()
+    let pinch = null
     function onPointerDown(e) {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch (err) { /* 个别环境不支持捕获时仍可拖动 */ }
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()]
+        pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), k: transform.k }
+        drag = null
+        return
+      }
       drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, x: transform.x, y: transform.y, moved: false }
-      e.currentTarget.setPointerCapture?.(e.pointerId)
     }
     function onPointerMove(e) {
+      if (!pointers.has(e.pointerId)) return
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (pinch && pointers.size === 2) {
+        e.preventDefault()
+        const [a, b] = [...pointers.values()]
+        const dist = Math.hypot(a.x - b.x, a.y - b.y)
+        if (pinch.dist > 0) {
+          const rect = svgWrap.value?.getBoundingClientRect()
+          const cx = rect ? (a.x + b.x) / 2 - rect.left : undefined
+          const cy = rect ? (a.y + b.y) / 2 - rect.top : undefined
+          const targetK = clampK(pinch.k * dist / pinch.dist)
+          zoomBy(targetK / transform.k, cx, cy)
+        }
+        suppressClickUntil = Date.now() + 250
+        return
+      }
       if (!drag || e.pointerId !== drag.id) return
       const dx = e.clientX - drag.startX
       const dy = e.clientY - drag.startY
-      if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true
-      if (drag.moved) { transform.x = drag.x + dx; transform.y = drag.y + dy }
+      if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true
+      if (drag.moved) {
+        e.preventDefault() // 拖动画布时不选中姓名/称谓文字
+        window.getSelection?.()?.removeAllRanges?.()
+        transform.x = drag.x + dx; transform.y = drag.y + dy
+      }
     }
     function onPointerUp(e) {
+      pointers.delete(e.pointerId)
+      if (pointers.size < 2) pinch = null
       if (drag && e.pointerId === drag.id && drag.moved) suppressClickUntil = Date.now() + 250
-      drag = null
+      if (!drag || e.pointerId === drag.id) drag = null
     }
     function selectNode(id) {
       if (Date.now() < suppressClickUntil) return // 刚拖动画布，不算点选
@@ -918,7 +982,7 @@ const PeopleView = {
       ROLE_OPTIONS, KIND_OPTIONS, KIND_FILTERS, RELATION_KINDS,
       genLabel, initial, assetUrl, shortName, ageText, kindLabel, kindClass,
       relationsOf, explicitSiblings, hasRelSummary, countByKind,
-      showAdd, memberQuery, kindFilter, memberForm, filteredMembers, invite, submitAddMember,
+      showAdd, memberQuery, kindFilter, memberForm, filteredMembers, invite, submitAddMember, viewerOptions, customName, saveCustomName, clearCustomName,
       detailMember, detailPhotos, detailStories, detailInterviews, detailTimeline,
       editing, editForm, openEdit, saveEdit,
       mode, layout, unlinkedMembers, selId, selected, selPhotos, selStories, selInterviews,
@@ -983,7 +1047,20 @@ export const GraphView = defineComponent({
 .search-results .pad { padding: 8px 0; margin: 0; }
 .graph-layout { align-items: start; }
 .graph-canvas { position: relative; overflow: hidden; }
-.graph-svg { display: block; width: 100%; height: 560px; touch-action: none; cursor: grab; }
+.graph-svg { display: block; width: 100%; height: 560px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.graph-canvas { user-select: none; -webkit-user-select: none; }
+.graph-svg image { pointer-events: none; }
+.graph-svg text { user-select: none; -webkit-user-select: none; }
+.graph-float-tools { position: absolute; right: 14px; bottom: 14px; z-index: 5; display: flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 5px 8px; box-shadow: var(--shadow); max-width: calc(100% - 28px); flex-wrap: wrap; justify-content: flex-end; }
+.graph-float-tools button { min-width: 34px; height: 34px; padding: 0 8px; border-radius: 999px; font-weight: 700; color: var(--sub); }
+.graph-float-tools button:hover { background: var(--blush); color: var(--burgundy); }
+.graph-float-tools button.wide { font-size: 13px; }
+.graph-float-tools span { font-size: 12.5px; color: var(--muted); min-width: 40px; text-align: center; }
+.kinship-bar { margin: 16px 0 4px; padding: 14px 18px; }
+.kinship-bar p { margin: 8px 0 0; }
+.kinship-field > span { display: block; font-weight: 600; margin-bottom: 6px; }
+.kinship-field .input { width: auto; min-width: 150px; }
+.custom-name { margin-top: 12px; max-width: 420px; }
 .graph-svg:active { cursor: grabbing; }
 .dot { fill: var(--line); }
 .gen-label { fill: var(--muted); font-size: 13px; font-weight: 700; }
@@ -1026,8 +1103,13 @@ export const GraphView = defineComponent({
 .link-form .inline { width: auto; flex: 1; min-width: 130px; }
 @media (max-width: 900px) {
   .form-grid { grid-template-columns: 1fr; }
-  .panel { position: static; }
+  .panel { position: static; min-width: 0; }
   .graph-svg { height: 480px; }
-  .search-results { width: min(320px, 86vw); }
+  .graph-layout { grid-template-columns: minmax(0, 1fr); }
+  .graph-layout > * { min-width: 0; max-width: 100%; }
+  .search-box { flex: 1 1 150px; min-width: 0; }
+  .search-results { width: min(320px, calc(100vw - 36px)); }
+  .kinship-field .input { min-width: 0; width: 100%; }
+  .kinship-field { flex: 1 1 140px; min-width: 0; }
 }
 </style>

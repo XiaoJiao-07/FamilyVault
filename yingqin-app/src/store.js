@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { seedState } from './data.js'
+import { kinshipLabel, kinshipSub, customKey } from './lib/kinship.js'
 const KEY = 'yingqin-m12-demo-v1'
 function load() {
   try {
@@ -13,7 +14,12 @@ function load() {
         family: { ...seed.family, ...(parsed.family || {}) },
         settings: { ...seed.settings, ...(parsed.settings || {}) },
         interviewDraft: parsed.interviewDraft ?? null,
-        members: Array.isArray(parsed.members)?parsed.members.map(m=>{const sm=seed.members.find(x=>x.id===m.id);return sm&&!m.avatar?{...m,avatar:sm.avatar}:m}):seed.members,
+        viewerId: parsed.viewerId || seed.viewerId,
+        kinshipMode: parsed.kinshipMode === 'custom' ? 'custom' : 'system',
+        customNames: (parsed.customNames && typeof parsed.customNames === 'object') ? parsed.customNames : {},
+        capsuleDrafts: Array.isArray(parsed.capsuleDrafts) ? parsed.capsuleDrafts : seed.capsuleDrafts,
+        capsules: Array.isArray(parsed.capsules) ? parsed.capsules.map(c => ({ photos: [], audios: [], videos: [], contributions: [], replies: [], ...c })) : seed.capsules,
+        members: Array.isArray(parsed.members)?parsed.members.map(m=>{const sm=seed.members.find(x=>x.id===m.id);return sm?{...m,avatar:m.avatar||sm.avatar,sex:m.sex??sm.sex}:m}):seed.members,
         aiChats: Array.isArray(parsed.aiChats)?parsed.aiChats:seed.aiChats,
         photos: Array.isArray(parsed.photos)?parsed.photos.map(ph=>{const sp=seed.photos.find(x=>x.id===ph.id);return sp&&(/^(https?:|photos\/)/.test(ph.src||'')||/\.svg$/.test(ph.src||''))?{...ph,src:sp.src}:ph}):seed.photos,
       }
@@ -31,6 +37,10 @@ export const useStore = defineStore('yingqin', {
     album: s => id => s.albums.find(a => a.id === id),
     coverPhoto: s => s.photos.find(p => p.id === s.family.coverPhotoId) || s.photos[0] || null,
     unread: s => s.notifications.filter(n => !n.read).length,
+    viewer: s => s.members.find(m => m.id === s.viewerId) || s.members[0] || null,
+    // 动态称谓展示适配：称谓随当前视角变化，自定义称呼仅影响当前视角
+    kinship: s => targetId => kinshipLabel({ members: s.members, viewerId: s.viewerId, targetId, mode: s.kinshipMode, customNames: s.customNames }),
+    kinshipSub: s => target => kinshipSub({ members: s.members, viewerId: s.viewerId, target, mode: s.kinshipMode, customNames: s.customNames }),
   },
   actions: {
     save() {
@@ -100,6 +110,14 @@ export const useStore = defineStore('yingqin', {
     addMember(m) { this.members.push(m); this.save(); return m },
     addStory(s) { this.stories.unshift(s); this.save(); return s },
     addCapsule(c) { this.capsules.unshift(c); this.save(); return c },
+    setViewer(id) { if (this.member(id)) { this.viewerId = id; this.save() } },
+    setKinshipMode(mode) { this.kinshipMode = mode === 'custom' ? 'custom' : 'system'; this.save() },
+    setCustomName(targetId, name) {
+      const key = customKey(this.viewerId, targetId)
+      if (name && String(name).trim()) this.customNames = { ...this.customNames, [key]: String(name).trim() }
+      else { const next = { ...this.customNames }; delete next[key]; this.customNames = next }
+      this.save()
+    },
     addArchive(a) { this.archives.unshift(a); this.save(); return a },
     addPlace(p) { this.places.push(p); this.save(); return p },
     addInterview(i) { this.interviews.unshift(i); this.save(); return i },

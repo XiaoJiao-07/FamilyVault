@@ -190,3 +190,54 @@ h1{font-size:32px;line-height:1.25;margin:0 0 6px}h2{font-size:22px;margin:30px 
  .home-page .ph .cap{opacity:1}
  .home-page .rail{margin-top:8px}
 }
+
+/* M13 时光胶囊信件式 + 移动端溢出根因修复（不用全局 overflow 掩盖） */
+.capsule-wrap{display:grid;grid-template-columns:232px minmax(0,1fr);gap:36px;align-items:start;margin-top:18px}
+.letter-list{display:grid;gap:16px;margin-top:16px}
+.letter-card{background:linear-gradient(180deg,var(--surface),var(--warm));border:1px solid var(--line);min-width:0}
+.letter-card.opening{animation:letter-open .65s ease}
+@keyframes letter-open{0%{transform:translateY(0) scale(1)}45%{transform:translateY(-6px) scale(1.012)}100%{transform:translateY(0) scale(1)}}
+.letter-head{display:flex;gap:14px;align-items:flex-start}
+.letter-seal{width:46px;height:46px;border-radius:50%;background:var(--blush);color:var(--burgundy);display:grid;place-items:center;flex:none}
+.letter-head h3{overflow-wrap:anywhere}
+.cap-menu-wrap{position:relative;flex:none}
+.cap-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:6px;min-width:150px;display:grid}
+.cap-menu button{text-align:left;padding:10px 12px;border-radius:9px;font-weight:600}
+.cap-menu button:hover{background:var(--field)}
+.danger-text{color:var(--danger)}
+.cap-people{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px 0 4px}
+.cap-person{display:inline-flex;align-items:center;gap:9px;min-width:0}
+.cap-person small{color:var(--muted)}
+.cap-avatar{width:38px;height:38px;border-radius:50%;object-fit:cover;flex:none}
+.cap-avatar-fallback{width:38px;height:38px;font-size:15px}
+.cap-arrow{color:var(--gold);font-weight:800}
+.cap-dates{margin:6px 0}
+.cap-wait{font-size:17px;font-weight:800;color:var(--burgundy);margin:10px 0 2px}
+.cap-progress{max-width:420px;margin:10px 0 4px}
+.cap-progress i{background:linear-gradient(90deg,var(--gold),var(--burgundy))}
+.letter-open{margin-top:14px;border-top:1px dashed var(--line);padding-top:16px}
+.letter-text{white-space:pre-line;font-size:16px;line-height:1.9;overflow-wrap:anywhere}
+.letter-reply{background:var(--blush);border-radius:13px;padding:11px 15px;overflow-wrap:anywhere}
+.cap-media{padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.file-row b{overflow-wrap:anywhere}
+.file-row>div{min-width:0}
+@media(max-width:900px){
+ .capsule-wrap{grid-template-columns:minmax(0,1fr);gap:14px}
+ .capsule-cats{display:flex;flex-direction:row;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+ .capsule-cats::-webkit-scrollbar{display:none}
+ .capsule-cats button{flex:none;width:auto;padding:9px 14px;border-radius:999px;background:var(--field)}
+ .capsule-cats button.on{background:var(--burgundy);color:#fff}
+ .capsule-cats .cat-count{color:inherit;opacity:.75}
+ /* 家庭档案 390px 曾出现 519px：file-right 固定内容宽 + 左边距撑破，改为整行换行 */
+ .file-row{flex-wrap:wrap;gap:10px}
+ .file-right{margin-left:0;width:100%;justify-content:flex-start;flex-wrap:wrap}
+ .file-desc{white-space:normal;overflow-wrap:anywhere}
+ .file-right .chip{max-width:100%;white-space:normal}
+ .between{flex-wrap:wrap}
+ .topbar{gap:10px}
+ .famswitch{max-width:46vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .letter-head{gap:10px}
+ .cap-people{gap:8px}
+ .grid.g4{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .photo-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
