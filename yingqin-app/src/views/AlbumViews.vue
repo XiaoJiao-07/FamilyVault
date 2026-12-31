@@ -351,7 +351,7 @@ export const PhotosView = defineComponent({
     const filtered = computed(() => {
       let list = store.photos.filter((p) => matchPhoto(store, p, q.value))
       if (cat.value === '个人收藏') list = list.filter((p) => p.fav)
-      if (cat.value === '最近上传') list = [...list].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+      if (cat.value === '最近上传') list = [...list].sort((a, b) => ((real?b.addedAt:b.date) || '').localeCompare((real?a.addedAt:a.date) || ''))
       return list
     })
     const grouped = computed(() =>
@@ -365,7 +365,7 @@ export const PhotosView = defineComponent({
       if (cat.value === '地点') return '按拍摄地点分组。'
       if (cat.value === '最近上传') return '按日期从新到旧排列。'
       if (cat.value === '个人收藏') return '你收藏过的照片与视频。'
-      return '单击查看大图，左右键或滑动切换，ESC 退出；长按或右键进入批量选择。'
+      return real?'单击查看大图，左右键或滑动切换，ESC 退出。搜索仅针对已读取的照片。':'单击查看大图，左右键或滑动切换，ESC 退出；长按或右键进入批量选择。'
     })
 
     return () => h('div', null, [
