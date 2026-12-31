@@ -215,7 +215,7 @@ export function createUploadRouter(deps = {}) {
       req.familyId = Number(membership.family_id)
       // W15: the new shared-album client binds each image upload to its expected
       // family before multipart parsing. This is a consistency check, not authorization.
-      if (req.path === '/interview-audio' || (req.path === '/image' && req.query.expectedFamilyId !== undefined)) {
+      if (req.path === '/image' && req.query.expectedFamilyId !== undefined) {
         const raw = req.query.expectedFamilyId
         if (typeof raw !== 'string' || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
           return res.status(400).json({ success: false, reason: 'invalid-expected-family', message: '预期家庭标识无效' })
@@ -411,6 +411,10 @@ export function createUploadRouter(deps = {}) {
   // W16: save original only; never invoke transcription or external AI here.
   const recordingIdPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
   function interviewConsent(req,res,next){
+    const raw=req.query.expectedFamilyId
+    if(typeof raw!=='string'||!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(Number(raw)))return res.status(400).json({success:false,reason:'invalid-expected-family',message:'预期家庭标识无效'})
+    if(Number(raw)!==req.familyId)return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭已切换'})
+    req.expectedUploadFamily=Number(raw)
     const id=req.query.recordingId
     if(req.query.consent!=='family-share-v1'||typeof id!=='string'||!recordingIdPattern.test(id)){
       return res.status(400).json({success:false,reason:'recording-consent-required',message:'需要有效录音编号及家庭共享授权'})
@@ -478,6 +482,10 @@ export function createUploadRouter(deps = {}) {
     let persisted = false
     try {
       if (!req.file) return res.status(400).json({ success: false, message: '请上传音频' })
+      if(req.file.originalname.startsWith('yingqin-interview-')){
+        cleanupFailedUpload(req.file)
+        return res.status(400).json({success:false,reason:'reserved-recording-name',message:'采访录音请使用专用保存接口'})
+      }
       const result = await persistUploadedMedia(req, req.file, 'audio')
       if (!result.ok) {
         cleanupFailedUpload(req.file)
