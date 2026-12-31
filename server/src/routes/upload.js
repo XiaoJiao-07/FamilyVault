@@ -4,6 +4,7 @@ import path from 'path'
 import fs from 'fs'
 import crypto from 'crypto'
 import { getDatabase } from '../models/database.js'
+import { getAuthSession } from '../services/authSessions.js'
 import { createAuthGuard } from './auth.js'
 import { transcribeAudio } from '../services/whisperService.js'
 import { getUploadDir, getMediaBackupDir } from '../config/paths.js'
@@ -349,6 +350,59 @@ export function createUploadRouter(deps = {}) {
       if (!persisted) cleanupFailedUpload(req.file)
       console.error('upload image failed:', error)
       return res.status(500).json({ success: false, message: '上传失败' })
+    }
+  })
+
+  /** W15: recover an original after an uncertain upload response.
+   * Explicit, read-only lookup by the selected file fingerprint. Only the
+   * authenticated uploader's never-associated image in the current family
+   * is eligible. Ambiguous matches are not guessed and no file is deleted.
+   */
+  router.post('/recover-image', requireAuth, withFamily, async (req, res) => {
+    res.setHeader('Cache-Control', MEDIA_CACHE_CONTROL)
+    const body = req.body || {}
+    const expected = body.expectedFamilyId
+    const userId = Number(req.user.sub)
+    if (!Number.isSafeInteger(expected) || expected <= 0 ||
+        typeof body.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(body.sha256) ||
+        !Number.isSafeInteger(body.size) || body.size <= 0 || body.size > maxFileSize ||
+        typeof body.originalName !== 'string' || !body.originalName || body.originalName.length > 200) {
+      return res.status(400).json({success:false,reason:'invalid-recovery-fingerprint',message:'照片校验信息无效'})
+    }
+    const scopeValid = () => getAuthSession(req.db, req.user.sid, {userId}).ok &&
+      Number(queryOne(req.db,'SELECT family_id FROM family_memberships WHERE user_id = ?',[userId])?.family_id) === expected
+    if (expected !== req.familyId || !scopeValid()) {
+      return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭或登录状态已变化，请刷新重试'})
+    }
+    const find = () => {
+      const stmt = req.db.prepare(`
+        SELECT m.* FROM media_files m
+        WHERE m.family_id = ? AND m.uploaded_by = ? AND m.kind = 'image'
+          AND m.sha256 = ? AND m.size = ? AND m.original_name = ?
+          AND NOT EXISTS (SELECT 1 FROM family_album_items i WHERE i.media_id = m.id AND i.family_id = m.family_id)
+        ORDER BY m.id DESC LIMIT 2`)
+      try {
+        stmt.bind([expected,userId,body.sha256,body.size,body.originalName])
+        const rows = []
+        while(stmt.step()) rows.push(stmt.getAsObject())
+        return rows
+      } finally {stmt.free()}
+    }
+    try {
+      const rows = find()
+      if (!rows.length) return res.status(404).json({success:false,reason:'recovery-not-found',message:'没有匹配的未关联原图，请勿自动重传'})
+      if (rows.length !== 1) return res.status(409).json({success:false,reason:'recovery-ambiguous',message:'有多份匹配原图，无法安全自动选择'})
+      const row = rows[0]
+      const filePath = resolveMediaPath(resolveUploadDir(),row.filename)
+      const integrity = filePath ? await inspectMediaFile(filePath,row) : null
+      if (!scopeValid()) return res.status(409).json({success:false,reason:'family-scope-changed',message:'家庭或登录状态已变化，请刷新重试'})
+      const current = find()
+      if (current.length !== 1 || current[0].id !== row.id) return res.status(409).json({success:false,reason:'recovery-changed',message:'待恢复照片已变化，请刷新重试'})
+      if (integrity?.status !== 'ok') return res.status(409).json({success:false,reason:'recovery-integrity-failed',message:'原图完整性检查失败，请联系维护人员'})
+      return res.json({success:true,data:{id:Number(row.id),familyId:expected,size:Number(row.size),sha256:row.sha256}})
+    } catch(error) {
+      console.error('image recovery lookup failed:',error?.message)
+      return res.status(500).json({success:false,reason:'recovery-failed',message:'原图查找失败，请稍后重试'})
     }
   })
 
