@@ -719,12 +719,22 @@ export function createRealApiAdapter({
     return { items: payload.data.map(a => assertAlbumFamily(a, expectedFamilyId)), pagination: payload.pagination }
   }
 
-  async function listSharedPhotos(familyId, { page = 1, pageSize = 100 } = {}) {
+  async function listSharedPhotos(familyId, { page = 1, pageSize = 100, favoriteOnly = false } = {}) {
     const expectedFamilyId = expectedAlbumFamily(familyId)
-    const payload = await request('/api/albums/photos', { query: { expectedFamilyId, page, pageSize, sort: 'added_desc' } })
+    const payload = await request('/api/albums/photos', { query: { expectedFamilyId, page, pageSize, sort: 'added_desc', ...(favoriteOnly ? {favoriteOnly: '1'} : {}) } })
     assertAlbumFamily(payload, expectedFamilyId)
     if (!Array.isArray(payload.data)) throw new RealApiError('照片列表响应格式无效')
     return { items: payload.data.map(p => assertAlbumFamily(p, expectedFamilyId)), pagination: payload.pagination }
+  }
+
+  async function setSharedPhotoFavorite(familyId, mediaId, favorite) {
+    const expectedFamilyId = expectedAlbumFamily(familyId)
+    const id = positiveAlbumId(mediaId)
+    if(typeof favorite !== 'boolean') throw new RealApiError('收藏状态无效',{status:400})
+    const payload = await request('/api/albums/photos/'+id+'/favorite',{method:'PUT',body:{expectedFamilyId,favorite}})
+    const data = assertAlbumFamily(payload.data,expectedFamilyId)
+    if(Number(data.mediaId)!==id || data.favorite!==favorite) throw staleScopeError('收藏响应不一致')
+    return data
   }
 
   async function createSharedAlbum(familyId, { name, description = '' }) {
@@ -886,6 +896,7 @@ export function createRealApiAdapter({
     listFamilyArchives,
     listSharedAlbums,
     listSharedPhotos,
+    setSharedPhotoFavorite,
     createSharedAlbum,
     updateSharedAlbum,
     uploadSharedImage,
