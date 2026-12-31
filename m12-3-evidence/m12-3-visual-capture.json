@@ -1,0 +1,347 @@
+{
+  "base": "http://127.0.0.1:5275",
+  "generatedAt": "2026-12-31T02:42:28.551Z",
+  "head": "b79d339af88b1ed4ee65bd9f08b3ee98ffbcc742",
+  "desktop": {
+    "demoEntry": {
+      "buttonFound": true,
+      "landedHash": "#/"
+    },
+    "01-home": {
+      "hash": "#/",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 698,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "imgTotal": 14,
+      "imgFailed": [],
+      "imgDataUri": 14,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "02-albums": {
+      "hash": "#/albums",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 378,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "imgTotal": 6,
+      "imgFailed": [],
+      "imgDataUri": 6,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "03-graph": {
+      "hash": "#/graph",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 735,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "imgTotal": 5,
+      "imgFailed": [],
+      "imgDataUri": 5,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "04-archive": {
+      "hash": "#/archive",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 699,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "imgTotal": 2,
+      "imgFailed": [],
+      "imgDataUri": 2,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "05-ai-center": {
+      "hash": "#/ai",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 503,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "imgTotal": 4,
+      "imgFailed": [],
+      "imgDataUri": 4,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "06-ai-interview": {
+      "hash": "#/ai/interview",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 763,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "imgTotal": 25,
+      "imgFailed": [],
+      "imgDataUri": 25,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "07-settings": {
+      "hash": "#/settings",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 383,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "imgTotal": 3,
+      "imgFailed": [],
+      "imgDataUri": 3,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    }
+  },
+  "mobile": {
+    "demoEntry": {
+      "buttonFound": true,
+      "landedHash": "#/"
+    },
+    "01-home": {
+      "hash": "#/",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 588,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "imgTotal": 14,
+      "imgFailed": [
+        {
+          "loaded": false,
+          "kind": "data-uri",
+          "alt": "老房子的窗"
+        }
+      ],
+      "imgDataUri": 14,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": false,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "02-albums": {
+      "hash": "#/albums",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 267,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "imgTotal": 6,
+      "imgFailed": [],
+      "imgDataUri": 6,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": false,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "03-graph": {
+      "hash": "#/graph",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 624,
+      "whiteScreen": false,
+      "horizontalOverflow": true,
+      "scrollWidth": 392,
+      "clientWidth": 390,
+      "imgTotal": 5,
+      "imgFailed": [],
+      "imgDataUri": 5,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "04-archive": {
+      "hash": "#/archive",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 514,
+      "whiteScreen": false,
+      "horizontalOverflow": true,
+      "scrollWidth": 519,
+      "clientWidth": 390,
+      "imgTotal": 2,
+      "imgFailed": [],
+      "imgDataUri": 2,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": false,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "05-ai-center": {
+      "hash": "#/ai",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 244,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "imgTotal": 4,
+      "imgFailed": [],
+      "imgDataUri": 4,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": false,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "06-ai-interview": {
+      "hash": "#/ai/interview",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 652,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "imgTotal": 25,
+      "imgFailed": [
+        {
+          "loaded": false,
+          "kind": "data-uri",
+          "alt": "妈妈的生日宴"
+        },
+        {
+          "loaded": false,
+          "kind": "data-uri",
+          "alt": "新家第一天"
+        },
+        {
+          "loaded": false,
+          "kind": "data-uri",
+          "alt": "划船去对岸"
+        },
+        {
+          "loaded": false,
+          "kind": "data-uri",
+          "alt": "爷爷讲老街的故事"
+        },
+        {
+          "loaded": false,
+          "kind": "data-uri",
+          "alt": "跟奶奶包饺子"
+        },
+        {
+          "loaded": false,
+          "kind": "data-uri",
+          "alt": "爷爷奶奶"
+        },
+        {
+          "loaded": false,
+          "kind": "data-uri",
+          "alt": "春天的田野"
+        }
+      ],
+      "imgDataUri": 25,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    },
+    "07-settings": {
+      "hash": "#/settings",
+      "title": "映亲 Yingqin · 每一代人，共同书写一个故事",
+      "textLen": 272,
+      "whiteScreen": false,
+      "horizontalOverflow": false,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "imgTotal": 3,
+      "imgFailed": [],
+      "imgDataUri": 3,
+      "m12Markers": {
+        "demoBanner": true,
+        "brand": true,
+        "hashRouter": true
+      },
+      "consoleErrors": []
+    }
+  },
+  "issues": [
+    "mobile/01-home: 图片失败 [{\"loaded\":false,\"kind\":\"data-uri\",\"alt\":\"老房子的窗\"}]",
+    "mobile/03-graph: 横向溢出 392/390",
+    "mobile/04-archive: 横向溢出 519/390",
+    "mobile/06-ai-interview: 图片失败 [{\"loaded\":false,\"kind\":\"data-uri\",\"alt\":\"妈妈的生日宴\"},{\"loaded\":false,\"kind\":\"data-uri\",\"alt\":\"新家第一天\"},{\"loaded\":false,\"kind\":\"data-uri\",\"alt\":\"划船去对岸\"}]"
+  ],
+  "photoAssets": {
+    "desktopDataUriImgs": {
+      "01-home": 14,
+      "02-albums": 6,
+      "03-graph": 5,
+      "04-archive": 2,
+      "05-ai-center": 4,
+      "06-ai-interview": 25,
+      "07-settings": 3
+    },
+    "mobileDataUriImgs": {
+      "01-home": 14,
+      "02-albums": 6,
+      "03-graph": 5,
+      "04-archive": 2,
+      "05-ai-center": 4,
+      "06-ai-interview": 25,
+      "07-settings": 3
+    }
+  },
+  "lazyLoadProbe": {
+    "method": "mobile 390x844, scroll-step recheck in fresh context",
+    "conclusion": "初采标记的 4 张失败图（01-home 老房子的窗、06-ai-interview 妈妈的生日宴/新家第一天/划船去对岸）均为 loading=lazy 未进入视口，滚动后全部 naturalWidth>0 加载成功；全程 0 条 HTTP>=400。",
+    "homeAfterScroll": "14/14 loaded",
+    "interviewAfterScroll": "25/25 loaded (0 failed)"
+  },
+  "confirmedIssues": [
+    "mobile/03-graph 横向溢出 392/390（徽标类元素 2px，与 M12.1 同源模式）",
+    "mobile/04-archive 横向溢出 519/390：档案行 .file-right（宽 402px，right=489）及其内 2 个按钮超出 390 视口"
+  ]
+}
