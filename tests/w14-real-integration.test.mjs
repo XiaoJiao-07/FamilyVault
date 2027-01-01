@@ -578,3 +578,35 @@ test('W24 consented real followup HTTP route, bounded model payload and no demo 
   assert.equal(calls,6)
  }finally{axios.defaults.adapter=oldAdapter;for(const k of keys){if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]}await api.logout()}
 })
+
+test('W26 story draft: consent, scope, text only, reject truncation',async()=>{
+ const api=createRealApiAdapter({baseUrl:base})
+ await api.selfRegister({username:makeUsername('w26owner'),displayName:'合成测试',password:'W26-test-pass-123!',familyName:'合成家庭'})
+ const {identity}=await api.bootstrap(),fid=Number(identity.family.id),uid=Number(identity.account.id)
+ const text='那天，我们在河边。',body={expectedAccountId:uid,expectedFamilyId:fid,text,consent:'interview-story-v1'}
+ const endpoint='/api/yingqin/interviews/story-draft',post=b=>req(endpoint,{method:'POST',token:api.getToken(),body:b})
+ const axios=(await import('axios')).default,old=axios.defaults.adapter
+ const env=['YINGQIN_INTERVIEW_STORY_ENABLED','DOUBAO_API_KEY','QWEN_API_KEY'].map(k=>[k,process.env[k]])
+ let calls=0,finish='stop',sent
+ axios.defaults.adapter=async config=>{
+  calls++;sent=JSON.parse(config.data)
+  return {status:200,headers:{},config,data:{choices:[{finish_reason:finish,message:{content:'那天我们在河边。'}}]}}
+ }
+ try{
+  delete process.env.YINGQIN_INTERVIEW_STORY_ENABLED;process.env.DOUBAO_API_KEY='synthetic';delete process.env.QWEN_API_KEY
+  assert.equal((await req(endpoint,{method:'POST',body})).status,401)
+  await assert.rejects(api.generateStoryDraft(fid,{text}),{status:400})
+  assert.equal((await post(body)).status,503)
+  process.env.YINGQIN_INTERVIEW_STORY_ENABLED='1'
+  for(const patch of [{consent:'interview-followup-v1'},{text:' '},{text:'a'.repeat(8001)}])assert.equal((await post({...body,...patch})).status,400)
+  assert.equal((await post({...body,expectedFamilyId:fid+1})).status,409)
+  assert.equal(calls,0)
+  assert.equal((await post({...body,member:'excluded-secret'})).status,200)
+  assert.equal(sent.messages[1].content,text);assert.ok(!JSON.stringify(sent).includes('excluded-secret'))
+  assert.equal((await api.generateStoryDraft(fid,{text,consent:true})).text,'那天我们在河边。')
+  finish='length';await assert.rejects(api.generateStoryDraft(fid,{text,consent:true}),{status:502})
+ }finally{
+  axios.defaults.adapter=old
+  for(const [k,x] of env)if(x===undefined)delete process.env[k];else process.env[k]=x
+ }
+})

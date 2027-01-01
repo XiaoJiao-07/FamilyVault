@@ -422,7 +422,7 @@ try{
   await desktop.getByRole('button',{name:'结束采访，整理故事'}).click()
   releaseLate()
   assert.equal((await lateResponse).status(),200)
-  await expectVisible(desktop.getByRole('heading',{name:'手动整理草稿（正文未调用 AI）'}))
+  await expectVisible(desktop.getByRole('heading',{name:'整理故事草稿'}))
   const title='W18 合成采访家庭故事'
   await desktop.getByLabel('故事标题').fill(title)
   assert.ok((await desktop.locator('textarea').last().inputValue()).includes('合成转写候选'))
@@ -440,6 +440,28 @@ try{
   assert.equal(await bodyEditor.inputValue(),editedStory)
   assert.equal(await desktop.getByLabel('故事标题').inputValue(),title)
   assert.equal(await permission.isChecked(),false)
+  stage='W26 story preview and undo'
+  const organize=desktop.getByRole('button',{name:'AI 整理正文',exact:true})
+  await organize.click()
+  const disabledStory=desktop.waitForResponse(r=>r.url().endsWith('/interviews/story-draft')&&r.request().method()==='POST')
+  await desktop.getByRole('button',{name:'同意并预览',exact:true}).click()
+  assert.equal((await disabledStory).status(),503)
+  await expectVisible(desktop.getByText(/真实 AI 整理尚未启用/))
+  async function previewStory(expectedText){
+    await desktop.route('**/api/yingqin/interviews/story-draft',async route=>{
+      const data=route.request().postDataJSON()
+      assert.deepEqual(Object.keys(data).sort(),['consent','expectedAccountId','expectedFamilyId','text'])
+      assert.equal(data.text,expectedText)
+      assert.equal(data.consent,'interview-story-v1')
+      await route.fulfill({json:{success:true,data:{familyId:data.expectedFamilyId,accountId:data.expectedAccountId,status:'generated',provider:'doubao',text:'合成故事预览。'}}})
+    },{times:1})
+    await permission.check()
+    await organize.click()
+    await desktop.getByRole('button',{name:'同意并预览',exact:true}).click()
+    await expectVisible(desktop.getByText('合成故事预览。',{exact:true}))
+    assert.equal(await bodyEditor.inputValue(),expectedText)
+  }
+  await previewStory(editedStory)
   stage='W26 append selected answer to edited story'
   await permission.check()
   await desktop.getByText('从原始问答选取回答',{exact:true}).click()
@@ -449,6 +471,15 @@ try{
   assert.equal(await bodyEditor.inputValue(),appendedStory)
   assert.equal(await permission.isChecked(),false)
   assert.ok(await desktop.getByRole('button',{name:'正文已包含',exact:true}).last().isDisabled())
+  assert.equal(await desktop.getByRole('button',{name:'采用整理稿',exact:true}).count(),0)
+  stage='W26B fresh preview after append'
+  await previewStory(appendedStory)
+  await desktop.getByRole('button',{name:'采用整理稿',exact:true}).click()
+  assert.equal(await bodyEditor.inputValue(),'合成故事预览。')
+  assert.equal(await permission.isChecked(),false)
+  await desktop.getByRole('button',{name:'撤销采用',exact:true}).click()
+  assert.equal(await bodyEditor.inputValue(),appendedStory)
+  record('W26 explicit story preview, adoption, permission reset and undo')
   const publish=desktop.getByRole('button',{name:'保存到家庭故事',exact:true})
   assert.equal(await publish.isDisabled(),true)
   await desktop.getByRole('checkbox',{name:'受访者已同意将本次完整采访分享给家庭成员'}).check()
