@@ -29,6 +29,8 @@ import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import initSqlJs from 'sql.js'
+import { createSnapshot, verifySnapshot } from './w23-offline-backup.mjs'
+import { restoreSnapshot } from './w23-offline-restore.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -141,9 +143,9 @@ function serverEnv(dataDir, port, overrides = {}) {
   return env
 }
 
-async function launchServer(root, dataDir) {
+async function launchServer(root, dataDir, overrides = {}) {
   const port = await findFreePort()
-  const env = serverEnv(dataDir, port)
+  const env = serverEnv(dataDir, port, overrides)
   const child = spawn(process.execPath, [APP_ENTRY], {
     cwd: root,
     env,
@@ -362,8 +364,10 @@ async function main() {
       return `user_version=5；schema_migrations=4 条（v2、v3、v4、v5）；auth_sessions、相册与身份关系表存在；旧用户 2/家庭 1/成员 2/旧数据保留；媒体 sha256=${PNG_SHA256.slice(0, 12)}…；新数据落盘；.bak 可打开`
     })
 
+    const recoverySecrets = { JWT_SECRET: crypto.randomBytes(32).toString('hex'), MEDIA_SECRET: crypto.randomBytes(32).toString('hex') }
+    let preRestoreToken
     await step('4. 重复启动幂等：不重复执行迁移、不产生重复记录、数据保持一致', async () => {
-      activeServer = await launchServer(root, dataDir)
+      activeServer = await launchServer(root, dataDir, recoverySecrets)
       const login = await apiRequest(activeServer.base, 'POST', '/api/auth/login', {
         body: { username: 'legacy_admin', password: LEGACY_PASSWORD }
       })
@@ -371,6 +375,7 @@ async function main() {
         throw new Error(`第二次启动旧用户登录失败: ${login.status} ${login.text}`)
       }
       const token = login.json.token
+      preRestoreToken = token
       const heirlooms = await apiRequest(activeServer.base, 'GET', '/api/data/heirlooms', { token })
       if (heirlooms.status !== 200 || !heirlooms.text.includes('旧版传家宝')) {
         throw new Error(`第二次启动旧数据读取异常: ${heirlooms.status} ${heirlooms.text}`)
@@ -405,6 +410,36 @@ async function main() {
       } finally {
         db.close()
       }
+    })
+
+    await step('4b. W23C 真实升级库隔离恢复及会话撤销', async () => {
+      const snapshot=path.join(root,'offline-snapshot'),restored=path.join(root,'restored-instance')
+      const before=fs.readFileSync(dbFile)
+      createSnapshot(dataDir,snapshot,{offlineConfirmed:true})
+      const manifest=fs.readFileSync(path.join(snapshot,'snapshot-manifest.json'))
+      const report=restoreSnapshot(snapshot,restored,{offlineConfirmed:true})
+      if(report.revokedSessions<1)throw new Error('没有撤销真实历史会话')
+      verifySnapshot(restored)
+      if(!before.equals(fs.readFileSync(dbFile))||!before.equals(fs.readFileSync(path.join(snapshot,'database.sqlite')))||!manifest.equals(fs.readFileSync(path.join(snapshot,'snapshot-manifest.json'))))throw new Error('原库或快照被改写')
+      const recovered=await readSqlite(path.join(restored,'database.sqlite'))
+      try{
+        if(queryAll(recovered.db,'SELECT id FROM auth_sessions WHERE revoked_at IS NULL').length)throw new Error('恢复后仍存在历史会话')
+        if(queryAll(recovered.db,'SELECT data_key FROM family_data').length!==3)throw new Error('恢复后家庭数据不完整')
+      }finally{recovered.db.close()}
+      // Same signing secrets: distinguish revoked sessions from key rotation.
+      activeServer=await launchServer(root,restored,recoverySecrets)
+      const old=await apiRequest(activeServer.base,'GET','/api/auth/me',{token:preRestoreToken})
+      if(old.status!==401)throw new Error('历史令牌未被拒绝')
+      const login=await apiRequest(activeServer.base,'POST','/api/auth/login',{body:{username:'legacy_admin',password:LEGACY_PASSWORD}})
+      if(login.status!==200||!login.json?.token)throw new Error('恢复后重新登录失败')
+      const token=login.json.token
+      const oldData=await apiRequest(activeServer.base,'GET','/api/data/heirlooms',{token})
+      const newData=await apiRequest(activeServer.base,'GET','/api/data/upgrade_marker',{token})
+      const integrity=await apiRequest(activeServer.base,'GET','/api/upload/integrity',{token})
+      if(oldData.status!==200||!oldData.text.includes('旧版传家宝')||newData.status!==200||!newData.text.includes('after-upgrade')||integrity.status!==200||integrity.json?.data?.summary?.integrityFailed!==0||!PNG.equals(fs.readFileSync(path.join(restored,'uploads','legacy-photo.png'))))throw new Error('恢复后数据或原媒体校验失败')
+      await activeServer.stop();activeServer=null
+      verifySnapshot(snapshot)
+      return '真实升级库恢复、原备份不变、相同签名密钥下旧令牌401、新登录与旧/新数据及原始PNG校验通过'
     })
 
     await step('5. 迁移失败/降级拒绝：不产生半完成数据库，磁盘原文件字节不变', async () => {
