@@ -40,6 +40,7 @@ function normalize(body){
   const turns=body.turns.map(t=>{
     if(!t||typeof t!=='object'||!['prompt','response'].includes(t.role))throw Error('采访对话角色无效')
     const entry={role:t.role,text:text(t.text,10000)}
+    if(t.role==='prompt'&&t.questionSource==='ai-suggested')entry.questionSource='ai-suggested'
     if(t.mediaId!==undefined&&t.mediaId!==null){
       if(t.role!=='response'||!validId(t.mediaId)||!UUID.test(t.recordingId||'')||used.has(t.mediaId))throw Error('原声引用无效或重复')
       used.add(t.mediaId)

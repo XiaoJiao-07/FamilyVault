@@ -153,7 +153,7 @@ export const AiToolView={setup(){const store=useStore(),route=useRoute(),router=
   viewer.value>=0&&hits.value.length?h(PhotoViewer,{photos:hits.value,index:viewer.value,onClose:()=>viewer.value=-1}):null])}}
 export const InterviewView={setup(){const store=useStore(),route=useRoute(),router=useRouter()
  const real=store.mode==='real'
- const recordingActive=ref(false),playingUrl=ref(''),asrBusy=ref('')
+ const recordingActive=ref(false),playingUrl=ref(''),asrBusy=ref(''),followBusy=ref(false),followError=ref('')
  let playbackSeq=0
  const openedScope=real?store.draftScope:null
  const openedUsername=real?store.realIdentity?.account?.username:null
@@ -254,8 +254,32 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   persistDraft()}
  function sendText(){if(recordingActive.value)return store.say('请先处理当前原声');if(!draftText.value.trim())return
   turns.value.push({who:'family',text:draftText.value.trim()});draftText.value=''
-  turns.value.push({who:'ai',text:'记下来了。'+nextQuestion()});persistDraft()}
- function askFollow(){turns.value.push({who:'ai',text:nextQuestion()});persistDraft()}
+  if(!real)turns.value.push({who:'ai',text:'记下来了。'+nextQuestion()});persistDraft()}
+ function askFollow(){if(followBusy.value||recordingActive.value)return;turns.value.push({who:'ai',text:nextQuestion()});persistDraft()}
+ function followContext(){
+  const rows=turns.value.filter(t=>['ai','family'].includes(t.who)&&typeof t.text==='string'&&t.text.trim()).map(t=>({role:t.who==='ai'?'prompt':'response',text:t.text.trim().slice(0,1000)}))
+  if(rows.at(-1)?.role!=='response')return null
+  return {topic:topic.value.slice(0,200),turns:rows.slice(-12)}
+ }
+ function requestFollowup(){
+  if(!real||disposed||staleDraftScope()||step.value!=='talk'||recordingActive.value||asrBusy.value||busy.value||followBusy.value||draftText.value.trim())return
+  const context=followContext()
+  if(!context)return store.say('请先记录并核对一条家人回答，再生成追问')
+  const fingerprint=JSON.stringify(context),draftFingerprint=JSON.stringify(turns.value)
+  const current=()=>!disposed&&!staleDraftScope()&&step.value==='talk'&&!recordingActive.value&&!draftText.value.trim()&&JSON.stringify(followContext())===fingerprint&&JSON.stringify(turns.value)===draftFingerprint
+  store.ask({title:'授权 AI 生成下一道问题？',body:'确认受访者同意将当前主题和最近最多12条已填写问答（每条前1000字）发给服务器配置的语言模型服务（可能由第三方运营）。不发送原声文件、照片或人物档案。请勿提交不愿对外处理的私人文字。模型可能误解方言，生成问题仅供参考。',ok:'同意并生成追问',onOk:async()=>{
+   if(!current()||followBusy.value||asrBusy.value||busy.value)return
+   followBusy.value=true;followError.value=''
+   try{
+    const identity=store.realIdentity
+    const result=await getRealClient().generateInterviewFollowup(identity.family.id,{...context,consent:true,expectedAccountId:identity.account.id})
+    if(!current())return
+    turns.value.push({who:'ai',text:result.text,questionSource:'ai-suggested'})
+    if(!persistDraft())store.say('AI 问题已生成，但草稿保存未确认，请重试')
+   }catch(e){if(current())followError.value=e?.message||'AI 追问失败，可继续预设问题'}
+   finally{if(!disposed)followBusy.value=false}
+  }})
+ }
  async function playTurn(i){
   if(real){
    if(playingIdx.value===i){playbackSeq++;playingIdx.value=-1;playingUrl.value='';return}
@@ -437,7 +461,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   deviceState.value==='loading'?null:h('button',{class:'btn soft',onClick:retryDeviceEditor},'重试检查草稿'),
   h('button',{class:'btn ghost',onClick:exitToAi},'返回 Yingqin AI'),
   pendingDraft.value?h('p',{class:'sub'},'当前标签页还有会话草稿，请保持此标签页开启。'):null
- ]):h('div',null,[h('div',{class:'between',style:'flex-wrap:wrap'},[h('div',null,[h('h1','AI 采访'),h('p',{class:'sub'},real?'真实录音与家庭故事发布已接入；语音转写需单独授权并由服务端启用。提问仍使用预设提纲，不提供真实 AI 追问或方言保证。未发布文字默认仅保存在本会话；可选择在可信设备保留。':'陪家人慢慢讲，把原声和故事一起留下来。草稿会自动保存在本机，随时可以退出再回来。')]),
+ ]):h('div',null,[h('div',{class:'between',style:'flex-wrap:wrap'},[h('div',null,[h('h1','AI 采访'),h('p',{class:'sub'},real?'真实录音与家庭故事发布已接入；语音转写需单独授权并由服务端启用。预设提纲可直接使用；真实 AI 追问需单独授权及服务端启用，暂不保证方言识别准确率。未发布文字默认仅保存在本会话；可选择在可信设备保留。':'陪家人慢慢讲，把原声和故事一起留下来。草稿会自动保存在本机，随时可以退出再回来。')]),
    h('div',{class:'row',style:'flex-wrap:wrap'},[
     h('button',{class:'btn ghost',onClick:()=>step.value==='history'?(step.value='choose'):saveDraftExit()},'← 返回 Yingqin AI'),
     step.value==='history'?h('button',{class:'btn ghost',onClick:()=>step.value='choose'},'返回采访')
@@ -483,7 +507,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
      [h(SafeImg,{src:p.src,alt:p.title}),h('div',{class:'cap'},p.title)]))):null,
    ...turns.value.map((t,i)=>h('div',{key:i,style:'display:flex;justify-content:'+(t.who==='ai'?'flex-start':'flex-end')+';margin:12px 0'},
     [h('div',{style:'max-width:82%;width:'+(t.who==='family'?'82%':'auto')+';padding:13px 16px;border-radius:16px;background:'+(t.who==='ai'?'var(--blush)':'var(--field)')},
-     [h('b',t.who==='ai'?(real?'预设提问':'Yingqin AI 提问'):member.value.name+(t.audio?' · 原声 '+(t.duration||'')+' 秒':'')),
+     [h('b',t.who==='ai'?(real?(t.questionSource==='ai-suggested'?'AI 生成提问':'预设提问'):'Yingqin AI 提问'):member.value.name+(t.audio?' · 原声 '+(t.duration||'')+' 秒':'')),
       t.who==='family'?h('textarea',{class:'input',rows:3,value:t.text,placeholder:real&&t.audio?'尚未转写，可手动填写原话':'',onInput:e=>{t.text=e.target.value;persistDraft()}}):h('p',{style:'margin:4px 0'},t.text),
       t.who==='family'?h('div',{class:'row',style:'margin-top:8px;flex-wrap:wrap'},[
        t.audio?h('button',{class:'btn soft',onClick:()=>playTurn(i)},real?(playingIdx.value===i?'收起原声':'▶ 获取原声'):(playingIdx.value===i?'⏸ 播放中…（模拟）':'▶ 播放原声（模拟）')):null,
@@ -505,14 +529,17 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
     recState.value==='recording'?h('button',{class:'btn ghost',onClick:pauseRec},'暂停'):h('button',{class:'btn ghost',onClick:resumeRec},'继续'),
     h('button',{class:'btn',onClick:stopRec},'停止并转写'),h('button',{class:'btn ghost',onClick:cancelRec},'取消录音')]):null,
    h('div',{class:'row',style:'margin-top:14px'},[h('input',{class:'input',value:draftText.value,onInput:e=>draftText.value=e.target.value,placeholder:'也可以打字回答',onKeydown:e=>e.key==='Enter'&&sendText()}),
-    h('button',{class:'btn ghost',onClick:sendText},'发送'),h('button',{class:'btn soft',disabled:recordingActive.value,onClick:askFollow},real?'下一道预设问题':'AI 追问')]),
+    h('button',{class:'btn ghost',onClick:sendText},'发送'),h('button',{class:'btn soft',disabled:recordingActive.value||followBusy.value,onClick:askFollow},real?'下一道预设问题':'AI 追问')]),
+   real?h('div',{class:'row',style:'margin-top:8px;flex-wrap:wrap'},[
+    h('button',{class:'btn soft',disabled:followBusy.value||recordingActive.value||!!asrBusy.value||busy.value||!!draftText.value.trim()||!followContext(),onClick:requestFollowup},followBusy.value?'AI 追问生成中…':'AI 智能追问'),
+    followError.value?h('p',{role:'alert',class:'sub'},followError.value):null]):null,
    h('div',{class:'row',style:'margin-top:16px;flex-wrap:wrap'},[
     h('button',{class:'btn soft',onClick:()=>store.say('继续采访中，点大按钮录音或打字回答')},'继续采访'),
     h('button',{class:'btn ghost',onClick:pauseInterview},'暂停采访'),
     h('button',{class:'btn ghost',disabled:!!asrBusy.value,onClick:saveDraftExit},'保存草稿并退出'),
     h('button',{class:'btn ghost',style:'color:var(--danger)',disabled:!!asrBusy.value,onClick:abandonExit},'放弃采访并退出'),
     h('button',{class:'btn',style:'margin-left:auto',disabled:busy.value||!!asrBusy.value,onClick:finish},busy.value?'整理中…':'结束采访，整理故事')])]):null,
-  step.value==='organize'?h('div',{class:'card',style:'max-width:860px;margin:18px auto'},[h('h3',real?'手动整理草稿（未调用 AI）':'AI 整理结果（示例，可编辑）'),
+  step.value==='organize'?h('div',{class:'card',style:'max-width:860px;margin:18px auto'},[h('h3',real?'手动整理草稿（正文未调用 AI）':'AI 整理结果（示例，可编辑）'),
    organizeError.value?h('div',{class:'card',style:'background:var(--blush);margin-bottom:14px'},[h('p',organizeError.value),
     h('button',{class:'btn',onClick:retryOrganize},'重试整理')]):null,
    field('故事标题',h('input',{class:'input',value:orgTitle.value,disabled:!!publication.value,onInput:e=>orgTitle.value=e.target.value})),
