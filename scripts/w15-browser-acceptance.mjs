@@ -525,6 +525,18 @@ try{
   await expectVisible(coverPreview)
   assert.equal(await renewedConsent.isChecked(),false)
   record('W29 cover preview opens the selected photo without granting consent')
+  stage='W30 remove and restore cover before publication'
+  await renewedConsent.check()
+  await review.getByRole('button',{name:'从本次采访移除封面',exact:true}).click()
+  assert.equal(await renewedConsent.isChecked(),false)
+  assert.equal(await coverPreview.count(),0)
+  assert.match(await review.locator('summary').innerText(),/0 张照片/)
+  await renewedConsent.check()
+  await review.getByRole('button',{name:'撤销移除',exact:true}).click()
+  await expectVisible(coverPreview)
+  assert.equal(await renewedConsent.isChecked(),false)
+  assert.match(await review.locator('summary').innerText(),/1 张照片/)
+  record('W30 removing and restoring the cover resets consent and restores the photo')
   const reviewedTurns=await review.locator('li').evaluateAll(rows=>rows.map(row=>{
     const label=row.querySelector('strong').textContent
     return {role:label==='提问'?'prompt':'response',audio:label.includes('含原声'),text:row.querySelector('div').textContent}

@@ -199,6 +199,20 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   shareConsent.value=false
   orgBody.value+=(orgBody.value&&!orgBody.value.endsWith('\n')?'\n':'')+text
  }
+ const photoUndo=ref([])
+ watch([step,publication],()=>{photoUndo.value=[]},{flush:'sync'})
+ function changeReviewPhotos(index){
+  if(!real||publication.value||step.value!=='organize')return
+  if(index===-1){
+   if(!photoUndo.value.length)return
+   photoIds.value=photoUndo.value.pop()
+  }else{
+   if(index<0||index>=photoIds.value.length)return
+   photoUndo.value.push([...photoIds.value])
+   photoIds.value=photoIds.value.filter((_,i)=>i!==index)
+  }
+  shareConsent.value=false
+ }
  function reviewSharedTurns(){
   if(!real||publication.value)return null
   const entries=turns.value.filter(t=>(t.text||'').trim()||t.audio)
@@ -209,11 +223,17 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    ...photoIds.value.map((id,i)=>{
     const photo=store.photo(id)
     const label=i===0?'封面':`照片 ${i+1}`
-    if(!photo)return h('p',{key:id,role:'status'},label+'暂未加载，提交时仍会关联这张照片。')
-    return h('button',{key:id,type:'button',class:'btn ghost',style:'margin:4px;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    return h('div',{key:id,class:'row',style:'flex-wrap:wrap'},[
+     !photo?h('p',{role:'status'},label+'暂未加载，提交时仍会关联这张照片。'):h('button',{type:'button',class:'btn ghost',style:'margin:4px;max-width:100%;white-space:normal;overflow-wrap:anywhere',
      onClick:()=>{viewer.value=selPhotos.value.findIndex(p=>p.id===id)}
-    },label+' · '+(photo.title||'未命名照片'))
+    },label+' · '+(photo.title||'未命名照片')),
+     h('button',{type:'button',class:'btn ghost','aria-label':'从本次采访移除'+label,onClick:()=>changeReviewPhotos(i)},'移除')
+    ])
    }),
+   photoUndo.value.length?h('div',{class:'row',style:'flex-wrap:wrap'},[
+    h('span',{role:'status'},'已从本次采访移除，相册原图保留。'),
+    h('button',{type:'button',class:'btn ghost',onClick:()=>changeReviewPhotos(-1)},'撤销移除')
+   ]):null,
    h('p','修改故事正文不会修改原始问答。如需调整回答，请点“继续采访”。'),
    h('ol',{style:'padding-left:1.5em'},entries.map((t,i)=>h('li',{key:i,style:'margin:8px 0'},[
     h('strong',t.who==='ai'?'提问':t.audio?'回答（含原声）':'回答'),
@@ -639,7 +659,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    ]):null,
    real&&manualBody.value&&!publication.value?h('p',{class:'sub',role:'status'},!orgBody.value.trim()?'正文已清空。发布后，家人仍可查看原始问答、照片和原声。若有不想分享的回答，请返回采访核对。':'已保留手动编辑的正文。后续补充、修改或删除的回答不会自动改写正文，请在分享前核对。'):null,
    answerPicker(),
-   selPhotos.value.length&&!publication.value?h('div',null,[h('p',{class:'sub'},'封面（点选一张）：'),photoGrid(selPhotos.value,photoIds.value.slice(0,1),id=>{shareConsent.value=false;photoIds.value=[id,...photoIds.value.filter(x=>x!==id)]})]):null,
+   selPhotos.value.length&&!publication.value?h('div',null,[h('p',{class:'sub'},'封面（点选一张）：'),photoGrid(selPhotos.value,photoIds.value.slice(0,1),id=>{shareConsent.value=false;photoUndo.value=[];photoIds.value=[id,...photoIds.value.filter(x=>x!==id)]})]):null,
    h('p',{class:'sub'},real?'发布后，当前家庭成员可查看完整问答、照片和原声；暂不支持撤回或编辑已发布记录。没有文字也可保存真实原声。':'保存后可在「家庭故事」查看；原声与文字稿一起记录在采访历史中（模拟）。'),
    reviewSharedTurns(),
    real?h('label',{class:'row',style:'margin:12px 0'},[h('input',{type:'checkbox',checked:shareConsent.value,disabled:!!publication.value,onChange:e=>shareConsent.value=e.target.checked}),h('span','受访者已同意将本次完整采访分享给家庭成员')]):null,
