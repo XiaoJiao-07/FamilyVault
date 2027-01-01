@@ -177,6 +177,17 @@ try{
   await row.waitFor({state:'detached',timeout})
   await open(desktop,albumRoute)
   await expectImage(desktop,desktop.locator('.photo.cell').filter({hasText:photoName}).locator('img'))
+  stage='W31 upload a distinct temporary interview cover'
+  const temporaryName='w31-temporary-cover'
+  const temporaryPNG=await desktop.evaluate(()=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=17;canvas.height=19
+    const ctx=canvas.getContext('2d')
+    ctx.fillStyle='#7a2547';ctx.fillRect(0,0,17,19)
+    return canvas.toDataURL().split(',')[1]
+  })
+  await desktop.locator('.upload-box input[type=file]').setInputFiles({name:temporaryName+'.png',mimeType:'image/png',buffer:Buffer.from(temporaryPNG,'base64')})
+  await expectImage(desktop,desktop.locator('.photo.cell').filter({hasText:temporaryName}).locator('img'))
   await open(desktop,'/favorites')
   await expectVisible(desktop.getByText(photoName,{exact:true}))
   record('UI soft delete and restore retains original and favorite')
@@ -218,6 +229,7 @@ try{
   await desktop.context().grantPermissions(['microphone'],{origin:web.base})
   await open(desktop,'/ai/interview')
   await desktop.getByRole('heading',{name:intervieweeName,exact:true}).click()
+  await desktop.locator('button.photo').filter({hasText:temporaryName}).click()
   await desktop.locator('button.photo').filter({hasText:photoName}).click()
   await desktop.getByRole('button',{name:'开始采访',exact:true}).click()
   await expectVisible(desktop.getByRole('heading',{name:new RegExp('正在采访 '+intervieweeName)}))
@@ -480,6 +492,13 @@ try{
   await desktop.getByRole('button',{name:'撤销采用',exact:true}).click()
   assert.equal(await bodyEditor.inputValue(),appendedStory)
   record('W26 explicit story preview, adoption, permission reset and undo')
+  stage='W31 remove first of two photos before closing tab'
+  const beforeClose=desktop.locator('details').filter({has:desktop.locator('summary',{hasText:'核对将分享的原始问答'})})
+  await beforeClose.locator('summary').click()
+  await expectVisible(beforeClose.getByRole('button',{name:'封面 · '+temporaryName,exact:true}))
+  await expectVisible(beforeClose.getByRole('button',{name:'照片 2 · '+photoName,exact:true}))
+  await beforeClose.getByRole('button',{name:'从本次采访移除封面',exact:true}).click()
+  await expectVisible(beforeClose.getByRole('button',{name:'封面 · '+photoName,exact:true}))
   stage='W26C preview before closing owner tab'
   await previewStory(appendedStory)
   assert.equal(await permission.isChecked(),true)
@@ -518,6 +537,8 @@ try{
   await expectVisible(review.getByText('回答（含原声）',{exact:true}).first())
   stage='W29 review cover before publishing'
   const coverPreview=review.getByRole('button',{name:'封面 · '+photoName,exact:true})
+  assert.equal(await review.getByText(temporaryName,{exact:false}).count(),0)
+  assert.equal(await review.getByRole('button',{name:'撤销移除'}).count(),0)
   await coverPreview.click()
   const coverViewer=desktop.locator('.viewer')
   await expectVisible(coverViewer.getByText(photoName,{exact:true}))
@@ -597,6 +618,9 @@ try{
   await expectVisible(desktop.getByText('合成采访：家庭故事验收',{exact:true}).first())
   await desktop.getByRole('button',{name:'查看照片',exact:true}).click()
   await expectImage(desktop,desktop.getByAltText('采访关联照片'))
+  const publishedPhoto=await desktop.getByAltText('采访关联照片').evaluate(img=>[img.naturalWidth,img.naturalHeight])
+  assert.notDeepEqual(publishedPhoto,[17,19])
+  record('W31 removed cover stays excluded after tab closure, draft recovery, publish and replay')
   await desktop.getByRole('button',{name:'获取原声',exact:true}).click()
   await desktop.locator('audio').waitFor({state:'visible'})
   const actual=await desktop.locator('audio').evaluate(async el=>Array.from(new Uint8Array(await (await fetch(el.src)).arrayBuffer())))
