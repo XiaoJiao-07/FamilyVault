@@ -2852,7 +2852,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
     await hostSeedHeirloom(hostBase, familyB, TITLE_B, 'Content of family B')
     await navigate(page, `${TEST_SERVER_URL}/`)
     await waitHomeUser(page, TEST_USER.displayName, 20000)
-    await pageEval(page, `__clickText('.van-cell', '关于 FamilyVault'); return true;`)
+    await pageEval(page, `__clickText('.van-cell', '关于映亲'); return true;`)
     await waitPage(page, `return location.pathname === '/about' && Boolean(document.querySelector('.family-name'));`, { timeoutMs: 15000, label: '关于页面' })
     await waitPage(page, `const el = document.querySelector('.family-name'); return Boolean(el && (el.textContent || '').trim().length > 0);`, { timeoutMs: 15000, label: '当前家庭名称加载' })
     const beforeFamily = await pageEval(page, `
@@ -3011,7 +3011,7 @@ async function runDeviceChecks({ device, apiLevel, outDir, base, checks, shots, 
   await step(checks, 'back-navigation', async () => {
     await navigate(page, `${TEST_SERVER_URL}/`)
     await waitHomeUser(page, TEST_USER.displayName, 20000)
-    await pageEval(page, `__clickText('.van-cell', '关于 FamilyVault'); return true;`)
+    await pageEval(page, `__clickText('.van-cell', '关于映亲'); return true;`)
     await waitPage(page, `return location.pathname === '/about' && Boolean(document.querySelector('.family-name'));`, { timeoutMs: 15000, label: '进入关于页面' })
     await sleep(500)
     device.keyevent(4)

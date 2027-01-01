@@ -493,7 +493,15 @@ async function main() {
       const home = await request(base, 'GET', '/')
       assert.equal(home.status, 200)
       assert.match(String(home.headers.get('content-type') || ''), /text\/html/)
-      assert.ok(home.text.includes('<div id="app">') && home.text.includes('FamilyVault'), '前端首页未由服务端正确托管')
+      assert.ok(home.text.includes('<div id="app">'), '前端首页未由服务端正确托管：缺少应用挂载点')
+      assert.match(home.text, /<title>\s*Yingqin 映亲\s*<\/title>/, '前端首页未由服务端正确托管：品牌标题不符')
+      // 不只判断品牌文案：确认 Vite 生产入口存在并真实由容器提供。
+      const entry = home.text.match(/<script\b[^>]*\bsrc=["'](\/assets\/[^"'\s]+\.js)["'][^>]*>/i)?.[1]
+      assert.ok(entry, '前端首页缺少生产 JS 入口')
+      const script = await request(base, 'GET', entry)
+      assert.equal(script.status, 200, '生产 JS 入口不可访问')
+      assert.match(String(script.headers.get('content-type') || ''), /(?:java|ecma)script/i, '生产入口不得返回 HTML fallback')
+      assert.ok(script.text.length > 100, '生产 JS 入口为空或损坏')
       assert.equal(health.containerStatus, 'running')
       assert.equal(health.health, 'healthy')
       assert.equal(health.healthJson.status, 'ok')

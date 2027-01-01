@@ -96,24 +96,37 @@ test('node-cron 4.x API：validate/validateDetailed/parse 语义与 v3 兼容', 
   assert.ok(detailed.errors.some(e => e.field === 'second' && /99/.test(e.message)))
 })
 
-test('node-cron 4.x 时区：getNextRun 按 IANA 时区计算并拒绝非法时区', () => {
-  const shanghai = schedule('0 0 1 1 *', () => {}, { timezone: 'Asia/Shanghai', logger: quietLogger })
-  const utc = schedule('0 0 1 1 *', () => {}, { timezone: 'UTC', logger: quietLogger })
+test('node-cron 4.x 时区：getNextRun 按 IANA 时区计算并拒绝非法时区', t => {
+  // 固定时钟而非固定“明年”：必须在任何真实年份、包括两时区跨年窗口内通过。
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-06-01T12:00:00Z') })
   try {
-    const sh = shanghai.getNextRun()
-    const u = utc.getNextRun()
-    assert.ok(sh instanceof Date && u instanceof Date)
-    assert.equal(sh.getUTCHours(), 16, 'Asia/Shanghai 次年 1 月 1 日 00:00 对应 UTC 前一日 16:00')
-    assert.equal(u.getUTCHours(), 0, 'UTC 下应为 00:00')
-    assert.equal(sh.getUTCMonth(), 11, 'Asia/Shanghai 的本地 1 月 1 日 0 点落在 UTC 12 月 31 日')
-    assert.ok(u.getTime() - sh.getTime() === 8 * 60 * 60 * 1000, '两时区相隔 8 小时')
-    const shLocal = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(sh)
-    assert.match(shLocal, /^2027-01-01, 00:00$/)
+    for (const [now, expectedShanghai, expectedUtc] of [
+      ['2026-06-01T12:00:00Z', '2026-12-31T16:00:00Z', '2027-01-01T00:00:00Z'],
+      ['2026-12-31T15:59:00Z', '2026-12-31T16:00:00Z', '2027-01-01T00:00:00Z'],
+      ['2026-12-31T20:00:00Z', '2027-12-31T16:00:00Z', '2027-01-01T00:00:00Z'],
+      ['2027-01-01T02:00:00Z', '2027-12-31T16:00:00Z', '2028-01-01T00:00:00Z']
+    ]) {
+      t.mock.timers.setTime(Date.parse(now))
+      const shanghai = schedule('0 0 1 1 *', () => {}, { timezone: 'Asia/Shanghai', logger: quietLogger })
+      const utc = schedule('0 0 1 1 *', () => {}, { timezone: 'UTC', logger: quietLogger })
+      try {
+        const sh = shanghai.getNextRun()
+        const u = utc.getNextRun()
+        assert.ok(sh instanceof Date && u instanceof Date)
+        assert.equal(sh.toISOString(), new Date(expectedShanghai).toISOString(), `上海下次调度计算错误：${now}`)
+        assert.equal(u.toISOString(), new Date(expectedUtc).toISOString(), `UTC 下次调度计算错误：${now}`)
+        assert.ok(sh.getTime() > Date.now() && u.getTime() > Date.now(), '下次调度必须在当前时刻之后')
+        const shLocal = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(sh)
+        assert.match(shLocal, /^01-01, 00:00$/)
+      } finally {
+        shanghai.destroy()
+        utc.destroy()
+      }
+    }
+    assert.throws(() => schedule('0 0 1 1 *', () => {}, { timezone: 'Invalid/Zone', logger: quietLogger }), /Invalid time zone|time zone/i)
   } finally {
-    shanghai.destroy()
-    utc.destroy()
+    t.mock.timers.reset()
   }
-  assert.throws(() => schedule('0 0 1 1 *', () => {}, { timezone: 'Invalid/Zone', logger: quietLogger }), /Invalid time zone|time zone/i)
 })
 
 test('node-cron 4.x 触发、stop/start 与 destroy 取消：停止后不再执行，销毁后从任务表移除', async () => {

@@ -56,7 +56,7 @@ function auditWith(entriesByName) {
 
 function finding(name, severity, range, nodes) {
   return {
-    name: severity,
+    name,
     range,
     nodes: nodes || [`node_modules/${name}`],
     severity,
@@ -174,6 +174,34 @@ test('门禁阻断：任意依赖出现未登记的 Critical/High，以及 fixed
   assert.ok(resReappeared.errors.some(e => /标记 fixed 但当前审计仍报告：tar/.test(e)), resReappeared.errors.join('\n'))
 })
 
+test('W21A 审计输出显示传递链、公告编号和建议修复版本，fixed 矛盾仍阻断', () => {
+  const lock = readJson('package-lock.json')
+  const dispositions = JSON.parse(fs.readFileSync(DISPOSITIONS_PATH, 'utf8'))
+  const rootPkg = readJson('package.json')
+  const audit = auditWith({
+    'vite-plugin-pwa': {
+      ...finding('vite-plugin-pwa', 'moderate', '>=1.2.0'),
+      via: ['workbox-build'],
+      fixAvailable: { name: 'vite-plugin-pwa', version: '1.1.0', isSemVerMajor: true }
+    },
+    'workbox-build': {
+      ...finding('workbox-build', 'moderate', '>=7.4.0'),
+      via: [{ name: 'workbox-build', severity: 'moderate', range: '>=7.4.0',
+        url: 'https://github.com/advisories/GHSA-xxxx-yyyy-zzzz?synthetic-secret=omit' }],
+      fixAvailable: false
+    }
+  })
+  const res = evaluateAudit({ audit, lock, dispositions, rootPkg })
+  assert.equal(res.errors.filter(e => e.includes('标记 fixed 但当前审计仍报告')).length, 2)
+  const findings = res.summary.auditFindings
+  assert.deepEqual(findings[0].via, [{ dependency: 'workbox-build' }])
+  assert.deepEqual(findings[0].fixAvailable, { name: 'vite-plugin-pwa', version: '1.1.0', isSemVerMajor: true })
+  assert.equal(findings[1].via[0].advisory, 'GHSA-xxxx-yyyy-zzzz')
+  assert.equal(findings[1].fixAvailable, false)
+  assert.equal(findings[0].inServerClosure, false)
+  assert.ok(!JSON.stringify(findings).includes('synthetic-secret'))
+})
+
 test('门禁放行：客户端/构建工具链的 Critical/High 有 accepted 处置记录且写明剩余风险', () => {
   const lock = readJson('package-lock.json')
   const dispositions = JSON.parse(fs.readFileSync(DISPOSITIONS_PATH, 'utf8'))
@@ -288,6 +316,9 @@ test('门禁 CLI：正常审计文件退出码 0，合成 Critical 审计退出�
     assert.equal(bad.status, 1)
     assert.match(bad.stdout, /GATE_RESULT=\{"ok":false/)
     assert.match(bad.stdout, /服务端生产依赖存在 CRITICAL 漏洞/)
+    const findingLine = bad.stdout.split('\n').find(line => line.includes('AUDIT_FINDING='))
+    assert.ok(findingLine, '失败的 CI 必须提供审计定位证据')
+    assert.equal(JSON.parse(findingLine.split('AUDIT_FINDING=')[1]).name, 'express')
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
