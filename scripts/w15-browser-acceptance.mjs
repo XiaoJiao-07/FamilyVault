@@ -387,11 +387,28 @@ try{
   assert.equal(await desktop.getByPlaceholder('也可以打字回答').inputValue(),'容量失败时仍保留的编辑')
   assert.equal(await desktop.getByPlaceholder('尚未转写，可手动填写原话').inputValue(),'合成转写候选')
   assert.equal(await desktop.getByLabel('机器转写候选').inputValue(),'合成转写候选')
+  await expectVisible(desktop.getByText('AI 生成提问',{exact:true}))
   await capture(desktop,'w20-device-draft-recovered')
   record('W20 opt-in, quota failure blocks exit, retry, cross-tab exclusion, same-profile account isolation, close/relogin text recovery')
   await desktop.getByPlaceholder('也可以打字回答').fill('合成采访：家庭故事验收')
   await desktop.getByRole('button',{name:'发送',exact:true}).click()
+  stage='W24 late followup during finish'
+  let releaseLate,signalLate
+  const lateGate=new Promise(resolve=>{releaseLate=resolve})
+  const lateSeen=new Promise(resolve=>{signalLate=resolve})
+  await desktop.route('**/api/yingqin/interviews/followup',async route=>{
+    const b=route.request().postDataJSON()
+    signalLate()
+    await lateGate
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({success:true,data:{familyId:b.expectedFamilyId,accountId:b.expectedAccountId,text:'迟到的追问？',provider:'doubao',status:'generated'}})})
+  },{times:1})
+  await desktop.getByRole('button',{name:'AI 智能追问',exact:true}).click()
+  await desktop.getByRole('button',{name:'同意并生成追问',exact:true}).click()
+  await Promise.race([lateSeen,desktop.waitForTimeout(5000).then(()=>{throw Error('followup request missing')})])
+  const lateResponse=desktop.waitForResponse(r=>r.url().endsWith('/interviews/followup')&&r.request().method()==='POST')
   await desktop.getByRole('button',{name:'结束采访，整理故事'}).click()
+  releaseLate()
+  assert.equal((await lateResponse).status(),200)
   await expectVisible(desktop.getByRole('heading',{name:'手动整理草稿（正文未调用 AI）'}))
   const title='W18 合成采访家庭故事'
   await desktop.getByLabel('故事标题').fill(title)
@@ -423,6 +440,9 @@ try{
   assert.deepEqual(replayResponse.request().postDataJSON(),originalPayload)
   assert.equal((await replayResponse.json()).replayed,true)
   assert.ok(originalPayload.turns.some(t=>t.text==='合成转写候选'&&t.mediaId))
+  assert.ok(!originalPayload.turns.some(t=>t.text==='迟到的追问？'))
+  assert.ok(originalPayload.turns.some(t=>t.text==='您还记得那天的天气吗？'))
+  record('W24 restored AI question retained, late reply excluded after finish')
   assert.ok(originalPayload.turns.every(t=>!Object.hasOwn(t,'asrCandidate')))
   await expectVisible(desktop.getByRole('heading',{name:'采访完成',exact:true}))
   assert.equal(await desktop.evaluate(k=>localStorage.getItem(k),draftKey),null)
