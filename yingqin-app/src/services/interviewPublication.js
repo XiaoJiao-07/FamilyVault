@@ -16,6 +16,7 @@ export function makePublication({memberId,topic,title,storyText,outline,turns,ph
     const role=t.who==='ai'?'prompt':t.who==='family'?'response':null
     if(!role)throw Error('采访对话无效')
     const entry={role,text:clean(t.text,10000)}
+    if(role==='prompt'&&t.questionSource==='ai-suggested')entry.questionSource='ai-suggested'
     if(t.audio){
       if(role!=='response'||!Number.isSafeInteger(t.mediaId)||t.mediaId<=0||typeof t.recordingId!=='string')throw Error('原声尚未确认保存，请检查原声')
       entry.mediaId=t.mediaId;entry.recordingId=t.recordingId

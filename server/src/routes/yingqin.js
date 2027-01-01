@@ -8,7 +8,8 @@
 import express from 'express'
 import bcrypt from 'bcryptjs'
 import { createFamilyForUser, getDatabase, runPersistedMutation } from '../models/database.js'
-import { createAuthSession } from '../services/authSessions.js'
+import { aiStatus, generateRealFollowup } from '../services/aiService.js'
+import { createAuthSession, getAuthSession } from '../services/authSessions.js'
 import { createFamily } from '../services/familyJoin.js'
 import { publishInterviewRecord, readInterviewRecord, listInterviewRecords } from '../services/yingqinInterviewRecords.js'
 import { createAuthGuard, familyOf, publicUser, signAuthToken } from './auth.js'
@@ -247,6 +248,34 @@ export function createYingqinRouter(deps = {}) {
       console.error('interview publication failed:',error?.message)
       return res.status(500).json({success:false,message:'采访发布失败，请保留草稿'})
     }
+  })
+
+  // W24: explicitly consented text only; no media or profile identifiers to provider.
+  const followInFlight=new Set(),followCalls=[]
+  router.post('/interviews/followup',async(req,res)=>{
+    res.set('Cache-Control','no-store')
+    const {userId,familyId}=req.w13,b=req.body||{}
+    const fail=(status,reason,message)=>res.status(status).json({success:false,reason,message})
+    if(!req.is('application/json')||b.consent!=='interview-followup-v1')return fail(400,'followup-consent-required','需要单独的 AI 文字处理授权')
+    if(b.expectedAccountId!==userId||b.expectedFamilyId!==familyId)return fail(409,'interview-scope-changed','当前账号或家庭已切换')
+    if(typeof b.topic!=='string'||b.topic.length>200||!Array.isArray(b.turns)||b.turns.length<1||b.turns.length>12||
+      b.turns.some(t=>!t||!['prompt','response'].includes(t.role)||typeof t.text!=='string'||!t.text.trim()||t.text.length>1000)||
+      b.turns.at(-1).role!=='response')return fail(400,'invalid-followup-context','需要最近的有效问答及最后一条家人回答')
+    const scopeOK=()=>getAuthSession(req.db,req.user.sid,{userId}).ok&&Number(queryOne(req.db,'SELECT family_id FROM family_memberships WHERE user_id=?',[userId])?.family_id)===familyId
+    if(!scopeOK())return fail(409,'interview-scope-changed','当前账号或家庭已切换')
+    if(process.env.YINGQIN_INTERVIEW_FOLLOWUP_ENABLED!=='1'||aiStatus().mode!=='live')return fail(503,'followup-not-configured','真实 AI 追问尚未启用，可继续使用预设问题')
+    const now=Date.now()
+    while(followCalls.length&&followCalls[0].at<=now-60000)followCalls.shift()
+    if(followInFlight.has(userId)||followInFlight.size>=4||followCalls.length>=30||followCalls.filter(c=>c.userId===userId).length>=6)return fail(429,'followup-rate-limited','AI 追问请求过于频繁，请稍后重试')
+    followInFlight.add(userId);followCalls.push({userId,at:now})
+    try{
+      const result=await generateRealFollowup({topic:b.topic.trim(),turns:b.turns.map(t=>({role:t.role,text:t.text.trim()}))})
+      if(!scopeOK())return fail(409,'interview-scope-changed','当前账号或家庭已切换')
+      if(!result)return fail(503,'followup-unavailable','AI 追问暂不可用，请继续手动采访')
+      return res.json({success:true,data:{familyId,accountId:userId,...result,status:'generated'}})
+    }catch{
+      return fail(502,'followup-failed','AI 追问未生成，请重试或使用预设问题')
+    }finally{followInFlight.delete(userId)}
   })
 
   /** 当前账号 + 当前家庭 + 人物关联状态（前端适配层 bootstrap 用） */

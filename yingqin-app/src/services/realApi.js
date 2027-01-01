@@ -827,6 +827,14 @@ export function createRealApiAdapter({
     if(!Number.isSafeInteger(expectedAccountId)||expectedAccountId<=0||Number(state.identity?.account?.id)!==expectedAccountId)throw staleScopeError('采访账号已切换')
     return {expectedFamilyId,expectedAccountId}
   }
+  async function generateInterviewFollowup(familyId,{topic,turns,consent=false,expectedAccountId=state.identity?.account?.id}={}){
+    const scope=expectedInterviewScope(familyId,expectedAccountId)
+    if(consent!==true)throw new RealApiError('需要单独授权 AI 处理采访文字',{status:400})
+    const payload=await request('/api/yingqin/interviews/followup',{method:'POST',body:{...scope,topic,turns,consent:'interview-followup-v1'}})
+    const data=assertAlbumFamily(payload.data,scope.expectedFamilyId)
+    if(data.accountId!==scope.expectedAccountId||data.status!=='generated'||!['doubao','qwen'].includes(data.provider)||typeof data.text!=='string'||!data.text.trim()||data.text.length>120||/[\r\n]/.test(data.text)||(data.text.match(/[?？]/g)||[]).length!==1||!/[?？]$/.test(data.text))throw new RealApiError('AI 追问响应无效',{status:502})
+    return data
+  }
   async function publishInterview(familyId,record,{expectedAccountId=state.identity?.account?.id}={}){
     const scope=expectedInterviewScope(familyId,expectedAccountId)
     const payload=await request('/api/yingqin/interviews',{method:'POST',body:{...record,...scope}})
@@ -1014,6 +1022,7 @@ export function createRealApiAdapter({
     uploadSharedImage,
     saveInterviewAudio,
     publishInterview,
+    generateInterviewFollowup,
     listPublishedInterviews,
     getPublishedInterview,
     signInterviewMedia,

@@ -538,3 +538,43 @@ test('W22B real family media backup: verified bytes, owner and scope checks, no 
     assert.deepEqual(fs.readFileSync(source),Buffer.from('synthetic corrupted source'))
   } finally { fs.writeFileSync(source,PNG) }
 })
+
+
+test('W24 consented real followup HTTP route, bounded model payload and no demo fallback',async()=>{
+ const api=createRealApiAdapter({baseUrl:base})
+ await api.selfRegister({username:makeUsername('w24owner'),displayName:'合成测试',password:'W24-test-pass-123!',familyName:'合成家庭'})
+ const snap=await api.bootstrap(),fid=Number(snap.identity.family.id),uid=Number(snap.identity.account.id)
+ const turns=[{role:'prompt',text:'小时候住在哪里？'},{role:'response',text:'我小时候住在河边。',secret:'must-not-send'}]
+ const body={expectedFamilyId:fid,expectedAccountId:uid,topic:'童年的家',turns,consent:'interview-followup-v1'}
+ const endpoint='/api/yingqin/interviews/followup',post=b=>req(endpoint,{method:'POST',token:api.getToken(),body:b})
+ const axios=(await import('axios')).default,oldAdapter=axios.defaults.adapter
+ const keys=['YINGQIN_INTERVIEW_FOLLOWUP_ENABLED','DOUBAO_API_KEY','QWEN_API_KEY'],previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]))
+ let calls=0,mode='valid',sent
+ axios.defaults.adapter=async config=>{
+  calls++;sent=JSON.parse(config.data)
+  if(mode==='error')throw Error('synthetic failure')
+  return {status:200,statusText:'OK',headers:{},config,data:{choices:[{message:{content:mode==='invalid'?'这是一个虚构故事。':'河边小时候最喜欢做什么？'}}]}}
+ }
+ try{
+  delete process.env.YINGQIN_INTERVIEW_FOLLOWUP_ENABLED;process.env.DOUBAO_API_KEY='synthetic-not-a-real-key';delete process.env.QWEN_API_KEY
+  assert.equal((await req(endpoint,{method:'POST',body})).status,401)
+  assert.equal((await post({...body,consent:false})).status,400)
+  assert.equal((await post({...body,expectedFamilyId:fid+10000})).status,409)
+  assert.equal((await post({...body,expectedAccountId:uid+10000})).status,409)
+  await assert.rejects(api.generateInterviewFollowup(fid,{topic:body.topic,turns}),{status:400})
+  await assert.rejects(api.generateInterviewFollowup(fid,{topic:body.topic,turns,consent:true}),{status:503})
+  assert.equal(calls,0)
+  process.env.YINGQIN_INTERVIEW_FOLLOWUP_ENABLED='1'
+  assert.equal((await post({...body,turns:[{role:'prompt',text:'问题？'}]})).status,400)
+  assert.equal((await post({...body,turns:[{role:'response',text:'x'.repeat(1001)}]})).status,400)
+  const result=await api.generateInterviewFollowup(fid,{topic:body.topic,turns,consent:true})
+  assert.deepEqual(result,{familyId:fid,accountId:uid,text:'河边小时候最喜欢做什么？',provider:'doubao',status:'generated'})
+  assert.equal(calls,1);assert.deepEqual(JSON.parse(sent.messages[1].content),{topic:body.topic,turns:turns.map(({role,text})=>({role,text}))})
+  mode='error';await assert.rejects(api.generateInterviewFollowup(fid,{topic:body.topic,turns,consent:true}),{status:502})
+  mode='invalid';await assert.rejects(api.generateInterviewFollowup(fid,{topic:body.topic,turns,consent:true}),{status:502})
+  mode='valid';for(let i=0;i<3;i++)await api.generateInterviewFollowup(fid,{topic:body.topic,turns,consent:true})
+  assert.equal(calls,6)
+  await assert.rejects(api.generateInterviewFollowup(fid,{topic:body.topic,turns,consent:true}),{status:429})
+  assert.equal(calls,6)
+ }finally{axios.defaults.adapter=oldAdapter;for(const k of keys){if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]}await api.logout()}
+})

@@ -76,13 +76,13 @@ export const PublishedInterviewDetail={setup(){
     record.value?h('div',[
       h('h1',{style:'margin-top:16px'},record.value.title),
       h('p',{class:'sub'},record.value.personName+' · '+record.value.topic+' · '+String(record.value.createdAt).slice(0,10)+' · 家庭共享'),
-      h('p',{class:'sub'},'手动整理 · 未调用 AI'),
+      h('p',{class:'sub'},'正文手动整理'),
       h('p',{style:'font-size:17px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere'},record.value.storyText||'本次未填写整理正文，可在下方查看问答与原声。'),
       record.value.photos.length?h('section',[
         h('h2','关联照片'),h('div',{class:'grid g2'},record.value.photos.map(p=>h(MediaReference,{key:p.mediaId,filename:p.filename,kind:'photo'})))]):null,
       h('h2','采访原始记录'),
       ...record.value.turns.map((t,i)=>h('div',{class:'card',key:i,style:'margin:12px 0;overflow-wrap:anywhere'},[
-        h('b',t.role==='prompt'?'预设提问':record.value.personName),
+        h('b',t.role==='prompt'?(t.questionSource==='ai-suggested'?'AI 生成提问（记录标记）':'预设提问'):record.value.personName),
         t.text?h('p',{style:'white-space:pre-wrap'},t.text):null,
         t.mediaId?h(MediaReference,{key:t.mediaId,filename:t.filename,kind:'audio'}):null
       ]))

@@ -69,6 +69,7 @@ try{
   if(evidence)fs.mkdirSync(evidence,{recursive:true})
   // Test must never inherit an enabled external model configuration.
   process.env.YINGQIN_INTERVIEW_ASR_ENABLED='0'
+  process.env.YINGQIN_INTERVIEW_FOLLOWUP_ENABLED='0'
   api=await startRealServer()
   stage='build'
   const outDir=path.join(api.root,'w15-built-app')
@@ -314,6 +315,27 @@ try{
   assert.equal(await rawAnswer.inputValue(),'合成转写候选')
   await capture(desktop,'w19-transcription-candidate')
   record('W19 default-off real endpoint, synthetic candidate, pending guards, no overwrite, reload and explicit adoption')
+  stage='W24 explicit real followup'
+  const follow=desktop.getByRole('button',{name:'AI 智能追问',exact:true})
+  await follow.click()
+  await expectVisible(desktop.getByText('授权 AI 生成下一道问题？',{exact:true}))
+  const disabledFollow=desktop.waitForResponse(r=>r.url().endsWith('/interviews/followup')&&r.request().method()==='POST')
+  await desktop.getByRole('button',{name:'同意并生成追问',exact:true}).click()
+  assert.equal((await disabledFollow).status(),503)
+  await expectVisible(desktop.getByText(/真实 AI 追问尚未启用/))
+  await desktop.route('**/api/yingqin/interviews/followup',async route=>{
+    const b=route.request().postDataJSON()
+    assert.equal(b.consent,'interview-followup-v1')
+    assert.ok(!b.turns.some(t=>t.text.includes('我们聊聊「')),'automatic member greeting excluded')
+    assert.equal(b.turns.at(-1).text,'合成转写候选')
+    assert.ok(b.turns.every(t=>Object.keys(t).sort().join(',')==='role,text'))
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({success:true,data:{familyId:b.expectedFamilyId,accountId:b.expectedAccountId,text:'您还记得那天的天气吗？',provider:'doubao',status:'generated'}})})
+  },{times:1})
+  await follow.click()
+  await desktop.getByRole('button',{name:'同意并生成追问',exact:true}).click()
+  await expectVisible(desktop.getByText('您还记得那天的天气吗？',{exact:true}))
+  await expectVisible(desktop.getByText('AI 生成提问',{exact:true}))
+  record('W24 real default-off route and synthetic question shown with provenance')
   stage='W20 device draft opt-in and cross-tab/relogin'
   assert.equal(await desktop.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('yingqin-real-device-interview-v1:')).length),0)
   await desktop.getByRole('button',{name:'在此设备保留草稿',exact:true}).click()
@@ -340,14 +362,16 @@ try{
   // Same browser profile, distinct tab authenticated as the same account.
   const duplicate=await ownerContext.newPage()
   duplicate.setDefaultTimeout(timeout);duplicate.on('pageerror',e=>errors.push({context:'duplicate',message:e.message}))
-  await login(duplicate,owner);await open(duplicate,'/ai/interview')
+  stage='W20 duplicate login'
+  await login(duplicate,owner);stage='W20 duplicate open';await open(duplicate,'/ai/interview')
   await expectVisible(duplicate.getByText(/正在其他标签页采访/))
   assert.equal(await duplicate.getByRole('button',{name:'开始采访',exact:true}).count(),0)
   await duplicate.close()
   // Distinct authenticated account in the same storage profile must not restore owner content.
   const sharedDevice=await ownerContext.newPage()
   sharedDevice.setDefaultTimeout(timeout);sharedDevice.on('pageerror',e=>errors.push({context:'shared-device',message:e.message}))
-  await login(sharedDevice,member);await open(sharedDevice,'/ai/interview')
+  stage='W20 shared device login'
+  await login(sharedDevice,member);stage='W20 shared device open';await open(sharedDevice,'/ai/interview')
   await expectVisible(sharedDevice.getByRole('button',{name:'开始采访',exact:true}))
   assert.equal(await sharedDevice.getByRole('button',{name:'恢复草稿',exact:true}).count(),0)
   await sharedDevice.close()
@@ -355,7 +379,8 @@ try{
     await desktop.close() // actual tab closed; sessionStorage is not shared with the next tab
     desktop=await ownerContext.newPage()
     desktop.setDefaultTimeout(timeout);desktop.on('pageerror',e=>errors.push({context:'owner-reopened',message:e.message}))
-    await login(desktop,owner);await open(desktop,'/ai/interview')
+    stage='W20 owner relogin'
+    await login(desktop,owner);stage='W20 owner reopen';await open(desktop,'/ai/interview')
   }
   await reopenOwnerTab()
   await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
@@ -367,7 +392,7 @@ try{
   await desktop.getByPlaceholder('也可以打字回答').fill('合成采访：家庭故事验收')
   await desktop.getByRole('button',{name:'发送',exact:true}).click()
   await desktop.getByRole('button',{name:'结束采访，整理故事'}).click()
-  await expectVisible(desktop.getByRole('heading',{name:'手动整理草稿（未调用 AI）'}))
+  await expectVisible(desktop.getByRole('heading',{name:'手动整理草稿（正文未调用 AI）'}))
   const title='W18 合成采访家庭故事'
   await desktop.getByLabel('故事标题').fill(title)
   assert.ok((await desktop.locator('textarea').last().inputValue()).includes('合成转写候选'))
