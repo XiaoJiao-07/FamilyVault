@@ -51,6 +51,18 @@ async function open(page,route='/'){
   await page.reload({waitUntil:'domcontentloaded'})
   await expectVisible(page.locator('.demo-banner').filter({hasText:'真实模式'}))
 }
+// Wait for the SPA and its asynchronous draft lease before exercising a cold reload.
+async function checkInterviewReload(page,label,ready){
+  const banner=page.locator('.demo-banner').filter({hasText:'真实模式'})
+  stage='W20 '+label+' initial navigation'
+  await page.goto(web.base+'/?w14=real#/ai/interview')
+  await expectVisible(banner)
+  await expectVisible(ready)
+  stage='W20 '+label+' reload'
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expectVisible(banner)
+  await expectVisible(ready)
+}
 async function login(page,account){
   await page.goto(web.base+'/#/login')
   await page.getByPlaceholder('请输入用户名').fill(account.username)
@@ -363,7 +375,7 @@ try{
   const duplicate=await ownerContext.newPage()
   duplicate.setDefaultTimeout(timeout);duplicate.on('pageerror',e=>errors.push({context:'duplicate',message:e.message}))
   stage='W20 duplicate login'
-  await login(duplicate,owner);stage='W20 duplicate open';await open(duplicate,'/ai/interview')
+  await login(duplicate,owner);stage='W20 duplicate open';await checkInterviewReload(duplicate,'duplicate',duplicate.getByText(/正在其他标签页采访/))
   await expectVisible(duplicate.getByText(/正在其他标签页采访/))
   assert.equal(await duplicate.getByRole('button',{name:'开始采访',exact:true}).count(),0)
   await duplicate.close()
@@ -371,7 +383,7 @@ try{
   const sharedDevice=await ownerContext.newPage()
   sharedDevice.setDefaultTimeout(timeout);sharedDevice.on('pageerror',e=>errors.push({context:'shared-device',message:e.message}))
   stage='W20 shared device login'
-  await login(sharedDevice,member);stage='W20 shared device open';await open(sharedDevice,'/ai/interview')
+  await login(sharedDevice,member);stage='W20 shared device open';await checkInterviewReload(sharedDevice,'shared device',sharedDevice.getByRole('button',{name:'开始采访',exact:true}))
   await expectVisible(sharedDevice.getByRole('button',{name:'开始采访',exact:true}))
   assert.equal(await sharedDevice.getByRole('button',{name:'恢复草稿',exact:true}).count(),0)
   await sharedDevice.close()
@@ -380,7 +392,7 @@ try{
     desktop=await ownerContext.newPage()
     desktop.setDefaultTimeout(timeout);desktop.on('pageerror',e=>errors.push({context:'owner-reopened',message:e.message}))
     stage='W20 owner relogin'
-    await login(desktop,owner);stage='W20 owner reopen';await open(desktop,'/ai/interview')
+    await login(desktop,owner);await checkInterviewReload(desktop,'owner',desktop.getByRole('button',{name:'恢复草稿',exact:true}))
   }
   await reopenOwnerTab()
   await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
