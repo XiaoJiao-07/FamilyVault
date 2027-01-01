@@ -239,9 +239,11 @@ test('客户端与构建工具链依赖升级：版本声明/锁文件/实际安
     '@capacitor/android': '9.2.0',
     '@capacitor/assets': '4.0.0',
     'cross-spawn': '7.1.2',
-    tar: '8.1.9',
-    glob: '15.0.8',
-    minimatch: '11.0.18',
+    tar: '8.2.4',
+    glob: '15.0.14',
+    minimatch: '11.0.26',
+    '@isaacs/nonrecursive-glob-match': '1.1.15',
+    'path-scurry': '4.1.8',
     'node-html-parser': '9.0.22',
     'css-select': '7.0.0',
     'css-what': '8.1.0',
@@ -265,8 +267,8 @@ test('客户端与构建工具链依赖升级：版本声明/锁文件/实际安
   // 第四处为第四十二阶段新增——引入 @capacitor/ios@9.2.0 后 npm 将 @capacitor/core 提升到根 node_modules，
   // 固定 9.2.0 与 @capacitor/{android,cli,ios} 9.2.0 完全对齐，避免 9.2.0/9.2.1 混装）
   assert.deepEqual(rootPkg.overrides, {
-    'workbox-build': { glob: '15.0.8' },
-    nodemon: { minimatch: '11.0.18' },
+    'workbox-build': { glob: '15.0.14' },
+    nodemon: { minimatch: '11.0.26' },
     '@capacitor/assets': { 'node-html-parser': '9.0.22' },
     '@capacitor/core': '9.2.0'
   })
@@ -284,7 +286,7 @@ test('客户端与构建工具链依赖升级：版本声明/锁文件/实际安
     assert.ok(pkg, `node_modules 缺少 ${name}`)
     assert.equal(pkg.version, expectedVersion, `实际安装版本不符：${name}`)
   }
-  for (const name of ['vite', '@vitejs/plugin-vue', 'unplugin-vue-components', 'workbox-build', 'cross-spawn', 'tar', 'glob', 'minimatch', 'node-html-parser', 'css-what', 'terser', 'node-cron', 'xcode', '@trapezedev/project', '@capacitor/assets', '@capacitor/cli', '@capacitor/core', '@capacitor/android', 'nodemon', 'rimraf']) {
+  for (const name of ['vite', '@vitejs/plugin-vue', 'unplugin-vue-components', 'workbox-build', 'cross-spawn', 'tar', 'glob', 'minimatch', '@isaacs/nonrecursive-glob-match', 'path-scurry', 'node-html-parser', 'css-what', 'terser', 'node-cron', 'xcode', '@trapezedev/project', '@capacitor/assets', '@capacitor/cli', '@capacitor/core', '@capacitor/android', 'nodemon', 'rimraf']) {
     checkInstalled(name, expected[name])
   }
 

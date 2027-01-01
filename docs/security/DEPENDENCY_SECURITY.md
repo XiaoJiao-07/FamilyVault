@@ -202,3 +202,18 @@ CI（`.github/workflows/ci.yml`）：
 - 锁文件实际版本：`plist@3.1.1`、`simple-plist@1.3.1`、`xcode@4.0.0`、`native-run@2.1.0`、`@capacitor/cli@9.2.0`、`@capacitor/assets@4.0.0`、`@trapezedev/project@7.1.13`；依赖链与第 10、11 节一致，无变化。
 - 结论：维持 7 项 `accepted`；`npm audit` total=0 **不解读为已修复**；不强制 override 不兼容的 ESM 主版本；仅构建/开发机工具链，不进入 server 生产闭包与 APK/iOS 运行时产物。详见 `docs/security/FINAL_RELEASE_SECURITY_AUDIT_R46.md` 第 5.2 节。
 - 第 7–11 节及更早的审计数据为当时状态，保留作历史证据。
+
+## 2027-01-01 · W21B 定向修复（更新结论）
+W21A 的 CI（53078733578 / job 164363154630）真实审计新报 6 项：glob、minimatch、tar、@isaacs/nonrecursive-glob-match 及 workbox-build、vite-plugin-pwa 两项传递告警（0 critical / 0 high / 2 moderate / 4 low）。以公告范围为准，未对低危/中危直接“接受”或降低门禁。
+ 
+| 包 | 旧锁定 | 新锁定 |
+|---|---:|---:|
+| glob | 15.0.8 | 15.0.14 |
+| minimatch | 11.0.18 | 11.0.26 |
+| @isaacs/nonrecursive-glob-match | 1.1.9 | 1.1.15 |
+| tar | 8.1.9 | 8.2.4 |
+| path-scurry（glob 新依赖范围） | 4.1.4 | 4.1.8 |
+ 
+仅更新既有的 workbox-build > glob、nodemon > minimatch 两项 override，其余用 npm 定向更新；真实 registry 生成 lock（只变上述 5 项，未改 server 生产依赖与 Vite/Capacitor 主版本）。新记录 4 条 fixed、历史记录 26 条不改；历史 plist 7 项 accepted 仍保留，审计未报告不等于历史风险完全消失。新的处置记录总计 30（23 fixed / 7 accepted）。
+ 
+验证：Node 24 的 npm ci --ignore-scripts 成功安装 700 包；直接 npm audit 与真实门禁均 0（GATE_RESULT ok=true/errors=0/warnings=0，server 生产闭包 107、0 安装脚本）；门禁 9/9、真实 Cron 6/6、锁定/实际依赖一致与现有调用兼容验证 2/2。完整仓库构建与平台验收由 CI 复跑，未据此声明可发布。W21A 的 Docker/Windows NTFS 验收已成功，W20 built-app 在 W21A 复跑有一次登录真实模式等待超时（115 项单测仍全绿），须独立排查并验证，不视为安全依赖升级造成。

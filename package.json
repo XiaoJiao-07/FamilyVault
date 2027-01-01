@@ -41,10 +41,10 @@
   },
   "overrides": {
     "workbox-build": {
-      "glob": "15.0.8"
+      "glob": "15.0.14"
     },
     "nodemon": {
-      "minimatch": "11.0.18"
+      "minimatch": "11.0.26"
     },
     "@capacitor/assets": {
       "node-html-parser": "9.0.22"
