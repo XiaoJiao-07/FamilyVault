@@ -510,6 +510,18 @@ try{
   await desktop.getByRole('button',{name:'结束采访，整理故事'}).click()
   await expectVisible(emptyNotice)
   assert.equal(await restoredBody.inputValue(),'')
+  stage='W28 review original interview before sharing empty story'
+  const review=desktop.locator('details').filter({has:desktop.locator('summary',{hasText:'核对将分享的原始问答'})})
+  await review.locator('summary').click()
+  await expectVisible(review.getByText('合成转写候选',{exact:true}))
+  await expectVisible(review.getByText('补充回答仅在问答中',{exact:true}))
+  await expectVisible(review.getByText('回答（含原声）',{exact:true}).first())
+  const reviewedTurns=await review.locator('li').evaluateAll(rows=>rows.map(row=>{
+    const label=row.querySelector('strong').textContent
+    return {role:label==='提问'?'prompt':'response',audio:label.includes('含原声'),text:row.querySelector('div').textContent}
+  }))
+  assert.equal(await renewedConsent.isChecked(),false)
+  assert.equal(await restoredBody.inputValue(),'')
   await restoredBody.fill(appendedStory)
   assert.equal(await emptyNotice.count(),0)
   record('W27 clearing text resets consent and preserves the empty body with a sharing notice')
@@ -539,6 +551,8 @@ try{
   assert.equal(replayResponse.status(),200)
   assert.deepEqual(replayResponse.request().postDataJSON(),originalPayload)
   assert.equal((await replayResponse.json()).replayed,true)
+  assert.deepEqual(originalPayload.turns.map(t=>({role:t.role,audio:!!t.mediaId,text:t.text||'仅原声，无文字'})),reviewedTurns)
+  record('W28 reviewed original interview matches published roles, text and audio')
   assert.equal(originalPayload.storyText,appendedStory)
   assert.ok(originalPayload.turns.some(t=>t.text==='补充回答仅在问答中'))
   record('W25 manual story preserved and fresh sharing consent required')

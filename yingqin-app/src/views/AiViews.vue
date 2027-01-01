@@ -199,6 +199,20 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   shareConsent.value=false
   orgBody.value+=(orgBody.value&&!orgBody.value.endsWith('\n')?'\n':'')+text
  }
+ function reviewSharedTurns(){
+  if(!real||publication.value)return null
+  const entries=turns.value.filter(t=>(t.text||'').trim()||t.audio)
+  const responses=entries.filter(t=>t.who==='family').length
+  const audioCount=entries.filter(t=>t.audio).length
+  return h('details',{class:'sub',style:'margin:12px 0'},[
+   h('summary',{style:'cursor:pointer'},`核对将分享的原始问答（${responses} 条回答、${audioCount} 段原声、${photoIds.value.length} 张照片）`),
+   h('p','修改故事正文不会修改原始问答。如需调整回答，请点“继续采访”。'),
+   h('ol',{style:'padding-left:1.5em'},entries.map((t,i)=>h('li',{key:i,style:'margin:8px 0'},[
+    h('strong',t.who==='ai'?'提问':t.audio?'回答（含原声）':'回答'),
+    h('div',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},(t.text||'').trim()||'仅原声，无文字')
+   ])))
+  ])
+ }
  function answerPicker(){
   if(!real||!manualBody.value||publication.value)return null
   const answers=turns.value.filter(t=>t.who==='family').map(t=>(t.text||'').trim()).filter(Boolean)
@@ -619,6 +633,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    answerPicker(),
    selPhotos.value.length&&!publication.value?h('div',null,[h('p',{class:'sub'},'封面（点选一张）：'),photoGrid(selPhotos.value,photoIds.value.slice(0,1),id=>{shareConsent.value=false;photoIds.value=[id,...photoIds.value.filter(x=>x!==id)]})]):null,
    h('p',{class:'sub'},real?'发布后，当前家庭成员可查看完整问答、照片和原声；暂不支持撤回或编辑已发布记录。没有文字也可保存真实原声。':'保存后可在「家庭故事」查看；原声与文字稿一起记录在采访历史中（模拟）。'),
+   reviewSharedTurns(),
    real?h('label',{class:'row',style:'margin:12px 0'},[h('input',{type:'checkbox',checked:shareConsent.value,disabled:!!publication.value,onChange:e=>shareConsent.value=e.target.checked}),h('span','受访者已同意将本次完整采访分享给家庭成员')]):null,
    publishError.value?h('p',{role:'alert',style:'color:var(--danger)'},publishError.value):null,
    publication.value&&!publishing.value?h('p',{class:'sub'},'上次提交结果尚待确认。请重试同一份内容。'):null,
