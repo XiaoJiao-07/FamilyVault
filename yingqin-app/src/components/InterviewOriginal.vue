@@ -2,7 +2,7 @@
   <section class="card" style="margin:16px 0">
     <h3 v-if="!readOnly">真实原声录制</h3>
     <template v-if="!readOnly">
-    <p class="sub">请先取得受访者同意。原声保存后属于当前家庭，家庭成员可访问媒体。停止录音后尝试在此浏览器保留原声，刷新可找回；本机未加密，仅在可信设备使用。退出账号不会自动删除本机原声。暂不调用语音识别或外部 AI。</p>
+    <p class="sub">请先取得受访者同意。原声保存后属于当前家庭，家庭成员可访问媒体。停止录音后尝试在此浏览器保留原声，刷新可找回；本机未加密，仅在可信设备使用。退出账号不会自动删除本机原声。保存原声时不会自动语音识别；可在采访中单独授权转写，或手动填写。</p>
     <label class="row"><input v-model="consent" type="checkbox" :disabled="!['idle','pending'].includes(state)"/> 受访者同意录音、本机暂存及保存后在本家庭共享</label>
     <div class="row" style="flex-wrap:wrap;justify-content:center;margin:12px 0">
       <button v-if="state==='idle'" class="rec" :disabled="!consent || !key" aria-label="开始真实录音" @click="start"><Icon name="mic" :size="36"/></button>
@@ -172,3 +172,4 @@ watch(()=>[store.draftScope,store.realIdentity?.account?.username],()=>{if(!vali
 onMounted(()=>{if(!props.readOnly)void recover();if(props.library)load(false)})
 onUnmounted(()=>{disposed=true;release();clearPending();emit('active',false)})
 </script>
+

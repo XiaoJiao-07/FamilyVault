@@ -480,6 +480,61 @@ export function createUploadRouter(deps = {}) {
     }finally{stmt.free()}
   })
 
+  // W19: explicit transcription of an already persisted original.
+  // Never pass a signed family URL to a model; use only the configured Whisper
+  // file endpoint, with a separate opt-in from family recording consent.
+  const interviewAsrInFlight=new Set()
+  // Bounded rolling dispatch budget, in addition to concurrency. Per process only.
+  const interviewAsrDispatches=[]
+  router.post('/interview-audio/:recordingId/transcribe',requireAuth,withFamily,async(req,res)=>{
+    res.setHeader('Cache-Control',MEDIA_CACHE_CONTROL)
+    const body=req.body||{},id=req.params.recordingId,userId=Number(req.user.sub)
+    const familyId=req.familyId
+    const fail=(status,reason,message)=>res.status(status).json({success:false,reason,message})
+    if(!Number.isSafeInteger(body.expectedFamilyId)||body.expectedFamilyId!==familyId)return fail(409,'family-scope-changed','家庭已切换，请刷新')
+    if(!Number.isSafeInteger(body.expectedAccountId)||body.expectedAccountId<=0)return fail(400,'invalid-expected-account','需要有效的预期录音账号')
+    if(body.expectedAccountId!==userId)return fail(409,'account-scope-changed','录音账号已切换')
+    if(body.consent!=='interview-asr-v1'||!recordingIdPattern.test(id)||!Number.isSafeInteger(body.mediaId)||body.mediaId<=0)
+      return fail(400,'asr-consent-required','需要有效的录音标识及单独的语音识别授权')
+    const scopeValid=()=>getAuthSession(req.db,req.user.sid,{userId}).ok&&
+      Number(queryOne(req.db,'SELECT family_id FROM family_memberships WHERE user_id=?',[userId])?.family_id)===familyId
+    const find=()=>queryOne(req.db,`SELECT * FROM media_files WHERE id=? AND family_id=? AND uploaded_by=? AND kind='audio'
+      AND original_name LIKE ?`,[body.mediaId,familyId,userId,'yingqin-interview-'+id+'.%'])
+    const key=String(userId)
+    if(interviewAsrInFlight.has(key)||interviewAsrInFlight.size>=4)return fail(429,'asr-busy','语音识别正在处理，请稍后重试')
+    interviewAsrInFlight.add(key)
+    try{
+      if(!scopeValid())return fail(409,'family-scope-changed','家庭或登录状态已变化')
+      const row=find()
+      if(!row)return fail(404,'recording-not-found','原声不存在或不属于当前上传账号')
+      if(env.YINGQIN_INTERVIEW_ASR_ENABLED!=='1'||!env.WHISPER_API_URL)return fail(503,'asr-not-configured','语音识别服务尚未启用；原声已保留，可手动填写')
+      if(Number(row.size)<=0||Number(row.size)>10*1024*1024)return fail(400,'invalid-recording-size','原声大小不符合识别限制')
+      const audioPath=resolveMediaPath(resolveUploadDir(),row.filename)
+      const integrity=audioPath?await inspectMediaFile(audioPath,row):null
+      if(!scopeValid())return fail(409,'family-scope-changed','家庭或登录状态已变化')
+      if(integrity?.status!=='ok')return fail(409,'recording-integrity-failed','原声完整性检查失败')
+      const before=find()
+      if(!before||before.filename!==row.filename||before.sha256!==row.sha256)return fail(409,'recording-changed','原声记录已变化')
+      const now=Date.now()
+      while(interviewAsrDispatches.length&&interviewAsrDispatches[0].at<=now-60000)interviewAsrDispatches.shift()
+      if(interviewAsrDispatches.length>=30||interviewAsrDispatches.filter(item=>item.key===key).length>=6)
+        return fail(429,'asr-rate-limited','语音识别请求过于频繁，请稍后再试')
+      interviewAsrDispatches.push({key,at:now})
+      const result=await transcribe({audioPath})
+      if(!scopeValid())return fail(409,'family-scope-changed','家庭或登录状态已变化')
+      const current=find()
+      if(!current||current.filename!==row.filename||current.sha256!==row.sha256)return fail(409,'recording-changed','原声记录已变化')
+      if(result?.unavailable||result?.demo||result?.provider!=='whisper'||typeof result.text!=='string')
+        return fail(503,'asr-unavailable','语音识别服务不可用；原声已保留')
+      const text=result.text.trim()
+      if(text.length>10000)return fail(502,'asr-invalid-result','语音识别结果异常，请保留原声并手动整理')
+      return res.json({success:true,data:{familyId,accountId:userId,mediaId:Number(row.id),recordingId:id,provider:'whisper',text,status:text?'candidate':'empty'}})
+    }catch(error){
+      console.error('interview transcription failed')
+      return fail(502,'asr-failed','语音识别失败；原声未修改，可稍后重试')
+    }finally{interviewAsrInFlight.delete(key)}
+  })
+
   /** 上传音频并转文字 */
   router.post('/audio', requireAuth, withFamily, upload.single('audio'), async (req, res) => {
     let persisted = false
@@ -830,3 +885,4 @@ function parseSharecode(referer) {
 const defaultRouter = createUploadRouter()
 
 export default defaultRouter
+
