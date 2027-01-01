@@ -324,6 +324,7 @@ export function evaluateAudit({ audit, lock, dispositions, rootPkg }) {
   const records = dispositions?.records || []
   const closure = computeProdClosure(lock, 'server')
   const blockingFindings = []
+  const auditFindings = []
   const matchedRecords = new Set()
 
   for (const [name, v] of Object.entries(audit.vulnerabilities)) {
@@ -332,6 +333,29 @@ export function evaluateAudit({ audit, lock, dispositions, rootPkg }) {
     for (const m of matches) matchedRecords.add(`${m.package}@${m.range}`)
     const nodes = Array.isArray(v.nodes) ? v.nodes : []
     const inServerClosure = nodes.some(n => closure.keys.has(n)) || closure.names.has(name)
+
+    // Keep current audit evidence separate from disposition decisions. Include transitive
+    // package names and advisory identifiers (not registry URLs/config or raw audit payload).
+    const via = Array.isArray(v.via) ? v.via.map(item => {
+      if (typeof item === 'string') return { dependency: item }
+      if (!item || typeof item !== 'object') return { advisory: 'unknown' }
+      const advisory = typeof item.url === 'string'
+        ? item.url.match(/(?:GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-\d{4}-\d+)/i)?.[0]
+        : undefined
+      return {
+        advisory: advisory || (Number.isSafeInteger(item.source) ? String(item.source) : 'unknown'),
+        dependency: typeof item.name === 'string' ? item.name : undefined,
+        severity: typeof item.severity === 'string' ? item.severity : undefined,
+        range: typeof item.range === 'string' ? item.range : undefined
+      }
+    }) : []
+    const fixAvailable = typeof v.fixAvailable === 'boolean' ? v.fixAvailable :
+      v.fixAvailable && typeof v.fixAvailable === 'object' ? {
+        name: typeof v.fixAvailable.name === 'string' ? v.fixAvailable.name : undefined,
+        version: typeof v.fixAvailable.version === 'string' ? v.fixAvailable.version : undefined,
+        isSemVerMajor: v.fixAvailable.isSemVerMajor === true
+      } : null
+    auditFindings.push({ name, severity: v.severity, range: v.range, inServerClosure, via, fixAvailable })
 
     if (isBlocking) {
       blockingFindings.push({ name, severity: v.severity, range: v.range, inServerClosure })
@@ -368,6 +392,7 @@ export function evaluateAudit({ audit, lock, dispositions, rootPkg }) {
       highInClosure: blockingFindings.filter(f => f.inServerClosure && f.severity === 'high').length
     },
     blockingFindings,
+    auditFindings,
     dispositionRecords: records.length,
     dispositionStatus: {
       fixed: records.filter(r => r.status === 'fixed').length,
@@ -453,6 +478,7 @@ function main() {
       console.log(`  server 生产依赖闭包：packages=${result.summary.serverProdClosure.packages} installScripts=${result.summary.serverProdClosure.installScripts} critical=${result.summary.serverProdClosure.criticalInClosure} high=${result.summary.serverProdClosure.highInClosure}`)
       console.log(`  处置记录：total=${result.summary.dispositionRecords} fixed=${result.summary.dispositionStatus.fixed} mitigated=${result.summary.dispositionStatus.mitigated} accepted=${result.summary.dispositionStatus.accepted}`)
     }
+    for (const finding of result.summary?.auditFindings || []) console.log(`  AUDIT_FINDING=${JSON.stringify(finding)}`)
     for (const w of result.warnings) console.log(`  [WARN] ${w}`)
     for (const e of result.errors) console.log(`  [FAIL] ${e}`)
     console.log(`GATE_RESULT=${JSON.stringify({ ok: result.ok, errors: result.errors.length, warnings: result.warnings.length })}`)
