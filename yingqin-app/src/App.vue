@@ -58,14 +58,25 @@
 import { ref, watchEffect, onMounted } from 'vue'; import { useRoute, useRouter } from 'vue-router'
 import BrandMark from './components/BrandMark.vue'; import Icon from './components/Icon.vue'; import { useStore, useDemoStore } from './store.js'
 import { getActiveMode, hasRealSessionToken, setActiveMode } from './services/realMode.js'
+import { mayChangeInterviewContext } from './lib/interviewDeviceDraft.js'
 import { isStaleScopeError } from './services/realClient.js'
 const store=useStore(), route=useRoute(), router=useRouter(), acct=ref(false), fam=ref(false), newFamily=ref(''), joinCode=ref(''), avatarUrl=ref(''), busy=ref(false)
 const nav=[['/','home','首页'],['/albums','image','家庭相册'],['/members','users','家庭成员'],['/graph','graph','家族图谱'],['/map','map','记忆地图'],['/capsules','capsule','时光胶囊'],['/archive','archive','家庭档案'],['/stories','book','家庭故事'],['/ai','spark','Yingqin AI']]
  .map(([to,icon,label])=>({to,icon,label}))
 const active=p=>p==='/'?route.path==='/':route.path.startsWith(p)
 function go(p){acct.value=false;fam.value=false;router.push(p)}
+function allowContextChange(){
+ if(!mayChangeInterviewContext())return false
+ // A session-only interview may still exist after leaving the interview route.
+ if(store.interviewDraft){
+  store.say('当前会话仍有采访草稿，请返回采访保留或明确丢弃后再退出或切换家庭')
+  return false
+ }
+ return true
+}
 async function logout(){
  if(store.mode==='real'){
+  if(!allowContextChange())return
   try{await store.logout()}finally{setActiveMode('demo')}
   window.location.href = '/?w14=demo#/login'
   return
@@ -81,6 +92,7 @@ watchEffect(async()=>{const a=store.user.avatar; if(!a){avatarUrl.value='';retur
 async function createFamily(){
  if(!newFamily.value.trim())return store.say('请填写家庭名称')
  if(store.mode==='real'){
+  if(!allowContextChange())return
   busy.value=true
   try{
    await store.createFamily(newFamily.value.trim(),true)
@@ -95,6 +107,7 @@ async function joinFamily(){
  const code=joinCode.value.trim()
  if(!/^[A-Za-z0-9_-]{4,40}$/.test(code))return store.say('请填写有效的家庭邀请码')
  if(store.mode==='real'){
+  if(!allowContextChange())return
   busy.value=true
   try{
    await store.switchFamily(code,true)
@@ -102,6 +115,7 @@ async function joinFamily(){
   }catch(e){
    if(e?.status===409&&e?.reason==='confirmation-required'){
     store.ask({title:'确认加入新家庭？',body:e.message||'当前家庭身份将归档，旧家庭数据会完整保留。',ok:'确认加入',onOk:async()=>{
+     if(!allowContextChange())return
      try{await store.switchFamily(code,true);fam.value=false;store.say('已加入「'+store.family.name+'」')}catch(err2){store.say(err2?.message||'加入家庭失败')}
     }})
    } else store.say(isStaleScopeError(e)?'请求已过期，请重试':(e?.message||'加入家庭失败'))
@@ -121,3 +135,4 @@ onMounted(async()=>{
  if(!store.loggedIn&&route.name!=='login')router.replace('/login')
 })
 </script>
+
