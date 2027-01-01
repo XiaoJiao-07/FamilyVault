@@ -229,7 +229,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   if(store.addMember)store.addMember(m);else{store.members.push(m);store.save()}
   memberId.value=m.id;showCustomMember.value=false;cm.value={name:'',relation:'',bio:''};store.say('采访对象已添加并选中')}
  function togglePhoto(id){photoIds.value=photoIds.value.includes(id)?photoIds.value.filter(x=>x!==id):[...photoIds.value,id]}
- function nextQuestion(){const asked=turns.value.filter(t=>t.who==='ai').length
+ function nextQuestion(){const asked=turns.value.filter(t=>t.who==='ai'&&t.questionSource!=='ai-suggested').length
   if(real||mode.value==='outline')return outline.value[Math.min(asked,outline.value.length-1)]||'还有什么想补充的吗？'
   const last=[...turns.value].reverse().find(t=>t.who==='family')
   if(last&&/自行车|骑/.test(last.text))return '那辆自行车后来去了哪里？您还记得它陪您去过最远的地方吗？'
@@ -257,7 +257,12 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   if(!real)turns.value.push({who:'ai',text:'记下来了。'+nextQuestion()});persistDraft()}
  function askFollow(){if(followBusy.value||recordingActive.value)return;turns.value.push({who:'ai',text:nextQuestion()});persistDraft()}
  function followContext(){
-  const rows=turns.value.filter(t=>['ai','family'].includes(t.who)&&typeof t.text==='string'&&t.text.trim()).map(t=>({role:t.who==='ai'?'prompt':'response',text:t.text.trim().slice(0,1000)}))
+  const last=turns.value.at(-1)
+  if(store.settings.aiAssist===false||last?.who!=='family'||typeof last.text!=='string'||!last.text.trim())return null
+  // The opening greeting includes the member name, including in restored drafts.
+  const history=turns.value.slice(-12)
+  if(turns.value.length<=12&&history[0]?.who==='ai')history[0]={who:'ai',text:outline.value[0]}
+  const rows=history.filter(t=>['ai','family'].includes(t.who)&&typeof t.text==='string'&&t.text.trim()).map(t=>({role:t.who==='ai'?'prompt':'response',text:t.text.trim().slice(0,1000)}))
   if(rows.at(-1)?.role!=='response')return null
   return {topic:topic.value.slice(0,200),turns:rows.slice(-12)}
  }
