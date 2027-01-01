@@ -462,6 +462,16 @@ export const useRealStore = defineStore('yingqin-real', {
         return false
       }finally{if(this.draftScope===scope)this.homeCoverSaving=false}
     },
+    async backupFamilyMedia(expectedScope = this.draftScope) {
+      if (!expectedScope || expectedScope !== this.draftScope || this.user.familyRole !== 'owner')
+        throw new Error('账号或家庭已切换，或没有备份权限')
+      const result = await getRealClient().backupFamilyMedia(this.realIdentity.family.id, {
+        expectedAccountId: this.realIdentity.account.id
+      })
+      if (expectedScope !== this.draftScope || this.user.familyRole !== 'owner')
+        throw new Error('账号或家庭已切换')
+      return result
+    },
     async refreshMedia({ more = false } = {}) {
       const scope = this.draftScope
       const familyId = this.realIdentity?.family?.id

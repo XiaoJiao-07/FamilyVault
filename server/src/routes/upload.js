@@ -645,6 +645,49 @@ export function createUploadRouter(deps = {}) {
   })
 
   /**
+   * W22B: real Yingqin settings, explicitly owner-triggered server-local backup.
+   * This is not a portable family export. Never return filenames, hashes, paths or
+   * unpublished recording metadata to the UI. A synchronous operation is bounded;
+   * larger datasets must use the existing operator backup process.
+   */
+  router.post('/family-media-backup', requireAuth, withFamily, (req, res) => {
+    res.setHeader('Cache-Control', MEDIA_CACHE_CONTROL)
+    const body = req.body || {}
+    const accountId = Number(req.user.sub), familyId = req.familyId
+    const fail = (status, reason, message) => res.status(status).json({ success: false, reason, message })
+    if (!Number.isSafeInteger(body.expectedFamilyId) || body.expectedFamilyId <= 0 ||
+        !Number.isSafeInteger(body.expectedAccountId) || body.expectedAccountId <= 0)
+      return fail(400, 'invalid-backup-scope', '需要有效的预期账号和家庭')
+    if (body.expectedAccountId !== accountId || body.expectedFamilyId !== familyId)
+      return fail(409, 'backup-scope-changed', '账号或家庭已切换')
+    if (body.confirmation !== 'server-media-backup-v1')
+      return fail(400, 'backup-confirmation-required', '请先确认备份范围')
+    try {
+      const membership = queryOne(req.db, 'SELECT family_id, role FROM family_memberships WHERE user_id = ?', [accountId])
+      if (!getAuthSession(req.db, req.user.sid, {userId: accountId}).ok || Number(membership?.family_id) !== familyId)
+        return fail(409, 'backup-scope-changed', '账号或家庭已切换')
+      if (membership.role !== 'owner') return fail(403, 'backup-owner-required', '仅家庭创建者可以发起此备份')
+      const count = queryOne(req.db, 'SELECT COUNT(*) AS total FROM media_files WHERE family_id = ?', [familyId])
+      if (!count || Number(count.total) > 100)
+        return fail(409, 'backup-operator-required', '媒体较多，请联系服务器管理员进行完整备份')
+      const rows = listFamilyMediaRows(req.db, familyId)
+      if (rows.length !== Number(count.total) || rows.some(row => !Number.isSafeInteger(row.size) || row.size < 0) ||
+          rows.reduce((sum, row) => sum + row.size, 0) > 128 * 1024 * 1024)
+        return fail(409, 'backup-operator-required', '媒体较多或大小无法确认，请联系服务器管理员备份')
+      const result = backupFamilyMediaSync(req.db, familyId, {
+        uploadDir: resolveUploadDir(), backupDir: resolveBackupDir(), mediaRows: rows
+      })
+      const data = { familyId, accountId, checkedAt: result.generatedAt, summary: result.summary }
+      if (!result.ok) return res.status(result.status || 409).json({
+        success: false, reason: 'media-backup-failed', message: '部分或全部媒体未完成校验备份，请联系服务器管理员', data
+      })
+      return res.json({ success: true, data })
+    } catch {
+      return fail(503, 'media-backup-failed', '备份未完成，请联系服务器管理员')
+    }
+  })
+
+  /**
    * 从备份恢复缺失媒体：先校验备份 SHA-256，再临时文件+校验+不覆盖落位。
    * 仅恢复当前登录家庭自己的媒体，已有不同内容的文件绝不覆盖。
    */
