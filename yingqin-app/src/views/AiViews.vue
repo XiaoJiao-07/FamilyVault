@@ -329,6 +329,42 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    if(!real||!manualBody.value)orgBody.value=turns.value.filter(t=>t.who==='family').map(t=>(real?t.text:t.text.replace(/^（模拟录音转写[^）]*）/,''))).filter(t=>t.trim()).join('\n')||(real?'':'这次采访还没有回答内容。')
    step.value='organize';if(!persistDraft())store.say('草稿保存失败，已保留当前编辑内容，请重试')},600)}
  function retryOrganize(){organizeError.value='';finish()}
+ const storyCandidate=ref(''),storyBusy=ref(false),storyError=ref(''),storyUndo=ref(null)
+ let storyEpoch=0
+ function resetStoryPreview(){
+  storyEpoch++;storyBusy.value=false;storyCandidate.value='';storyError.value='';storyUndo.value=null
+ }
+ watch([orgBody,step,publication,()=>store.settings.aiAssist],resetStoryPreview,{flush:'sync'})
+ function canDraftStory(){
+  return real&&!disposed&&!staleDraftScope()&&step.value==='organize'&&!publication.value&&!publishing.value&&
+   store.settings.aiAssist!==false&&!!orgBody.value.trim()&&orgBody.value.length<=8000
+ }
+ function requestStory(){
+  if(!canDraftStory()||storyBusy.value)return
+  const text=orgBody.value,epoch=storyEpoch
+  const current=()=>epoch===storyEpoch&&canDraftStory()&&orgBody.value===text
+  store.ask({title:'授权 AI 整理故事正文？',body:'请确认受访者同意本次将编辑框中的完整正文发送给服务器配置的语言模型服务（可能由第三方运营）。请先删去不愿分享的内容。仅生成预览，不会自动替换或发布。',ok:'同意并预览',onOk:async()=>{
+   if(!current()||storyBusy.value)return
+   storyBusy.value=true;storyError.value=''
+   try{
+    const identity=store.realIdentity
+    const result=await getRealClient().generateStoryDraft(identity.family.id,{text,consent:true,expectedAccountId:identity.account.id})
+    if(current())storyCandidate.value=result.text
+   }catch(e){if(current())storyError.value=e?.message||'整理失败，原文已保留'}
+   finally{if(epoch===storyEpoch)storyBusy.value=false}
+  }})
+ }
+ function replaceStory(undo=false){
+  if(!canDraftStory()&&!undo)return
+  if(disposed||staleDraftScope()||publication.value||step.value!=='organize')return
+  const next=undo?storyUndo.value?.text:storyCandidate.value
+  if(!next)return
+  const previous={text:orgBody.value,manual:manualBody.value}
+  const manual=undo?storyUndo.value.manual:true
+  resetStoryPreview();shareConsent.value=false;manualBody.value=manual;orgBody.value=next
+  if(!undo)storyUndo.value=previous
+  if(!persistDraft())store.say('本机保存失败，请保留页面并重试')
+ }
  async function publishReal(){
   if(publishing.value||staleDraftScope()||recordingActive.value||asrBusy.value)return
   publishError.value=''
@@ -549,11 +585,19 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
     h('button',{class:'btn ghost',disabled:!!asrBusy.value,onClick:saveDraftExit},'保存草稿并退出'),
     h('button',{class:'btn ghost',style:'color:var(--danger)',disabled:!!asrBusy.value,onClick:abandonExit},'放弃采访并退出'),
     h('button',{class:'btn',style:'margin-left:auto',disabled:busy.value||!!asrBusy.value,onClick:finish},busy.value?'整理中…':'结束采访，整理故事')])]):null,
-  step.value==='organize'?h('div',{class:'card',style:'max-width:860px;margin:18px auto'},[h('h3',real?'手动整理草稿（正文未调用 AI）':'AI 整理结果（示例，可编辑）'),
+  step.value==='organize'?h('div',{class:'card',style:'max-width:860px;margin:18px auto'},[h('h3',real?'整理故事草稿':'AI 整理结果（示例，可编辑）'),
    organizeError.value?h('div',{class:'card',style:'background:var(--blush);margin-bottom:14px'},[h('p',organizeError.value),
     h('button',{class:'btn',onClick:retryOrganize},'重试整理')]):null,
    field('故事标题',h('input',{class:'input',value:orgTitle.value,disabled:!!publication.value,onInput:e=>{shareConsent.value=false;orgTitle.value=e.target.value}})),
    field('故事正文',h('textarea',{class:'input',rows:8,value:orgBody.value,disabled:!!publication.value,onInput:e=>{shareConsent.value=false;manualBody.value=real;orgBody.value=e.target.value}})),
+   real&&!publication.value&&store.settings.aiAssist!==false?h('div',null,[
+    !storyCandidate.value?h('button',{class:'btn soft',disabled:storyBusy.value||!canDraftStory(),onClick:requestStory},storyBusy.value?'正在整理…':'AI 整理正文'):null,
+    orgBody.value.length>8000?h('p',{class:'sub'},'正文超过 8000 字，可继续手动整理。'):null,
+    storyError.value?h('p',{role:'alert'},storyError.value):null,
+    storyCandidate.value?h('div',{class:'card'},[h('b','AI 整理预览 · 请核对人物、时间和细节'),h('p',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},storyCandidate.value),
+     h('button',{class:'btn soft',onClick:()=>replaceStory()},'采用整理稿'),h('button',{class:'btn ghost',onClick:()=>storyCandidate.value=''},'保留原文')]):null,
+    storyUndo.value?h('button',{class:'btn ghost',onClick:()=>replaceStory(true)},'撤销采用'):null
+   ]):null,
    real&&manualBody.value&&!publication.value?h('p',{class:'sub'},'已保留手动编辑的正文。后续补充、修改或删除的回答不会自动改写正文，请在分享前核对。'):null,
    selPhotos.value.length&&!publication.value?h('div',null,[h('p',{class:'sub'},'封面（点选一张）：'),photoGrid(selPhotos.value,photoIds.value.slice(0,1),id=>{shareConsent.value=false;photoIds.value=[id,...photoIds.value.filter(x=>x!==id)]})]):null,
    h('p',{class:'sub'},real?'发布后，当前家庭成员可查看完整问答、照片和原声；暂不支持撤回或编辑已发布记录。没有文字也可保存真实原声。':'保存后可在「家庭故事」查看；原声与文字稿一起记录在采访历史中（模拟）。'),
