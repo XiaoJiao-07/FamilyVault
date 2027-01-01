@@ -8,7 +8,7 @@
 import express from 'express'
 import bcrypt from 'bcryptjs'
 import { createFamilyForUser, getDatabase, runPersistedMutation } from '../models/database.js'
-import { aiStatus, generateRealFollowup } from '../services/aiService.js'
+import { aiStatus, generateRealFollowup, generateStoryDraft } from '../services/aiService.js'
 import { createAuthSession, getAuthSession } from '../services/authSessions.js'
 import { createFamily } from '../services/familyJoin.js'
 import { publishInterviewRecord, readInterviewRecord, listInterviewRecords } from '../services/yingqinInterviewRecords.js'
@@ -275,6 +275,30 @@ export function createYingqinRouter(deps = {}) {
       return res.json({success:true,data:{familyId,accountId:userId,...result,status:'generated'}})
     }catch{
       return fail(502,'followup-failed','AI 追问未生成，请重试或使用预设问题')
+    }finally{followInFlight.delete(userId)}
+  })
+
+  router.post('/interviews/story-draft',async(req,res)=>{
+    res.set('Cache-Control','no-store')
+    const {userId,familyId}=req.w13,b=req.body||{}
+    const fail=(status,reason,message)=>res.status(status).json({success:false,reason,message})
+    if(!req.is('application/json')||b.consent!=='interview-story-v1')return fail(400,'story-consent-required','需要单独的 AI 文字处理授权')
+    if(b.expectedAccountId!==userId||b.expectedFamilyId!==familyId)return fail(409,'interview-scope-changed','当前账号或家庭已切换')
+    if(typeof b.text!=='string'||!b.text.trim()||b.text.length>8000)return fail(400,'invalid-story-text','请提供不超过 8000 字的故事正文')
+    const scopeOK=()=>getAuthSession(req.db,req.user.sid,{userId}).ok&&Number(queryOne(req.db,'SELECT family_id FROM family_memberships WHERE user_id=?',[userId])?.family_id)===familyId
+    if(!scopeOK())return fail(409,'interview-scope-changed','当前账号或家庭已切换')
+    if(process.env.YINGQIN_INTERVIEW_STORY_ENABLED!=='1'||aiStatus().mode!=='live')return fail(503,'story-not-configured','真实 AI 整理尚未启用，可继续使用手动整理')
+    const now=Date.now()
+    while(followCalls.length&&followCalls[0].at<=now-60000)followCalls.shift()
+    if(followInFlight.has(userId)||followInFlight.size>=4||followCalls.length>=30||followCalls.filter(c=>c.userId===userId).length>=6)return fail(429,'story-rate-limited','AI 整理请求过于频繁，请稍后重试')
+    followInFlight.add(userId);followCalls.push({userId,at:now})
+    try{
+      const result=await generateStoryDraft(b.text.trim())
+      if(!scopeOK())return fail(409,'interview-scope-changed','当前账号或家庭已切换')
+      if(!result)return fail(503,'story-unavailable','AI 整理暂不可用，请继续手动整理')
+      return res.json({success:true,data:{familyId,accountId:userId,...result,status:'generated'}})
+    }catch{
+      return fail(502,'story-failed','AI 整理未生成，请重试或使用预设问题')
     }finally{followInFlight.delete(userId)}
   })
 
