@@ -194,6 +194,23 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
  const selPhotos=computed(()=>photoIds.value.map(id=>store.photo(id)).filter(Boolean))
  // 返回真实保存结果：存储失败不得对外提示成功，也不得自动退出或清除编辑内容
  const manualBody=ref(false)
+ function appendAnswer(text){
+  if(!real||publication.value||!manualBody.value||!text||orgBody.value.includes(text))return
+  shareConsent.value=false
+  orgBody.value+=(orgBody.value&&!orgBody.value.endsWith('\n')?'\n':'')+text
+ }
+ function answerPicker(){
+  if(!real||!manualBody.value||publication.value)return null
+  const answers=turns.value.filter(t=>t.who==='family').map(t=>(t.text||'').trim()).filter(Boolean)
+  if(!answers.length)return null
+  return h('details',{class:'sub'},[
+   h('summary','从原始问答选取回答'),
+   ...answers.map((text,i)=>h('div',{key:i},[
+    h('p',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},text),
+    h('button',{type:'button',class:'btn ghost',disabled:orgBody.value.includes(text),onClick:()=>appendAnswer(text)},orgBody.value.includes(text)?'正文已包含':'追加到正文')
+   ]))
+  ])
+ }
  function snapshotDraft(){return {memberId:memberId.value,topic:topic.value,customTopic:customTopic.value,photoIds:[...photoIds.value],mode:mode.value,outline:[...outline.value],turns:JSON.parse(JSON.stringify(turns.value)),step:step.value,orgTitle:orgTitle.value,orgBody:orgBody.value,manualBody:manualBody.value,draftText:draftText.value,...(real?{publication:publication.value}:{}),recording:recState.value==='idle'?null:{state:recState.value==='recording'?'paused':recState.value,seconds:seconds.value,rerecIdx:rerecIdx.value},updatedAt:new Date().toISOString()}}
  function persistDraft(){
   if(disposed||staleDraftScope()||(real&&deviceState.value!=='ready'))return false
@@ -599,6 +616,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
     storyUndo.value?h('button',{class:'btn ghost',onClick:()=>replaceStory(true)},'撤销采用'):null
    ]):null,
    real&&manualBody.value&&!publication.value?h('p',{class:'sub'},'已保留手动编辑的正文。后续补充、修改或删除的回答不会自动改写正文，请在分享前核对。'):null,
+   answerPicker(),
    selPhotos.value.length&&!publication.value?h('div',null,[h('p',{class:'sub'},'封面（点选一张）：'),photoGrid(selPhotos.value,photoIds.value.slice(0,1),id=>{shareConsent.value=false;photoIds.value=[id,...photoIds.value.filter(x=>x!==id)]})]):null,
    h('p',{class:'sub'},real?'发布后，当前家庭成员可查看完整问答、照片和原声；暂不支持撤回或编辑已发布记录。没有文字也可保存真实原声。':'保存后可在「家庭故事」查看；原声与文字稿一起记录在采访历史中（模拟）。'),
    real?h('label',{class:'row',style:'margin:12px 0'},[h('input',{type:'checkbox',checked:shareConsent.value,disabled:!!publication.value,onChange:e=>shareConsent.value=e.target.checked}),h('span','受访者已同意将本次完整采访分享给家庭成员')]):null,
