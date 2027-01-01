@@ -46,9 +46,10 @@ async function newPage(name,options){
   page.on('pageerror',error=>errors.push({context:name,message:error.message}))
   return page
 }
+let navigationId=0
 async function open(page,route='/'){
-  await page.goto(web.base+'/?w14=real#'+route)
-  await page.reload({waitUntil:'domcontentloaded'})
+  // A new query forces a single document load, without aborting an in-flight hash navigation.
+  await page.goto(web.base+'/?visit='+(++navigationId)+'&w14=real#'+route,{waitUntil:'domcontentloaded'})
   await expectVisible(page.locator('.demo-banner').filter({hasText:'真实模式'}))
 }
 // Wait for the SPA and its asynchronous draft lease before exercising a cold reload.
