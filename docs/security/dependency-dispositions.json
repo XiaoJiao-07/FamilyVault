@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26",
+  "updatedAt": "2027-01-01",
   "baseline": {
     "stage": "第十六阶段基线（head 84d07b79a76fe76642155d80d185c3717eb6daa8 的 npm audit --json）",
     "auditCounts": {
@@ -953,6 +953,107 @@
       "verification": "npm audit --json 仅报告该传递依赖链；server 生产闭包检查确认不含 plist/xcode/simple-plist/native-run/@capacitor/*。",
       "status": "accepted",
       "remainingRisk": "仅开发/构建机解析不受信二进制 plist 时可能出现递归耗尽/DoS；CI 与本地构建只处理仓库内受信 plist 输入；服务端生产镜像与客户端运行时不受影响，风险接受并跟踪上游修复。"
+    },
+    {
+      "package": "glob",
+      "range": "9.2.0 - 15.0.13",
+      "severity": "low",
+      "scope": "client-build",
+      "dependencyPath": [
+        "client -> vite-plugin-pwa@2.0.0 -> workbox-build@7.4.1 -> glob@15.0.8",
+        "client -> @capacitor/cli -> rimraf -> glob"
+      ],
+      "advisoryIds": [
+        "GHSA-w4g8-mp59-hhc3"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-w4g8-mp59-hhc3",
+          "url": "https://github.com/advisories/GHSA-w4g8-mp59-hhc3"
+        }
+      ],
+      "fixVersion": "15.0.14",
+      "resolution": "更新既有 workbox-build > glob override 到 15.0.14；保留 Vite 8 与 vite-plugin-pwa 2.0.0，不采用不兼容的降级建议。",
+      "verification": "2027-01-01 在真实 npm registry 生成的 lock 上 npm audit total=0，npm ci --ignore-scripts 成功；完整构建和平台验收待 CI。",
+      "status": "fixed",
+      "remainingRisk": "当前审计不再报告该范围；仍需构建兼容与后续公告复查。不修改旧 accepted 风险记录。"
+    },
+    {
+      "package": "minimatch",
+      "range": "11.0.0 - 11.0.24",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "client -> glob@15.0.8 -> minimatch@11.0.18",
+        "server (devDependency) -> nodemon -> minimatch"
+      ],
+      "advisoryIds": [
+        "GHSA-p9q2-3w37-w9wr",
+        "GHSA-69rp-mmxg-f33g"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-p9q2-3w37-w9wr",
+          "url": "https://github.com/advisories/GHSA-p9q2-3w37-w9wr"
+        },
+        {
+          "id": "GHSA-69rp-mmxg-f33g",
+          "url": "https://github.com/advisories/GHSA-69rp-mmxg-f33g"
+        }
+      ],
+      "fixVersion": "11.0.26",
+      "resolution": "更新既有 nodemon > minimatch override 到 11.0.26，与 glob@15.0.14 声明 ^11.0.26 对齐。保留不在此公告范围的 filelist > minimatch@5.1.9。",
+      "verification": "2027-01-01 在真实 npm registry 生成的 lock 上 npm audit total=0，npm ci --ignore-scripts 成功；完整构建和平台验收待 CI。",
+      "status": "fixed",
+      "remainingRisk": "当前审计不再报告该范围；仍需构建兼容与后续公告复查。不修改旧 accepted 风险记录。"
+    },
+    {
+      "package": "tar",
+      "range": "<=8.2.0",
+      "severity": "low",
+      "scope": "client-build",
+      "dependencyPath": [
+        "client -> @capacitor/cli -> tar@8.1.9",
+        "客户端构建/CLI 依赖路径"
+      ],
+      "advisoryIds": [
+        "GHSA-q375-c72j-q2hj"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-q375-c72j-q2hj",
+          "url": "https://github.com/advisories/GHSA-q375-c72j-q2hj"
+        }
+      ],
+      "fixVersion": "8.2.4",
+      "resolution": "在现有 tar 8.x 兼容依赖范围内执行 npm update tar，不强制 override，不改 Capacitor 版本。",
+      "verification": "2027-01-01 在真实 npm registry 生成的 lock 上 npm audit total=0，npm ci --ignore-scripts 成功；完整构建和平台验收待 CI。",
+      "status": "fixed",
+      "remainingRisk": "当前审计不再报告该范围；仍需构建兼容与后续公告复查。不修改旧 accepted 风险记录。"
+    },
+    {
+      "package": "@isaacs/nonrecursive-glob-match",
+      "range": "1.0.1 - 1.1.10",
+      "severity": "moderate",
+      "scope": "client-build",
+      "dependencyPath": [
+        "client -> glob -> minimatch@11.0.18 -> @isaacs/nonrecursive-glob-match@1.1.9",
+        "server (devDependency) -> nodemon -> minimatch -> @isaacs/nonrecursive-glob-match"
+      ],
+      "advisoryIds": [
+        "GHSA-69rp-mmxg-f33g"
+      ],
+      "advisories": [
+        {
+          "id": "GHSA-69rp-mmxg-f33g",
+          "url": "https://github.com/advisories/GHSA-69rp-mmxg-f33g"
+        }
+      ],
+      "fixVersion": "1.1.15",
+      "resolution": "npm update @isaacs/nonrecursive-glob-match，并与 minimatch@11.0.26 传递依赖对齐。",
+      "verification": "2027-01-01 在真实 npm registry 生成的 lock 上 npm audit total=0，npm ci --ignore-scripts 成功；完整构建和平台验收待 CI。",
+      "status": "fixed",
+      "remainingRisk": "当前审计不再报告该范围；仍需构建兼容与后续公告复查。不修改旧 accepted 风险记录。"
     }
   ],
   "reviewLog": [
@@ -1030,6 +1131,21 @@
       "compatibleUpstreamFixAvailable": false,
       "acceptedCount": 7,
       "fixedCount": 19
+    },
+    {
+      "date": "2027-01-01",
+      "stage": "W21B",
+      "summary": "W21A CI 记录新公告 6 项（2 moderate/4 low），包含 4 个直接受影响包和 2 个传递告警。只更新既有 override 与兼容子依赖，lock 变化为 glob、minimatch、@isaacs/nonrecursive-glob-match、tar、path-scurry；真实 npm audit total=0。历史 7 项 plist accepted 不变；不改变门禁规则和服务端运行依赖。",
+      "auditTotal": 0,
+      "actualTree": {
+        "glob": "15.0.14",
+        "minimatch": "11.0.26",
+        "@isaacs/nonrecursive-glob-match": "1.1.15",
+        "tar": "8.2.4",
+        "path-scurry": "4.1.8"
+      },
+      "acceptedCount": 7,
+      "fixedCount": 23
     }
   ]
 }

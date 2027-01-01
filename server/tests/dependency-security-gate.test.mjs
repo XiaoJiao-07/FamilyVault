@@ -86,11 +86,11 @@ test('实际仓库：锁文件一致、overrides 生效、Dockerfile 维持 serv
   }
 })
 
-test('实际处置记录：19 项基线漏洞全部 fixed、新增 plist 工具链 7 项 accepted 均有结构化记录，当前 clean 审计通过门禁', () => {
+test('实际处置记录：19 项基线与 W21B 4 项 fixed、plist 工具链 7 项 accepted 均保留，当前 clean 审计通过门禁', () => {
   const dispositions = JSON.parse(fs.readFileSync(DISPOSITIONS_PATH, 'utf8'))
   assert.equal(dispositions.schemaVersion, 1)
-  assert.equal(dispositions.records.length, 26)
-  assert.equal(dispositions.records.filter(r => r.status === 'fixed').length, 19)
+  assert.equal(dispositions.records.length, 30)
+  assert.equal(dispositions.records.filter(r => r.status === 'fixed').length, 23)
   assert.equal(dispositions.records.filter(r => r.status === 'accepted').length, 7)
   assert.deepEqual(validateDispositions(dispositions), [])
   assert.deepEqual(dispositions.baseline.auditCounts, { info: 0, low: 0, moderate: 16, high: 1, critical: 2, total: 19 })
@@ -106,7 +106,7 @@ test('实际处置记录：19 项基线漏洞全部 fixed、新增 plist 工具�
       assert.ok(record.remainingRisk.length >= 4, 'accepted 记录需写明剩余风险')
     }
   }
-  const byPkg = Object.fromEntries(dispositions.records.map(r => [r.package, r]))
+  const byPkg = Object.fromEntries(dispositions.records.slice(0, 26).map(r => [r.package, r]))
   for (const name of ['node-cron', 'uuid', 'vite', 'cross-spawn', 'tar', 'glob', 'minimatch', 'esbuild', 'terser', '@capacitor/assets', 'node-html-parser', 'css-select', 'css-what', 'nodemon', 'unplugin-vue-components', 'vite-plugin-pwa', 'workbox-build', 'xcode', '@trapezedev/project']) {
     assert.ok(byPkg[name], `处置记录缺少 ${name}`)
   }
@@ -123,6 +123,21 @@ test('实际处置记录：19 项基线漏洞全部 fixed、新增 plist 工具�
   assert.equal(acceptedPlist.scope, 'dev-tool')
   assert.ok(acceptedPlist.advisoryIds.includes('GHSA-rwwr-mcmf-whxp'))
 
+  const expectedW21B = [
+    ['glob', '9.2.0 - 15.0.13', 'GHSA-w4g8-mp59-hhc3'],
+    ['minimatch', '11.0.0 - 11.0.24', 'GHSA-p9q2-3w37-w9wr'],
+    ['tar', '<=8.2.0', 'GHSA-q375-c72j-q2hj'],
+    ['@isaacs/nonrecursive-glob-match', '1.0.1 - 1.1.10', 'GHSA-69rp-mmxg-f33g']
+  ]
+  for (const [pkg, range, advisory] of expectedW21B) {
+    const record = dispositions.records.find(r => r.package === pkg && r.range === range)
+    assert.ok(record && record.status === 'fixed' && record.advisoryIds.includes(advisory), pkg + ' 新公告必须保留')
+    const current = evaluateAudit({
+      audit: auditWith({ [pkg]: finding(pkg, record.severity, range) }),
+      lock: readJson('package-lock.json'), dispositions, rootPkg: readJson('package.json')
+    })
+    assert.ok(current.errors.some(e => e.includes('标记 fixed 但当前审计仍报告')), pkg + ' 新公告若复现应继续阻断')
+  }
   const gate = runGate({ root: ROOT, audit: cleanAudit })
   assert.equal(gate.ok, true, gate.errors.join('；'))
   assert.equal(gate.errors.length, 0)
