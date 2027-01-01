@@ -1,6 +1,7 @@
 // W14 真实多账号整合验证：真实注册/加入家庭/人物关系/动态称谓/私人称呼/会话与隔离
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { startRealServer, makeUsername, PNG } from './helpers/real-server.mjs'
 import { createRealApiAdapter } from '../yingqin-app/src/services/realApi.js'
 
@@ -413,6 +414,59 @@ test('W16/W18 real interview original and family publication',async t=>{
     const foreignSign=await req('/api/upload/sign?names='+encodeURIComponent(saved.filename),{token:outsideToken})
     assert.equal(Object.hasOwn(foreignSign.body.urls,saved.filename),false)
   })
+  // ASR is explicitly disabled by default. Use a loopback provider stub
+  // with synthetic WAV only, never call a production model.
+  const prevEnabled=process.env.YINGQIN_INTERVIEW_ASR_ENABLED
+  const prevUrl=process.env.WHISPER_API_URL
+  let providerCalls=0,receivedOriginal=false,providerMode='candidate'
+  const provider=createServer(async(req,res)=>{
+    providerCalls++
+    const chunks=[]
+    for await(const chunk of req)chunks.push(chunk)
+    receivedOriginal=Buffer.concat(chunks).includes(wav)
+    res.writeHead(providerMode==='failure'?503:200,{'Content-Type':'application/json'})
+    res.end(JSON.stringify({text:providerMode==='empty'?'':providerMode==='oversize'?'x'.repeat(10001):'合成测试候选文字'}))
+  })
+  await new Promise((resolve,reject)=>{provider.once('error',reject);provider.listen(0,'127.0.0.1',resolve)})
+  try{
+    delete process.env.YINGQIN_INTERVIEW_ASR_ENABLED
+    process.env.WHISPER_API_URL='http://127.0.0.1:'+provider.address().port+'/transcribe'
+    const endpoint='/api/upload/interview-audio/'+id+'/transcribe'
+    await assert.rejects(owner.api.transcribeInterviewAudio(fid,saved.id,id),{status:400})
+    await assert.rejects(owner.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true}),{status:503})
+    assert.equal(providerCalls,0)
+    process.env.YINGQIN_INTERVIEW_ASR_ENABLED='1'
+    assert.equal((await req(endpoint,{method:'POST',body:{expectedFamilyId:fid,expectedAccountId:accountId,mediaId:saved.id,consent:'interview-asr-v1'}})).status,401)
+    assert.equal((await req(endpoint,{method:'POST',token:owner.api.getToken(),body:{expectedFamilyId:fid,expectedAccountId:accountId,mediaId:saved.id}})).status,400)
+    const asrPayload={expectedFamilyId:fid,expectedAccountId:accountId,mediaId:saved.id,consent:'interview-asr-v1'}
+    assert.equal((await req(endpoint,{method:'POST',token:owner.api.getToken(),body:{...asrPayload,expectedAccountId:undefined}})).status,400)
+    assert.equal((await req(endpoint,{method:'POST',token:owner.api.getToken(),body:{...asrPayload,expectedAccountId:member.snapshot.identity.account.id}})).status,409)
+    await assert.rejects(owner.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true,expectedAccountId:member.snapshot.identity.account.id}),{code:'stale-scope'})
+    await assert.rejects(member.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true}),{status:404})
+    await assert.rejects(outside.api.transcribeInterviewAudio(outside.fid,saved.id,id,{consent:true}),{status:404})
+    assert.equal(providerCalls,0)
+    const result=await owner.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true})
+    assert.deepEqual(result,{familyId:fid,accountId,mediaId:saved.id,recordingId:id,provider:'whisper',text:'合成测试候选文字',status:'candidate'})
+    assert.equal(providerCalls,1);assert.equal(receivedOriginal,true)
+    providerMode='empty'
+    assert.equal((await owner.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true})).status,'empty')
+    providerMode='failure'
+    await assert.rejects(owner.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true}),{status:503})
+    providerMode='oversize'
+    await assert.rejects(owner.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true}),{status:502})
+    providerMode='candidate'
+    for(let i=0;i<2;i++)assert.equal((await owner.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true})).status,'candidate')
+    assert.equal(providerCalls,6)
+    await assert.rejects(owner.api.transcribeInterviewAudio(fid,saved.id,id,{consent:true}),{status:429})
+    assert.equal(providerCalls,6)
+    const after=await fetch(new URL(list.items[0].url,base))
+    assert.deepEqual(Buffer.from(await after.arrayBuffer()),wav)
+  }finally{
+    provider.closeAllConnections?.()
+    await new Promise(resolve=>provider.close(resolve))
+    if(prevEnabled===undefined)delete process.env.YINGQIN_INTERVIEW_ASR_ENABLED;else process.env.YINGQIN_INTERVIEW_ASR_ENABLED=prevEnabled
+    if(prevUrl===undefined)delete process.env.WHISPER_API_URL;else process.env.WHISPER_API_URL=prevUrl
+  }
   const signed=list.items[0].url
   await owner.api.logout()
   assert.equal((await fetch(new URL(signed,base))).status,401)
@@ -422,3 +476,4 @@ test('W16/W18 real interview original and family publication',async t=>{
   assert.equal((await owner.api.getPublishedInterview(fid,'e25e2e77-a8cc-41f7-b808-d9aaa086f4a1')).turns[1].mediaId,saved.id)
   await owner.api.logout();await member.api.logout();await outside.api.logout()
 })
+

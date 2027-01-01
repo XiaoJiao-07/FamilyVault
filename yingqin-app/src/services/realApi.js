@@ -800,6 +800,19 @@ export function createRealApiAdapter({
     return data
   }
 
+  async function transcribeInterviewAudio(familyId,mediaId,recordingId,{consent=false,expectedAccountId=state.identity?.account?.id}={}) {
+    const scope=expectedInterviewScope(familyId,expectedAccountId)
+    const id=positiveAlbumId(mediaId)
+    if(!consent||typeof recordingId!=='string'||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(recordingId))
+      throw new RealApiError('需要单独的语音识别授权及录音编号',{status:400})
+    const payload=await request('/api/upload/interview-audio/'+recordingId+'/transcribe',{method:'POST',body:{...scope,mediaId:id,consent:'interview-asr-v1'}})
+    const data=assertAlbumFamily(payload.data,scope.expectedFamilyId)
+    if(data.accountId!==scope.expectedAccountId||data.recordingId!==recordingId||Number(data.mediaId)!==id||data.provider!=='whisper'||typeof data.text!=='string'||
+      data.text.length>10000||data.status!==(data.text.trim()?'candidate':'empty'))
+      throw new RealApiError('语音识别响应无效',{status:502})
+    return data
+  }
+
   async function listInterviewAudio(familyId,{page=1,recordingId}={}) {
     const expectedFamilyId=expectedAlbumFamily(familyId)
     const payload=await request('/api/upload/interview-audio',{query:{expectedFamilyId,page,recordingId}})
@@ -987,6 +1000,7 @@ export function createRealApiAdapter({
     getPublishedInterview,
     signInterviewMedia,
     listInterviewAudio,
+    transcribeInterviewAudio,
     recoverSharedImage,
     attachSharedImage,
     setSharedAlbumCover,
@@ -1016,3 +1030,4 @@ export function createYingqinGateway({ source = DATA_SOURCE.MOCK, realOptions = 
   }
   throw new Error(`不支持的数据源模式：${String(source)}（仅支持 real / mock）`)
 }
+

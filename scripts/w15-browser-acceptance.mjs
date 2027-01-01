@@ -67,6 +67,8 @@ async function join(account,owner){
 }
 try{
   if(evidence)fs.mkdirSync(evidence,{recursive:true})
+  // Test must never inherit an enabled external model configuration.
+  process.env.YINGQIN_INTERVIEW_ASR_ENABLED='0'
   api=await startRealServer()
   stage='build'
   const outDir=path.join(api.root,'w15-built-app')
@@ -260,12 +262,65 @@ try{
   await desktop.getByRole('button',{name:'保存原声到家庭'}).click()
   await expectVisible(desktop.getByText('原声已保存到家庭服务器；尚未转写',{exact:true}))
   await desktop.getByRole('button',{name:'开始真实录音'}).waitFor({state:'visible'})
+  stage='W19 explicit transcription with default-off service and synthetic candidate'
+  const asrButton=desktop.getByRole('button',{name:'语音转写',exact:true})
+  const queryAsr='**/api/upload/interview-audio/*/transcribe'
+  // First request is sent to the actual default-off server, with no provider.
+  await asrButton.click()
+  await expectVisible(desktop.getByText('授权本段原声语音识别？',{exact:true}))
+  const disabledAsr=desktop.waitForResponse(r=>r.url().endsWith('/transcribe')&&r.request().method()==='POST')
+  await desktop.getByRole('button',{name:'同意并转写',exact:true}).click()
+  assert.equal((await disabledAsr).status(),503)
+  await expectVisible(desktop.getByText(/语音识别服务尚未启用/))
+  // Only the UI response is synthetic in this browser step. The real route and
+  // file bytes are tested separately in the root HTTP integration suite.
+  let releaseAsr,seenAsr
+  const gate=new Promise(resolve=>{releaseAsr=resolve})
+  const arrived=new Promise(resolve=>{seenAsr=resolve})
+  const rawAnswer=desktop.getByPlaceholder('尚未转写，可手动填写原话')
+  await rawAnswer.fill('手工原话（不可覆盖）')
+  await desktop.route(queryAsr,async route=>{
+    const body=route.request().postDataJSON()
+    assert.equal(body.consent,'interview-asr-v1')
+    assert.ok(Number.isSafeInteger(body.expectedAccountId)&&body.expectedAccountId>0)
+    assert.ok(Number.isSafeInteger(body.expectedFamilyId)&&body.expectedFamilyId>0)
+    const recordingId=new URL(route.request().url()).pathname.split('/').at(-2)
+    seenAsr()
+    await gate
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({success:true,data:{familyId:body.expectedFamilyId,accountId:body.expectedAccountId,mediaId:body.mediaId,recordingId,provider:'whisper',text:'合成转写候选',status:'candidate'}})})
+  },{times:1})
+  await asrButton.click()
+  await desktop.getByRole('button',{name:'同意并转写',exact:true}).click()
+  await Promise.race([arrived,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('ASR request did not arrive')),timeout);t.unref()})])
+  try{
+    await expectVisible(desktop.getByRole('button',{name:'识别中…',exact:true}))
+    assert.equal(await desktop.getByRole('button',{name:'结束采访，整理故事'}).isDisabled(),true)
+    assert.equal(await desktop.getByRole('button',{name:'采访历史',exact:true}).isDisabled(),true)
+    assert.equal(await desktop.getByRole('button',{name:'保存草稿并退出',exact:true}).isDisabled(),true)
+    assert.equal(await desktop.getByRole('button',{name:'移除草稿引用（原声保留）'}).isDisabled(),true)
+  }finally{releaseAsr()}
+  const candidate=desktop.getByLabel('机器转写候选')
+  await expectVisible(candidate)
+  assert.equal(await candidate.inputValue(),'合成转写候选')
+  assert.equal(await rawAnswer.inputValue(),'手工原话（不可覆盖）')
+  assert.equal(await desktop.getByRole('button',{name:'采用到空白回答'}).isDisabled(),true)
+  await desktop.reload({waitUntil:'domcontentloaded'})
+  await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
+  await expectVisible(candidate)
+  assert.equal(await candidate.inputValue(),'合成转写候选')
+  assert.equal(await rawAnswer.inputValue(),'手工原话（不可覆盖）')
+  await rawAnswer.fill('')
+  await desktop.getByRole('button',{name:'采用到空白回答'}).click()
+  assert.equal(await rawAnswer.inputValue(),'合成转写候选')
+  await capture(desktop,'w19-transcription-candidate')
+  record('W19 default-off real endpoint, synthetic candidate, pending guards, no overwrite, reload and explicit adoption')
   await desktop.getByPlaceholder('也可以打字回答').fill('合成采访：家庭故事验收')
   await desktop.getByRole('button',{name:'发送',exact:true}).click()
   await desktop.getByRole('button',{name:'结束采访，整理故事'}).click()
   await expectVisible(desktop.getByRole('heading',{name:'手动整理草稿（未调用 AI）'}))
   const title='W18 合成采访家庭故事'
   await desktop.getByLabel('故事标题').fill(title)
+  assert.ok((await desktop.locator('textarea').last().inputValue()).includes('合成转写候选'))
   const publish=desktop.getByRole('button',{name:'保存到家庭故事',exact:true})
   assert.equal(await publish.isDisabled(),true)
   await desktop.getByRole('checkbox',{name:'受访者已同意将本次完整采访分享给家庭成员'}).check()
@@ -292,6 +347,8 @@ try{
   assert.equal(replayResponse.status(),200)
   assert.deepEqual(replayResponse.request().postDataJSON(),originalPayload)
   assert.equal((await replayResponse.json()).replayed,true)
+  assert.ok(originalPayload.turns.some(t=>t.text==='合成转写候选'&&t.mediaId))
+  assert.ok(originalPayload.turns.every(t=>!Object.hasOwn(t,'asrCandidate')))
   await expectVisible(desktop.getByRole('heading',{name:'采访完成',exact:true}))
   await capture(desktop,'w18-interview-complete')
   await desktop.getByRole('button',{name:'完成并返回',exact:true}).click()
@@ -339,3 +396,4 @@ try{
   if(web?.server)await new Promise(resolve=>{web.server.closeAllConnections?.();web.server.close(resolve)})
   if(api)await api.close()
 }
+
