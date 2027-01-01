@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {createSnapshot,verifySnapshot} from '../scripts/w23-offline-backup.mjs'
 import {restoreSnapshot} from '../scripts/w23-offline-restore.mjs'
+import {generateBackupKey,sealSnapshot,restoreSealedSnapshot} from '../scripts/w23-encrypted-backup.mjs'
 const hash = b=>createHash('sha256').update(b).digest('hex')
 function fixture(t) {
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'yingqin-w23-')); t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}))
@@ -57,4 +58,53 @@ test('restore rejects tampering, nested target and absent confirmation',t=>{
  fs.writeFileSync(path.join(dest,'uploads','original.webm'),'tampered')
  assert.throws(()=>restoreSnapshot(dest,restored,{offlineConfirmed:true}),/original-media-mismatch/)
  assert.equal(fs.existsSync(restored),false)
+})
+
+test('encrypted snapshot round trip, hidden filenames, original bytes, old sessions revoked',t=>{
+ const {source,dest,tmp}=fixture(t),key=path.join(tmp,'key'),sealed=path.join(tmp,'sealed'),restored=path.join(tmp,'restored')
+ createSnapshot(source,dest,{offlineConfirmed:true})
+ generateBackupKey(key)
+ assert.equal(fs.statSync(key).size,32)
+ assert.throws(()=>generateBackupKey(key))
+ const before=fs.readFileSync(path.join(dest,'database.sqlite'))
+ assert.equal(sealSnapshot(dest,sealed,key,{offlineConfirmed:true}).files,4)
+ assert.deepEqual(fs.readdirSync(sealed).sort(),['00000000.enc','00000001.enc','00000002.enc','00000003.enc','manifest.enc'])
+ for(const n of fs.readdirSync(sealed)){
+  const bytes=fs.readFileSync(path.join(sealed,n))
+  assert.equal(bytes.includes(Buffer.from('synthetic audio')),false)
+  assert.equal(bytes.includes(Buffer.from('original.webm')),false)
+  assert.equal(bytes.includes(Buffer.from('SQLite format 3')),false)
+ }
+ const result=restoreSealedSnapshot(sealed,restored,key,{offlineConfirmed:true})
+ assert.equal(result.revokedSessions,1);assert.equal(verifySnapshot(restored).files,4)
+ assert.deepEqual(fs.readFileSync(path.join(restored,'uploads','original.webm')),fs.readFileSync(path.join(source,'uploads','original.webm')))
+ assert.deepEqual(fs.readFileSync(path.join(dest,'database.sqlite')),before)
+ assert.throws(()=>restoreSealedSnapshot(sealed,restored,key,{offlineConfirmed:true}),/destination-exists/)
+ assert.equal(fs.readdirSync(tmp).some(n=>n.startsWith('.yingqin-unseal-')),false)
+})
+test('wrong key, swapped or tampered ciphertext, extra file, absent confirmation fail before restore output',t=>{
+ const {source,dest,tmp}=fixture(t),key=path.join(tmp,'key'),wrong=path.join(tmp,'wrong'),sealed=path.join(tmp,'sealed'),restored=path.join(tmp,'restored')
+ createSnapshot(source,dest,{offlineConfirmed:true});generateBackupKey(key);generateBackupKey(wrong)
+ assert.throws(()=>sealSnapshot(dest,sealed,key),/offline-confirmation/)
+ sealSnapshot(dest,sealed,key,{offlineConfirmed:true})
+ const run=k=>restoreSealedSnapshot(sealed,restored,k,{offlineConfirmed:true})
+ assert.throws(()=>run(wrong));assert.equal(fs.existsSync(restored),false)
+ const a=path.join(sealed,'00000000.enc'),b=path.join(sealed,'00000001.enc'),original=fs.readFileSync(a),other=fs.readFileSync(b)
+ fs.writeFileSync(a,other);fs.writeFileSync(b,original)
+ assert.throws(()=>run(key));assert.equal(fs.existsSync(restored),false)
+ fs.writeFileSync(a,original);fs.writeFileSync(b,other)
+ const bad=Buffer.from(original);bad[bad.length-1]^=1;fs.writeFileSync(a,bad)
+ assert.throws(()=>run(key));assert.equal(fs.existsSync(restored),false)
+ fs.writeFileSync(a,original);fs.writeFileSync(path.join(sealed,'extra'),'bad')
+ assert.throws(()=>run(key),/encrypted-inventory-mismatch/);assert.equal(fs.existsSync(restored),false)
+ assert.equal(fs.readdirSync(tmp).some(n=>n.startsWith('.yingqin-unseal-')),false)
+})
+test('encrypted backup key cannot be kept inside plaintext snapshot; nested target and overwrite rejected',t=>{
+ const {source,dest,tmp}=fixture(t),key=path.join(tmp,'key'),sealed=path.join(tmp,'sealed')
+ createSnapshot(source,dest,{offlineConfirmed:true});generateBackupKey(key)
+ assert.throws(()=>sealSnapshot(dest,path.join(dest,'nested'),key,{offlineConfirmed:true}),/destination-inside-source/)
+ const inside=path.join(dest,'key');generateBackupKey(inside)
+ assert.throws(()=>sealSnapshot(dest,sealed,inside,{offlineConfirmed:true}),/key-must-be-separate/)
+ fs.unlinkSync(inside);sealSnapshot(dest,sealed,key,{offlineConfirmed:true})
+ assert.throws(()=>sealSnapshot(dest,sealed,key,{offlineConfirmed:true}),/destination-exists/)
 })
