@@ -266,12 +266,14 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   if(rows.at(-1)?.role!=='response')return null
   return {topic:topic.value.slice(0,200),turns:rows.slice(-12)}
  }
+ let followEpoch=0
+ function invalidateFollowup(){followEpoch++;followBusy.value=false;followError.value=''}
  function requestFollowup(){
   if(!real||disposed||staleDraftScope()||step.value!=='talk'||recordingActive.value||asrBusy.value||busy.value||followBusy.value||draftText.value.trim())return
   const context=followContext()
   if(!context)return store.say('请先记录并核对一条家人回答，再生成追问')
-  const fingerprint=JSON.stringify(context),draftFingerprint=JSON.stringify(turns.value)
-  const current=()=>!disposed&&!staleDraftScope()&&step.value==='talk'&&!recordingActive.value&&!draftText.value.trim()&&JSON.stringify(followContext())===fingerprint&&JSON.stringify(turns.value)===draftFingerprint
+  const epoch=followEpoch,fingerprint=JSON.stringify(context),draftFingerprint=JSON.stringify(turns.value)
+  const current=()=>epoch===followEpoch&&!busy.value&&!disposed&&!staleDraftScope()&&step.value==='talk'&&!recordingActive.value&&!draftText.value.trim()&&JSON.stringify(followContext())===fingerprint&&JSON.stringify(turns.value)===draftFingerprint
   store.ask({title:'授权 AI 生成下一道问题？',body:'确认受访者同意将当前主题和最近最多12条已填写问答（每条前1000字）发给服务器配置的语言模型服务（可能由第三方运营）。不发送原声文件、照片或人物档案。请勿提交不愿对外处理的私人文字。模型可能误解方言，生成问题仅供参考。',ok:'同意并生成追问',onOk:async()=>{
    if(!current()||followBusy.value||asrBusy.value||busy.value)return
    followBusy.value=true;followError.value=''
@@ -282,7 +284,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
     turns.value.push({who:'ai',text:result.text,questionSource:'ai-suggested'})
     if(!persistDraft())store.say('AI 问题已生成，但草稿保存未确认，请重试')
    }catch(e){if(current())followError.value=e?.message||'AI 追问失败，可继续预设问题'}
-   finally{if(!disposed)followBusy.value=false}
+   finally{if(!disposed&&epoch===followEpoch)followBusy.value=false}
   }})
  }
  async function playTurn(i){
@@ -317,7 +319,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   t.text=t.asrCandidate
   if(!persistDraft())store.say('文字已填入，草稿保存失败，请重试')
  }
- function finish(){if(asrBusy.value)return store.say('请等待本段语音转写完成');if(real&&draftText.value.trim())return store.say('还有未发送的回答，请先发送后再结束采访');if(recordingActive.value)return store.say('请先保存或放弃当前原声');if(busy.value)return;cancelRec();busy.value=true;organizeError.value=''
+ function finish(){if(asrBusy.value)return store.say('请等待本段语音转写完成');if(real&&draftText.value.trim())return store.say('还有未发送的回答，请先发送后再结束采访');if(recordingActive.value)return store.say('请先保存或放弃当前原声');if(busy.value)return;invalidateFollowup();cancelRec();busy.value=true;organizeError.value=''
   organizeTimer=setTimeout(()=>{if(disposed||staleDraftScope())return;busy.value=false
    if(failSim.value&&!failedOnce.value){failedOnce.value=true;organizeError.value='整理失败（模拟）：网络中断，草稿已保留在本机。可以重试，内容不会丢失。';step.value='organize';if(!persistDraft())store.say('草稿保存失败，已保留当前编辑内容，请重试');return}
    orgTitle.value=`${member.value.name}讲${topic.value}`
@@ -362,7 +364,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
  // ---- 采访生命周期：退出机制 ----
  const hasContent=()=>turns.value.length>0||!!orgTitle.value||!!orgBody.value||!!draftText.value.trim()||!!publication.value
  let leaveBypass=false
- function exitToAi(){leaveBypass=true;router.push('/ai')}
+ function exitToAi(){invalidateFollowup();leaveBypass=true;router.push('/ai')}
  // 录音中请求退出：只暂停并保存录音进度（不调用 cancelRec 丢弃当前录音），保存失败则留在编辑页
  function saveDraftAndLeave(to){
   if(asrBusy.value)return store.say('请等待本段语音转写完成')
@@ -396,7 +398,7 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
    store.ask({title:'采访还没结束',body:(recState.value!=='idle'?'正在录音中。':'正在整理中。')+'离开前先保存草稿，内容不会丢失；也可以留下来继续采访。',ok:'保存草稿并退出',onOk:()=>{
     if(recState.value==='recording')pauseRec()
     if(!persistDraft()){store.say('草稿保存失败：已保留当前编辑内容，请重试');return}
-    leaveBypass=true;router.push(to.fullPath)}})
+    invalidateFollowup();leaveBypass=true;router.push(to.fullPath)}})
    return false}
   if(hasContent()&&!persistDraft()){store.say('草稿保存失败：已保留当前编辑内容，请重试');return false}
   return true})

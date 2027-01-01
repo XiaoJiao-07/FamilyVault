@@ -46,10 +46,23 @@ async function newPage(name,options){
   page.on('pageerror',error=>errors.push({context:name,message:error.message}))
   return page
 }
+let navigationId=0
 async function open(page,route='/'){
-  await page.goto(web.base+'/?w14=real#'+route)
-  await page.reload({waitUntil:'domcontentloaded'})
+  // A new query forces a single document load, without aborting an in-flight hash navigation.
+  await page.goto(web.base+'/?visit='+(++navigationId)+'&w14=real#'+route,{waitUntil:'domcontentloaded'})
   await expectVisible(page.locator('.demo-banner').filter({hasText:'真实模式'}))
+}
+// Wait for the SPA and its asynchronous draft lease before exercising a cold reload.
+async function checkInterviewReload(page,label,ready){
+  const banner=page.locator('.demo-banner').filter({hasText:'真实模式'})
+  stage='W20 '+label+' initial navigation'
+  await page.goto(web.base+'/?w14=real#/ai/interview')
+  await expectVisible(banner)
+  await expectVisible(ready)
+  stage='W20 '+label+' reload'
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expectVisible(banner)
+  await expectVisible(ready)
 }
 async function login(page,account){
   await page.goto(web.base+'/#/login')
@@ -363,7 +376,7 @@ try{
   const duplicate=await ownerContext.newPage()
   duplicate.setDefaultTimeout(timeout);duplicate.on('pageerror',e=>errors.push({context:'duplicate',message:e.message}))
   stage='W20 duplicate login'
-  await login(duplicate,owner);stage='W20 duplicate open';await open(duplicate,'/ai/interview')
+  await login(duplicate,owner);stage='W20 duplicate open';await checkInterviewReload(duplicate,'duplicate',duplicate.getByText(/正在其他标签页采访/))
   await expectVisible(duplicate.getByText(/正在其他标签页采访/))
   assert.equal(await duplicate.getByRole('button',{name:'开始采访',exact:true}).count(),0)
   await duplicate.close()
@@ -371,7 +384,7 @@ try{
   const sharedDevice=await ownerContext.newPage()
   sharedDevice.setDefaultTimeout(timeout);sharedDevice.on('pageerror',e=>errors.push({context:'shared-device',message:e.message}))
   stage='W20 shared device login'
-  await login(sharedDevice,member);stage='W20 shared device open';await open(sharedDevice,'/ai/interview')
+  await login(sharedDevice,member);stage='W20 shared device open';await checkInterviewReload(sharedDevice,'shared device',sharedDevice.getByRole('button',{name:'开始采访',exact:true}))
   await expectVisible(sharedDevice.getByRole('button',{name:'开始采访',exact:true}))
   assert.equal(await sharedDevice.getByRole('button',{name:'恢复草稿',exact:true}).count(),0)
   await sharedDevice.close()
@@ -380,18 +393,35 @@ try{
     desktop=await ownerContext.newPage()
     desktop.setDefaultTimeout(timeout);desktop.on('pageerror',e=>errors.push({context:'owner-reopened',message:e.message}))
     stage='W20 owner relogin'
-    await login(desktop,owner);stage='W20 owner reopen';await open(desktop,'/ai/interview')
+    await login(desktop,owner);await checkInterviewReload(desktop,'owner',desktop.getByRole('button',{name:'恢复草稿',exact:true}))
   }
   await reopenOwnerTab()
   await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
   assert.equal(await desktop.getByPlaceholder('也可以打字回答').inputValue(),'容量失败时仍保留的编辑')
   assert.equal(await desktop.getByPlaceholder('尚未转写，可手动填写原话').inputValue(),'合成转写候选')
   assert.equal(await desktop.getByLabel('机器转写候选').inputValue(),'合成转写候选')
+  await expectVisible(desktop.getByText('AI 生成提问',{exact:true}))
   await capture(desktop,'w20-device-draft-recovered')
   record('W20 opt-in, quota failure blocks exit, retry, cross-tab exclusion, same-profile account isolation, close/relogin text recovery')
   await desktop.getByPlaceholder('也可以打字回答').fill('合成采访：家庭故事验收')
   await desktop.getByRole('button',{name:'发送',exact:true}).click()
+  stage='W24 late followup during finish'
+  let releaseLate,signalLate
+  const lateGate=new Promise(resolve=>{releaseLate=resolve})
+  const lateSeen=new Promise(resolve=>{signalLate=resolve})
+  await desktop.route('**/api/yingqin/interviews/followup',async route=>{
+    const b=route.request().postDataJSON()
+    signalLate()
+    await lateGate
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({success:true,data:{familyId:b.expectedFamilyId,accountId:b.expectedAccountId,text:'迟到的追问？',provider:'doubao',status:'generated'}})})
+  },{times:1})
+  await desktop.getByRole('button',{name:'AI 智能追问',exact:true}).click()
+  await desktop.getByRole('button',{name:'同意并生成追问',exact:true}).click()
+  await Promise.race([lateSeen,desktop.waitForTimeout(5000).then(()=>{throw Error('followup request missing')})])
+  const lateResponse=desktop.waitForResponse(r=>r.url().endsWith('/interviews/followup')&&r.request().method()==='POST')
   await desktop.getByRole('button',{name:'结束采访，整理故事'}).click()
+  releaseLate()
+  assert.equal((await lateResponse).status(),200)
   await expectVisible(desktop.getByRole('heading',{name:'手动整理草稿（正文未调用 AI）'}))
   const title='W18 合成采访家庭故事'
   await desktop.getByLabel('故事标题').fill(title)
@@ -423,6 +453,9 @@ try{
   assert.deepEqual(replayResponse.request().postDataJSON(),originalPayload)
   assert.equal((await replayResponse.json()).replayed,true)
   assert.ok(originalPayload.turns.some(t=>t.text==='合成转写候选'&&t.mediaId))
+  assert.ok(!originalPayload.turns.some(t=>t.text==='迟到的追问？'))
+  assert.ok(originalPayload.turns.some(t=>t.text==='您还记得那天的天气吗？'))
+  record('W24 restored AI question retained, late reply excluded after finish')
   assert.ok(originalPayload.turns.every(t=>!Object.hasOwn(t,'asrCandidate')))
   await expectVisible(desktop.getByRole('heading',{name:'采访完成',exact:true}))
   assert.equal(await desktop.evaluate(k=>localStorage.getItem(k),draftKey),null)
