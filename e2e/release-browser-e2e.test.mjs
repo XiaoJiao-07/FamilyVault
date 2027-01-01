@@ -202,7 +202,7 @@ async function addHeirloomUI(page, title, content) {
 }
 
 async function spaNavigateToAbout(page) {
-  // 从业务页回到首页再点击「关于 FamilyVault」，保持 SPA 内存实例与待同步任务不丢失
+  // 从业务页回到首页再点击「关于映亲」，保持 SPA 内存实例与待同步任务不丢失
   if (!page.url().endsWith('/')) {
     const left = page.locator('.van-nav-bar__left').first()
     if (await left.count()) {
@@ -212,7 +212,7 @@ async function spaNavigateToAbout(page) {
     }
   }
   await page.waitForURL(url => url.pathname === '/', { timeout: 10000 })
-  await page.getByText('关于 FamilyVault', { exact: true }).click()
+  await page.getByText('关于映亲', { exact: true }).click()
   await page.waitForURL(url => url.pathname === '/about', { timeout: 10000 })
   await page.locator('.family-name').waitFor({ state: 'visible', timeout: 10000 })
   await page.waitForFunction(() => Boolean(document.querySelector('.family-name')?.textContent?.trim()))
