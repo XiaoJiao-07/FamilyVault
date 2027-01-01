@@ -1,6 +1,9 @@
 // W14 真实多账号整合验证：真实注册/加入家庭/人物关系/动态称谓/私人称呼/会话与隔离
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
 import { createServer } from 'node:http'
 import { startRealServer, makeUsername, PNG } from './helpers/real-server.mjs'
 import { createRealApiAdapter } from '../yingqin-app/src/services/realApi.js'
@@ -477,3 +480,61 @@ test('W16/W18 real interview original and family publication',async t=>{
   await owner.api.logout();await member.api.logout();await outside.api.logout()
 })
 
+
+
+test('W22B real family media backup: verified bytes, owner and scope checks, no cross-family or simulated success', async () => {
+  const newClient=async prefix=>{
+    const api=createRealApiAdapter({baseUrl:base})
+    await api.selfRegister({username:makeUsername(prefix),displayName:prefix,password:'W22-Backup-Pass123!',familyName:prefix+'测试家庭'})
+    const snapshot=await api.bootstrap()
+    return {api,snapshot,fid:Number(snapshot.identity.family.id),uid:Number(snapshot.identity.account.id)}
+  }
+  const owner=await newClient('w22owner')
+  const member=await newClient('w22member')
+  const outsider=await newClient('w22other')
+  await member.api.switchFamily({code:owner.snapshot.family.inviteCode,confirmArchive:true})
+  const joined=await member.api.bootstrap()
+  assert.equal(Number(joined.identity.family.id),owner.fid)
+  const body={expectedFamilyId:owner.fid,expectedAccountId:owner.uid,confirmation:'server-media-backup-v1'}
+  const post=(token,b)=>req('/api/upload/family-media-backup',{method:'POST',token,body:b})
+  assert.equal((await post(null,body)).status,401)
+  assert.equal((await post(owner.api.getToken(),{})).status,400)
+  assert.equal((await post(owner.api.getToken(),{...body,confirmation:'no'})).status,400)
+  assert.equal((await post(owner.api.getToken(),{...body,expectedAccountId:member.uid})).status,409)
+  assert.equal((await post(owner.api.getToken(),{...body,expectedFamilyId:outsider.fid})).status,409)
+  assert.equal((await post(member.api.getToken(),{...body,expectedAccountId:member.uid})).status,403)
+  assert.equal((await post(outsider.api.getToken(),{...body,expectedAccountId:outsider.uid})).status,409)
+  await assert.rejects(outsider.api.backupFamilyMedia(owner.fid),{code:'stale-scope'})
+  assert.equal((await owner.api.backupFamilyMedia(owner.fid)).total,0)
+  const a=await owner.api.uploadSharedImage(owner.fid,new File([PNG],'w22-owner.png',{type:'image/png'}))
+  const b=await outsider.api.uploadSharedImage(outsider.fid,new File([PNG],'w22-other.png',{type:'image/png'}))
+  const pcm=Buffer.alloc(1600),header=Buffer.alloc(44)
+  header.write('RIFF',0);header.writeUInt32LE(36+pcm.length,4);header.write('WAVEfmt ',8)
+  header.writeUInt32LE(16,16);header.writeUInt16LE(1,20);header.writeUInt16LE(1,22)
+  header.writeUInt32LE(8000,24);header.writeUInt32LE(16000,28);header.writeUInt16LE(2,32);header.writeUInt16LE(16,34)
+  header.write('data',36);header.writeUInt32LE(pcm.length,40)
+  const wav=Buffer.concat([header,pcm]),recordingId=crypto.randomUUID()
+  const recorded=await owner.api.saveInterviewAudio(owner.fid,new File([wav],'yingqin-interview-'+recordingId+'.wav',{type:'audio/wav'}),recordingId,{consent:true})
+  const audioArchive=path.join(ctx.backupDir,String(owner.fid),crypto.createHash('sha256').update(wav).digest('hex'),recorded.filename)
+  const sha=crypto.createHash('sha256').update(PNG).digest('hex')
+  const archive=path.join(ctx.backupDir,String(owner.fid),sha,a.filename)
+  const otherArchive=path.join(ctx.backupDir,String(outsider.fid),sha,b.filename)
+  const source=path.join(ctx.uploadDir,a.filename)
+  assert.equal(fs.existsSync(archive),false)
+  const first=await owner.api.backupFamilyMedia(owner.fid)
+  assert.equal(first.total,2);assert.equal(first.backedUp,2);assert.equal(first.verified,2);assert.equal(first.failed,0)
+  assert.deepEqual(fs.readFileSync(audioArchive),wav)
+  assert.deepEqual(fs.readFileSync(archive),PNG)
+  assert.deepEqual(fs.readFileSync(source),PNG)
+  assert.equal(fs.existsSync(otherArchive),false)
+  const response=await post(owner.api.getToken(),body)
+  assert.equal(response.status,200)
+  assert.deepEqual(Object.keys(response.body.data).sort(),['accountId','checkedAt','familyId','summary'])
+  assert.equal(response.body.data.summary.alreadyPresent,2)
+  fs.writeFileSync(source,Buffer.from('synthetic corrupted source'))
+  try {
+    await assert.rejects(owner.api.backupFamilyMedia(owner.fid),{reason:'media-backup-failed'})
+    assert.deepEqual(fs.readFileSync(archive),PNG)
+    assert.deepEqual(fs.readFileSync(source),Buffer.from('synthetic corrupted source'))
+  } finally { fs.writeFileSync(source,PNG) }
+})

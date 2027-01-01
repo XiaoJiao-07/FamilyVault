@@ -849,6 +849,24 @@ export function createRealApiAdapter({
     return data
   }
 
+  // W22B: the server verifies all bytes; an HTTP error cannot become success.
+  async function backupFamilyMedia(familyId, { expectedAccountId = state.identity?.account?.id } = {}) {
+    const scope = expectedInterviewScope(familyId, expectedAccountId)
+    const payload = await request('/api/upload/family-media-backup', {
+      method: 'POST', body: { ...scope, confirmation: 'server-media-backup-v1' }
+    })
+    const data = assertAlbumFamily(payload.data, scope.expectedFamilyId)
+    if (Number(data.accountId) !== scope.expectedAccountId) throw staleScopeError('备份响应账号不一致')
+    const summary = data.summary
+    const fields = ['total', 'backedUp', 'alreadyPresent', 'verified', 'failed']
+    if (!summary || !fields.every(key => Number.isSafeInteger(summary[key]) && summary[key] >= 0) ||
+        summary.failed !== 0 || summary.verified !== summary.total ||
+        summary.backedUp + summary.alreadyPresent !== summary.total ||
+        typeof data.checkedAt !== 'string' || !Number.isFinite(Date.parse(data.checkedAt)))
+      throw new RealApiError('未收到完整备份成功凭据', { status: 502, reason: 'invalid-backup-response' })
+    return { checkedAt: data.checkedAt, ...Object.fromEntries(fields.map(key => [key, summary[key]])) }
+  }
+
   // Sign only the requested persisted reference; the server enforces family membership.
   async function signInterviewMedia(familyId,filename,{expectedAccountId=state.identity?.account?.id}={}){
     expectedInterviewScope(familyId,expectedAccountId)
@@ -1001,6 +1019,7 @@ export function createRealApiAdapter({
     signInterviewMedia,
     listInterviewAudio,
     transcribeInterviewAudio,
+    backupFamilyMedia,
     recoverSharedImage,
     attachSharedImage,
     setSharedAlbumCover,

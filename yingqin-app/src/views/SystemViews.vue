@@ -1,5 +1,5 @@
 <script>
-import { ref, computed, h, onMounted } from 'vue'; import { useRoute, useRouter } from 'vue-router'
+import { ref, computed, h, onMounted, onUnmounted } from 'vue'; import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'; import BrandMark from '../components/BrandMark.vue'
 import SafeImg from '../components/SafeImg.vue'; import PhotoViewer from '../components/PhotoViewer.vue'
 import { useStore, nid } from '../store.js'
@@ -164,6 +164,31 @@ export const SettingsView={setup(){const store=useStore(),router=useRouter(),rou
  const devices=ref(store.devices&&store.devices.length?store.devices:[{id:'d1',name:'本机浏览器',last:'刚刚',current:true}])
  const fbForm=ref({type:'功能建议',title:'',contact:'',body:''}),fbMsg=ref('')
  const delStep=ref(0),delText=ref(''),delCheck=ref(false),importMsg=ref('')
+ const backupBusy=ref(false),backupReport=ref(null),backupError=ref('')
+ let settingsActive=true
+ onUnmounted(()=>{settingsActive=false})
+ function confirmMediaBackup(){
+  if(store.mode!=='real'||store.user.familyRole!=='owner'||!store.draftScope||backupBusy.value)return
+  const scope=store.draftScope
+  store.ask({title:'备份家庭原始媒体？',body:'将在当前服务器生成或校验照片、视频和录音的备份副本，不删除原文件。不包含数据库、未上传草稿或离线副本。',ok:'开始备份',onOk:async()=>{
+    if(!settingsActive||store.mode!=='real'||store.draftScope!==scope||store.user.familyRole!=='owner'||backupBusy.value)return
+    backupBusy.value=true;backupReport.value=null;backupError.value=''
+    try{const result=await store.backupFamilyMedia(scope)
+      if(settingsActive&&store.draftScope===scope)backupReport.value=result
+    }catch(error){if(settingsActive&&store.draftScope===scope)backupError.value=error?.message||'备份未完成，请重试'}
+    finally{if(settingsActive&&store.draftScope===scope)backupBusy.value=false}
+  }})
+ }
+ function realBackupPanel(){const report=backupReport.value
+   return [h('h3','原始媒体备份'),note('仅将本家庭已登记的原始媒体复制到当前服务器备份目录，并校验文件内容。并非异地备份，也不是整套家庭数据导出。'),
+    store.user.familyRole==='owner'?h('button',{class:'btn',disabled:backupBusy.value,onClick:confirmMediaBackup},backupBusy.value?'正在校验备份…':'备份原始媒体'):note('仅家庭创建者可以发起此备份。'),
+    backupError.value?h('p',{class:'sub',role:'alert'},backupError.value):null,
+    report&&store.user.familyRole==='owner'?h('div',{class:'card',role:'status',style:'margin-top:14px'},[
+      h('b',report.total?'本次已校验 '+report.verified+' 个媒体文件':'本次没有已登记的媒体文件'),
+      note('新备份 '+report.backedUp+' 个 · 已有备份 '+report.alreadyPresent+' 个'),
+      note('完成时间：'+new Date(report.checkedAt).toLocaleString())]):null,
+    note('完整家庭数据导出与恢复还未开放。超过 100 个文件或 128 MB 的家庭，请由服务器管理员执行备份。')]
+ }
  const usageKB=computed(()=>{try{return Math.round(JSON.stringify(store.$state).length/1024)}catch(e){return 0}})
  const pwdStrength=computed(()=>{const p=pwd.value.next;let s=0
   if(p.length>=8)s++;if(p.length>=12)s++;if(/[a-z]/.test(p)&&/[A-Z]/.test(p))s++;if(/\d/.test(p))s++;if(/[^A-Za-z0-9]/.test(p))s++;return s})
@@ -191,11 +216,11 @@ export const SettingsView={setup(){const store=useStore(),router=useRouter(),rou
   if(pwd.value.next!==pwd.value.confirm){pwdMsg.value='两次输入的新密码不一致。';return}
   pwd.value={cur:'',next:'',confirm:''};pwdMsg.value='密码修改成功（模拟）：未持久化保存任何密码，正式版走现有认证系统。';store.say('密码已修改（模拟）')}
  function saveDevices(){store.devices=devices.value;store.save()}
- function downloadJSON(name){const data={exportedAt:new Date().toISOString(),app:'Yingqin 映亲体验模式',state:JSON.parse(JSON.stringify(store.$state))}
+ function downloadJSON(name){if(store.mode==='real')return;const data={exportedAt:new Date().toISOString(),app:'Yingqin 映亲体验模式',state:JSON.parse(JSON.stringify(store.$state))}
   delete data.state.toast;delete data.state.modal
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
   const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);store.say('已开始下载 '+name)}
- function onImport(e){const f=e.target.files?.[0];if(!f)return
+ function onImport(e){if(store.mode==='real')return;const f=e.target.files?.[0];if(!f)return
   const r=new FileReader();r.onload=()=>{try{const parsed=JSON.parse(r.result);const s=parsed.state||parsed
     const need=['members','photos','stories','settings','user','family']
     const bad=need.filter(k=>!(k in s)||(['members','photos','stories'].includes(k)&&!Array.isArray(s[k])))
@@ -204,7 +229,7 @@ export const SettingsView={setup(){const store=useStore(),router=useRouter(),rou
      onOk:()=>{Object.assign(store.$state,s,{toast:'',modal:null});ensureSettings(store);store.save();importMsg.value='恢复成功，数据已更新。';store.say('数据恢复成功')}})
    }catch(err){importMsg.value='导入失败：不是有效的 JSON 文件。当前数据未改动。'}}
   r.readAsText(f);e.target.value=''}
- function clearData(){store.ask({title:'清除体验数据？',body:'将清除本机体验数据与本地图片缓存，并恢复为初始虚构家庭。此操作只影响体验模式。',ok:'清除',
+ function clearData(){if(store.mode==='real')return;store.ask({title:'清除体验数据？',body:'将清除本机体验数据与本地图片缓存，并恢复为初始虚构家庭。此操作只影响体验模式。',ok:'清除',
   onOk:async()=>{if(store.clearDemoData)await store.clearDemoData();else store.resetDemo();ensureSettings(store);store.say('体验数据已清除')}})}
  function submitFeedback(){if(!fbForm.value.title.trim()||!fbForm.value.body.trim()){fbMsg.value='请填写标题和详细描述。';return}
   store.feedback=[{id:nid('fb'),...fbForm.value,at:new Date().toISOString().slice(0,16).replace('T',' '),status:'已记录（模拟）'},...(store.feedback||[])]
@@ -250,7 +275,7 @@ export const SettingsView={setup(){const store=useStore(),router=useRouter(),rou
    field('默认可见范围',sel(store.settings.visibility,v=>{store.settings.visibility=v;saveSettings()},[['family','全家可见'],['admins','仅管理员'],['self','仅自己']])),
    note('应用存在必要的本地草稿、数据缓存与录音暂存机制（正式版按账号与家庭隔离）。体验模式数据只保存在本机浏览器。端到端加密尚未实现，不作承诺。我们不出售家庭数据。'),
    h('button',{class:'btn ghost',onClick:()=>router.push('/about')},'查看隐私说明')]
-  case 'media':return[h('h3','照片与视频'),
+  case 'media':return store.mode==='real'?[h('h3','照片与视频'),note('已上传的原始媒体由服务器保存。备份请前往存储与同步。'),h('button',{class:'btn soft',onClick:()=>tab.value='storage'},'存储与同步')]:[h('h3','照片与视频'),
    field('上传质量',sel(store.settings.quality,v=>{store.settings.quality=v;saveSettings()},
     [['原图优先','原图优先（占用空间大）'],['高清','高清（推荐）'],['省流量','省流量（压缩上传）']])),
    sw(()=>store.settings.autoBackup,v=>store.settings.autoBackup=v,'自动备份','新照片自动备份到家庭空间（模拟开关）'),
@@ -278,14 +303,14 @@ export const SettingsView={setup(){const store=useStore(),router=useRouter(),rou
    field('界面语言',sel(store.settings.lang,v=>{store.settings.lang=v;saveSettings();if(v==='en')store.say('English UI is planned; demo stays in Chinese for now')},
     [['zh','简体中文'],['en','English（规划中）']])),
    note('当前选择会被保存。')]
-  case 'storage':return[h('h3','存储与同步'),
+  case 'storage':return store.mode==='real'?[h('h3','存储与同步'),...realBackupPanel()]:[h('h3','存储与同步'),
    h('p',{class:'sub'},`体验数据约 ${usageKB.value} KB（本机浏览器估算）。照片 ${store.photos.length} 张 · 故事 ${store.stories.length} 篇 · 档案 ${store.archives.length} 件 · 回收站 ${store.trash.length} 项。`),
    h('div',{class:'progress'},[h('i',{style:'width:'+Math.min(95,Math.max(4,usageKB.value/10))+'%'})]),
    sw(()=>store.settings.autoBackup,v=>store.settings.autoBackup=v,'自动同步/备份','体验模式仅保存开关状态'),
    h('div',{class:'row',style:'margin-top:14px;flex-wrap:wrap'},[
     h('button',{class:'btn ghost',onClick:()=>store.ask({title:'重置体验数据？',body:'恢复为初始虚构家庭，当前修改会丢失。',ok:'重置',onOk:()=>{store.resetDemo();ensureSettings(store)}})},'重置体验数据'),
     h('button',{class:'btn danger',onClick:clearData},'清除体验数据')])]
-  case 'data':return[h('h3','数据管理'),
+  case 'data':return store.mode==='real'?[h('h3','数据管理'),note('真实家庭数据不能使用体验模式 JSON 导入、导出或注销。完整数据导出、恢复与账户删除将在验证后开放。'),h('button',{class:'btn soft',onClick:()=>tab.value='storage'},'前往原始媒体备份')]:[h('h3','数据管理'),
    note('导出/备份会下载 JSON 文件；恢复时导入该文件并校验字段，确认后才覆盖。注销为模拟流程，不操作真实账户。'),
    h('div',{class:'row',style:'flex-wrap:wrap'},[
     h('button',{class:'btn soft',onClick:()=>downloadJSON('yingqin-export-'+new Date().toISOString().slice(0,10)+'.json')},'导出我的数据'),
