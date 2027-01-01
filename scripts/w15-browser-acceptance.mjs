@@ -326,6 +326,7 @@ try{
   await desktop.route('**/api/yingqin/interviews/followup',async route=>{
     const b=route.request().postDataJSON()
     assert.equal(b.consent,'interview-followup-v1')
+    assert.ok(!b.turns.some(t=>t.text.includes('我们聊聊「')),'automatic member greeting excluded')
     assert.equal(b.turns.at(-1).text,'合成转写候选')
     assert.ok(b.turns.every(t=>Object.keys(t).sort().join(',')==='role,text'))
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({success:true,data:{familyId:b.expectedFamilyId,accountId:b.expectedAccountId,text:'您还记得那天的天气吗？',provider:'doubao',status:'generated'}})})
@@ -361,14 +362,16 @@ try{
   // Same browser profile, distinct tab authenticated as the same account.
   const duplicate=await ownerContext.newPage()
   duplicate.setDefaultTimeout(timeout);duplicate.on('pageerror',e=>errors.push({context:'duplicate',message:e.message}))
-  await login(duplicate,owner);await open(duplicate,'/ai/interview')
+  stage='W20 duplicate login'
+  await login(duplicate,owner);stage='W20 duplicate open';await open(duplicate,'/ai/interview')
   await expectVisible(duplicate.getByText(/正在其他标签页采访/))
   assert.equal(await duplicate.getByRole('button',{name:'开始采访',exact:true}).count(),0)
   await duplicate.close()
   // Distinct authenticated account in the same storage profile must not restore owner content.
   const sharedDevice=await ownerContext.newPage()
   sharedDevice.setDefaultTimeout(timeout);sharedDevice.on('pageerror',e=>errors.push({context:'shared-device',message:e.message}))
-  await login(sharedDevice,member);await open(sharedDevice,'/ai/interview')
+  stage='W20 shared device login'
+  await login(sharedDevice,member);stage='W20 shared device open';await open(sharedDevice,'/ai/interview')
   await expectVisible(sharedDevice.getByRole('button',{name:'开始采访',exact:true}))
   assert.equal(await sharedDevice.getByRole('button',{name:'恢复草稿',exact:true}).count(),0)
   await sharedDevice.close()
@@ -376,7 +379,8 @@ try{
     await desktop.close() // actual tab closed; sessionStorage is not shared with the next tab
     desktop=await ownerContext.newPage()
     desktop.setDefaultTimeout(timeout);desktop.on('pageerror',e=>errors.push({context:'owner-reopened',message:e.message}))
-    await login(desktop,owner);await open(desktop,'/ai/interview')
+    stage='W20 owner relogin'
+    await login(desktop,owner);stage='W20 owner reopen';await open(desktop,'/ai/interview')
   }
   await reopenOwnerTab()
   await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
