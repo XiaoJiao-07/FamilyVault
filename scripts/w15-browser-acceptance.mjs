@@ -85,7 +85,7 @@ try{
   stage='isolated fixtures'
   const owner=await api.register('w15owner'),member=await api.register('w15member'),foreign=await api.register('w15foreign')
   await join(member,owner)
-  const desktop=await newPage('owner-desktop',{viewport:{width:1440,height:900}})
+  let desktop=await newPage('owner-desktop',{viewport:{width:1440,height:900}})
   const mobile=await newPage('member-mobile',{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1})
   const outside=await newPage('foreign',{viewport:{width:1280,height:800}})
   stage='desktop login and album creation'
@@ -314,6 +314,56 @@ try{
   assert.equal(await rawAnswer.inputValue(),'合成转写候选')
   await capture(desktop,'w19-transcription-candidate')
   record('W19 default-off real endpoint, synthetic candidate, pending guards, no overwrite, reload and explicit adoption')
+  stage='W20 device draft opt-in and cross-tab/relogin'
+  assert.equal(await desktop.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('yingqin-real-device-interview-v1:')).length),0)
+  await desktop.getByRole('button',{name:'在此设备保留草稿',exact:true}).click()
+  await desktop.getByRole('button',{name:'同意在此设备保留',exact:true}).click()
+  await expectVisible(desktop.getByText('此设备保留采访草稿 · 未加密、未上传云端',{exact:true}))
+  const draftKey=await desktop.evaluate(()=>Object.keys(localStorage).find(k=>k.startsWith('yingqin-real-device-interview-v1:')))
+  assert.ok(draftKey)
+  const beforeFailure=await desktop.evaluate(k=>localStorage.getItem(k),draftKey)
+  // Inject quota failure only into the durable key; the older persisted content must remain.
+  await desktop.evaluate(()=>{
+    const original=Storage.prototype.setItem
+    window.w20RestoreWrite=()=>{Storage.prototype.setItem=original}
+    Storage.prototype.setItem=function(key,value){if(String(key).startsWith('yingqin-real-device-interview-v1:'))throw new DOMException('合成容量失败','QuotaExceededError');return original.call(this,key,value)}
+  })
+  await desktop.getByPlaceholder('也可以打字回答').fill('容量失败时仍保留的编辑')
+  await expectVisible(desktop.getByRole('button',{name:'重试保存草稿'}))
+  await desktop.getByRole('button',{name:'保存草稿并退出',exact:true}).click()
+  assert.match(desktop.url(),/#\/ai\/interview/)
+  assert.equal(await desktop.evaluate(k=>localStorage.getItem(k),draftKey),beforeFailure)
+  await desktop.evaluate(()=>window.w20RestoreWrite())
+  await desktop.getByRole('button',{name:'重试保存草稿'}).click()
+  assert.ok((await desktop.evaluate(k=>localStorage.getItem(k),draftKey)).includes('容量失败时仍保留的编辑'))
+  const ownerContext=desktop.context()
+  // Same browser profile, distinct tab authenticated as the same account.
+  const duplicate=await ownerContext.newPage()
+  duplicate.setDefaultTimeout(timeout);duplicate.on('pageerror',e=>errors.push({context:'duplicate',message:e.message}))
+  await login(duplicate,owner);await open(duplicate,'/ai/interview')
+  await expectVisible(duplicate.getByText(/正在其他标签页采访/))
+  assert.equal(await duplicate.getByRole('button',{name:'开始采访',exact:true}).count(),0)
+  await duplicate.close()
+  // Distinct authenticated account in the same storage profile must not restore owner content.
+  const sharedDevice=await ownerContext.newPage()
+  sharedDevice.setDefaultTimeout(timeout);sharedDevice.on('pageerror',e=>errors.push({context:'shared-device',message:e.message}))
+  await login(sharedDevice,member);await open(sharedDevice,'/ai/interview')
+  await expectVisible(sharedDevice.getByRole('button',{name:'开始采访',exact:true}))
+  assert.equal(await sharedDevice.getByRole('button',{name:'恢复草稿',exact:true}).count(),0)
+  await sharedDevice.close()
+  async function reopenOwnerTab(){
+    await desktop.close() // actual tab closed; sessionStorage is not shared with the next tab
+    desktop=await ownerContext.newPage()
+    desktop.setDefaultTimeout(timeout);desktop.on('pageerror',e=>errors.push({context:'owner-reopened',message:e.message}))
+    await login(desktop,owner);await open(desktop,'/ai/interview')
+  }
+  await reopenOwnerTab()
+  await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
+  assert.equal(await desktop.getByPlaceholder('也可以打字回答').inputValue(),'容量失败时仍保留的编辑')
+  assert.equal(await desktop.getByPlaceholder('尚未转写，可手动填写原话').inputValue(),'合成转写候选')
+  assert.equal(await desktop.getByLabel('机器转写候选').inputValue(),'合成转写候选')
+  await capture(desktop,'w20-device-draft-recovered')
+  record('W20 opt-in, quota failure blocks exit, retry, cross-tab exclusion, same-profile account isolation, close/relogin text recovery')
   await desktop.getByPlaceholder('也可以打字回答').fill('合成采访：家庭故事验收')
   await desktop.getByRole('button',{name:'发送',exact:true}).click()
   await desktop.getByRole('button',{name:'结束采访，整理故事'}).click()
@@ -337,7 +387,7 @@ try{
   await expectVisible(desktop.getByText(/上次提交结果尚待确认/))
   assert.ok(recordId)
   assert.equal(await desktop.getByLabel('故事标题').isDisabled(),true)
-  await desktop.reload({waitUntil:'domcontentloaded'})
+  await reopenOwnerTab()
   await desktop.getByRole('button',{name:'恢复草稿',exact:true}).click()
   const retry=desktop.getByRole('button',{name:'重试保存到家庭故事',exact:true})
   await expectVisible(retry)
@@ -350,6 +400,8 @@ try{
   assert.ok(originalPayload.turns.some(t=>t.text==='合成转写候选'&&t.mediaId))
   assert.ok(originalPayload.turns.every(t=>!Object.hasOwn(t,'asrCandidate')))
   await expectVisible(desktop.getByRole('heading',{name:'采访完成',exact:true}))
+  assert.equal(await desktop.evaluate(k=>localStorage.getItem(k),draftKey),null)
+  record('W20 uncertain publish survives tab close, exact idempotent replay, durable draft removed only after confirmation')
   await capture(desktop,'w18-interview-complete')
   await desktop.getByRole('button',{name:'完成并返回',exact:true}).click()
   await desktop.waitForURL(/#\/ai$/,{timeout})
@@ -396,4 +448,5 @@ try{
   if(web?.server)await new Promise(resolve=>{web.server.closeAllConnections?.();web.server.close(resolve)})
   if(api)await api.close()
 }
+
 
