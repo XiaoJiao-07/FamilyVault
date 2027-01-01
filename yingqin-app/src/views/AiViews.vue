@@ -206,6 +206,14 @@ export const InterviewView={setup(){const store=useStore(),route=useRoute(),rout
   const audioCount=entries.filter(t=>t.audio).length
   return h('details',{class:'sub',style:'margin:12px 0'},[
    h('summary',{style:'cursor:pointer'},`核对将分享的原始问答（${responses} 条回答、${audioCount} 段原声、${photoIds.value.length} 张照片）`),
+   ...photoIds.value.map((id,i)=>{
+    const photo=store.photo(id)
+    const label=i===0?'封面':`照片 ${i+1}`
+    if(!photo)return h('p',{key:id,role:'status'},label+'暂未加载，提交时仍会关联这张照片。')
+    return h('button',{key:id,type:'button',class:'btn ghost',style:'margin:4px;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+     onClick:()=>{viewer.value=selPhotos.value.findIndex(p=>p.id===id)}
+    },label+' · '+(photo.title||'未命名照片'))
+   }),
    h('p','修改故事正文不会修改原始问答。如需调整回答，请点“继续采访”。'),
    h('ol',{style:'padding-left:1.5em'},entries.map((t,i)=>h('li',{key:i,style:'margin:8px 0'},[
     h('strong',t.who==='ai'?'提问':t.audio?'回答（含原声）':'回答'),
