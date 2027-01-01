@@ -516,6 +516,15 @@ try{
   await expectVisible(review.getByText('合成转写候选',{exact:true}))
   await expectVisible(review.getByText('补充回答仅在问答中',{exact:true}))
   await expectVisible(review.getByText('回答（含原声）',{exact:true}).first())
+  stage='W29 review cover before publishing'
+  const coverPreview=review.getByRole('button',{name:'封面 · '+photoName,exact:true})
+  await coverPreview.click()
+  const coverViewer=desktop.locator('.viewer')
+  await expectVisible(coverViewer.getByText(photoName,{exact:true}))
+  await coverViewer.getByRole('button',{name:'← 返回',exact:true}).click()
+  await expectVisible(coverPreview)
+  assert.equal(await renewedConsent.isChecked(),false)
+  record('W29 cover preview opens the selected photo without granting consent')
   const reviewedTurns=await review.locator('li').evaluateAll(rows=>rows.map(row=>{
     const label=row.querySelector('strong').textContent
     return {role:label==='提问'?'prompt':'response',audio:label.includes('含原声'),text:row.querySelector('div').textContent}
@@ -553,6 +562,7 @@ try{
   assert.equal((await replayResponse.json()).replayed,true)
   assert.deepEqual(originalPayload.turns.map(t=>({role:t.role,audio:!!t.mediaId,text:t.text||'仅原声，无文字'})),reviewedTurns)
   record('W28 reviewed original interview matches published roles, text and audio')
+  assert.equal(originalPayload.photoMediaIds.length,1)
   assert.equal(originalPayload.storyText,appendedStory)
   assert.ok(originalPayload.turns.some(t=>t.text==='补充回答仅在问答中'))
   record('W25 manual story preserved and fresh sharing consent required')
